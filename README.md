@@ -79,8 +79,11 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
 - **The meeting.** Edit your notes and the title. Margin saves the notes into the file's
-  `## Notes` section and keeps the frontmatter and other sections byte for byte. The file
-  name does not change, so Obsidian links keep working.
+  `## Notes` section and keeps the frontmatter and other sections byte for byte. A title
+  edit, a speaker rename or an action-item tick changes only the frontmatter keys it needs.
+  Properties that Margin does not use, such as `aliases`, stay. *Summarize again* keeps
+  them too, but can change the order of the keys that minutes-core writes. The file name
+  does not change, so Obsidian links keep working.
   - **Copy** puts the summary, your notes, the transcript or the whole meeting on the
     clipboard as Markdown.
   - **Action items** show as a checklist with owner and due date.

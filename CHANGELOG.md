@@ -7,6 +7,16 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.12] - Unreleased
 
+### Fixed
+
+- A code fence typed in your notes no longer deletes the transcript from the meeting file.
+  Before, the second autosave after an unclosed fence removed everything after the notes.
+  Margin now refuses a notes save that would change any other part of the file, and says
+  so.
+- A title edit, a speaker rename and an action-item tick keep the frontmatter properties
+  that Margin does not use, such as `aliases`, `cssclasses` or `audio_retention: pinned`,
+  with their order and comments. *Summarize again* puts those properties back too.
+
 ## [0.0.11] - 2026-11-17
 
 ### Added

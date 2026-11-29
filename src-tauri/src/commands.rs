@@ -418,15 +418,28 @@ pub mod ops {
         };
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
-        let report = crate::fsutil::with_file_lock(&p, || minutes_core::resummarize::resummarize_meeting(
-            &p,
-            &cfg,
-            &minutes_core::resummarize::ResummarizeOptions {
-                apply: true,
-                template_override: extras::summary_template_slug(),
-                refresh: Default::default(),
-            },
-        ))
+        let report = crate::fsutil::with_file_lock(&p, || {
+            // Core writes the whole file, and drops the frontmatter keys it does not know.
+            // Read the file first, then put those keys back before the lock is released.
+            let before = std::fs::read_to_string(&p).ok();
+            let report = minutes_core::resummarize::resummarize_meeting(
+                &p,
+                &cfg,
+                &minutes_core::resummarize::ResummarizeOptions {
+                    apply: true,
+                    template_override: extras::summary_template_slug(),
+                    refresh: Default::default(),
+                },
+            );
+            if let (Ok(r), Some(before)) = (&report, &before) {
+                if r.applied {
+                    if let Err(error) = crate::frontmatter::restore_unknown_keys(&p, before) {
+                        tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
+                    }
+                }
+            }
+            report
+        })
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
                 format!(

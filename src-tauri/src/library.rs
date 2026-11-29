@@ -253,29 +253,103 @@ fn plain_snippet(md: &str) -> String {
     }
 }
 
-/// Split a body into `## ` sections. Text before the first heading is dropped (core writes
-/// none). Headings inside fenced code blocks are not treated as section breaks.
-pub fn sections(body: &str) -> Vec<Section> {
-    let mut out: Vec<Section> = Vec::new();
-    let mut in_fence = false;
+/// The `## ` headings that core writes as the sections of a meeting file (`render_markdown`
+/// and the summary sections of `resummarize`). A line that is exactly one of these always
+/// starts a section, so an open code fence in an AI section cannot hide Notes or Transcript.
+const CORE_HEADINGS: &[&str] = &["Summary", "Decisions", "Action Items", "Open Questions", "Commitments", "Notes", "Transcript"];
+
+/// One `## ` section of a body, as byte offsets into that body. `start` is the heading
+/// line, `content_start` the line after it, `end` the start of the next section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionSpan {
+    pub heading: String,
+    pub start: usize,
+    pub content_start: usize,
+    pub end: usize,
+}
+
+/// A code fence that is open: its character and the length of its opening run.
+type Fence = (char, usize);
+
+/// An opening fence: up to 3 spaces of indent, then 3 or more backticks or tildes. A
+/// backtick fence has no backtick in its info string. 4 spaces of indent is a code block.
+fn fence_open(line: &str) -> Option<Fence> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let marker = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = rest.chars().take_while(|c| *c == marker).count();
+    if run < 3 || (marker == '`' && rest[run..].contains('`')) {
+        return None;
+    }
+    Some((marker, run))
+}
+
+/// A closing fence: the same character, at least as long as the opening run, up to 3
+/// spaces of indent, and nothing but spaces or tabs after the run.
+fn fence_closes(line: &str, (marker, len): Fence) -> bool {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return false;
+    }
+    let run = rest.chars().take_while(|c| *c == marker).count();
+    run >= len && rest[run..].chars().all(|c| c == ' ' || c == '\t')
+}
+
+/// The one section parser. Display (`sections`), the notes splice, the action-item list,
+/// the notes guard and the speaker rename all use it, so they cannot disagree about where
+/// a section ends. A mismatch would let a later save garble the file.
+///
+/// - Inside `## Notes` a fence is ignored: the section ends at the next line that starts
+///   with `## `. `splice_notes` turns every `## ` line of the user's notes into `### `, so
+///   notes that Margin wrote never hold one. Notes that were edited elsewhere can split
+///   into one more section, and no byte is lost.
+/// - In the other sections a proper fence hides `## ` lines.
+/// - A line that is exactly a heading of core's own sections (`CORE_HEADINGS`) starts a
+///   section in every case, and ends any open fence.
+pub fn section_spans(body: &str) -> Vec<SectionSpan> {
+    let mut spans: Vec<SectionSpan> = Vec::new();
+    let mut fence: Option<Fence> = None;
+    let mut offset = 0;
     for line in body.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-        }
-        if !in_fence {
-            if let Some(h) = line.strip_prefix("## ") {
-                out.push(Section { heading: h.trim().to_string(), body: String::new() });
-                continue;
+        let start = offset;
+        offset += line.len();
+        let text = line.trim_end_matches(['\n', '\r']);
+        let known = text.strip_prefix("## ").is_some_and(|h| CORE_HEADINGS.contains(&h.trim_end()));
+        let in_notes = spans.last().is_some_and(|s| s.heading == "Notes");
+        let heading = if known {
+            true
+        } else if in_notes {
+            text.starts_with("## ")
+        } else if let Some(open) = fence {
+            if fence_closes(text, open) {
+                fence = None;
             }
-        }
-        if let Some(last) = out.last_mut() {
-            last.body.push_str(line);
+            false
+        } else if let Some(open) = fence_open(text) {
+            fence = Some(open);
+            false
+        } else {
+            text.starts_with("## ")
+        };
+        if heading {
+            fence = None;
+            spans.push(SectionSpan { heading: text[3..].trim().to_string(), start, content_start: offset, end: offset });
+        } else if let Some(last) = spans.last_mut() {
+            last.end = offset;
         }
     }
-    for s in &mut out {
-        s.body = s.body.trim_matches('\n').to_string();
-    }
-    out
+    spans
+}
+
+/// Split a body into `## ` sections (see `section_spans`). Text before the first heading
+/// is dropped (core writes none).
+pub fn sections(body: &str) -> Vec<Section> {
+    section_spans(body)
+        .into_iter()
+        .map(|s| Section { heading: s.heading, body: body[s.content_start..s.end].trim_matches(['\n', '\r']).to_string() })
+        .collect()
 }
 
 /// Core writes `[m:ss]` with no limit on the minutes, so a long meeting has `[100:00]`.
@@ -415,16 +489,15 @@ pub fn action_items(fm: &serde_yaml::Value, body: &str) -> Vec<ActionItem> {
 /// `## Action Items`.
 fn checklist_lines(body: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
-    let mut in_section = false;
-    let mut offset = 0;
-    for line in body.split_inclusive('\n') {
-        let t = line.trim_end();
-        if let Some(h) = t.strip_prefix("## ") {
-            in_section = h.trim() == "Action Items";
-        } else if in_section && ["- [ ] ", "- [x] ", "- [X] "].iter().any(|p| t.starts_with(p)) {
-            out.push((offset + 3, t.to_string()));
+    for span in section_spans(body).iter().filter(|s| s.heading == "Action Items") {
+        let mut offset = span.content_start;
+        for line in body[span.content_start..span.end].split_inclusive('\n') {
+            let t = line.trim_end();
+            if ["- [ ] ", "- [x] ", "- [X] "].iter().any(|p| t.starts_with(p)) {
+                out.push((offset + 3, t.to_string()));
+            }
+            offset += line.len();
         }
-        offset += line.len();
     }
     out
 }
@@ -455,17 +528,49 @@ pub fn set_action_item(path: &Path, index: usize, done: bool, task: Option<&str>
         }
         let structured = fm.get("action_items").and_then(|v| v.as_sequence()).is_some_and(|s| !s.is_empty());
         if structured {
-            return minutes_core::markdown::set_action_item_status(path, index, done).map_err(|e| e.to_string());
+            let updated = tick_structured(&content, index, done)?;
+            return write_if_changed(path, &content, &updated);
         }
         let (at, _) = checklist_lines(body).into_iter().nth(index).ok_or("That action item is gone. Reopen the meeting.")?;
         let at = content.len() - body.len() + at;
         let mut updated = content.clone();
         updated.replace_range(at..at + 1, if done { "x" } else { " " });
-        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())
+        write_if_changed(path, &content, &updated)
     })
     .map_err(|e| format!("Couldn't update the action item: {e}"))?;
     let _ = minutes_core::derived::refresh_derived_views(path, &corecfg::load(), &Default::default());
     Ok(())
+}
+
+fn write_if_changed(path: &Path, old: &str, new: &str) -> Result<(), String> {
+    if new == old {
+        return Ok(());
+    }
+    crate::fsutil::write_atomic(path, new.as_bytes(), None).map_err(|e| e.to_string())
+}
+
+/// What core's `set_action_item_status` does, without its whole-frontmatter rewrite: the
+/// status of item `index` in the frontmatter, and the box of the one checklist line under
+/// `## Action Items` that holds the task text. No line, or more than one, leaves the body
+/// as it is. Owners can differ between the two, so the match is by task.
+fn tick_structured(content: &str, index: usize, done: bool) -> Result<String, String> {
+    let (fm_text, body) = split_frontmatter(content);
+    let fm: minutes_core::markdown::Frontmatter =
+        serde_yaml::from_str(fm_text).map_err(|e| format!("frontmatter does not parse: {e}"))?;
+    let task = fm.action_items.get(index).ok_or("That action item is gone. Reopen the meeting.")?.task.trim().to_string();
+    let mut with_box = content.to_string();
+    if !task.is_empty() {
+        let hits: Vec<usize> = checklist_lines(body).into_iter().filter(|(_, line)| line.contains(&task)).map(|(at, _)| at).collect();
+        if let [at] = hits[..] {
+            let at = content.len() - body.len() + at;
+            with_box.replace_range(at..at + 1, if done { "x" } else { " " });
+        }
+    }
+    crate::frontmatter::edit(&with_box, |fm| {
+        if let Some(item) = fm.action_items.get_mut(index) {
+            item.status = if done { "done" } else { "open" }.into();
+        }
+    })
 }
 
 fn task_at(fm: &serde_yaml::Value, body: &str, index: usize, task: &str) -> bool {
@@ -506,10 +611,44 @@ fn replace_notes_locked(path: &Path, notes: &str) -> Result<(), String> {
     if updated == content {
         return Ok(());
     }
+    // The last defence: never write a file where a save changed more than the notes.
+    if let Err(reason) = only_notes_changed(&content, &updated) {
+        tracing::warn!(reason, old_bytes = content.len(), new_bytes = updated.len(), "notes save refused: it would change other parts of the meeting file");
+        return Err("Margin did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.".into());
+    }
     crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
     let cfg = corecfg::load();
     let _ = minutes_core::derived::refresh_derived_views(path, &cfg, &Default::default());
     Ok(())
+}
+
+/// Compare the old and the new file. The frontmatter bytes must be the same, and so must
+/// every section except the first Notes section: same heading, same bytes, same order.
+/// Blank lines at the end of a section do not count, because adding Notes at the end of a
+/// file adds one blank line after the section before it.
+fn only_notes_changed(old: &str, new: &str) -> Result<(), &'static str> {
+    let (_, old_body) = split_frontmatter(old);
+    let (_, new_body) = split_frontmatter(new);
+    if old[..old.len() - old_body.len()] != new[..new.len() - new_body.len()] {
+        return Err("the frontmatter would change");
+    }
+    let kept = |body: &str| -> (String, Vec<(String, String)>) {
+        let spans = section_spans(body);
+        let first = spans.first().map_or(body.len(), |s| s.start);
+        let notes = spans.iter().position(|s| s.heading == "Notes");
+        let rest = spans
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != notes)
+            .map(|(_, s)| (s.heading.clone(), body[s.start..s.end].trim_end_matches(['\n', '\r']).to_string()))
+            .collect();
+        (body[..first].trim_end_matches(['\n', '\r']).to_string(), rest)
+    };
+    if kept(old_body) == kept(new_body) {
+        Ok(())
+    } else {
+        Err("a section other than Notes would change")
+    }
 }
 
 /// The body of the `## Notes` section as it is on disk now.
@@ -535,37 +674,22 @@ pub fn splice_notes(content: &str, notes: &str) -> String {
         .join("\n");
     let new_section = if notes.is_empty() { String::new() } else { format!("## Notes\n\n{notes}\n\n") };
 
-    let lines: Vec<&str> = body.split_inclusive('\n').collect();
-    // Section headings as `sections()` sees them: a `## ` line inside a fenced code block
-    // is text, not the end of the section.
-    let mut in_fence = false;
-    let heading: Vec<bool> = lines
-        .iter()
-        .map(|l| {
-            if l.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-            }
-            !in_fence && l.starts_with("## ")
-        })
-        .collect();
-    let heading_at = |name: &str| (0..lines.len()).find(|&i| heading[i] && lines[i].trim_end() == name);
-    let notes_at = heading_at("## Notes");
+    let spans = section_spans(body);
     let mut out = String::from(head);
-    match notes_at {
-        Some(start) => {
-            let end = (start + 1..lines.len()).find(|&i| heading[i]).unwrap_or(lines.len());
-            out.extend(lines[..start].iter().copied());
+    match spans.iter().find(|s| s.heading == "Notes") {
+        Some(notes_span) => {
+            out.push_str(&body[..notes_span.start]);
             out.push_str(&new_section);
-            out.extend(lines[end..].iter().copied());
+            out.push_str(&body[notes_span.end..]);
         }
         None => {
-            let at = heading_at("## Transcript").unwrap_or(lines.len());
-            out.extend(lines[..at].iter().copied());
-            if at == lines.len() && !out.ends_with("\n\n") && !new_section.is_empty() {
+            let at = spans.iter().find(|s| s.heading == "Transcript").map_or(body.len(), |s| s.start);
+            out.push_str(&body[..at]);
+            if at == body.len() && !out.ends_with("\n\n") && !new_section.is_empty() {
                 out.push('\n');
             }
             out.push_str(&new_section);
-            out.extend(lines[at..].iter().copied());
+            out.push_str(&body[at..]);
         }
     }
     out
@@ -579,8 +703,12 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
     if title.is_empty() {
         return Err("A meeting needs a title.".into());
     }
-    crate::fsutil::with_file_lock(path, || minutes_core::markdown::update_frontmatter(path, |fm| fm.title = title.to_string()))
-        .map_err(|e| format!("Couldn't rename the meeting: {e}"))?;
+    crate::fsutil::with_file_lock(path, || {
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let updated = crate::frontmatter::edit(&content, |fm| fm.title = title.to_string())?;
+        write_if_changed(path, &content, &updated)
+    })
+    .map_err(|e| format!("Couldn't rename the meeting: {e}"))?;
     let cfg = corecfg::load();
     let _ = minutes_core::derived::refresh_derived_views(path, &cfg, &Default::default());
     Ok(())
@@ -706,17 +834,165 @@ mod tests {
         assert_eq!(out, "---\ntitle: T\n---\n\n## Notes\n\nx\n\n## Transcript\n\n[0:00] hi\n");
     }
 
+    /// The old rule skipped a `## ` line inside a fence in Notes, so a save replaced the
+    /// bytes after it. The new rule (DATA-1): Notes ends at the next `## ` line, fence or
+    /// not, and every byte after that line stays in the file.
     #[test]
-    fn splice_skips_headings_in_code_blocks() {
+    fn splice_stops_at_a_heading_line_inside_a_code_block_in_the_notes() {
         let file = "---\ntitle: T\n---\n\n## Notes\n\n```\n## not a heading\n```\nold tail\n\n## Transcript\n\n[0:00] hi\n";
         let out = splice_notes(file, "new");
-        assert_eq!(out, "---\ntitle: T\n---\n\n## Notes\n\nnew\n\n## Transcript\n\n[0:00] hi\n");
+        assert_eq!(out, "---\ntitle: T\n---\n\n## Notes\n\nnew\n\n## not a heading\n```\nold tail\n\n## Transcript\n\n[0:00] hi\n");
         // Saving the same notes twice changes nothing.
         let (_, body) = split_frontmatter(file);
         let notes = sections(body).into_iter().find(|s| s.heading == "Notes").unwrap().body;
         let once = splice_notes(file, &notes);
         assert_eq!(splice_notes(&once, &notes), once);
         assert_eq!(once.matches("old tail").count(), 1);
+    }
+
+    /// In a section that core writes, a proper fence still hides a `## ` line.
+    #[test]
+    fn a_fence_in_an_ai_section_hides_a_heading_line() {
+        let body = "## Summary\n\n```\n## Plan\n```\n\n~~~~\n## Other\n~~~\n## Still code\n~~~~\n\n## Notes\n\nn\n";
+        let heads: Vec<String> = sections(body).into_iter().map(|s| s.heading).collect();
+        assert_eq!(heads, ["Summary", "Notes"]);
+        // A block with 4 spaces of indent is not a fence.
+        let body = "## Summary\n\n    ```\n## Plan\n";
+        assert_eq!(sections(body).len(), 2);
+        // An info string means this is not a closing fence.
+        let body = "## Summary\n\n```\n```rust\n## Plan\n```\n## Real\n";
+        let heads: Vec<String> = sections(body).into_iter().map(|s| s.heading).collect();
+        assert_eq!(heads, ["Summary", "Real"]);
+    }
+
+    /// Fixture for the table test below: an AI section, notes, a transcript, and a
+    /// frontmatter key that core does not know.
+    fn fixture(summary: &str, eol: &str) -> String {
+        let lf = format!("---\ntitle: T\ntype: meeting\naliases:\n  - x\n---\n\n## Summary\n\n{summary}\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[SPEAKER_1 0:05] there\n");
+        if eol == "\n" { lf } else { lf.replace('\n', eol) }
+    }
+
+    /// What `sections` shows for the notes that Margin stored.
+    fn stored(notes: &str) -> String {
+        notes.trim().lines().map(|l| l.strip_prefix("## ").map_or(l.to_string(), |r| format!("### {r}"))).collect::<Vec<_>>().join("\n")
+    }
+
+    fn non_notes_sections(content: &str) -> Vec<(String, String)> {
+        let (_, body) = split_frontmatter(content);
+        let spans = section_spans(body);
+        let first = spans.iter().position(|s| s.heading == "Notes");
+        spans
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != first)
+            .map(|(_, s)| (s.heading.clone(), body[s.start..s.end].trim_end_matches(['\n', '\r']).to_string()))
+            .collect()
+    }
+
+    fn check_three_saves(name: &str, file: &str, first: &str, second: &str) {
+        let head = |c: &str| c[..c.len() - split_frontmatter(c).1.len()].to_string();
+        let mut content = file.to_string();
+        for notes in [first, second] {
+            let next = splice_notes(&content, notes);
+            assert_eq!(only_notes_changed(&content, &next), Ok(()), "{name}: guard");
+            assert_eq!(head(&next), head(file), "{name}: frontmatter");
+            assert_eq!(non_notes_sections(&next), non_notes_sections(file), "{name}: other sections");
+            let (_, body) = split_frontmatter(&next);
+            let shown = sections(body);
+            assert_eq!(shown.iter().filter(|s| s.heading == "Notes").count(), 1, "{name}: one Notes section");
+            assert_eq!(shown.iter().find(|s| s.heading == "Notes").unwrap().body, stored(notes), "{name}: display");
+            assert!(next.contains("[SPEAKER_1 0:05] there"), "{name}: transcript");
+            content = next;
+        }
+        assert_eq!(splice_notes(&content, second), content, "{name}: third save");
+        // What the view reads back is what a later save writes.
+        let (_, body) = split_frontmatter(&content);
+        let shown = sections(body).into_iter().find(|s| s.heading == "Notes").unwrap().body;
+        assert_eq!(splice_notes(&content, &shown), content, "{name}: save of the displayed notes");
+    }
+
+    #[test]
+    fn notes_with_fences_never_change_the_rest_of_the_file() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("unclosed backtick fence", "- a\n```", "- a\n```\nlet x = 1"),
+            ("closed fence", "```\ncode\n```", "```\ncode\n```\nmore"),
+            ("tilde fence", "~~~\nx", "~~~\nx\n~~~\ny"),
+            ("fence indented by 2", "  ```\n  x", "  ```\n  x\n- y"),
+            ("4 spaces is not a fence", "    ```\n    code", "    ```\n    code\n- b"),
+            ("fence with a heading line", "```\n## Plan\ntext", "```\n## Plan\ntext\nmore"),
+            ("fence with the transcript heading", "```\n## Transcript\nfoo", "```\n## Transcript\nfoo\nbar"),
+        ];
+        for eol in ["\n", "\r\n"] {
+            for (name, first, second) in cases {
+                let label = format!("{name} {eol:?}");
+                check_three_saves(&label, &fixture("S", eol), first, second);
+            }
+            // An unclosed fence in an AI section cannot hide Notes or Transcript.
+            let label = format!("unclosed fence in Summary {eol:?}");
+            check_three_saves(&label, &fixture("```\ncut off", eol), "- a typed", "- a typed more");
+            check_three_saves(&label, &fixture("```\ncut off", eol), "- a\n```", "- a\n```\nx");
+        }
+    }
+
+    /// The reported case: save once with an opening fence, then once more.
+    #[test]
+    fn an_unclosed_fence_in_summary_adds_no_notes_section() {
+        let mut content = fixture("```\ncut off", "\n");
+        for _ in 0..3 {
+            content = splice_notes(&content, "- a typed");
+        }
+        assert_eq!(content.matches("## Notes").count(), 1);
+        let (_, body) = split_frontmatter(&content);
+        assert_eq!(sections(body).into_iter().find(|s| s.heading == "Notes").unwrap().body, "- a typed");
+    }
+
+    /// Notes edited in another program can hold a fenced heading. It splits the section on
+    /// display. A save then loses no byte.
+    #[test]
+    fn notes_from_outside_with_a_fenced_transcript_heading_lose_nothing() {
+        let file = "---\ntitle: T\n---\n\n## Notes\n\n```\n## Transcript\nfake line\n```\n\n## Transcript\n\n[0:00] real line\n";
+        let out = splice_notes(file, "mine");
+        assert!(out.contains("fake line") && out.contains("[0:00] real line"));
+        assert_eq!(only_notes_changed(file, &out), Ok(()));
+    }
+
+    #[test]
+    fn the_notes_guard_refuses_a_save_that_changes_anything_else() {
+        let good = splice_notes(FILE, "- changed");
+        assert_eq!(only_notes_changed(FILE, &good), Ok(()));
+        // A splice result that drops the transcript.
+        let dropped = &good[..good.find("## Transcript").unwrap()];
+        assert!(only_notes_changed(FILE, dropped).is_err());
+        // Bytes changed in another section.
+        assert!(only_notes_changed(FILE, &good.replace("\nS\n", "\nX\n")).is_err());
+        // The frontmatter changed.
+        assert!(only_notes_changed(FILE, &good.replace("title: T", "title: U")).is_err());
+        // The sections are in another order.
+        let swapped = "---\ntitle: T\ntype: meeting\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n";
+        assert!(only_notes_changed(FILE, swapped).is_err());
+        // A section that is new.
+        assert!(only_notes_changed(FILE, &format!("{good}\n## Extra\n\nx\n")).is_err());
+    }
+
+    #[test]
+    fn a_structured_tick_changes_the_status_and_the_one_matching_box() {
+        let file = "---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\naliases: [x]\naction_items:\n- assignee: unassigned\n  task: send the deck\n  status: open\n- assignee: a\n  task: book the room\n  status: open\n---\n\n## Action Items\n\n- [ ] @Ryan: send the deck\n- [ ] @Mat: book the room\n\n## Transcript\n\nhi\n";
+        for eol in ["\n", "\r\n"] {
+            let file = if eol == "\n" { file.to_string() } else { file.replace('\n', eol) };
+            let out = tick_structured(&file, 1, true).unwrap();
+            let want = file.replace(&format!("  task: book the room{eol}  status: open"), &format!("  task: book the room{eol}  status: done")).replace("- [ ] @Mat", "- [x] @Mat");
+            assert_eq!(out, want);
+            assert_eq!(tick_structured(&out, 1, false).unwrap(), file);
+            assert!(tick_structured(&file, 5, true).is_err());
+        }
+    }
+
+    #[test]
+    fn an_open_fence_in_the_notes_keeps_the_transcript() {
+        let file = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n";
+        let once = splice_notes(file, "- a\n```");
+        let twice = splice_notes(&once, "- a\n```\nlet x = 1");
+        assert!(twice.contains("## Transcript\n\n[SPEAKER_0 0:00] hi\n"), "{twice:?}");
     }
 
     #[test]

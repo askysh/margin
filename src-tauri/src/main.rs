@@ -16,6 +16,7 @@ mod devcli;
 mod devserve;
 mod events;
 mod extras;
+mod frontmatter;
 mod fsutil;
 mod library;
 mod models;

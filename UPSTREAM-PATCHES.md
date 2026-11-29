@@ -325,3 +325,24 @@ here has been applied to upstream, and we work around each of the others locally
   Margin sets `VK_LOADER_DRIVERS_DISABLE=*` in its own process before anything else runs
   (`win.rs` `whisper_on_cpu`). The Vulkan loader then hides every driver, whisper.cpp
   finds no device and uses the CPU. A change applies at the next start of the app.
+
+## 24. Keep unknown frontmatter keys and the key order when core rewrites a file
+- **Where:** `crates/core/src/markdown.rs`, the `Frontmatter` struct (~line 1253 at
+  `209265f`), `update_frontmatter` and `set_action_item_status` (~lines 2203 and 2240),
+  and `resummarize.rs` (~line 900), which writes the struct back.
+- **Why:** core reads the YAML into a struct with a fixed list of fields and writes the
+  struct back. A key that core does not know is dropped. That includes `aliases`,
+  `cssclasses`, Dataview fields, comments, and core's own pin, `audio_retention: pinned`.
+  The order of the keys and their quoting change too. `date` is read as local time, so a
+  meeting from another time zone gets a new offset. A title edit, a speaker rename, an
+  action-item tick and Summarize again all do this.
+- **Patch:** add `#[serde(flatten)] pub extra: serde_yaml::Mapping` to `Frontmatter`, so
+  unknown keys survive a round trip. Make `update_frontmatter` and
+  `set_action_item_status` change only the keys that differ, and keep the order of the
+  keys that were in the file (a mapping that keeps insertion order does this). Keep `date`
+  as the text that was read, unless the edit changes it.
+- **Workaround:** `src-tauri/src/frontmatter.rs`. Margin does its own edits (title,
+  rename, tick) in text and changes only the keys that the edit changes. For Summarize
+  again, core writes the whole file and Margin puts the unknown keys back afterwards, each
+  one after the key that came before it. Margin cannot fix the order of the keys that core
+  knows: they stay in the order of core's new file.
