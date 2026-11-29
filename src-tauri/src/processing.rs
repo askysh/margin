@@ -212,7 +212,7 @@ fn settle_title(dir: &Path, job_id: &str, state: JobState, out: &Path, set: impl
         Ok(()) => {
             let _ = std::fs::remove_file(title_marker(dir, job_id));
         }
-        Err(error) => tracing::warn!(%error, output = %out.display(), "could not put the typed title into the meeting"),
+        Err(error) => tracing::warn!(%error, job = %job_id, "could not put the typed title into the meeting"),
     }
 }
 
@@ -562,7 +562,7 @@ fn restore_notes(job: &JobView, out: &Path) {
     // that, someone (Obsidian, say, while Margin was closed) edited it since: theirs wins.
     let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
     if !core_wrote_these_notes(&library::notes_section(out).unwrap_or_default(), queued.as_deref()) {
-        tracing::info!(output = %out.display(), "notes changed since processing; keeping them");
+        tracing::info!(job = %job.id, "notes changed since processing; keeping them");
         let _ = std::fs::remove_file(&draft);
         return;
     }
@@ -570,7 +570,7 @@ fn restore_notes(job: &JobView, out: &Path) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
         }
-        Err(error) => tracing::warn!(%error, output = %out.display(), "could not restore notes"),
+        Err(error) => tracing::warn!(%error, job = %job.id, "could not restore notes"),
     }
 }
 
@@ -586,7 +586,7 @@ fn copy_notes_to_failed(job: &JobView, out: &Path) {
         return;
     }
     if let Err(error) = library::replace_notes(out, &notes) {
-        tracing::warn!(%error, output = %out.display(), "could not copy notes into the file of a failed job");
+        tracing::warn!(%error, job = %job.id, "could not copy notes into the file of a failed job");
     }
 }
 
