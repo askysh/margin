@@ -1282,8 +1282,8 @@ yet.
   - Core makes the hints of the final pass from the job's title. So the recorder queues
     the job with the title from Start. A title that is different at Stop is kept as
     `drafts/<job>.title`.
-  - The sidebar, the processing view and "Meeting ready" show the typed title while the
-    marker exists. When the meeting is ready (Complete or NeedsReview), `finish` puts the
+  - The sidebar, the processing view, the meeting view (`read_meeting`), the meeting list
+    (`list_meetings`) and "Meeting ready" show the typed title while the marker exists. When the meeting is ready (Complete or NeedsReview), `finish` puts the
     title in the frontmatter, as D59 does, and removes the marker. A failed job keeps the
     marker, so a retry applies it. If the file cannot be changed, the marker stays and the
     next poll tries again.
@@ -1297,6 +1297,8 @@ yet.
     frontmatter is the typed one.
   - A title that is cleared after Start does not clear the meeting's title: the title at
     Start stays.
+  - A tool that looks for the meeting file by its name (the e2e pass did) must use the
+    job's `output_path`, or the title in the frontmatter, in its place.
   - The hints of the final pass have no words of a title that is typed later. The measured
     effect on the words was nil (826 against 823), so this is not expected to matter.
 - Other inputs of core's settings fingerprint (`settings_fingerprint` and

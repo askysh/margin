@@ -215,6 +215,30 @@ fn settle_title(dir: &Path, job_id: &str, state: JobState, out: &Path, set: impl
     }
 }
 
+/// The meetings that wait for a typed title, as (meeting file, title). Until `finish` puts
+/// the title in the frontmatter, the file has core's fallback title, so the views of the
+/// meeting must use this one (D96), the same way a notes draft stands in for the notes.
+fn typed_titles_in(dir: &Path, output_of: impl Fn(&str) -> Option<String>) -> Vec<(PathBuf, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".title")?;
+            Some((PathBuf::from(output_of(id)?), saved_title_in(dir, id)?))
+        })
+        .collect()
+}
+
+pub fn typed_titles() -> Vec<(PathBuf, String)> {
+    typed_titles_in(&paths::drafts_dir(), |id| jobs::load_job(id)?.output_path)
+}
+
+/// The title to show for `path` while a typed title waits for the meeting to be ready.
+pub fn typed_title_for(path: &Path) -> Option<String> {
+    typed_titles().into_iter().find(|(out, _)| same_file(out, path)).map(|(_, title)| title)
+}
+
 /// Held while a notes draft is written, and while `finish` moves it into the meeting file,
 /// so an edit can never land in a draft that was already moved.
 static DRAFTS: Mutex<()> = Mutex::new(());
@@ -245,7 +269,7 @@ pub fn live_draft(job_id: &str) -> Vec<LiveLine> {
         .unwrap_or_default()
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
@@ -594,6 +618,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_typed_title_stands_in_for_the_title_of_its_meeting_file() {
+        let dir = temp_dir("typed-titles");
+        save_title_in(&dir, "j1", " Typed ").unwrap();
+        save_title_in(&dir, "j2", "Other").unwrap();
+        save_title_in(&dir, "j3", "No output").unwrap();
+        let output_of = |id: &str| match id {
+            "j1" => Some("/m/a.md".to_string()),
+            "j2" => Some("/m/b.md".to_string()),
+            _ => None,
+        };
+        let mut found = typed_titles_in(&dir, output_of);
+        found.sort();
+        assert_eq!(found, vec![(PathBuf::from("/m/a.md"), "Typed".to_string()), (PathBuf::from("/m/b.md"), "Other".to_string())]);
+        // Once the marker is gone, the file's own title shows.
+        std::fs::remove_file(title_marker(&dir, "j1")).unwrap();
+        assert_eq!(typed_titles_in(&dir, output_of).len(), 1);
     }
 
     #[test]

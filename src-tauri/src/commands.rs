@@ -5,7 +5,7 @@
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
 use crate::{chat, corecfg, extras, library, models, paths, permissions, prefs, processing, reset, speakers, summaries};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub type Res<T> = Result<T, String>;
 
@@ -339,7 +339,17 @@ pub mod ops {
     }
 
     pub fn list_meetings() -> Res<Vec<library::MeetingSummary>> {
-        Ok(library::list())
+        let mut meetings = library::list();
+        // A meeting that is still finishing shows the title that was typed after Start (D96).
+        let typed = processing::typed_titles();
+        if !typed.is_empty() {
+            for m in meetings.iter_mut() {
+                if let Some((_, title)) = typed.iter().find(|(out, _)| processing::same_file(out, Path::new(&m.path))) {
+                    m.title = title.clone();
+                }
+            }
+        }
+        Ok(meetings)
     }
 
     pub fn read_meeting(path: String) -> Res<library::MeetingDetail> {
@@ -347,6 +357,9 @@ pub mod ops {
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
+        if let Some(title) = processing::typed_title_for(&p) {
+            detail.summary.title = title;
+        }
         // Until the job is done, the file has core's copy of the notes; the draft has yours.
         if let Some(notes) = processing::notes_draft_for(&p).or_else(|| summaries::notes_draft(&path)) {
             detail.notes = notes;

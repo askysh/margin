@@ -124,6 +124,9 @@ const assert = (cond, msg) => {
 };
 const dev = (...a) => execFileSync(bin, ["--dev", ...a], { env, encoding: "utf8" });
 const meetingFiles = () => (fs.existsSync(meetingsDir) ? fs.readdirSync(meetingsDir).filter((f) => f.endsWith(".md")) : []);
+// D96: a title typed after Start does not name the file. It reaches the frontmatter when the
+// meeting is ready, so look for the file by the title in it.
+const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(fs.readFileSync(path.join(meetingsDir, f), "utf8")));
 
 const browser = await webkit.launch();
 // src/platform.ts reads the user agent. The checks look for the macOS text and keys.
@@ -281,6 +284,7 @@ if (simulate) {
     console.log(`     draft shown ${waited} ms after Stop`);
   });
   let liveFile = null;
+  let liveJobId = null;
   await check("the meeting opens while speakers are still being separated", async () => {
     await page.getByText("Finishing: separating speakers…").waitFor({ timeout: 180000 });
     assert((await page.getByLabel("Meeting title").inputValue()) === "QA live call", "did not land on the processed meeting");
@@ -291,9 +295,10 @@ if (simulate) {
     assert(await page.getByLabel("Meeting title").isDisabled(), "title editable while core still writes the file");
     assert((await page.locator(".chip").count()) === 0, "speaker rename offered while core still writes the file");
     assert((await page.getByLabel("Your notes").getAttribute("readonly")) === null, "notes locked while finishing");
-    const f = meetingFiles().find((x) => x.includes("qa-live-call"));
-    assert(f, "no qa-live-call file yet");
-    liveFile = path.join(meetingsDir, f);
+    // D96: the file is not named from a title typed after Start, so find it from the job.
+    assert(job.output_path && fs.existsSync(job.output_path), `no meeting file yet: ${job.output_path}`);
+    liveJobId = job.id;
+    liveFile = job.output_path;
     // The page and the transcript column must survive the update (checked below).
     await page.evaluate(() => {
       document.querySelector(".page-meeting").dataset.e2eSame = "1";
@@ -338,7 +343,9 @@ if (simulate) {
     assert(/\d:\d\d/.test(when) && !/(\d+:\d\d\s*[AP]?M?)\s*–\s*\1/.test(when), `start and Stop: ${when}`);
     const ready = await page.locator(".meta-ready").innerText();
     assert(/^Ready at [\s\S]+ after Stop$/.test(ready), `ready line: ${ready}`);
-    const job = (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_jobs"))).find((j) => j.title === "QA live call");
+    // The typed title is in the file now, and its marker is gone (D96), so the job is found by id.
+    assert(/^title: ["']?QA live call["']?$/m.test(liveMd), "the typed title is not in the frontmatter");
+    const job = (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_jobs"))).find((j) => j.id === liveJobId);
     assert(job.recording_started_at && job.recording_finished_at && job.ready_at, `job times: ${JSON.stringify(job)}`);
     const wait = (Date.parse(job.ready_at) - Date.parse(job.recording_finished_at)) / 1000;
     assert(wait > 0 && wait < 600, `ready ${wait} s after Stop`);
@@ -376,14 +383,15 @@ if (simulate) {
   await check("rolling: the meeting matches a normal run", async () => {
     // The audio this meeting recorded (kept beside it, with its stems), processed after
     // Stop only, in a separate sandbox.
-    const recorded = path.join(meetingsDir, meetingFiles().find((x) => x.includes("qa-live-call")).replace(/\.md$/, ".wav"));
+    const recorded = liveFile.replace(/\.md$/, ".wav");
     assert(fs.existsSync(recorded.replace(/\.wav$/, ".voice.wav")), "no recorded stems beside the meeting");
     const sb = path.join(base, "batch");
     fs.rmSync(sb, { recursive: true, force: true });
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
     fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
-    execFileSync(bin, ["--dev", "process", recorded, "QA live call"], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    // The final pass of the meeting used the title from Start, which was none (D96).
+    execFileSync(bin, ["--dev", "process", recorded], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const dir = path.join(sb, "home/Documents/Meetings");
     const batch = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".md"))), "utf8");
     const words = (md) => md.slice(md.indexOf("## Transcript")).replace(/^\[[^\]]*\]/gm, "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
@@ -614,7 +622,8 @@ if (simulate) {
     await page.waitForTimeout(8000); // a first sentence of speech
     await page.getByRole("button", { name: "Stop" }).click();
     await page.locator(".turn").first().waitFor({ timeout: 180000 });
-    const f = meetingFiles().find((x) => x.includes("qa-in-person"));
+    for (let i = 0; i < 240 && !fileTitled("QA in person"); i++) await page.waitForTimeout(500); // the title lands when the job is ready
+    const f = fileTitled("QA in person");
     assert(f && fs.readFileSync(path.join(meetingsDir, f), "utf8").includes("- kept across navigation"), "notes missing in saved file");
   });
 }
@@ -1372,11 +1381,11 @@ await check("chip: Stop needs two clicks, says Saving, and keeps the notes", asy
   await chip.locator(".chip.saving").waitFor({ timeout: 3000 });
   await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
   const deadline = Date.now() + 180000;
-  while (!meetingFiles().some((f) => f.includes("qa-chip")) || (await page.locator(".row-job").count()) > 0) {
+  while (!fileTitled("QA chip") || (await page.locator(".row-job").count()) > 0) {
     assert(Date.now() < deadline, "the meeting stopped from the chip did not finish");
     await page.waitForTimeout(500);
   }
-  const md = fs.readFileSync(path.join(meetingsDir, meetingFiles().find((f) => f.includes("qa-chip"))), "utf8");
+  const md = fs.readFileSync(path.join(meetingsDir, fileTitled("QA chip")), "utf8");
   assert(md.includes("- typed before the chip\n- the last line"), "notes typed before the chip Stop are missing");
   await chip.close();
 });
@@ -1395,7 +1404,7 @@ if (simulate) {
     // Wait for the file and the end of the job. The job row can go before the file is
     // written, and a file written later changes the meeting count that reset checks.
     const deadline = Date.now() + 180000;
-    while (!meetingFiles().some((f) => f.includes("qa-from-settings")) || (await page.locator(".row-job").count()) > 0) {
+    while (!fileTitled("QA from settings") || (await page.locator(".row-job").count()) > 0) {
       assert(Date.now() < deadline, "the meeting recorded from Settings did not finish");
       await page.waitForTimeout(500);
     }
