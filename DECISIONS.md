@@ -1263,44 +1263,63 @@ yet.
 - Cost: a thread that is always behind uses the GPU for the whole meeting, and the heat and
   the battery go with it. No one measured that on a real call (D47 asks for it still).
 
-### D96. The decode hints from Start hold for the whole meeting
+### D96. The decode hints from the first piece hold for the whole meeting
 - New fact against D60: issue #29. On 2026-11-25 (a 74-minute call) the title was typed
   at minute 31. Core rejected 27 of 47 pieces at Stop, and the wait was 67 minutes. D60
   does a stale piece again only when the thread has no new piece to make, so it did 3.
   The same 8 minutes of a real call, processed twice: 429 s of Whisper time without a
   title and 491 s with it, and 826 and 823 words. A title in the prompt cost up to 14%
   more time and gave about the same words. Part of the 14% can be heat.
+- New fact against phase 1 of D96: phase 1 fixed the hints and the job title at Start.
+  The owner types the title in the first minute or two after Start, so the title at Start
+  is usually empty. The first piece starts only after about `PIECE_SECS` (120 s) of audio
+  plus the cut. So with phase 1, most meeting files got a name from the first words of
+  the transcript again. The title is known well before the first piece, so fixing the
+  hints at the first piece keeps the file name and costs nothing in stale pieces.
 - Options (from the issue):
-  - (a) Use the hints from Start for the whole meeting, in rolling and in the final pass.
+  - (a) Use one set of hints for the whole meeting, in rolling and in the final pass.
   - (b) Keep the hints, and make core accept a span whose hints are a subset of the final
     hints. This needs a change in core.
   - (c) Keep D60, and give the stale pieces a share of the thread's time when it is behind.
     This costs compute that the thread does not have.
-- Pick: **(a)**.
-  - `rolling::start` makes the hints once, from the title at Start. A title typed or
-    changed later never changes them, and never changes the settings fingerprint.
-  - Core makes the hints of the final pass from the job's title. So the recorder queues
-    the job with the title from Start. A title that is different at Stop is kept as
-    `drafts/<job>.title`.
-  - The sidebar, the processing view, the meeting view (`read_meeting`), the meeting list
-    (`list_meetings`) and "Meeting ready" show the typed title while the marker exists. When the meeting is ready (Complete or NeedsReview), `finish` puts the
-    title in the frontmatter, as D59 does, and removes the marker. A failed job keeps the
-    marker, so a retry applies it. If the file cannot be changed, the marker stays and the
-    next poll tries again.
+  - For (a), the moment that fixes the hints: Start (phase 1), or the start of the first
+    piece. The first piece is the pick, for the reason above.
+- Pick: **(a)**, with the hints fixed when the first piece starts.
+  - `rolling::start` takes the title at Start. The recorder gives the session each new
+    title (`Session::set_title`), and Stop gives it the title from the UI. When the worker
+    starts its first piece, it fixes the title and makes the decode hints from it. A title
+    typed or changed after that never changes the hints, and never changes the settings
+    fingerprint.
+  - `Session::finish` reports the fixed title (`Finished::hints_title`). Core makes the
+    hints of the final pass from the job's title. So when the checkpoint has pieces, the
+    recorder queues the job with the fixed title. A piece that was in progress at Stop
+    and finished inside the 20 s wait is in the checkpoint, so the fixed title holds. A
+    piece that runs longer is dropped, and then it is as if no piece existed.
+  - When rolling transcription is off, has no model, or hands over no pieces, no hints are
+    at stake. The job is queued with the title at Stop, as before phase 1. There is no
+    marker file.
+  - A title typed or changed after the first piece started, and that is different at Stop,
+    is kept as `drafts/<job>.title`. The sidebar, the processing view, the meeting view
+    (`read_meeting`), the meeting list (`list_meetings`) and "Meeting ready" show the typed
+    title while the marker exists. When the meeting is ready (Complete or NeedsReview),
+    `finish` puts the title in the frontmatter, as D59 does, and removes the marker. A
+    failed job keeps the marker, so a retry applies it. If the file cannot be changed, the
+    marker stays and the next poll tries again.
   - The typed title wins over the summary's title (D59). The meeting is not marked
     untitled.
   - A Settings change during the meeting still makes pieces stale, as D60 says. The hints
-    are made again then, from the title at Start and the new config.
+    are made again then, from the fixed title and the new config.
 - Costs:
-  - The file name comes from the title at Start. With no title at Start, it comes from
-    core's fallback title (the first words of the transcript). The title in the
-    frontmatter is the typed one.
-  - A title that is cleared after Start does not clear the meeting's title: the title at
-    Start stays.
+  - A title typed after the first piece started does not name the file. The file name
+    comes from the title at that moment, or from core's fallback title (the first words of
+    the transcript) when there was none. The title in the frontmatter is the typed one.
+  - A title that is cleared after the first piece started does not clear the meeting's
+    title: the fixed title stays.
   - A tool that looks for the meeting file by its name (the e2e pass did) must use the
     job's `output_path`, or the title in the frontmatter, in its place.
-  - The hints of the final pass have no words of a title that is typed later. The measured
-    effect on the words was nil (826 against 823), so this is not expected to matter.
+  - The hints of the final pass have no words of a title that is typed after the first
+    piece started. The measured effect on the words was nil (826 against 823), so this is
+    not expected to matter.
 - Other inputs of core's settings fingerprint (`settings_fingerprint` and
   `build_decode_hints`, checked in the pinned core, 209265f):
   - The transcription settings (`config.transcription`) and the engine: they change when

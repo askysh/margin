@@ -10,9 +10,12 @@
 //! every piece against the final audio and settings, and transcribes again any range whose
 //! piece does not match.
 //!
-//! The span's settings fingerprint includes the decode hints. The hints that are current
-//! at Start hold for the whole meeting: a title typed or changed later never changes them
-//! (DECISIONS.md D96). A Settings change during the meeting still makes the earlier
+//! The span's settings fingerprint includes the decode hints. The title at the moment
+//! the first piece starts makes the hints, and they hold for the whole meeting: a title
+//! typed or changed after that never changes them (DECISIONS.md D96). Until the first
+//! piece starts, the title can change, and the recorder tells the session each time
+//! (`Session::set_title`). `Session::finish` reports the title that the hints came from,
+//! because the job must be queued with it. A Settings change during the meeting still makes the earlier
 //! pieces useless at Stop. The thread then transcribes them again from the stem file,
 //! with the settings that the final pass will use (D60).
 //!
@@ -88,12 +91,22 @@ pub struct Finished {
     /// The pieces done, or `None` when there are none.
     pub checkpoint: Option<TranscriptCheckpoint>,
     pub progress: Progress,
+    /// The title that the decode hints of the pieces came from. The outer `None` means that
+    /// no piece started, so no title is fixed. The inner value is the title at the moment
+    /// the first piece started, and it can be `None`: no title then. The job must use it
+    /// only when `checkpoint` has pieces, because only then do the hints matter (D96).
+    pub hints_title: Option<Option<String>>,
 }
 
 #[derive(Default)]
 struct Shared {
     done: Vec<Done>,
     progress: Progress,
+    /// The title now, as the recorder last told the session. The worker reads it once,
+    /// when it starts the first piece.
+    title: Option<String>,
+    /// The title that the hints were made from. Set once, when the first piece starts.
+    fixed_title: Option<Option<String>>,
 }
 
 /// A finished piece, with the inputs that made it. A piece whose inputs are not the
@@ -104,7 +117,7 @@ struct Done {
 }
 
 /// What a piece's settings fingerprint depends on: the transcription settings and the
-/// decode hints. The hints come from the title at Start and from the config.
+/// decode hints. The hints come from the fixed title and from the config.
 #[derive(Clone, PartialEq)]
 struct Inputs {
     settings: String,
@@ -120,7 +133,8 @@ pub struct Session {
 
 /// Start transcribing `wav` (and its stems, for a call) while it records. `None` when
 /// rolling transcription is off or the model isn't installed. `title` is the title at
-/// Start. The decode hints come from it, and they never change with the title.
+/// Start. It is the first value for `Session::set_title`. The decode hints come from the
+/// title when the first piece starts, and they never change after that.
 pub fn start(call: bool, wav: &Path, title: Option<String>) -> Option<Session> {
     // The worker transcribes with this same config (processing.rs changes only the
     // summary engine), so the pieces match the final pass.
@@ -143,8 +157,8 @@ pub fn start(call: bool, wav: &Path, title: Option<String>) -> Option<Session> {
         vec![(CheckpointSource::Recording, wav.to_path_buf())]
     };
     let stop = Arc::new(AtomicBool::new(false));
-    let shared: Arc<Mutex<Shared>> = Arc::default();
-    let worker = Worker::new(cfg, title, piece_samples(), sources, real_env(), stop.clone(), shared.clone());
+    let shared: Arc<Mutex<Shared>> = Arc::new(Mutex::new(Shared { title, ..Default::default() }));
+    let worker = Worker::new(cfg, piece_samples(), sources, real_env(), stop.clone(), shared.clone());
     tracing::info!(model = %worker.cfg.transcription.model, call, "rolling transcription on");
     let handle = std::thread::Builder::new()
         .name("margin-rolling".into())
@@ -161,6 +175,12 @@ impl Session {
     /// A copy of the progress, for the recorder view.
     pub fn progress(&self) -> Progress {
         lock(&self.shared).progress.clone()
+    }
+
+    /// Tells the session the title now. The hints use it only until the first piece starts.
+    /// After that, the call changes nothing in the pieces.
+    pub fn set_title(&self, title: Option<String>) {
+        lock(&self.shared).title = title;
     }
 
     /// Stop after the piece in progress, waiting at most `wait`, and return the pieces
@@ -183,6 +203,7 @@ impl Session {
         Finished {
             checkpoint: (!spans.is_empty()).then(|| TranscriptCheckpoint { spans, ..Default::default() }),
             progress: shared.progress.clone(),
+            hints_title: shared.fixed_title.clone(),
         }
     }
 }
@@ -224,7 +245,7 @@ struct Env {
     stamp: Box<dyn Fn() -> Stamp + Send>,
     load_config: Box<dyn Fn() -> Config + Send>,
     model_ready: Box<dyn Fn(&Config) -> bool + Send>,
-    /// The decode hints of a queued meeting with this title (Start's title, never a later one).
+    /// The decode hints of a queued meeting with this title (the fixed title, never a later one).
     hints: Box<dyn Fn(Option<&str>, &Config) -> DecodeHints + Send>,
     transcribe: Box<TranscribeFn>,
 }
@@ -265,8 +286,6 @@ struct Worker {
     cfg: Config,
     /// The inputs a piece gets now. `refresh` keeps them in step with the config file.
     inputs: Inputs,
-    /// The title at Start. The hints come from it for the whole meeting.
-    start_title: Option<String>,
     stamp: Stamp,
     piece: usize,
     sources: Vec<Tail>,
@@ -280,13 +299,15 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(cfg: Config, start_title: Option<String>, piece: usize, sources: Vec<(CheckpointSource, PathBuf)>, env: Env, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>) -> Self {
-        let inputs = Inputs { settings: settings_key(&cfg), hints: (env.hints)(start_title.as_deref(), &cfg) };
+    fn new(cfg: Config, piece: usize, sources: Vec<(CheckpointSource, PathBuf)>, env: Env, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>) -> Self {
+        // No title is fixed yet, so these hints are for the title now. `fix_title` makes them
+        // again before the first piece.
+        let title = lock(&shared).title.clone();
+        let inputs = Inputs { settings: settings_key(&cfg), hints: (env.hints)(title.as_deref(), &cfg) };
         Self {
             stamp: (env.stamp)(),
             cfg,
             inputs,
-            start_title,
             piece,
             sources: sources.into_iter().map(|(source, path)| Tail::new(source, path)).collect(),
             stop,
@@ -334,6 +355,9 @@ impl Worker {
             self.give_up("the model file is gone".into());
             return Step::Stopped;
         }
+        if matches!(unit, Unit::New { .. }) {
+            self.fix_title();
+        }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match unit {
             Unit::New { i, cut } => self.transcribe_next(i, cut),
             Unit::Again { at } => self.transcribe_again(at),
@@ -362,9 +386,29 @@ impl Worker {
         (self.piece + self.piece / 2) / piece_cut::WINDOW * piece_cut::WINDOW
     }
 
+    /// Fixes the title for the hints when the first piece starts, and makes the hints from
+    /// it. It does nothing after that. A piece must never get hints from another title.
+    fn fix_title(&mut self) {
+        let mut shared = lock(&self.shared);
+        if shared.fixed_title.is_some() {
+            return;
+        }
+        let title = shared.title.clone();
+        shared.fixed_title = Some(title.clone());
+        drop(shared);
+        self.inputs.hints = (self.env.hints)(title.as_deref(), &self.cfg);
+    }
+
+    /// The title that the hints come from: the fixed one, or the one now before the first
+    /// piece starts.
+    fn hints_title(&self) -> Option<String> {
+        let shared = lock(&self.shared);
+        shared.fixed_title.clone().unwrap_or_else(|| shared.title.clone())
+    }
+
     /// Keeps `inputs` in step with the config file and the vocabulary. The worker loads
-    /// them again at Stop, so a piece made with the config from Start no longer matches
-    /// after a Settings change. The title is not read: the hints stay those of Start.
+    /// them again at Stop, so a piece made with the older config no longer matches
+    /// after a Settings change. The hints use the fixed title, never a later one.
     fn refresh(&mut self) {
         let stamp = (self.env.stamp)();
         if stamp == self.stamp {
@@ -376,7 +420,7 @@ impl Worker {
         if !(self.env.model_ready)(&cfg) {
             return;
         }
-        let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.start_title.as_deref(), &cfg) };
+        let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.hints_title().as_deref(), &cfg) };
         if inputs != self.inputs {
             tracing::info!(model = %cfg.transcription.model, "rolling transcription: the settings changed; earlier pieces are done again");
         }
@@ -955,6 +999,7 @@ mod tests {
 
     impl Rig {
         fn worker(sources: Vec<(CheckpointSource, PathBuf)>, title: Option<&str>) -> (Worker, Rig) {
+            let shared = Arc::new(Mutex::new(Shared { title: title.map(str::to_string), ..Default::default() }));
             let rig = Rig {
                 calls: Arc::default(),
                 cfg: Arc::new(Mutex::new(Config::default())),
@@ -964,7 +1009,7 @@ mod tests {
                 model_ok: Arc::new(AtomicBool::new(true)),
                 stop_after: Arc::new(AtomicUsize::new(usize::MAX)),
                 stop: Arc::default(),
-                shared: Arc::default(),
+                shared,
             };
             let (calls, script, stop_after, stop) = (rig.calls.clone(), rig.script.clone(), rig.stop_after.clone(), rig.stop.clone());
             let (cfg, stamp, model_ok, titles) = (rig.cfg.clone(), rig.stamp.clone(), rig.model_ok.clone(), rig.hint_titles.clone());
@@ -995,7 +1040,7 @@ mod tests {
                     })
                 }),
             };
-            let worker = Worker::new(Config::default(), title.map(str::to_string), PIECE, sources, env, rig.stop.clone(), rig.shared.clone());
+            let worker = Worker::new(Config::default(), PIECE, sources, env, rig.stop.clone(), rig.shared.clone());
             (worker, rig)
         }
 
@@ -1149,6 +1194,7 @@ mod tests {
         assert_eq!(rig.calls.lock().unwrap().len(), 2, "run did not stop after the second piece");
         let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: None };
         let finished = session.finish(Duration::ZERO);
+        assert_eq!(finished.hints_title, Some(None));
         let checkpoint = finished.checkpoint.expect("two pieces");
         assert_eq!(checkpoint.spans.len(), 2);
         assert_eq!(finished.progress.pieces, 2);
@@ -1252,39 +1298,84 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// A title typed after N pieces never reaches the thread: every piece has the hints of
-    /// Start, before and after, and a Settings change keeps the title of Start too. The old
-    /// thread read the title again each loop, made new hints for it, and so made the pieces
-    /// before it stale (issue 29: 27 of 47 pieces rejected).
+    fn session_of(rig: &Rig) -> Session {
+        Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: None }
+    }
+
+    /// (a) A title set on the session before the first piece is the title of the hints, and
+    /// `finish` reports it. A title at Start and a later one before the first piece both
+    /// work, and the hints are made for the title that is current when the piece starts.
     #[test]
-    fn every_piece_has_the_hints_from_start() {
-        let dir = temp_dir("title");
-        for (k, start_title) in [None, Some("Start")].into_iter().enumerate() {
+    fn a_title_before_the_first_piece_makes_the_hints() {
+        let dir = temp_dir("title-before");
+        let path = dir.join("a.wav");
+        let mut file = Growing::new(&path);
+        file.add_periods(0);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], None);
+        let session = session_of(&rig);
+        assert_eq!(worker.step(), Step::Idle, "no piece is due yet");
+        session.set_title(Some("Typed".into()));
+        file.add_periods(4);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let spans = rig.spans();
+        assert!(spans.len() >= 3);
+        let want = fake_settings(&rig.cfg.lock().unwrap(), &fake_hints(Some("Typed")));
+        assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than the typed title");
+        assert_eq!(rig.hint_titles.lock().unwrap().last().unwrap().as_deref(), Some("Typed"));
+        assert_eq!(rig.progress().redone, 0);
+        assert_eq!(session.finish(Duration::ZERO).hints_title, Some(Some("Typed".to_string())));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// (b) No piece made: no title is fixed.
+    #[test]
+    fn no_piece_means_no_fixed_title() {
+        let dir = temp_dir("title-none");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(0);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("Early"));
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let finished = session_of(&rig).finish(Duration::ZERO);
+        assert!(finished.checkpoint.is_none());
+        assert_eq!(finished.hints_title, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// (c) A title that changes after the first piece never reaches the pieces: later pieces
+    /// and the redo after a Settings change keep the fixed title (issue 29: 27 of 47 pieces
+    /// rejected when the thread followed the title).
+    #[test]
+    fn a_title_changed_after_the_first_piece_does_not_change_the_hints() {
+        let dir = temp_dir("title-after");
+        for (k, first) in [None, Some("First")].into_iter().enumerate() {
             let path = dir.join(format!("a{k}.wav"));
             let mut file = Growing::new(&path);
             file.add_periods(4);
-            let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], start_title);
+            let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], first);
+            let session = session_of(&rig);
             assert_eq!(run_to_idle(&mut worker), Step::Idle);
             let n = rig.spans().len();
             assert!(n >= 3);
-            // The user types a title in the meeting. The recorder keeps it for the job
-            // (recorder.rs). The worker has no way to hear about it, so it makes more pieces.
+            session.set_title(Some("Later".into()));
             file.add_periods(4);
             assert_eq!(run_to_idle(&mut worker), Step::Idle);
             let spans = rig.spans();
             assert!(spans.len() > n);
-            let want = fake_settings(&rig.cfg.lock().unwrap(), &fake_hints(start_title));
-            assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than Start");
+            let want = fake_settings(&rig.cfg.lock().unwrap(), &fake_hints(first));
+            assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than the fixed title");
             assert_eq!(rig.progress().redone, 0);
-            assert_eq!(rig.hint_titles.lock().unwrap().len(), 1, "the hints are made once");
-            // A Settings change makes new hints, still from the title at Start.
+            assert_eq!(rig.hint_titles.lock().unwrap().len(), 2, "made at new, and again at the first piece");
+            // A Settings change makes new hints, still from the fixed title.
             rig.cfg.lock().unwrap().transcription.model = "another".into();
             rig.stamp.fetch_add(1, Ordering::SeqCst);
             assert_eq!(run_to_idle(&mut worker), Step::Idle);
             let titles = rig.hint_titles.lock().unwrap().clone();
-            assert!(titles.iter().all(|t| t.as_deref() == start_title), "{titles:?}");
-            assert_eq!(titles.len(), 2);
+            assert!(titles[2..].iter().all(|t| t.as_deref() == first), "{titles:?}");
+            assert_eq!(titles.len(), 3);
             assert_eq!(rig.progress().redone, spans.len());
+            // The title cleared later does not clear the fixed one.
+            session.set_title(None);
+            assert_eq!(session.finish(Duration::ZERO).hints_title, Some(first.map(str::to_string)));
         }
         std::fs::remove_dir_all(dir).ok();
     }

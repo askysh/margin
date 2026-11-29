@@ -68,7 +68,7 @@ Facts that the table does not show:
 |---|---|---|
 | **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `drafts/`, `state/`. |
 | **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
-| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after Start, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
+| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
 | **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash. Margin does not use the Keychain. |
@@ -106,8 +106,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 7. The app writes `state/recording.pid`, and removes `drafts/current.md`.
 8. The capture thread (`margin-capture`) starts. It writes `state/current.wav`. A call
    also writes the stems `state/current.voice.wav` and `state/current.system.wav`.
-9. `rolling::start` starts the rolling thread with the title from Start. It makes the
-   decode hints once, and they hold for the whole meeting (D96).
+9. `rolling::start` starts the rolling thread with the title from Start. The thread makes
+   the decode hints when it starts its first piece, from the title then. They hold for
+   the whole meeting (D96).
 10. `applespeech::start` starts one `margin-speech` for each source, when Apple Speech is
     on. Without it, core's sidecar thread writes `state/live-transcript.jsonl`.
 
@@ -130,8 +131,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    priority. A piece ends where core's chunker resets (`piece_cut.rs`, D49). It never stops
    for being behind (D95). It makes a piece again when the settings or the vocabulary
    file change (D60, D96).
-4. A title typed now does not change the hints. The recorder keeps it as the current
-   title.
+4. The recorder gives each new title to the rolling session (`Session::set_title`). Before
+   the first piece starts, the title is the title for the hints. After that, a new title
+   does not change the hints. The recorder keeps it as the current title.
 5. A recording can end without a Stop click: the capture thread returns, for example at
    silence auto-stop, at the maximum length, at low disk space or after a capture error.
    The ticker then runs the same stop as a click, so the audio is saved and queued. It
@@ -150,13 +152,14 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 4. The last live lines are read. A recording under one second is discarded.
 5. Core's `queue_live_capture_with_transcript_checkpoint` makes the job. It moves the
    audio to `state/jobs/<job>.wav` (and the stems), writes `state/jobs/<job>.json` and the
-   checkpoint. The job carries the title from Start, because core makes the final decode
-   hints from it (D96).
+   checkpoint. When the checkpoint has pieces, the job carries the title that their hints
+   came from (the title when the first piece started), because core makes the final
+   decode hints from it. Without pieces, the job carries the title at Stop (D96).
 6. Margin writes the job facts (`state/job-facts/<job>.json`, D98). The audio left for
    each source at Stop is in them. The app never writes that file again.
 7. Margin writes the drafts: `drafts/<job>.md` (notes), `drafts/<job>.live.json` (the live
    transcript, shown as the draft transcript, D44), and `drafts/<job>.title` when the
-   title changed after Start, or `drafts/<job>.untitled` when there was none.
+   title changed after the first piece started, or `drafts/<job>.untitled` when there was none.
 8. `processing::spawn_worker` starts the worker if none runs.
 
 ### The worker (`processing::run_worker_mode`)
@@ -227,7 +230,7 @@ The watcher polls the job files once a second. For a job that ended, it does the
 | Why a job takes long, and "Margin keeps your Mac awake" | The processing view while a job works | `job_facts` (`facts.ts`, `ProcessingView.tsx`, D97, D98) |
 | The facts of the job that wrote a meeting | The meeting's Details, and "Copy diagnostics" in its menu | `meeting_facts`, `diagnostics_text` (`MeetingView.tsx`) |
 | A meeting whose audio was not recorded in full | A notice on the meeting | `MeetingDetail.capture_notice`, made in `capturenotice.rs` from the `recording_health` frontmatter (D99) |
-| The title typed after Start, before the meeting is ready | The sidebar, the processing view and "Meeting ready" | `drafts/<job>.title` (`processing::shown_title`, D96) |
+| The title typed after the first piece started, before the meeting is ready | The sidebar, the processing view and "Meeting ready" | `drafts/<job>.title` (`processing::shown_title`, D96) |
 
 ### The logs (`logs.rs`, D100)
 

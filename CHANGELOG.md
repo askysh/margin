@@ -40,9 +40,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   *Stop*. It stops early only when something fails, and it records why. How much this
   shortens the wait after *Stop* in a real call is not measured yet (D95, #27).
 - A title that you type or change during a meeting no longer makes Margin transcribe the
-  earlier part of the meeting again after *Stop*. Margin uses the title from *Start* to
-  guide the transcript for the whole meeting, and puts your new title in the meeting when
-  it is ready. The file name comes from the title at *Start* (D96, #29).
+  earlier part of the meeting again after *Stop*. A title that you type in about the first
+  two minutes names the meeting file, as before. A title that you type or change later
+  still becomes the title of the meeting. The file keeps the name from the title at that
+  moment, or from the first words of the transcript when there was no title then (D96,
+  #29).
 - The Mac no longer goes to idle sleep while Margin transcribes a meeting after *Stop*.
   The display can still sleep. A closed lid still sleeps the Mac and pauses the work (D97,
   #28).

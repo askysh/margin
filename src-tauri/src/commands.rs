@@ -340,7 +340,7 @@ pub mod ops {
 
     pub fn list_meetings() -> Res<Vec<library::MeetingSummary>> {
         let mut meetings = library::list();
-        // A meeting that is still finishing shows the title that was typed after Start (D96).
+        // A meeting that is still finishing shows the title that was typed after the first piece started (D96).
         let typed = processing::typed_titles();
         if !typed.is_empty() {
             for m in meetings.iter_mut() {

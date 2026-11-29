@@ -167,15 +167,16 @@ pub fn mark_untitled(job_id: &str) {
     let _ = std::fs::write(untitled_marker(job_id), b"");
 }
 
-/// Holds the title that the user typed or changed after Start, until the meeting is ready
-/// (D96). The job is queued with the title from Start, because that title makes the
-/// decode hints of the final pass, and the pieces of rolling transcription match those.
+/// Holds the title that the user typed or changed after the first rolling piece started,
+/// until the meeting is ready (D96). The job is queued with the title from that moment,
+/// because that title makes the decode hints of the final pass, and the pieces of rolling
+/// transcription match those.
 fn title_marker(dir: &Path, job_id: &str) -> PathBuf {
     dir.join(format!("{job_id}.title"))
 }
 
-/// Keep the title the user typed after Start. The job views show it, and `finish` puts it
-/// in the meeting file. It wins over the summary's title (D59), so the meeting is not
+/// Keep the title the user typed after the first piece started. The job views show it,
+/// and `finish` puts it in the meeting file. It wins over the summary's title (D59), so the meeting is not
 /// marked untitled.
 pub fn save_title(job_id: &str, title: &str) {
     if let Err(error) = save_title_in(&paths::drafts_dir(), job_id, title) {

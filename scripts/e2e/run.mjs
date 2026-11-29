@@ -124,8 +124,8 @@ const assert = (cond, msg) => {
 };
 const dev = (...a) => execFileSync(bin, ["--dev", ...a], { env, encoding: "utf8" });
 const meetingFiles = () => (fs.existsSync(meetingsDir) ? fs.readdirSync(meetingsDir).filter((f) => f.endsWith(".md")) : []);
-// D96: a title typed after Start does not name the file. It reaches the frontmatter when the
-// meeting is ready, so look for the file by the title in it.
+// D96: a title typed after the first piece started does not name the file. It reaches the
+// frontmatter when the meeting is ready, so look for the file by the title in it.
 const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(fs.readFileSync(path.join(meetingsDir, f), "utf8")));
 
 const browser = await webkit.launch();
@@ -295,7 +295,7 @@ if (simulate) {
     assert(await page.getByLabel("Meeting title").isDisabled(), "title editable while core still writes the file");
     assert((await page.locator(".chip").count()) === 0, "speaker rename offered while core still writes the file");
     assert((await page.getByLabel("Your notes").getAttribute("readonly")) === null, "notes locked while finishing");
-    // D96: the file is not named from a title typed after Start, so find it from the job.
+    // D96: a title typed after the first piece started does not name the file, so find it from the job.
     assert(job.output_path && fs.existsSync(job.output_path), `no meeting file yet: ${job.output_path}`);
     liveJobId = job.id;
     liveFile = job.output_path;
@@ -390,7 +390,7 @@ if (simulate) {
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
     fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
-    // The final pass of the meeting used the title from Start, which was none (D96).
+    // The final pass of the meeting used the title when the first piece started (D96). This run has none.
     execFileSync(bin, ["--dev", "process", recorded], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const dir = path.join(sb, "home/Documents/Meetings");
     const batch = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".md"))), "utf8");

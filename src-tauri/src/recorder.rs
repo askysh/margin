@@ -5,6 +5,11 @@
 //! A recording stays "active" from Start until its audio is queued for processing,
 //! including the seconds spent finalizing after Stop. Quit and Reset look at that state,
 //! so they can never cut a recording off half-saved.
+//!
+//! The job's title is the title that rolling transcription made its decode hints from,
+//! which is the title when its first piece started (D96). Core makes the final hints
+//! from the job's title, so the two must be the same. Without pieces, the job gets the
+//! title at Stop. The recorder passes each title change to the rolling session.
 
 use crate::{capturewatch, corecfg, events, paths, processing};
 use chrono::{DateTime, Local};
@@ -67,10 +72,6 @@ struct Active {
     kind: Kind,
     /// The title now: the one typed in the window.
     title: Option<String>,
-    /// The title at Start. The job is queued with it, because the decode hints of the final
-    /// pass come from the job's title, and rolling transcription made its pieces with the
-    /// hints of Start (D96).
-    start_title: Option<String>,
     started_at: DateTime<Local>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<Result<(), String>>>,
@@ -105,18 +106,25 @@ pub fn recorder() -> &'static Recorder {
 /// The titles of a job at Stop (D96).
 #[derive(Debug, PartialEq)]
 struct JobTitles {
-    /// The title to queue the job with: the one at Start. The final pass makes its decode
-    /// hints from it, as rolling transcription did.
+    /// The title to queue the job with. The final pass makes its decode hints from it, as
+    /// rolling transcription did with the fixed title.
     queued: Option<String>,
-    /// A title that is typed or changed after Start, and that the meeting must get. `None`
-    /// when the title did not change, or when it was cleared (the title of Start stays).
+    /// A title that is typed or changed after the first piece started, and that the meeting
+    /// must get. `None` when the title did not change since, or when it was cleared (the
+    /// fixed title stays).
     typed: Option<String>,
 }
 
-fn job_titles(start: Option<&str>, now: Option<&str>) -> JobTitles {
-    JobTitles {
-        queued: start.map(str::to_string),
-        typed: now.filter(|t| Some(*t) != start).map(str::to_string),
+/// `fixed` is the title that the hints of the pieces came from, and it is `Some` only when
+/// the checkpoint has pieces: without them, no hints are at stake. The outer `None` then
+/// gives the job the title at Stop, with no marker. `stop` is the title at Stop.
+fn job_titles(fixed: Option<Option<&str>>, stop: Option<&str>) -> JobTitles {
+    match fixed {
+        None => JobTitles { queued: stop.map(str::to_string), typed: None },
+        Some(fixed) => JobTitles {
+            queued: fixed.map(str::to_string),
+            typed: stop.filter(|t| Some(*t) != fixed).map(str::to_string),
+        },
     }
 }
 
@@ -181,12 +189,15 @@ impl Recorder {
         }
     }
 
+    /// The title now. Rolling transcription uses it until its first piece starts, and
+    /// ignores it after that (D96).
     pub fn set_title(&self, title: Option<String>) {
         let changed = match self.active.lock().unwrap().as_mut().filter(|a| !a.stopping) {
             Some(a) => {
-                // Only the title of the meeting changes. Rolling transcription keeps the hints
-                // from Start (D96).
                 a.title = title.filter(|t| !t.trim().is_empty());
+                if let Some(r) = &a.rolling {
+                    r.set_title(a.title.clone());
+                }
                 true
             }
             None => false,
@@ -315,7 +326,6 @@ impl Recorder {
         *guard = Some(Active {
             session,
             kind,
-            start_title: title.clone(),
             title,
             started_at,
             stop,
@@ -363,6 +373,10 @@ impl Recorder {
             }
             a.stop.store(true, Ordering::SeqCst);
             let rolling_on = a.rolling.is_some();
+            // A piece that starts in the last moment uses the title that the job gets.
+            if let Some(r) = &a.rolling {
+                r.set_title(a.title.clone());
+            }
             (a.handle.take(), a.rolling.take(), a.apple.take(), rolling_on)
         };
         events::emit("recorder", self.view());
@@ -378,6 +392,9 @@ impl Recorder {
         // Pieces transcribed during the meeting; core transcribes the rest.
         let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
         let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
+        // The fixed title counts only when pieces went to the job. A piece that finished
+        // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
+        let fixed_title = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.hints_title.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
         let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
             let mut guard = self.active.lock().unwrap();
@@ -385,7 +402,7 @@ impl Recorder {
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(a.start_title.as_deref(), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
         };
 
         let result = (|| {
@@ -930,18 +947,22 @@ pub fn orphaned_draft() -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_title_typed_after_start_does_not_change_the_title_the_job_is_queued_with() {
+    fn the_job_gets_the_title_that_the_pieces_were_made_with() {
         use super::{job_titles, JobTitles};
         let titles = |queued: Option<&str>, typed: Option<&str>| JobTitles { queued: queued.map(Into::into), typed: typed.map(Into::into) };
-        // No change.
-        assert_eq!(job_titles(Some("A"), Some("A")), titles(Some("A"), None));
+        // Pieces, and the title at the first piece is the title at Stop: nothing is stale.
+        assert_eq!(job_titles(Some(Some("A")), Some("A")), titles(Some("A"), None));
+        // Pieces, and a title typed after the first piece into a meeting with none.
+        assert_eq!(job_titles(Some(None), Some("B")), titles(None, Some("B")));
+        // Pieces, and a title changed after the first piece.
+        assert_eq!(job_titles(Some(Some("A")), Some("B")), titles(Some("A"), Some("B")));
+        // Pieces, and a title cleared after the first piece: the fixed title stays.
+        assert_eq!(job_titles(Some(Some("A")), None), titles(Some("A"), None));
+        // Pieces, no title at all.
+        assert_eq!(job_titles(Some(None), None), titles(None, None));
+        // No pieces: the title at Stop, with no marker.
+        assert_eq!(job_titles(None, Some("B")), titles(Some("B"), None));
         assert_eq!(job_titles(None, None), titles(None, None));
-        // A title typed into a meeting that started with none.
-        assert_eq!(job_titles(None, Some("B")), titles(None, Some("B")));
-        // A title changed after Start.
-        assert_eq!(job_titles(Some("A"), Some("B")), titles(Some("A"), Some("B")));
-        // A title cleared after Start: the title of Start stays.
-        assert_eq!(job_titles(Some("A"), None), titles(Some("A"), None));
     }
 
     use super::*;
