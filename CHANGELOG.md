@@ -22,6 +22,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   no title, names or file names (D98, #30).
 - The live view says when transcribing during the meeting is more than 4 minutes behind,
   or has stopped.
+- Setup and Settings say when the meetings folder is in iCloud Drive, also through the
+  "Desktop & Documents Folders" setting of iCloud. The meetings and their audio then leave
+  the Mac. The README and the privacy notice now say so (D101, FIELD-1).
 
 ### Fixed
 

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { SyncService } from "./sync";
 
 export type Kind = "call" | "in-person";
 
@@ -341,8 +342,8 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   folderChoices: () =>
     invoke<{ default_dir: string; obsidian_vaults: { name: string; path: string }[] }>("folder_choices"),
-  /** Windows: the folder is inside OneDrive. Always false on macOS. */
-  folderInOneDrive: (path: string) => invoke<boolean>("folder_in_onedrive", { path }),
+  /** The service that syncs the folder: OneDrive on Windows, iCloud on macOS. Null if none. */
+  folderSyncService: (path: string) => invoke<SyncService | null>("folder_sync_service", { path }),
   completeOnboarding: () => invoke<void>("complete_onboarding"),
   modelsStatus: () => invoke<ModelFile[]>("models_status"),
   downloadModels: () => invoke<void>("download_models"),

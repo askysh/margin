@@ -11,7 +11,8 @@ Last change: 17 November 2026.
 - Margin has no account, no analytics and no advertising.
 - The publisher has no server that receives your data. The publisher cannot see your
   meetings.
-- Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask.
+- Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
+  or the meetings folder is in a folder that syncs, such as iCloud Drive or OneDrive.
 
 ## What Margin accesses
 
@@ -31,8 +32,9 @@ icon of Windows also shows in the taskbar.
 
 ## When data leaves your computer
 
-Nothing leaves your computer unless you turn on one of these. Both are off after setup
-until you choose an engine in Settings.
+Nothing leaves your computer unless you turn on Summaries or Ask, or the meetings folder
+is in a synced folder. Summaries and Ask are off after setup until you choose an engine in
+Settings.
 
 - **Summaries.** With **Claude**, Margin gives the transcript and your notes to the
   `claude` program that you installed and signed in to. That program sends them to
@@ -43,7 +45,14 @@ until you choose an engine in Settings.
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.
 
-To stop this, set Summaries to None in Settings, and do not use Ask.
+- **A synced meetings folder.** On a Mac, iCloud Drive can hold the meetings folder, and
+  the "Desktop & Documents Folders" setting of iCloud puts the default folder, in
+  Documents, there. On Windows, OneDrive can do the same. The service then uploads the
+  meetings, their audio and the summaries under your own account and its terms. Margin does
+  not upload them. Setup and Settings say when the folder is synced. Choose a folder that
+  does not sync to stop this.
+
+To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask.
 
 ## Other connections to the internet
 

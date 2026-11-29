@@ -1254,7 +1254,8 @@ yet.
     progress. It never touches the capture.
   - The progress has `behind_secs` and `recorded_secs`, and the `rolling` event now also
     comes from an idle thread (at most every 30 s, when a value changed). The recorder
-    view has the progress. The window does not show it yet.
+    view has the progress. The live view says when the thread is more than 4 minutes
+    behind or has stopped, and the chip's tooltip says the same (`src/facts.ts`).
 - Not measured yet: the effect of this change on the wait after Stop in a real call. A
   thread that is behind at Stop leaves the same work as before, and a thread that keeps
   making pieces leaves less. How much less depends on the Mac. Measure on a real call, on
@@ -1344,10 +1345,12 @@ yet.
   emergency (Apple's header `IOPMLib.h` and Technical Q&A QA1340 say so). The assertion
   helps when the lid is open and the user walks away. It does not help when the user closes
   the lid.
-- What the app will say: the UI is to say "Keep the lid open" while a meeting transcribes, and gives
-  the wait as "About N minutes" (issue #28). That text and the estimate are not part of this
-  decision. D98 gives the facts for them: the audio that was left at Stop for each source,
-  and the seconds that the Mac slept.
+- What the app says: while a meeting transcribes, the processing view says "Margin keeps
+  your Mac awake until this is done. Closing the lid pauses it." With the facts of D98, it
+  also says how much audio was left at Stop and how long the Mac slept. It gives no
+  estimate of the time left ("About N minutes"), which issue #28 asked for: the speed of
+  one Whisper call changes about threefold with heat (issue #27), and the worker also
+  separates speakers after the words, so Margin has no honest number.
 - Checked on 2026-11-29 on this Mac: `pmset -g assertions` listed `PreventUserIdleSystemSleep`
   with the name while the guard lived, and did not after it was dropped. After `kill -9` of
   the process, it did not list it either. No document that I found says the second part,
@@ -1472,3 +1475,29 @@ yet.
   complete"). A directive for that target would also hide the model load, the chunk plan and
   the decode lines of the same module, and a filter cannot choose by message text. Margin
   leaves them.
+
+### D101. Margin says when the meetings folder is in iCloud Drive
+- New fact: finding FIELD-1. On the owner's Mac, "Desktop & Documents Folders" is on, so
+  the default folder `~/Documents/Meetings` syncs to iCloud. The README and PRIVACY.md said
+  that audio stays on the Mac. Windows already shows a note for OneDrive (D61, D62). macOS
+  showed nothing.
+- Pick: **say it, and do not move anything.** One backend command, `folder_sync_service`,
+  replaces `folder_in_onedrive`. It returns `onedrive`, `icloud` or nothing. One component,
+  `SyncNote`, shows the note in Setup and in Settings. The default folder stays in
+  Documents, for the reason in D62.
+- How macOS finds iCloud:
+  - By path: a folder in `~/Library/Mobile Documents` (iCloud Drive and the app
+    containers) or in an `iCloud` folder of `~/Library/CloudStorage`. Links are resolved
+    first, and a folder that does not exist yet uses its nearest parent.
+  - By Foundation: `NSURLIsUbiquitousItemKey` on the folder, which finds "Desktop &
+    Documents Folders" because the path of Documents does not change. The call is made
+    with `msg_send!` on classes found by name, so `Cargo.toml` does not change. It reads
+    metadata only and no file in the folder.
+- What it misses: another cloud service on macOS, such as Dropbox, Google Drive or OneDrive
+  in `~/Library/CloudStorage`. A folder that holds a link into iCloud, below the folder
+  itself. A folder that iCloud excludes inside a synced parent.
+- The note says what leaves the Mac (meetings, audio, summaries), the size (about 350 MB for
+  each hour of a call, in three 16 kHz files of 115 MB), the cost (iCloud storage), and the
+  risk (two Macs that edit one meeting can make a conflict copy). It offers another folder.
+- Not done: file coordination for iCloud (DATA-6), and a limit or a view of the space that
+  audio uses (DATA-5).

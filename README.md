@@ -28,7 +28,8 @@
 - **The notepad comes first.** You type notes in your own words while Margin records the
   call. The live transcript stays beside your notes, not in their place.
 - **Everything runs on your Mac.** Transcription, speaker separation and voice recognition
-  are local. Summaries and Ask are optional, and off until you choose an engine.
+  are local. Summaries and Ask are optional, and off until you choose an engine. A synced
+  meetings folder, such as iCloud Drive, uploads the files that Margin saves in it.
 - **Your meetings are plain Markdown.** Each meeting is a `.md` file with YAML frontmatter
   in a folder you choose. Obsidian, iCloud Drive and any text editor can read it.
 - **It is built on [minutes-core](https://github.com/silverstein/minutes)** (MIT).
@@ -148,7 +149,8 @@ Margin does not read or write the upstream Minutes app's `~/.config/minutes` or
 
 ## Privacy
 
-Audio, transcripts and notes stay on your Mac unless you turn on one of these:
+Audio, transcripts and notes stay on your Mac unless you turn on one of these, or unless
+the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
