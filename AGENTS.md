@@ -11,6 +11,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | Path | What it holds |
 |---|---|
 | `src/` | The React UI. `App.tsx` is the shell, `api.ts` the backend commands and their types, `components/` one file per view. |
+| `docs/architecture.md` | The processes, who owns which file, and the life of a meeting from Start to the file. Read it before a change that moves work between processes. |
 | `src-tauri/src/` | The Rust backend, one module per area. `main.rs` registers the commands. `commands.rs` is the command surface the UI calls. |
 | `src-tauri/src/recorder.rs`, `rolling.rs`, `processing.rs` | Recording, rolling transcription, and the processing worker. |
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
