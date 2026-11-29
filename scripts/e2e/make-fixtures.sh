@@ -76,16 +76,23 @@ with open(f"{out}/call.live.jsonl", "w") as f:
     f.write("".join(json.dumps(l) + "\n" for l in live))
 EOF
 
-# Links, not copies: about 520 MB stays where it is. Never ggml-large-v3-turbo.bin.
+# Links, not copies: about 520 MB stays where it is. Never ggml-large-v3-turbo.bin. A
+# machine with no Margin install (a CI runner) has no models: skip, and still exit 0.
 models="$HOME/Library/Application Support/Margin/state/models"
 if [ -d "$models" ]; then
-  mkdir -p "$out/models"
   for f in ggml-small.bin ggml-silero-v6.2.0.bin diarization; do
-    [ -e "$models/$f" ] && ln -sfn "$models/$f" "$out/models/$f"
+    if [ -e "$models/$f" ]; then
+      mkdir -p "$out/models"
+      ln -sfn "$models/$f" "$out/models/$f"
+    else
+      echo "models: $f not found in the Margin models folder, skipped"
+    fi
   done
+else
+  echo "models: no Margin models folder, skipped"
 fi
 
 for f in meeting.wav call.wav; do
   printf '%s %s\n' "$f" "$(afinfo "$out/$f" | awk '/estimated duration/ {printf "%.0f s", $3}')"
 done
-[ -d "$out/models" ] && ls "$out/models"
+if [ -d "$out/models" ]; then ls "$out/models"; fi
