@@ -1396,8 +1396,11 @@ yet.
     behind and recorded seconds at Stop, why it stopped, and the seconds that the pieces
     cover for each source.
   - For each attempt (a retry is a new one): each stage that core reports, with its start,
-    end, wall seconds and seconds asleep. Also the outcome, and core's error text only when
-    it names no path and no title. Also how many pieces core was offered, took and refused,
+    end, wall seconds and seconds asleep. Also the outcome, and a fixed name for the kind of
+    core's error, such as `transcribe.model_not_found`. It is never text from the error: an
+    allowlist (`ERROR_KINDS`) maps the fixed start of each core error format to a name, and
+    any other text is `other`. A title can look like any word, so a list of things to refuse
+    is not safe. A test builds the real core errors and fails if core changes a text. Also how many pieces core was offered, took and refused,
     and the refusals by reason. The worker counts the last two from two core log events with
     a tracing layer.
 - What is never in it: a meeting title, a name of a person, transcript text, a file path or

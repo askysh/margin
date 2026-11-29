@@ -156,7 +156,8 @@ pub struct Attempt {
     /// "complete", "needs-review", "failed", or "interrupted" for an attempt that a new one
     /// replaced because its worker ended with no result.
     pub outcome: Option<String>,
-    /// Core's error text, only when it has no path and no title in it.
+    /// A fixed name for the kind of core's error, for example "transcribe.model_not_found".
+    /// Never text from the error (`error_kind`).
     pub error_kind: Option<String>,
     pub stages: Vec<Stage>,
     pub checkpoint: CheckpointFacts,
@@ -311,7 +312,7 @@ impl JobFacts {
                 line.push_str(&format!(". {n} refused: {reason}"));
             }
             if let Some(kind) = &a.error_kind {
-                line.push_str(&format!(". Error: {kind}"));
+                line.push_str(&format!(". Error kind: {kind}"));
             }
             out.push(line);
             for s in &a.stages {
@@ -466,16 +467,45 @@ fn plain(text: String) -> Option<String> {
     (!text.is_empty() && text.len() <= 160 && !text.contains(['/', '\\'])).then(|| text.to_string())
 }
 
-/// Core's error text, if it names no file and no title. The facts keep only text that is
-/// safe to paste in a public issue.
-fn error_kind(error: &str, title: Option<&str>) -> Option<String> {
-    let lower = error.to_lowercase();
-    let names_the_title = title.map(str::trim).filter(|t| !t.is_empty()).is_some_and(|t| lower.contains(&t.to_lowercase()));
-    let names_a_file = [".md", ".wav", ".json", ".m4a", ".mp3"].iter().any(|ext| lower.contains(ext));
-    if names_the_title || names_a_file {
-        return None;
-    }
-    plain(error.to_string())
+/// The kind of core's error, as a fixed name. Text from an error can hold a title, a name or
+/// a path, and "Copy diagnostics" goes into public issues. So the facts keep the name of the
+/// kind and never a word of the message. Each entry is the fixed text that an error format
+/// starts with (the text before its first `{`, in minutes-core `error.rs` and `jobs.rs`) and
+/// the name for it. The first entry that matches wins. Text with no entry is "other". A test
+/// builds the real core errors, so it fails if core changes a text.
+const ERROR_KINDS: &[(&str, &str)] = &[
+    ("Transcription model not found.", "transcribe.model_not_found"),
+    ("failed to load whisper model: ", "transcribe.model_load_failed"),
+    ("whisper model at ", "transcribe.model_truncated"),
+    ("audio file is empty or has zero duration", "transcribe.empty_audio"),
+    ("unsupported audio format: ", "transcribe.unsupported_format"),
+    ("transcription produced no text (below ", "transcribe.empty_transcript"),
+    ("transcription failed: ", "transcribe.failed"),
+    ("compressed audio decoder unavailable: ", "transcribe.decoder_unavailable"),
+    ("engine '", "transcribe.engine_not_available"),
+    ("parakeet binary not found.", "transcribe.parakeet_not_found"),
+    ("parakeet transcription failed: ", "transcribe.parakeet_failed"),
+    ("native call capture cannot be transcribed: ", "transcribe.native_capture_unusable"),
+    ("audio device not found", "capture.device_not_found"),
+    ("recording produced empty audio", "capture.empty_recording"),
+    ("recording storage is still finishing", "capture.storage_retiring"),
+    ("audio I/O error: ", "capture.io"),
+    ("output directory does not exist and could not be created: ", "markdown.output_dir"),
+    ("failed to serialize frontmatter: ", "markdown.serialization"),
+    ("rename refused: ", "markdown.rename_refused"),
+    ("file changed on disk between staging and swap", "markdown.concurrent_modification"),
+    ("ambiguous document: ", "markdown.ambiguous_section"),
+    ("failed to parse config file ", "config.parse"),
+    ("I/O error: ", "io"),
+    ("transcription worker crashed ", "job.worker_crashed"),
+    ("transcription worker panicked: ", "job.worker_panicked"),
+    ("Transcript requires manual review.", "job.needs_review"),
+];
+
+/// The name that the facts keep for core's error text.
+fn error_kind(error: &str) -> &'static str {
+    let error = error.trim();
+    ERROR_KINDS.iter().find(|(prefix, _)| error.starts_with(prefix)).map_or("other", |(_, name)| name)
 }
 
 fn state_name(state: JobState) -> String {
@@ -676,7 +706,7 @@ impl Inner {
             attempt.ended_at = Some(now.to_rfc3339());
             attempt.wall_secs = secs_between(&attempt.started_at, now);
             attempt.outcome = Some(state);
-            attempt.error_kind = job.error.as_deref().and_then(|e| error_kind(e, job.title.as_deref()));
+            attempt.error_kind = job.error.as_deref().map(|e| error_kind(e).to_string());
         }
         self.write();
     }
@@ -851,7 +881,7 @@ mod tests {
         }
         let facts = read_in(&dir, "20261129100000000-1").unwrap();
         assert_eq!(facts.attempts.last().unwrap().outcome.as_deref(), Some("failed"));
-        assert_eq!(facts.attempts.last().unwrap().error_kind, None, "the error names a path");
+        assert_eq!(facts.attempts.last().unwrap().error_kind.as_deref(), Some("other"), "the error text is not kept");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -862,12 +892,63 @@ mod tests {
     }
 
     #[test]
-    fn an_error_without_a_path_or_title_is_kept() {
-        assert_eq!(error_kind("the model file is gone", Some("Weekly Sync")).as_deref(), Some("the model file is gone"));
-        assert_eq!(error_kind("failed to read /a/b", None), None);
-        assert_eq!(error_kind("failed on C:\\a\\b", None), None);
-        assert_eq!(error_kind("bad audio in a.wav", None), None);
-        assert_eq!(error_kind("could not process Weekly Sync", Some("weekly sync")), None);
+    fn an_error_gets_a_fixed_name_from_its_kind() {
+        use minutes_core::error::{CaptureError, ConfigError, MarkdownError, MinutesError, TranscribeError};
+        let io = || std::io::Error::other("detail");
+        let cases: Vec<(MinutesError, &str)> = vec![
+            (TranscribeError::ModelNotFound("Run: setup /a/b".into()).into(), "transcribe.model_not_found"),
+            (TranscribeError::ModelLoadError("x".into()).into(), "transcribe.model_load_failed"),
+            (
+                TranscribeError::ModelTruncated { path: "/a/m.bin".into(), model_name: "small".into(), actual_mb: 1.0, expected_min_mb: 400.0 }.into(),
+                "transcribe.model_truncated",
+            ),
+            (TranscribeError::EmptyAudio.into(), "transcribe.empty_audio"),
+            (TranscribeError::UnsupportedFormat("xyz".into()).into(), "transcribe.unsupported_format"),
+            (TranscribeError::EmptyTranscript(5).into(), "transcribe.empty_transcript"),
+            (TranscribeError::TranscriptionFailed("Quarterly".into()).into(), "transcribe.failed"),
+            (TranscribeError::CompressedDecoderUnavailable("x".into()).into(), "transcribe.decoder_unavailable"),
+            (TranscribeError::EngineNotAvailable("parakeet".into()).into(), "transcribe.engine_not_available"),
+            (TranscribeError::ParakeetNotFound.into(), "transcribe.parakeet_not_found"),
+            (TranscribeError::ParakeetFailed("x".into()).into(), "transcribe.parakeet_failed"),
+            (TranscribeError::NativeCaptureStemMixUnavailable { reason: "x".into() }.into(), "transcribe.native_capture_unusable"),
+            (TranscribeError::Io(io()).into(), "io"),
+            (CaptureError::DeviceNotFound.into(), "capture.device_not_found"),
+            (CaptureError::EmptyRecording.into(), "capture.empty_recording"),
+            (CaptureError::StorageRetiring.into(), "capture.storage_retiring"),
+            (CaptureError::Io(io()).into(), "capture.io"),
+            (MarkdownError::OutputDirError("/a".into()).into(), "markdown.output_dir"),
+            (MarkdownError::SerializationError("x".into()).into(), "markdown.serialization"),
+            (MarkdownError::RenameRefused("x".into()).into(), "markdown.rename_refused"),
+            (MarkdownError::ConcurrentModification.into(), "markdown.concurrent_modification"),
+            (MarkdownError::AmbiguousSection { name: "Notes".into(), count: 2 }.into(), "markdown.ambiguous_section"),
+            (MarkdownError::Io(io()).into(), "io"),
+            (ConfigError::ParseError("/a/config.toml".into(), "x".into()).into(), "config.parse"),
+            (MinutesError::Io(io()), "io"),
+        ];
+        for (err, name) in cases {
+            assert_eq!(error_kind(&err.to_string()), name, "for the error: {err}");
+        }
+        // The fixed texts of `jobs.rs`.
+        let crashed = "transcription worker crashed 4 times without producing output; left as Failed for manual retry";
+        assert_eq!(error_kind(crashed), "job.worker_crashed");
+        assert_eq!(error_kind("transcription worker panicked: index out of bounds"), "job.worker_panicked");
+        assert_eq!(error_kind("Transcript requires manual review."), "job.needs_review");
+    }
+
+    #[test]
+    fn an_error_text_with_a_title_or_a_path_gives_no_text_of_it() {
+        // A title with no slash and no extension, in any case, is not in the name.
+        for text in ["could not summarize Quarterly Plan Review", "QUARTERLY PLAN REVIEW went wrong", "failed to read /a/b", "failed on C:\\a\\b", "bad audio in a.wav", ""] {
+            assert_eq!(error_kind(text), "other", "{text}");
+        }
+        // A known kind with a title in the variable part gives the name only.
+        let kind = error_kind("transcription failed: could not read Quarterly Plan Review");
+        assert_eq!(kind, "transcribe.failed");
+        assert!(!kind.contains("Quarterly"));
+        // Every name is plain text of Margin's own: lowercase words, dots and underscores.
+        for (_, name) in ERROR_KINDS.iter().chain([("", "other")].iter()) {
+            assert!(name.chars().all(|c| c.is_ascii_lowercase() || c == '.' || c == '_'), "{name}");
+        }
     }
 
     #[test]
