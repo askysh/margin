@@ -625,5 +625,40 @@ approve pull requests** must be on. Without it, the last job fails.
 A Windows check goes in this workflow as a job on `windows-latest`, next to the macOS job,
 when the Windows port is on `next-release`.
 
+### The steps of a minutes-core bump
+
+Margin keeps copies of some core behavior. A new core can change that behavior and leave
+Margin's copy wrong. Do these steps for each move of the pin:
+
+1. Read the upstream release notes and the commits since the pin. Look for changes to
+   the chunker, `transcript_checkpoint.rs`, the transcription settings and the job queue.
+2. Run `scripts/bump-upstream.sh <tag-or-full-sha>`, or let `upstream-bump.yml` open the
+   pull request. Do not edit `src-tauri/Cargo.lock` by hand.
+3. Review the pull request. A red test is a signal, not noise. Read the failure before you
+   change the test.
+4. Check the tests that guard Margin's copies of core behavior:
+   - `margin_chunker_is_cores_chunker` and `pieces_give_cores_chunks_of_the_whole_stem` in
+     `src-tauri/src/piece_cut.rs`. The first compiles core's chunker from the pinned source
+     and compares it with Margin's copy. A compile error means that core moved or renamed
+     code that the test copies. Find out what core changed before you fix the test.
+   - `settings_key` in `src-tauri/src/rolling.rs`. It copies how core makes the settings
+     fingerprint (`format!("{:?}")` of `config.transcription`). Compare it with
+     `transcript_checkpoint.rs` in the new core. A different fingerprint makes core reject
+     every piece, and it transcribes the whole meeting after Stop.
+5. Check by hand what no test checks. A green `cargo test` does not prove that core accepts
+   Margin's pieces. Run a rolling transcription on a real stem with
+   `margin --dev rolling <wav> 120` in a sandbox. Look in the log for "rolling
+   transcription finished". Then watch the wait after Stop. A piece that core rejects is
+   transcribed again after Stop.
+6. Run the end-to-end pass (see "The end-to-end pass" above), with `--simulate` for a
+   call.
+7. Update the core version that Settings shows. It is the string `upstream_tag` in
+   `src-tauri/src/commands.rs`. The script sets it, so check that the value is right.
+8. Update [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) for each patch that the new core
+   ships, and the decisions that name the old pin.
+9. Measure again each claim that depends on the core version. The list is in
+   [open-risks.md](open-risks.md). Two examples are the wait after Stop and the number of
+   Whisper calls.
+
 A change that Margin needs in minutes-core goes upstream as a pull request. Each
 candidate is in [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md): what, why and where.

@@ -23,6 +23,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `windows/` | The Microsoft Store package for Windows: the MSIX manifest, its logos and the listing images (D61). |
 | `scripts/` | `build-app.sh`, `release.sh`, `bump-version.sh`, `bump-upstream.sh`, the Homebrew renderer and `e2e/`. |
 | `docs/` | Development, releasing, research and parity notes. [docs/README.md](docs/README.md) is the map. |
+| `docs/open-risks.md` | Every open risk and "not measured" line from DECISIONS.md, in one table. |
 | `DECISIONS.md` | Every product and technical decision, numbered `D1`, `D2` and so on. |
 | `UPSTREAM-PATCHES.md` | minutes-core changes that Margin needs, sent or to send upstream. |
 

@@ -122,6 +122,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - "Transcribe during the meeting" works with the Best model too. An 80-minute meeting with
   Best is ready about 3 minutes after Stop, not about an hour. On a MacBook Air M4 it uses
   about the same battery as Balanced (D52).
+  [Corrected in 0.0.12: the 3 minutes were measured on a replay of one call, with a debug
+  build. In nine real calls of 30 minutes or more, rolling transcription stopped itself in
+  seven, and the wait after Stop was 13 to 104 minutes. See docs/open-risks.md.]
 - With Best, the live transcript uses Balanced in place of Fast, which is more accurate.
   Margin downloads Balanced (488 MB) in the background after the update. Until it is
   there, the live transcript uses Fast, and recording does not wait for it (D52).
@@ -236,6 +239,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   of about 2 minutes while it records. After Stop, only the last piece or two is left.
   On a 60-minute test call, the transcript was ready 6.5 s after Stop, against 236 s
   before (D47).
+  [Corrected in 0.0.12: this was one test call, played at 3 times real time. Rolling
+  transcription can fall behind in a real call and stop for that meeting. Then the rest is
+  transcribed after Stop. See docs/open-risks.md.]
 - Settings → Recording → "Transcribe during the meeting", on by default. With Best it is
   off.
 

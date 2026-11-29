@@ -19,6 +19,7 @@ Margin. Everything here is for people who work on it.
 | File | Covers |
 |---|---|
 | [../DECISIONS.md](../DECISIONS.md) | Product and technical decisions, each with the options considered. |
+| [open-risks.md](open-risks.md) | Every open risk, known cost and open measurement from the decisions, with its state today. |
 | [../UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) | minutes-core changes that Margin needs or would like, sent or to send upstream. |
 | [research.md](research.md) | The first survey of minutes-core, the choice of shell, the v1 scope and UI sketch. |
 | [research/](research/) | The detailed surveys, and [live-transcription.md](research/live-transcription.md): the research behind rolling transcription. |

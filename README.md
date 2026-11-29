@@ -71,7 +71,10 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     becomes a drawer (⌘\ hides it in a wide window), and a switch picks Notes or
     Transcript.
   - Margin transcribes the meeting in 2-minute pieces while it records, with every model.
-    After *Stop*, only the last piece or two is left. Settings → Transcription →
+    This shortens the wait after *Stop*. The work can fall behind in a long call, mostly
+    with Best. Margin then stops the pieces for that meeting and transcribes the rest after
+    *Stop*. In nine calls of 30 minutes or more on a MacBook Air M4, this happened in seven.
+    The wait after *Stop* was 13 to 104 minutes in those seven. Settings → Transcription →
     "Transcribe during the meeting" turns this off.
   - A meeting shows when it started and stopped, and when it was ready after *Stop*.
   - After *Stop*, the meeting opens as soon as its transcript is ready. Speaker names and

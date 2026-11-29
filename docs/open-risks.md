@@ -1,0 +1,64 @@
+# Open risks
+
+This page lists every open risk, known cost and open measurement from
+[DECISIONS.md](../DECISIONS.md) in one table. Each row gives the decision, the risk in one
+sentence, and its state today. Read the page before you trust a measured claim in a
+decision.
+
+A new decision that has an open risk adds a row here. When a measurement settles a row,
+change its state and name the date and the source. Do not delete the row.
+
+Decisions D67 to D94 are reserved for an open pull request. They are not in
+DECISIONS.md, so they are not in this table.
+
+The state column uses only what the decisions, the issue texts and the field logs say.
+"Open" means that no later fact in the repository settles the line.
+
+## Rolling transcription and the wait after Stop
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D47 | Not measured: GPU, battery and heat during a real call, with the live transcript running at the same time. | Partly measured on a replay in D52. Real calls (Margin 0.0.11, 19 to 29 November 2026) show the cost: one second of stem audio took 0.54 to 0.93 s of compute, and one Whisper call grew from about 3 s to 6 to 12 s. Not measured as battery or heat on a real call. |
+| D47 | The thread stops for the rest of the meeting when it is 8 minutes behind, to protect the capture. | The fact behind it is wrong. The thread only reads the capture files, so a thread that is behind does not put the capture at more risk. Rolling stopped in 7 of 9 calls of 30 minutes or more. See the issue "Rolling gives up". |
+| D49 | If core changes its chunker, Margin's copy cuts in the wrong place. A test guards this. | The test caught a change in core v0.34: it fails to compile. The real break is larger. Core v0.34 accepts a piece only when both edges are decode-group boundaries, and no test checks that. Margin must cut with core's public `DecodePlan` and add an acceptance test. See the issue "The minutes-core pin". |
+| D49 | Two cuts are not reset points of the chunker. The quietest-100 ms fallback can move the chunks near it. | Open. Described as rare in a call. No later measurement. |
+| D49 | Margin keeps its own copy of the chunker rules until core makes a cut helper public (UPSTREAM-PATCHES.md #16). | Open. Core v0.34 has a public `DecodePlan::for_growing_source().cuts()`. Margin does not use it yet. |
+| D52 | "Turbo keeps up": 298 s of compute for 660 s with Best. | Measured wrong in daily use. The number came from 11 minutes of one call, replayed, on a debug build, with the Whisper `small` live transcript. D56 then changed the live transcript to Apple Speech. No one measured again. Rolling gave up in 7 of 9 real calls of 30 minutes or more, and the wait after Stop was 13 to 104 minutes in those seven. |
+| D52 | Not measured: the `base` live model on the Hindi and English call. | Open. |
+| D52 | A slower Mac than the M4 can fall behind, and then rolling stops itself. | It happened on the M4 (MacBook Air, 16 GB) itself. An idle M4 on AC power needs 442 s of compute for the first 480 s of one call (ratio 0.92). |
+| D60 | Not measured on a real call: the redo of rolling pieces when the title or the settings change. | Open. The log line "rolling transcription finished" counts `redone`. The field log of 25 November still has 28 "different transcription settings" rejections. |
+| D60 | A title typed in the last minute before Stop can still leave pieces that do not match. | Open. Stop waits for at most one piece (20 s). |
+| none | After Stop, nothing tells macOS that the worker is busy. A closed lid or an idle Mac sleeps, and the worker stops with it. | Measured with `pmset -g log` on Margin 0.0.11. Asleep during a job: 25 min of 69, 4 min of 57, and 63 min of 106. The power log starts on 23 November, so earlier jobs cannot be checked. Windows has the same gap. See the issue "Sleep". |
+| D55 | The cause of the worker stop 10 s after a Quit is not known. | Open. D55 asks core to resume a retry. The minutes-core pull request 1346 does this in v0.34, but the pin does not have it yet. |
+
+## minutes-core
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D46 | One patch in a fork, rebased for each core release. | Replaced by D48. Core merged the patch as PR #1316, and Margin pins upstream by commit. |
+| D48 | The pin is a commit of upstream `main`, not a tag. | The pin moves only with `scripts/bump-upstream.sh`. The steps are in [development.md](development.md). A move to v0.34.1 is a pull request that fails `cargo test`. The first fact is in the issue "The minutes-core pin". |
+| D54 | Not measured on Margin's audio: `name_correction`, `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`. | Open. |
+| D56 | Margin keeps a Swift helper until core allows Apple Speech during a recording. | Open. The helper builds with Xcode 26 or later. |
+| D64 | The workflow token opens the pull request, so `ci.yml` waits for a person to approve it. | Open. A GitHub App token would need a new secret, so it is left to the owner. |
+| D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
+
+## The recording chip, the window and onboarding
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D35 | No microphone level meter in onboarding. "Add later." | Open. The meter shows only after `microphone == granted`. |
+| D53 | The chip does not show over a full-screen app. D53 says "This needs a decision." | Open. The code still uses `FullScreenAuxiliary` only. |
+| D53 | Not checked: VoiceOver, reduced motion, a second display and a real call app. | Open. |
+| D54 | Screen-share hiding: not checked for the recording chip, macOS 14 and 15, and a real call app. | Open. |
+
+## Windows
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D61 | Not known: how Windows records the other people on a call. Core's `core-audio-tap` backend is for macOS only. | Open. It needs its own decision. Upstream issue 253 is the open request. |
+| D62 | Not tested: a real microphone, a release build, a PC that never had the build tools, Ask, summaries and the tray. | Partly settled. D63 records that a real microphone works. D62 has no note that says so. The rest is open. |
+| D63 | Not known: if an update from the Store resets the microphone answer. | Open. |
+| D63 | Not measured: a mostly Hindi meeting, the live transcript on the GPU, a second PC, and a PC with no `vulkan-1.dll`. | Open. |
+| D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
+| D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
+| D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
