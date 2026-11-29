@@ -1503,8 +1503,11 @@ yet.
   on it brings the window and sends `open-job` with the id.
 - Pick for the logs: at the start of the app (not the worker, not `--dev`), `margin.log` is
   renamed to `margin.log.1` when it is larger than 5 MB. The older files move up, and 3 old
-  files stay. The file has mode 0600, an older file is changed to 0600, and so is
-  `margin-worker.log`. A worker that started before the rename keeps its handle and writes
+  files stay. Nothing rotates the log while the app runs, so it can grow past 5 MB in a long
+  run. The file has mode 0600, an older file is changed to 0600, every rotated file is
+  changed to 0600 (a rename keeps the old mode), and so is `margin-worker.log`.
+- Log lines name a job by its id. They do not log a meeting path, because the path holds the
+  title. A worker that started before the rename keeps its handle and writes
   to `margin.log.1` until it ends.
 - `margin-worker.log` is empty because the worker's tracing goes to `margin.log`, and the
   worker prints nothing else. It stays for native crash output, which only stderr gets. The

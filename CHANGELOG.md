@@ -54,8 +54,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - A recording that stops on its own, for example when a device fails, now sends a
   notification with the reason and shows the window. Before, the news showed only in the
   window, which is hidden during a recording.
-- `margin.log` no longer grows without end. Margin keeps 5 MB and three older files, and
-  only your account can read them (D100).
+- `margin.log` no longer grows without end. When Margin starts, it moves a log larger than
+  5 MB aside and keeps three older files. The log can grow past 5 MB while Margin runs.
+  Only your account can read these files (D100).
 
 ## [0.0.11] - 2026-11-17
 

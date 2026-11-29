@@ -240,10 +240,11 @@ The watcher polls the job files once a second. For a job that ended, it does the
 
 - `margin.log` holds the tracing of the app and of the worker. At the start of the app,
   not of the worker and not of `margin --dev`, Margin renames it to `margin.log.1` when
-  it is larger than 5 MB. Three older files stay. A worker that started before the rename
-  keeps writing to `margin.log.1` until it ends.
+  it is larger than 5 MB. Three older files stay. Nothing rotates the log while the app
+  runs, so it can grow past 5 MB. A worker that started before the rename keeps writing to
+  `margin.log.1` until it ends.
 - `margin.log` and `margin-worker.log` have mode 0600, because a path in a log holds a
-  meeting title. Margin changes the mode of an older file at its start.
+  meeting title. Margin changes the mode of an older file at its start, and of every rotated file.
 
 ## Where this page and the other docs disagree
 
