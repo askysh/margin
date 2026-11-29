@@ -21,11 +21,10 @@
 //! - Other systems: nothing.
 //!
 //! The assertion goes away when the worker exits, and the worker exits when the queue is
-//! empty. No document that I found says what the OS does with a request when the process
-//! crashes or is killed. `IOPMLib.h` and Microsoft's page do not mention it. Only
-//! `man caffeinate` says it, for its own `-w` option. So this comment cites no source. It
-//! reports a test instead. On 2026-11-29, on macOS 26, the `#[ignore]` test
-//! `assertion_goes_away_when_the_process_is_killed` held the assertion, and
+//! empty. What the OS does with a request when the process crashes or is killed is not in
+//! `IOPMLib.h` or in Microsoft's page. Only `man caffeinate` says it, for its own `-w`
+//! option. So this comment cites no source for it. It states a test instead. A test on 2026-11-29, on a MacBook Air with macOS 26, held the assertion
+//! with the `#[ignore]` test `assertion_goes_away_when_the_process_is_killed`, and
 //! `pmset -g assertions` listed it. After `kill -9` of the test process, the list did not
 //! have it. That is one observation on one Mac. The Windows case is not tested.
 //!
