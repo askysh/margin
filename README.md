@@ -201,8 +201,14 @@ Product and technical decisions are in [DECISIONS.md](DECISIONS.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. For a
-bug, attach `margin.log` from `~/Library/Application Support/Margin/state/logs/`.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+For a bug, open the meeting in Margin, choose *More* → *Copy diagnostics*, and paste the text
+into the issue. The text has no titles, no names and no file names.
+
+The log file `margin.log`, in `~/Library/Application Support/Margin/state/logs/`, can help
+too. It holds file names, and a file name holds the meeting title. Read it before you attach
+it.
 
 ## Security
 
