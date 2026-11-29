@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, on, type LiveLine, type RecorderView } from "../api";
+import { api, on, type LiveLine, type RecorderView, type RollingProgress } from "../api";
+import { rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
 import { NotesEditor } from "./NotesEditor";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
@@ -52,6 +53,8 @@ export function LiveView({ recorder, lines, level }: Props) {
     () => (recorder.started_at ? new Date(recorder.started_at) : new Date()).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
     [recorder.started_at],
   );
+  const rolling = useRolling(recorder);
+  const notice = rollingNotice(rolling);
   const kindLabel = recorder.kind === "call" ? "Call" : "In person";
   const oneColumn = useOneColumn();
   const [side, setSide] = useState<Side>("notes");
@@ -74,6 +77,12 @@ export function LiveView({ recorder, lines, level }: Props) {
           <span className="dot-sep" />
           <span>{kindLabel}</span>
         </div>
+        {recorder.capture_alert && (
+          <div className="callout callout-error" role="alert">
+            <p>{recorder.capture_alert}</p>
+          </div>
+        )}
+        {notice && <p className="quiet-note rolling-note" role="status">{notice}</p>}
         <NotesEditor
           value={notes}
           onChange={setNotes}
@@ -85,6 +94,17 @@ export function LiveView({ recorder, lines, level }: Props) {
       {(!oneColumn || side === "transcript") && <LiveTranscript lines={lines} call={recorder.kind === "call"} />}
     </div>
   );
+}
+
+/** How far transcribing during the meeting has come. The `rolling` event is newer than
+ * the recorder snapshot, so it wins. A new recording starts again from its own snapshot. */
+function useRolling(recorder: RecorderView): RollingProgress | null {
+  const [seen, setSeen] = useState<{ session: string | null; p: RollingProgress } | null>(null);
+  useEffect(() => {
+    const sub = on<RollingProgress>("rolling", (p) => setSeen({ session: recorder.started_at, p }));
+    return () => { sub.then((u) => u()); };
+  }, [recorder.started_at]);
+  return seen && seen.session === recorder.started_at ? seen.p : recorder.rolling ?? null;
 }
 
 export function Rule({ level, live }: { level: number; live: boolean }) {

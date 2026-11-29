@@ -7,6 +7,22 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.12] - Unreleased
 
+### Added
+
+- During a call, the live view and the recording chip warn when Margin has not heard the
+  other side for a long time while you speak, and when no audio comes in at all. A
+  notification says the same (D99).
+- A meeting says so when the other side of the call was not recorded, or was silent for a
+  part of it.
+- The processing view says that Margin keeps the Mac awake until the transcript is done,
+  and that closing the lid pauses it. When the wait is long, it says why: how much audio
+  was left to transcribe at *Stop*, and how long the Mac was asleep (D97, D98).
+- A finished meeting has *Details*: the model, the audio, what rolling transcription did,
+  and the time of each step. *More* → *Copy diagnostics* copies these facts as text, with
+  no title, names or file names (D98, #30).
+- The live view says when transcribing during the meeting is more than 4 minutes behind,
+  or has stopped.
+
 ### Fixed
 
 - A code fence typed in your notes no longer deletes the transcript from the meeting file.
@@ -27,6 +43,13 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - The Mac no longer goes to idle sleep while Margin transcribes a meeting after *Stop*.
   The display can still sleep. A closed lid still sleeps the Mac and pauses the work (D97,
   #28).
+- A meeting that fails to process stays in the sidebar until you choose *Try again* or
+  *Dismiss*. The failure notification opens it (D100).
+- A recording that stops on its own, for example when a device fails, now sends a
+  notification with the reason and shows the window. Before, the news showed only in the
+  window, which is hidden during a recording.
+- `margin.log` no longer grows without end. Margin keeps 5 MB and three older files, and
+  only your account can read them (D100).
 
 ## [0.0.11] - 2026-11-17
 

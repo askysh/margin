@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, chipApi, errorText, on, type RecorderView } from "../api";
+import { api, chipApi, errorText, on, type RecorderView, type RollingProgress } from "../api";
+import { CHIP_ALERT, rollingChipHint } from "../facts";
 import { clock } from "../util";
 import { Logo } from "../components/Logo";
 
@@ -12,6 +13,8 @@ const WIDE = 260;
 /** Seconds with no sound before the chip says so, and how long the words then show. */
 const SILENT_AFTER = 20;
 const SILENT_SAYS = 8;
+/** How long the words "Call audio problem" show when a call audio alert starts. */
+const ALERT_SAYS = 8;
 /** Stop needs a second click within this time. */
 const DISARM_MS = 3000;
 /** The controls close this long after the pointer leaves, so a diagonal exit does not flicker. */
@@ -40,6 +43,11 @@ export function Chip() {
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [said, setSaid] = useState("");
+  // The call audio has a problem now (the backend's sentence), and how transcribing during
+  // the meeting is doing. Both come from the recorder, as in the main window.
+  const [alert, setAlert] = useState<string | null>(null);
+  const [alertNew, setAlertNew] = useState(false);
+  const [rolling, setRolling] = useState<RollingProgress | null>(null);
   const pill = useRef<HTMLDivElement>(null);
   const keyboard = useRef(false);
   const justDragged = useRef(false);
@@ -69,7 +77,12 @@ export function Chip() {
     const subs = [
       on<boolean>("chip-visible", setShown),
       on<boolean>("chip-pointer", setHoverNative),
-      on<RecorderView>("recorder", (v) => setRec({ recording: v.recording, stopping: v.stopping })),
+      on<RecorderView>("recorder", (v) => {
+        setRec({ recording: v.recording, stopping: v.stopping });
+        setAlert(v.recording ? v.capture_alert ?? null : null);
+        setRolling(v.recording ? v.rolling ?? null : null);
+      }),
+      on<RollingProgress>("rolling", setRolling),
       on<Tick>("recorder-tick", onTick),
     ];
     // Asked after the listeners, so no change in between is lost.
@@ -77,6 +90,8 @@ export function Chip() {
       chipApi.hello().then(setShown).catch(() => {});
       api.recorderView().then((v) => {
         setRec({ recording: v.recording, stopping: v.stopping });
+        setAlert(v.recording ? v.capture_alert ?? null : null);
+        setRolling(v.recording ? v.rolling ?? null : null);
         setTick((t) => (t.elapsed_secs ? t : { elapsed_secs: v.elapsed_secs, level: v.level }));
       }).catch(() => {});
     });
@@ -98,6 +113,19 @@ export function Chip() {
   const silent = !saving && silentFor >= SILENT_AFTER;
   const announce = silent && silentFor < SILENT_AFTER + SILENT_SAYS;
   const minutes = Math.floor(tick.elapsed_secs / 60);
+  const alerted = !saving && !!alert;
+  const behind = !saving ? rollingChipHint(rolling) : null;
+
+  // The words show for a few seconds when an alert starts. The warning sign stays until it ends.
+  useEffect(() => {
+    if (!alert) {
+      setAlertNew(false);
+      return;
+    }
+    setAlertNew(true);
+    const t = window.setTimeout(() => setAlertNew(false), ALERT_SAYS * 1000);
+    return () => window.clearTimeout(t);
+  }, [alert]);
 
   // Stop disarms by itself after a few seconds.
   useEffect(() => {
@@ -116,6 +144,9 @@ export function Chip() {
   useEffect(() => {
     if (silent) setSaid("Margin hears no sound. It is still recording.");
   }, [silent]);
+  useEffect(() => {
+    if (alert) setSaid(alert);
+  }, [alert]);
   useEffect(() => {
     if (saving && shown) setSaid("Recording stopped. Saving.");
   }, [saving, shown]);
@@ -172,7 +203,7 @@ export function Chip() {
     if (open) width.current = Math.max(width.current, WIDE);
     const t = window.setTimeout(fit, 320);
     return () => window.clearTimeout(t);
-  }, [open, armed, saving, silent, announce, fit]);
+  }, [open, armed, saving, silent, announce, alerted, alertNew, fit]);
 
   const openNotes = () => {
     if (saving || justDragged.current) return;
@@ -242,21 +273,23 @@ export function Chip() {
     }
   };
 
-  const msg = saving ? "Saving" : announce ? "No sound comes in" : "";
+  const msg = saving ? "Saving" : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
   const classes = [
     "chip",
     !shown && "off",
     entering && "entering",
     open && "open",
     dragging && "dragging",
-    silent && "silent",
+    (silent || alerted) && "silent",
     msg && "has-msg",
     saving && "saving",
   ].filter(Boolean).join(" ");
   const lv = saving || silent ? 0 : Math.min(1, Math.sqrt(Math.max(0, tick.level) / 60));
   const faceLabel = saving
     ? "Saving the recording"
-    : `Margin is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}. Open notes`;
+    : `Margin is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
+  // The chip has no room for a sentence, so the tooltip says it.
+  const faceTitle = saving ? "Saving" : [alert, behind].filter(Boolean).join(" ") || "Open notes";
 
   return (
     // A right-click must not open the web view's menu (Reload, Inspect Element) on the chip.
@@ -294,7 +327,7 @@ export function Chip() {
         <div className="reveal msg" aria-hidden>
           <div><span>{msg}</span></div>
         </div>
-        <button type="button" className="face" aria-label={faceLabel} title={saving ? "Saving" : "Open notes"} onClick={openNotes}>
+        <button type="button" className="face" aria-label={faceLabel} title={faceTitle} onClick={openNotes}>
           <svg className="warn" viewBox="0 0 16 16" aria-hidden>
             <path d="M8 1.8a2.3 2.3 0 0 0-2.3 2.3v3.7a2.3 2.3 0 0 0 4.6 0V4.1A2.3 2.3 0 0 0 8 1.8Z M3.8 7.6a4.2 4.2 0 0 0 8.4 0 M8 11.9v2.3 M2 2l12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
