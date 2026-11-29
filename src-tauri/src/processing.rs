@@ -57,8 +57,13 @@ pub fn run_worker_mode() -> i32 {
     // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
     // minutes for its summary before you can read it.
     cfg.summarization.engine = "none".into();
+    // Held until the queue is empty and the worker returns. A refused request does not stop
+    // the transcript (D97).
+    let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
+    let facts = crate::jobfacts::Worker::start(Some(cfg.transcription.model.clone()), Some(cfg.transcription.engine.clone()));
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
+        facts.update(job);
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -69,6 +74,7 @@ pub fn run_worker_mode() -> i32 {
             1
         }
     };
+    facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
     code
 }
@@ -339,9 +345,14 @@ pub fn job_views() -> Vec<JobView> {
 /// no job record names (an older meeting, a file renamed since, a meeting from the minutes
 /// CLI). Core keeps every finished job in its archive and never prunes it (D58).
 pub fn times_for(path: &Path) -> Option<JobTimes> {
+    job_for(path).as_ref().map(JobTimes::of)
+}
+
+/// The newest job that wrote the meeting file at `path`, active or archived.
+pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     let key = path_key(&path.to_string_lossy());
-    if let Some(found) = newest_for(&jobs::list_jobs(), &key) {
-        return Some(found);
+    if let Some(found) = newest_job(&jobs::list_jobs(), &key) {
+        return Some(found.clone());
     }
     // The archive listing reads one file per finished job. Keep it until the archive
     // folder changes, as the jobs watcher does (D32).
@@ -352,16 +363,18 @@ pub fn times_for(path: &Path) -> Option<JobTimes> {
         let finished = jobs::display_jobs(None, true).into_iter().filter(|j| j.state.is_terminal()).collect();
         *cache = Some((stamp, finished));
     }
-    cache.as_ref().and_then(|(_, all)| newest_for(all, &key))
+    cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
 /// processed again.
+fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
+    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key)).max_by_key(|j| j.created_at)
+}
+
+#[cfg(test)]
 fn newest_for(all: &[jobs::ProcessingJob], key: &str) -> Option<JobTimes> {
-    all.iter()
-        .filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key))
-        .max_by_key(|j| j.created_at)
-        .map(JobTimes::of)
+    newest_job(all, key).map(JobTimes::of)
 }
 
 /// One spelling per file: /tmp and /private/tmp, or a symlinked folder, name the same file.

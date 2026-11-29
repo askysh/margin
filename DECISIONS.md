@@ -1317,3 +1317,83 @@ yet.
   - The minutes CLI or MCP can change the config or the vocabulary of Margin's folders
     during a meeting. They have the same effect as Settings.
   - The core version is part of the fingerprint. It cannot change during a meeting.
+
+### D97. The worker keeps the Mac awake while it transcribes
+- New fact: issue #28. After Stop, nothing told macOS that the worker was busy. On Margin
+  0.0.11 the Mac slept for 25 of 69 minutes, 4 of 57 and 63 of 106 during three jobs, and
+  the worker made progress only in the short wakes that macOS makes by itself.
+- Options:
+  - (a) Do nothing and tell the user to keep the Mac awake.
+  - (b) An IOKit assertion of type `PreventUserIdleSystemSleep`, held by the worker.
+  - (c) `ProcessInfo.beginActivity` with `.idleSystemSleepDisabled`.
+  - (d) A `caffeinate -i -w <pid>` child process.
+- Pick: (b). `power.rs` makes the assertion with three IOKit calls that Margin declares
+  itself, so no new crate is needed. It holds the assertion while
+  `jobs::process_pending_jobs` runs, and the worker exits when the queue is empty. Windows
+  uses `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on the same thread.
+  The code for Windows is not compiled or run on the Mac that wrote it.
+- Why (b):
+  - (a) leaves the bug.
+  - (c) goes through Objective-C and needs an activity token object that must stay alive.
+    It does the same thing as (b), with more bridging code.
+  - (d) starts a second process that can outlive the worker or die before it. The assertion
+    name in `pmset -g assertions` then shows `caffeinate`, not Margin.
+  - (b) shows in `pmset -g assertions` and in Activity Monitor with the name "Margin is
+    transcribing a meeting". It does not keep the display on.
+- A closed lid still sleeps the Mac. So do a low battery, the Apple menu and a thermal
+  emergency (Apple's header `IOPMLib.h` and Technical Q&A QA1340 say so). The assertion
+  helps when the lid is open and the user walks away. It does not help when the user closes
+  the lid.
+- What the app will say: the UI is to say "Keep the lid open" while a meeting transcribes, and gives
+  the wait as "About N minutes" (issue #28). That text and the estimate are not part of this
+  decision. D98 gives the facts for them: the audio that was left at Stop for each source,
+  and the seconds that the Mac slept.
+- Checked on 2026-11-29 on this Mac: `pmset -g assertions` listed `PreventUserIdleSystemSleep`
+  with the name while the guard lived, and did not after it was dropped. After `kill -9` of
+  the process, it did not list it either. No document that I found says the second part,
+  so it is one observation. A real worker on a real job, and a real sleep, are not tested.
+
+### D98. A record of facts for each job
+- New fact: issue #30. To find why the transcripts of 19 to 29 November were slow, a reader
+  had to parse 50,000 log lines, the macOS power log and the job archive. Core's job record
+  has `started_at` and `finished_at` only.
+- Options: (a) ask core to keep more in its record. (b) Parse the logs when needed. (c) Keep a
+  record of Margin's own.
+- Pick: (c). `jobfacts.rs` keeps one JSON file for each job in `state/job-facts/`, with mode
+  0600, written with `write_atomic`. Core needs no change.
+- What is in it:
+  - Margin's version, the core commit, the model and the engine, and the kind (call or in
+    person).
+  - The start and stop times, and seconds of audio for each source at Stop (the recording,
+    and for a call the voice and system stems).
+  - The power source and the thermal state at Start and at Stop. macOS gives both. Windows
+    gives `None`.
+  - What rolling transcription did: on or off, pieces, failed, redone, compute seconds,
+    behind and recorded seconds at Stop, why it stopped, and the seconds that the pieces
+    cover for each source.
+  - For each attempt (a retry is a new one): each stage that core reports, with its start,
+    end, wall seconds and seconds asleep. Also the outcome, and core's error text only when
+    it names no path and no title. Also how many pieces core was offered, took and refused,
+    and the refusals by reason. The worker counts the last two from two core log events with
+    a tracing layer.
+- What is never in it: a meeting title, a name of a person, transcript text, a file path or
+  a file name. A test checks this with a job that has a title and paths. "Copy diagnostics"
+  uses the same facts, so it has none of these either.
+- Who writes it, and when: the app writes it once, at Stop, before it starts the worker. The
+  worker writes it after that, from one lock. The two never write at the same time.
+- Seconds asleep are measured on macOS only. Rust's `Instant` there reads `CLOCK_UPTIME_RAW`,
+  which does not count sleep (the standard library of Rust 1.99.1 says so). A thread in the
+  worker compares it with the wall clock every 5 s, and counts a gap of more than 2 s as
+  sleep. Windows has no such clock in Rust's standard library, so the record says `null`
+  there and not zero.
+- Keep time: the files stay until Reset. Reset removes everything in `state/` except the
+  models, so it removes the facts too. Core never prunes its job archive, and Margin does
+  not prune the facts. Moving a meeting to the Trash does not remove them. They hold no
+  title, so that leaves nothing about the meeting.
+- Reads: `job_facts(job_id)`, `meeting_facts(path)` (the newest job that wrote the file) and
+  `diagnostics_text(job_id)`. The UI gets `audio_left_at_stop` for each source and
+  `asleep_secs` with the facts. The estimate of the wait and the processing view text are
+  not part of this decision.
+- Costs: a failed write is logged and never stops a job. An older job has no facts, and the
+  calls return `None` for it. The facts keep the engine that the config asks for. Core can
+  use another engine when the one asked for is not available, and the facts do not show that.

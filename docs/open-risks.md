@@ -36,8 +36,17 @@ The state column uses only what the decisions, the issue texts and the field log
 | D96 | A title that is cleared after Start does not clear the meeting's title. | Open. Known cost. |
 | D96 | A vocabulary or Settings change in the last minute before Stop can still leave pieces that do not match. | Open. The thread watches the config file and the vocabulary file, and does the pieces again, but only when it has time. |
 | D96 | The final pass hints have no words of a title that is typed later. | Measured as small in one 8-minute test (826 against 823 words). Not measured on a longer call. |
-| none | After Stop, nothing tells macOS that the worker is busy. A closed lid or an idle Mac sleeps, and the worker stops with it. | Measured with `pmset -g log` on Margin 0.0.11. Asleep during a job: 25 min of 69, 4 min of 57, and 63 min of 106. The power log starts on 23 November, so earlier jobs cannot be checked. Windows has the same gap. See the issue "Sleep". |
+| none | After Stop, nothing tells macOS that the worker is busy. A closed lid or an idle Mac sleeps, and the worker stops with it. | Measured with `pmset -g log` on Margin 0.0.11. Asleep during a job: 25 min of 69, 4 min of 57, and 63 min of 106. The power log starts on 23 November, so earlier jobs cannot be checked. Windows has the same gap. See the issue "Sleep". D97 holds an assertion in the worker, so idle sleep stops. Not tested: a real worker on a real job, and a real sleep. |
 | D55 | The cause of the worker stop 10 s after a Quit is not known. | Open. D55 asks core to resume a retry. The minutes-core pull request 1346 does this in v0.34, but the pin does not have it yet. |
+| D97 | A closed lid, the Apple menu, a low battery and a thermal emergency still sleep the Mac, with the assertion held. | Known cost. Apple's header and QA1340 say so. The UI is to say "Keep the lid open" (issue #28). That text is not built yet. |
+| D97 | Not known: that the OS drops the assertion or the execution state when the process crashes or is killed. | One observation on macOS: after `kill -9` of a test process, `pmset -g assertions` did not list it. No document found. Windows: not tested. |
+| D97 | The Windows code (`SetThreadExecutionState`) is not compiled or run. | Open. Needs a Windows build and `powercfg /requests`. |
+| D97 | Not measured: the effect of the assertion on battery use and heat during a long job. | Open. |
+| D98 | Seconds asleep come from a gap between two clocks, checked every 5 s. A wall clock that is set forward counts as sleep. A gap under 2 s is ignored. | Open. Not compared with `pmset -g log` on a real sleep. |
+| D98 | Windows records no seconds asleep (`null`), and no power source or thermal state. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
+| D98 | The facts keep the engine that the config asks for, not the engine that core used. | Open. Core's `effective_batch_engine` is not public in the pin. |
+| D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. |
+| D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
 
 ## minutes-core
 

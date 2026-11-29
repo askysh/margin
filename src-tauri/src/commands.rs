@@ -322,6 +322,21 @@ pub mod ops {
         Ok(())
     }
 
+    /// The facts of a job (jobfacts.rs), or `None` when it has none.
+    pub fn job_facts(job_id: String) -> Res<Option<crate::jobfacts::FactsView>> {
+        Ok(crate::jobfacts::view(&job_id))
+    }
+
+    /// The facts of the newest job that wrote the meeting file at `path`.
+    pub fn meeting_facts(path: String) -> Res<Option<crate::jobfacts::FactsView>> {
+        Ok(crate::jobfacts::view_for_meeting(&PathBuf::from(path)))
+    }
+
+    /// The facts as plain text lines, with no title, name or file name, for "Copy diagnostics".
+    pub fn diagnostics_text(job_id: String) -> Res<Option<String>> {
+        Ok(crate::jobfacts::diagnostics_text(&job_id))
+    }
+
     pub fn list_meetings() -> Res<Vec<library::MeetingSummary>> {
         Ok(library::list())
     }
@@ -570,6 +585,9 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "list_jobs" => out(ops::list_jobs()),
         "live_draft" => out(ops::live_draft(arg(a, "jobId")?)),
         "retry_job" => out(ops::retry_job(arg(a, "id")?)),
+        "job_facts" => out(ops::job_facts(arg(a, "jobId")?)),
+        "meeting_facts" => out(ops::meeting_facts(arg(a, "path")?)),
+        "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
@@ -639,6 +657,9 @@ pub mod tauri_cmds {
     cmd!(list_jobs() -> Vec<processing::JobView>);
     cmd!(live_draft(job_id: String) -> Vec<crate::recorder::LiveLine>);
     cmd!(retry_job(id: String) -> ());
+    cmd!(job_facts(job_id: String) -> Option<crate::jobfacts::FactsView>);
+    cmd!(meeting_facts(path: String) -> Option<crate::jobfacts::FactsView>);
+    cmd!(diagnostics_text(job_id: String) -> Option<String>);
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(save_notes(path: String, notes: String) -> ());

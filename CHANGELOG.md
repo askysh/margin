@@ -24,6 +24,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   earlier part of the meeting again after *Stop*. Margin uses the title from *Start* to
   guide the transcript for the whole meeting, and puts your new title in the meeting when
   it is ready. The file name comes from the title at *Start* (D96, #29).
+- The Mac no longer goes to idle sleep while Margin transcribes a meeting after *Stop*.
+  The display can still sleep. A closed lid still sleeps the Mac and pauses the work (D97,
+  #28).
 
 ## [0.0.11] - 2026-11-17
 

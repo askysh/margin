@@ -79,6 +79,8 @@ struct Active {
     rolling: Option<crate::rolling::Session>,
     /// The Apple Speech live transcript, in place of core's (applespeech.rs, D56).
     apple: Option<crate::applespeech::Session>,
+    /// Power source and thermal state at Start, for the job facts (jobfacts.rs, D98).
+    machine_at_start: crate::jobfacts::Machine,
 }
 
 #[derive(Default)]
@@ -290,6 +292,7 @@ impl Recorder {
         };
 
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
+        let machine_at_start = crate::jobfacts::Machine::now();
         let title = title.filter(|t| !t.trim().is_empty());
         let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone());
         let apple = apple_locale.and_then(|locale| {
@@ -313,6 +316,7 @@ impl Recorder {
             stopping: false,
             rolling,
             apple,
+            machine_at_start,
         });
         drop(guard);
         spawn_ticker(session);
@@ -329,7 +333,7 @@ impl Recorder {
     }
 
     fn stop_session(&self, session: Option<u64>, notes: Option<String>, title: Option<String>) -> Result<Stopped, String> {
-        let (handle, rolling, apple) = {
+        let (handle, rolling, apple, rolling_on) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().ok_or("Not recording.")?;
             if session.is_some_and(|s| s != a.session) {
@@ -346,7 +350,8 @@ impl Recorder {
                 a.title = Some(t).filter(|t| !t.trim().is_empty());
             }
             a.stop.store(true, Ordering::SeqCst);
-            (a.handle.take(), a.rolling.take(), a.apple.take())
+            let rolling_on = a.rolling.is_some();
+            (a.handle.take(), a.rolling.take(), a.apple.take(), rolling_on)
         };
         events::emit("recorder", self.view());
         let capture_result = handle
@@ -361,13 +366,13 @@ impl Recorder {
         let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
         let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(a.start_title.as_deref(), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone())
+            (a.wav.clone(), job_titles(a.start_title.as_deref(), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
         };
 
         let result = (|| {
@@ -385,6 +390,8 @@ impl Recorder {
                 tracing::warn!(%error, size, "capture ended with an error; processing what was recorded");
             }
             let JobTitles { queued, typed } = titles;
+            // Measured before the queue moves the audio. The facts keep seconds, never paths.
+            let audio_secs = crate::jobfacts::audio_secs(&wav, kind == Kind::Call);
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
                 queued,
@@ -421,6 +428,23 @@ impl Recorder {
             if let Some(progress) = &rolling_progress {
                 tracing::info!(job = %job.id, behind_secs = progress.behind_secs, recorded_secs = progress.recorded_secs, stopped = ?progress.stopped, "rolling transcription at Stop");
             }
+            // The facts of this job, before the worker starts: the worker writes the same file
+            // after this, and the app never writes it again (jobfacts.rs).
+            let cfg = corecfg::load();
+            crate::jobfacts::write_at_stop(&crate::jobfacts::JobFacts::at_stop(crate::jobfacts::StopInput {
+                job_id: &job.id,
+                call: kind == Kind::Call,
+                started_at,
+                stopped_at: finished_at,
+                audio_secs,
+                at_start: machine_at_start,
+                at_stop: crate::jobfacts::Machine::now(),
+                rolling_on,
+                progress: rolling_progress.as_ref(),
+                spans: checkpoint.as_ref().map_or(&[][..], |c| &c.spans[..]),
+                model: Some(cfg.transcription.model.clone()),
+                engine: Some(cfg.transcription.engine.clone()),
+            }));
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
             let _ = pid::set_processing_status(

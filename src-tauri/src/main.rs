@@ -18,6 +18,7 @@ mod events;
 mod extras;
 mod frontmatter;
 mod fsutil;
+mod jobfacts;
 mod library;
 mod models;
 #[cfg(target_os = "macos")]
@@ -30,6 +31,7 @@ mod notify;
 mod paths;
 mod permissions;
 mod piece_cut;
+mod power;
 mod prefs;
 mod processing;
 mod recorder;
@@ -187,6 +189,9 @@ fn main() {
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::job_facts,
+            commands::tauri_cmds::meeting_facts,
+            commands::tauri_cmds::diagnostics_text,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
             commands::tauri_cmds::save_notes,
@@ -284,11 +289,31 @@ fn init_logging() {
     let _ = std::fs::create_dir_all(&dir);
     let filter = EnvFilter::try_from_env("MARGIN_LOG")
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("margin.log"));
+    if std::env::args().any(|a| a == processing::WORKER_FLAG) {
+        init_worker_logging(filter, file.ok());
+        return;
+    }
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
-    match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("margin.log")) {
+    match file {
         Ok(file) => builder.with_writer(std::sync::Mutex::new(file)).init(),
         Err(_) => builder.init(),
     }
+}
+
+/// The worker logs as the app does, and counts what core says about the pieces it was
+/// offered (jobfacts.rs). The counting layer has its own filter, so `MARGIN_LOG` cannot
+/// hide the two events from it.
+fn init_worker_logging(filter: tracing_subscriber::EnvFilter, file: Option<std::fs::File>) {
+    use tracing_subscriber::fmt::writer::BoxMakeWriter;
+    use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt, Layer};
+    let writer = match file {
+        Some(file) => BoxMakeWriter::new(std::sync::Mutex::new(file)),
+        None => BoxMakeWriter::new(std::io::stderr),
+    };
+    let log = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer).with_filter(filter);
+    let counts = jobfacts::worker_layer().with_filter(filter_fn(|meta| meta.target() == jobfacts::CHECKPOINT_TARGET));
+    tracing_subscriber::registry().with(log).with(counts).init();
 }
 
 /// Windows: a program started from the Start menu has the full PATH of the account. Add
