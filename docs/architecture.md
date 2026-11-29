@@ -35,19 +35,19 @@ the meeting. A "meeting file" is the Markdown file in the meetings folder.
 
 | Process | Who starts it | When it ends | Reads | Writes |
 |---|---|---|---|---|
-| **App** (`main.rs`) | The user, or the login item with `--at-login`. It starts in the menu bar then. | Quit. A Quit while recording saves the recording first. A Quit while a job runs asks first (D55, `tray::quit`). Closing the window only hides it. | Everything below. | `state/logs/margin.log`, `prefs.json`, `config.toml`, `drafts/`, the meeting files, `state/chat/`. |
+| **App** (`main.rs`) | The user, or the login item with `--at-login`. It starts in the menu bar then. | Quit. A Quit while recording saves the recording first. A Quit while a job runs asks first (D55, `tray::quit`). Closing the window only hides it. | Everything below. | `state/logs/margin.log` (also the worker's log), `prefs.json`, `config.toml`, `drafts/`, the meeting files, `state/chat/`. |
 | **Window and chip** (`chip.rs`, `src/chip/`) | The app. The chip is a second webview (`chip.html`). | The chip hides when the main window is visible (D53). | Recorder events from the app. | Nothing on disk. |
-| **Capture thread** (`recorder.rs`) | The app, at Start. It runs core's `record_to_wav_with_lifecycle`. | At Stop. | The microphone, and for a call the Core Audio process tap. | `state/current.wav`, and for a call `current.voice.wav` and `current.system.wav`, `state/recording.pid`. |
+| **Capture thread** (`recorder.rs`) | The app, at Start. It runs core's `record_to_wav_with_lifecycle`. | At Stop. | The microphone, and for a call the Core Audio process tap. | `state/current.wav`, and for a call `current.voice.wav` and `current.system.wav`, `state/recording.pid`. The ticker watches these files while it records (section 4). |
 | **Core live transcript sidecar** | Core, inside the capture thread, as a thread. Off when Apple Speech is on. | At Stop. | The growing recording. | `state/live-transcript.jsonl`. |
 | **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it gets at most 20 s to finish one piece). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | Pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
-| **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin-worker.log`. |
+| **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
 | **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. The audio decode role runs on every platform. The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
 | **`claude` CLI** (`chat.rs`, core) | Ask runs `claude -p` with read-only tools in the meetings folder. Core runs the summary engine `claude` the same way for a summary. | When the answer or the summary ends, or when the user stops Ask. | The meeting files (Ask). | Nothing in the meetings folder. Ask keeps its own thread in `state/chat/`. |
 | **Ollama** | The user. Margin never starts it. | The user stops it. | Core calls `ollama_url` over HTTP for a summary. Margin also asks it for the model list. | Nothing. |
 | **`margin --dev`** (`devcli.rs`, `devserve.rs`) | A developer, or the e2e pass. | The command ends. | As the app, but with `MARGIN_HOME` and `HOME` set to a temporary folder. | The same files, in that folder. |
 
-Two facts that the table does not show:
+Facts that the table does not show:
 
 - The worker runs with summaries off (D40). Margin writes the summary later, in the app
   process, so a long meeting is readable as soon as the transcript is ready.
@@ -55,15 +55,20 @@ Two facts that the table does not show:
   the display sleep (`power.rs`, D97). A closed lid still sleeps the Mac and pauses the job.
 - The worker records the facts of each job (stages, time asleep, what core did with the
   rolling pieces) in `state/job-facts/<job>.json`. The app writes that file once, at Stop,
-  before it starts the worker (`jobfacts.rs`, D98).
+  before it starts the worker (`jobfacts.rs`, D98). The processing view and the meeting's
+  Details show them (section 4).
+- The worker logs one line when it ends, with its exit code and the number of jobs it ran
+  ("processing worker finished"). A panic hook logs a panic through tracing before the
+  default hook runs. A worker with no end line was killed or crashed (D100,
+  `processing::run_worker_mode`, `install_panic_hook`).
 
 ## 2. Who owns what
 
 | Part | Owns | Where |
 |---|---|---|
 | **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `drafts/`, `state/`. |
-| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/logs/`, `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
-| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (title typed after Start), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
+| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
+| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after Start, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
 | **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash. Margin does not use the Keychain. |
@@ -113,12 +118,27 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 2. A ticker (every 500 ms) reads the new live transcript lines, guesses You and Them from
    the stem loudness, and emits `recorder-tick`. The main window, the menu bar and the chip
    follow these events (`main.rs` `route`, `chip::sync`).
+   The ticker also checks that the capture is alive (D99, `capturewatch.rs`). Once each
+   second it reads the sizes of the recording files, and for a call the level of the last
+   second of each stem. It feeds core's `RemoteSilenceDetector` with the levels. It also
+   applies its own stall rule: when no file grew for 15 s, Margin says that it receives no
+   audio. A problem sets `RecorderView.capture_alert`, one sentence that the live view and
+   the chip show. It also sends a system notification when the alert starts. A second
+   notification for a stall waits 5 minutes. The alert clears when the audio comes back.
+   The check shows a problem and does not repair it.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
    priority. A piece ends where core's chunker resets (`piece_cut.rs`, D49). It never stops
    for being behind (D95). It makes a piece again when the settings or the vocabulary
    file change (D60, D96).
 4. A title typed now does not change the hints. The recorder keeps it as the current
    title.
+5. A recording can end without a Stop click: the capture thread returns, for example at
+   silence auto-stop, at the maximum length, at low disk space or after a capture error.
+   The ticker then runs the same stop as a click, so the audio is saved and queued. It
+   emits `recording-ended`, sends a notification with the reason ("Margin stopped
+   recording", or "The recording was not saved" when Stop failed) and brings the main
+   window forward. The notification does not show when the window is in front and
+   focused (`notify::show`). The window also shows a toast.
 
 ### Stop (`recorder::stop_session`)
 
@@ -132,14 +152,18 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    audio to `state/jobs/<job>.wav` (and the stems), writes `state/jobs/<job>.json` and the
    checkpoint. The job carries the title from Start, because core makes the final decode
    hints from it (D96).
-6. Margin writes the drafts: `drafts/<job>.md` (notes), `drafts/<job>.live.json` (the live
+6. Margin writes the job facts (`state/job-facts/<job>.json`, D98). The audio left for
+   each source at Stop is in them. The app never writes that file again.
+7. Margin writes the drafts: `drafts/<job>.md` (notes), `drafts/<job>.live.json` (the live
    transcript, shown as the draft transcript, D44), and `drafts/<job>.title` when the
    title changed after Start, or `drafts/<job>.untitled` when there was none.
-7. `processing::spawn_worker` starts the worker if none runs.
+8. `processing::spawn_worker` starts the worker if none runs.
 
 ### The worker (`processing::run_worker_mode`)
 
-1. The worker sets summaries off (D40) and calls core's `process_pending_jobs`.
+1. The worker installs the panic hook, sets summaries off (D40), takes the power assertion
+   (D97) and calls core's `process_pending_jobs`. It records each stage in the job facts,
+   and a thread of the worker counts the seconds that the Mac sleeps (D98).
 2. Core transcribes. It uses each piece of the checkpoint whose audio digest and settings
    match, and transcribes the rest. It transcribes any range whose piece does not match
    again (D47).
@@ -150,6 +174,7 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    Complete or NeedsReview.
 5. Until this ends, speaker, title, action item, summary and Trash edits are refused
    (`ensure_not_processing`), because core's last rewrite fails if the file changed.
+6. When the queue is empty, the worker logs its end line and exits (D100).
 
 ### After the job (`processing::spawn_watcher` and `finish`)
 
@@ -160,7 +185,8 @@ The watcher polls the job files once a second. For a job that ended, it does the
 2. `restore_notes` puts `drafts/<job>.md` into the `## Notes` section, unless the section
    changed outside Margin since core wrote it. Then it removes the draft.
 3. It removes `drafts/<job>.live.json` and `drafts/<job>.untitled`.
-4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`).
+4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`). A click on
+   the notification opens the meeting.
 5. `summaries::summarize_in_background` writes the summary with the engine from Settings,
    in the app process, through core's `resummarize`. With no title at Stop, the engine then
    names the meeting in the frontmatter (D59). Notes typed during the summary wait in
@@ -169,25 +195,54 @@ The watcher polls the job files once a second. For a job that ended, it does the
 
 ### Failures
 
-- A job that fails ends as Failed. Core keeps its record and its audio. The watcher shows
-  "A meeting couldn't be processed". The drafts stay.
+- A job that fails ends as Failed. Core keeps its record and its audio. The watcher sends
+  one notification, "A meeting couldn't be processed", and the drafts stay. A click on the
+  notification brings the window forward and sends `open-job` with the job id. The UI then
+  opens the job (`App.tsx`). It reads the job list again first, because the job can be
+  missing at a cold start.
+- A failed job stays in the sidebar (`listedJobs` in `src/jobs.ts`) until the person
+  retries it or dismisses it. The processing view shows the reason, "Try again" and
+  "Dismiss" (D100).
+- Dismiss calls `dismiss_job`, which calls core's `dismiss_job_notice`. Core sets
+  `notice_dismissed_at`, and `JobView.dismissed` is true. The job and its audio stay, and
+  a retry still works. The sidebar stops listing the job.
 - Retry (`retry_job`) calls core's `requeue_job` and starts the worker. D55 records that a retry
   transcribed a call again from the start. Core 209265f has no resume. A later core
   release may ([open-risks.md](open-risks.md)).
 - A job whose worker died goes back to the queue on the next poll (core's `list_jobs`).
-  The watcher starts a new worker.
+  The watcher starts a new worker. The log has no "processing worker finished" line for the
+  worker that died.
 - A failed job that already wrote the file gets a copy of the notes draft in the file
-  (`copy_notes_to_failed`). The draft and the title marker stay until a retry succeeds.
+  (`copy_notes_to_failed`). The draft and the title marker `drafts/<job>.title` stay until
+  a retry succeeds (D96).
 - At the next launch, summary notes drafts that a Quit left go into their files
   (`recover_notes_drafts`), and a job that was waiting starts a worker.
 
+### Where the UI shows these facts
+
+| What | Where | Source |
+|---|---|---|
+| A call-audio problem while recording | The live view and the chip ("Call audio problem") | `RecorderView.capture_alert` (`capturewatch.rs`) |
+| Rolling transcription is behind or stopped | The live view, and the chip tooltip | The `rolling` event and `RecorderView.rolling` (`facts.ts`) |
+| Why a job takes long, and "Margin keeps your Mac awake" | The processing view while a job works | `job_facts` (`facts.ts`, `ProcessingView.tsx`, D97, D98) |
+| The facts of the job that wrote a meeting | The meeting's Details, and "Copy diagnostics" in its menu | `meeting_facts`, `diagnostics_text` (`MeetingView.tsx`) |
+| A meeting whose audio was not recorded in full | A notice on the meeting | `MeetingDetail.capture_notice`, made in `capturenotice.rs` from the `recording_health` frontmatter (D99) |
+| The title typed after Start, before the meeting is ready | The sidebar, the processing view and "Meeting ready" | `drafts/<job>.title` (`processing::shown_title`, D96) |
+
+### The logs (`logs.rs`, D100)
+
+- `margin.log` holds the tracing of the app and of the worker. At the start of the app,
+  not of the worker and not of `margin --dev`, Margin renames it to `margin.log.1` when
+  it is larger than 5 MB. Three older files stay. A worker that started before the rename
+  keeps writing to `margin.log.1` until it ends.
+- `margin.log` and `margin-worker.log` have mode 0600, because a path in a log holds a
+  meeting title. Margin changes the mode of an older file at its start.
+
 ## Where this page and the other docs disagree
 
-- [README.md](../README.md) says that after Stop only the last piece or two is left. Rolling
-  transcription falls behind on real calls (D95). The wait after Stop is not bounded.
 - D47 says the rolling thread stops when it is 8 minutes behind. D95 replaced that, and
   D47 has no note. `rolling.rs` follows D95.
-- D52 says Best keeps up. D95 gives the real-use numbers against it.
+- D52 says Best keeps up. D95 gives the real-use numbers against it, and D52 has no note.
 - [development.md](development.md) says the backend "calls minutes-core in-process". That is
   true for the app, and it is not true for the worker, which is the same binary in a
   second process.
