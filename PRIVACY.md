@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 17 November 2026.
+Last change: 29 November 2026.
 
 ## The short version
 
@@ -12,7 +12,7 @@ Last change: 17 November 2026.
 - The publisher has no server that receives your data. The publisher cannot see your
   meetings.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
-  or the meetings folder is in a folder that syncs, such as iCloud Drive or OneDrive.
+  or the meetings folder is in iCloud Drive (on a Mac) or OneDrive (on Windows).
 
 ## What Margin accesses
 
@@ -33,7 +33,7 @@ icon of Windows also shows in the taskbar.
 ## When data leaves your computer
 
 Nothing leaves your computer unless you turn on Summaries or Ask, or the meetings folder
-is in a synced folder. Summaries and Ask are off after setup until you choose an engine in
+is in iCloud Drive or OneDrive. Summaries and Ask are off after setup until you choose an engine in
 Settings.
 
 - **Summaries.** With **Claude**, Margin gives the transcript and your notes to the
@@ -45,12 +45,14 @@ Settings.
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.
 
-- **A synced meetings folder.** On a Mac, iCloud Drive can hold the meetings folder, and
-  the "Desktop & Documents Folders" setting of iCloud puts the default folder, in
-  Documents, there. On Windows, OneDrive can do the same. The service then uploads the
-  meetings, their audio and the summaries under your own account and its terms. Margin does
-  not upload them. Setup and Settings say when the folder is synced. Choose a folder that
-  does not sync to stop this.
+- **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
+  in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the
+  default folder, in Documents. On Windows, the meetings folder can be in OneDrive. The
+  service then uploads the meetings, their audio and the summaries under your own account
+  and its terms. Margin does not upload them. Margin detects only these two services. When
+  it detects one, Setup and Settings show a note. Margin does not detect other services,
+  such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
+  Margin shows no note for them. Choose a folder that does not sync to stop this.
 
 To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask.
 
