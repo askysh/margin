@@ -3,6 +3,8 @@
 mod applespeech;
 mod audio;
 mod calldetect;
+mod capturenotice;
+mod capturewatch;
 mod chat;
 #[cfg(target_os = "macos")]
 mod chip;
@@ -20,6 +22,7 @@ mod frontmatter;
 mod fsutil;
 mod jobfacts;
 mod library;
+mod logs;
 mod models;
 #[cfg(target_os = "macos")]
 mod notepad;
@@ -189,6 +192,7 @@ fn main() {
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::dismiss_job,
             commands::tauri_cmds::job_facts,
             commands::tauri_cmds::meeting_facts,
             commands::tauri_cmds::diagnostics_text,
@@ -261,6 +265,7 @@ fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
         events::TRAY_REFRESH => tray::refresh(app),
         events::SHORTCUT_REFRESH => shortcut::refresh(app),
         events::SCREEN_SHARE_REFRESH => screenshare::apply(app),
+        events::SHOW_MAIN => tray::show_main(app),
         events::NOTIFY => {
             if let Ok(notice) = serde_json::from_value(payload) {
                 notify::show(app, notice);
@@ -289,8 +294,16 @@ fn init_logging() {
     let _ = std::fs::create_dir_all(&dir);
     let filter = EnvFilter::try_from_env("MARGIN_LOG")
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("margin.log"));
-    if std::env::args().any(|a| a == processing::WORKER_FLAG) {
+    let log_path = dir.join("margin.log");
+    let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
+    let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    // Only the app rotates the log, as it starts. A worker or a dev command that starts
+    // later would rotate the file under a running app.
+    if !worker && !dev {
+        logs::rotate(&log_path, logs::MAX_BYTES, logs::KEEP);
+    }
+    let file = logs::open_private(&log_path);
+    if worker {
         init_worker_logging(filter, file.ok());
         return;
     }

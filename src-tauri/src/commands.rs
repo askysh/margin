@@ -279,6 +279,7 @@ pub mod ops {
                     body: e.clone(),
                     meeting: None,
                     call_app: None,
+                    job: None,
                 });
                 Err(e)
             }
@@ -319,6 +320,13 @@ pub mod ops {
     pub fn retry_job(id: String) -> Res<()> {
         minutes_core::jobs::requeue_job(&id).map_err(|e| e.to_string())?;
         processing::spawn_worker();
+        Ok(())
+    }
+
+    /// Hide the notice of a failed job. Core keeps the job and its audio, and a retry still
+    /// works. The job watcher sees the changed record and pushes the `jobs` event.
+    pub fn dismiss_job(id: String) -> Res<()> {
+        minutes_core::jobs::dismiss_job_notice(&id).map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -585,6 +593,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "list_jobs" => out(ops::list_jobs()),
         "live_draft" => out(ops::live_draft(arg(a, "jobId")?)),
         "retry_job" => out(ops::retry_job(arg(a, "id")?)),
+        "dismiss_job" => out(ops::dismiss_job(arg(a, "id")?)),
         "job_facts" => out(ops::job_facts(arg(a, "jobId")?)),
         "meeting_facts" => out(ops::meeting_facts(arg(a, "path")?)),
         "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
@@ -657,6 +666,7 @@ pub mod tauri_cmds {
     cmd!(list_jobs() -> Vec<processing::JobView>);
     cmd!(live_draft(job_id: String) -> Vec<crate::recorder::LiveLine>);
     cmd!(retry_job(id: String) -> ());
+    cmd!(dismiss_job(id: String) -> ());
     cmd!(job_facts(job_id: String) -> Option<crate::jobfacts::FactsView>);
     cmd!(meeting_facts(path: String) -> Option<crate::jobfacts::FactsView>);
     cmd!(diagnostics_text(job_id: String) -> Option<String>);

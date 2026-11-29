@@ -48,6 +48,20 @@ The state column uses only what the decisions, the issue texts and the field log
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
 
+## Live checks while recording, and the logs
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D99 | Not run on a real call: the alert for a silent other side, and the alert for files that do not grow. The tests use a fake clock, injected file sizes and injected levels. | Open. |
+| D99 | The level of a stem file may not match the level that core's helper reports. The scale is the same on paper (`min(100, rms * 2000)`), and nobody compared the two on one call. | Open. |
+| D99 | A false alarm: the other people are muted while you present, or you wait alone in a call. The text says "if they are speaking". | Known cost. |
+| D99 | The check shows a stall. It does not repair it. Core's mixer pairs the sources by chunk count (REC-4), and the late source can stay out of step after a stall. | Open. It needs a patch in core. |
+| D99 | Not seen on screen: the notification for a recording that ended by itself, and the window that comes forward. | Open. |
+| D99 | The notice on a meeting covers the kinds and codes that core's source has at the pin. A new code gives no notice. | Known cost. |
+| D100 | Not tried: the rotation of `margin.log` with a real 5 MB file, and a worker that runs during the rotation. | Open. The rotation has a test on a temporary folder. |
+| D100 | The two INFO lines for each Whisper chunk stay in `margin.log`. Core writes them, and no filter hides only these. | Known cost. |
+| D100 | `events.jsonl`, `live-transcript.jsonl` and the job archive still hold titles and notes (DATA-7). | Open. Not part of this change. |
+
 ## minutes-core
 
 | Decision | Risk or open measurement | State today |

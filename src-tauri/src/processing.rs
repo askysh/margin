@@ -22,6 +22,9 @@ pub struct JobView {
     pub output_path: Option<String>,
     pub created_at: String,
     pub error: Option<String>,
+    /// True when the user dismissed the notice of this failed job (core's
+    /// `notice_dismissed_at`). The job stays in the list and can still be retried.
+    pub dismissed: bool,
     /// Notes typed during the recording, until they're added to the meeting file.
     pub draft: Option<String>,
     /// When the recording started and stopped, and when processing ended (D58).
@@ -51,7 +54,18 @@ impl JobTimes {
     }
 }
 
+/// Log a panic through tracing, then run the hook that was there. Without it, a panic in the
+/// worker goes only to stderr, and the worker's log of tracing has no sign of it.
+pub fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, "processing worker panicked");
+        default(info);
+    }));
+}
+
 pub fn run_worker_mode() -> i32 {
+    install_panic_hook();
     let mut cfg = corecfg::load();
     // The meeting opens as soon as the transcript and speakers are done; Margin writes the
     // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
@@ -61,8 +75,11 @@ pub fn run_worker_mode() -> i32 {
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
     let facts = crate::jobfacts::Worker::start(Some(cfg.transcription.model.clone()), Some(cfg.transcription.engine.clone()));
+    // The jobs this worker ran: the ids that core reported, each one once.
+    let mut ran: std::collections::HashSet<String> = std::collections::HashSet::new();
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
+        ran.insert(job.id.clone());
         facts.update(job);
         if job.state == JobState::Diarizing {
             hold_for_tests();
@@ -76,6 +93,9 @@ pub fn run_worker_mode() -> i32 {
     };
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
+    // The one line that says the worker ended on its own. A worker that has no such line
+    // was killed, or crashed.
+    tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
 }
 
@@ -88,10 +108,11 @@ pub fn spawn_worker() {
     };
     let log_dir = paths::state_dir().join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_dir.join("margin-worker.log"));
+    // The worker's tracing goes to `margin.log`. This file gets only what the worker writes to
+    // stdout and stderr, which is nothing on a good run. A native crash prints here, and so
+    // does the default panic message when the log is not open. It is empty most of the time
+    // on purpose.
+    let log = crate::logs::open_private(&log_dir.join("margin-worker.log"));
     let mut cmd = std::process::Command::new(exe);
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
@@ -337,6 +358,7 @@ pub fn job_views() -> Vec<JobView> {
             output_path: j.output_path,
             created_at: j.created_at.to_rfc3339(),
             error: j.error,
+            dismissed: j.notice_dismissed_at.is_some(),
         })
         .collect()
 }
@@ -453,16 +475,22 @@ fn change_key(active: &[jobs::ProcessingJob]) -> String {
     )
 }
 
+/// The notification for a failed job. A click opens the job in the window (`open-job`).
+fn failure_notice(job_id: &str) -> events::Notice {
+    events::Notice {
+        title: "A meeting couldn't be processed".into(),
+        body: "Open Margin to see why and try again.".into(),
+        meeting: None,
+        call_app: None,
+        job: Some(job_id.to_string()),
+    }
+}
+
 /// `announce` is false on the first poll, so old jobs from the archive don't each fire
 /// "meeting-ready". Their leftover drafts are still restored.
 fn finish(job: &JobView, announce: bool) {
     if announce && job.state == JobState::Failed {
-        events::notify(events::Notice {
-            title: "A meeting couldn't be processed".into(),
-            body: "Open Margin to see why and try again.".into(),
-            meeting: None,
-            call_app: None,
-        });
+        events::notify(failure_notice(&job.id));
     }
     let Some(output) = job.output_path.as_deref() else {
         return;
@@ -490,6 +518,7 @@ fn finish(job: &JobView, announce: bool) {
             body: format!("“{}” is transcribed and saved.", job.title.as_deref().unwrap_or("Your meeting")),
             meeting: Some(output.to_string()),
             call_app: None,
+            job: None,
         });
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
@@ -649,6 +678,48 @@ mod tests {
         assert!(at(&JobTimes::of(&failed).recording_finished_at, "2026-11-10T12:24:03+05:30"));
         let active = job(serde_json::json!({ "state": "transcribing", "started_at": "2026-11-10T12:24:10+05:30" }));
         assert_eq!(JobTimes::of(&active), JobTimes::default());
+    }
+
+    #[test]
+    fn a_panic_is_logged_through_tracing_before_the_default_hook_runs() {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Buf(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buf {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf(Arc::new(Mutex::new(Vec::new())));
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
+        let original = std::panic::take_hook();
+        let ran_default = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran_default.clone();
+        std::panic::set_hook(Box::new(move |_| flag.store(true, std::sync::atomic::Ordering::SeqCst)));
+        install_panic_hook();
+        tracing::subscriber::with_default(subscriber, || {
+            let _ = std::panic::catch_unwind(|| panic!("a test panic"));
+        });
+        std::panic::set_hook(original);
+        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("processing worker panicked") && text.contains("a test panic"), "{text}");
+        assert!(ran_default.load(std::sync::atomic::Ordering::SeqCst), "the earlier hook ran");
+    }
+
+    #[test]
+    fn the_notice_of_a_failed_job_names_the_job() {
+        let notice = failure_notice("j7");
+        assert_eq!(notice.job.as_deref(), Some("j7"));
+        assert!(notice.meeting.is_none() && notice.call_app.is_none());
+        // The QA bridge and the host pass the notice as JSON.
+        let back: events::Notice = serde_json::from_value(serde_json::to_value(&notice).unwrap()).unwrap();
+        assert_eq!(back.job.as_deref(), Some("j7"));
     }
 
     #[test]

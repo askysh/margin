@@ -28,6 +28,10 @@ pub const NOTEPAD_TOGGLE: &str = "notepad-toggle";
 /// Bring the main window back on the live notes. The chip sends it when you click it.
 pub const OPEN_LIVE: &str = "open-live";
 
+/// Bring the main window forward, without telling the page. A recording that ended by
+/// itself sends it, so the person sees why while the chip is the only window.
+pub const SHOW_MAIN: &str = "__show-main";
+
 /// A system notification for the host to show (the QA bridge only queues it).
 pub const NOTIFY: &str = "notify";
 
@@ -39,6 +43,9 @@ pub struct Notice {
     pub meeting: Option<String>,
     /// Set for "a call app is active": the notification offers Record.
     pub call_app: Option<String>,
+    /// The job a failure notification is about. A click opens it in the window.
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 pub fn notify(notice: Notice) {

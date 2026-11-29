@@ -65,6 +65,9 @@ pub struct MeetingDetail {
     pub summarizing: bool,
     /// Start, Stop and ready times from core's job record (set by the command, D58).
     pub times: Option<crate::processing::JobTimes>,
+    /// One or two sentences when the audio of the meeting was not recorded in full, made
+    /// from the `recording_health` frontmatter (capturenotice.rs, D99).
+    pub capture_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -445,6 +448,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         action_items,
         summarizing: false,
         times: None,
+        capture_notice: crate::capturenotice::of(&fm),
     })
 }
 

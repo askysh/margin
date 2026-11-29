@@ -6,7 +6,7 @@
 //! including the seconds spent finalizing after Stop. Quit and Reset look at that state,
 //! so they can never cut a recording off half-saved.
 
-use crate::{corecfg, events, paths, processing};
+use crate::{capturewatch, corecfg, events, paths, processing};
 use chrono::{DateTime, Local};
 use minutes_core::capture::{self, RecordingIntent, RecordingStartedContext};
 use minutes_core::config::{Config, SourcesConfig};
@@ -57,6 +57,9 @@ pub struct RecorderView {
     /// Rolling transcription, while it runs: how far it is behind, and why it stopped, if
     /// it did. The UI does not show it yet.
     pub rolling: Option<crate::rolling::Progress>,
+    /// A sentence about a problem with the audio now, for the chip and the live view to
+    /// show as it is, or `None` (capturewatch.rs, D99).
+    pub capture_alert: Option<String>,
 }
 
 struct Active {
@@ -81,12 +84,17 @@ struct Active {
     apple: Option<crate::applespeech::Session>,
     /// Power source and thermal state at Start, for the job facts (jobfacts.rs, D98).
     machine_at_start: crate::jobfacts::Machine,
+    /// The problem with the audio now, from the ticker's check of the files.
+    capture_alert: Option<String>,
 }
 
 #[derive(Default)]
 pub struct Recorder {
     active: Mutex<Option<Active>>,
     sessions: AtomicU64,
+    /// Why the last capture thread ended with an error. Stop reads the thread's result, so
+    /// the ticker, which needs the reason for a notification, reads it here.
+    capture_error: Mutex<Option<String>>,
 }
 
 pub fn recorder() -> &'static Recorder {
@@ -144,6 +152,7 @@ impl Recorder {
                 lines: vec![],
                 notes: String::new(),
                 rolling: None,
+                capture_alert: None,
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -156,6 +165,7 @@ impl Recorder {
                 lines: a.lines.clone(),
                 notes: a.notes.clone(),
                 rolling: a.rolling.as_ref().map(|r| r.progress()),
+                capture_alert: a.capture_alert.clone().filter(|_| !a.stopping),
             },
         }
     }
@@ -317,7 +327,9 @@ impl Recorder {
             rolling,
             apple,
             machine_at_start,
+            capture_alert: None,
         });
+        *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
         let view = self.view();
@@ -358,6 +370,7 @@ impl Recorder {
             .map(|h| h.join().unwrap_or_else(|_| Err("The recorder crashed.".into())))
             .unwrap_or(Ok(()));
         let finished_at = Local::now();
+        *self.capture_error.lock().unwrap() = capture_result.as_ref().err().cloned();
         // The last Apple Speech lines come once the helpers have the end of the audio.
         if let Some(apple) = apple {
             apple.finish(Duration::from_secs(10));
@@ -642,6 +655,8 @@ fn spawn_ticker(session: u64) {
         .spawn(move || {
             let r = recorder();
             let mut since = 0usize;
+            let mut watch: Option<capturewatch::Watch> = None;
+            let mut last_watch = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
                 let (kind, wav, ended) = {
@@ -655,13 +670,25 @@ fn spawn_ticker(session: u64) {
                 };
                 if ended {
                     // Silence auto-stop, max duration, low disk space, or a capture error.
-                    match r.stop_session(Some(session), None, None) {
+                    let result = r.stop_session(Some(session), None, None);
+                    let reason = r.capture_error.lock().unwrap().clone();
+                    match &result {
                         Ok(_) => events::emit("recording-ended", "The recording stopped on its own and is being processed."),
                         // A Stop click got there first; that path reports its own result.
-                        Err(e) if e == ALREADY_STOPPING || e == ENDED => {}
+                        Err(e) if matches!(e.as_str(), ALREADY_STOPPING | ENDED | "Not recording.") => return,
                         Err(e) => events::emit("error-toast", e),
                     }
+                    // The window may be hidden behind the chip, or the chip may be out of
+                    // sight (a full-screen call). A person who keeps talking must hear of it.
+                    let (title, body) = ended_by_itself_notice(result.is_ok(), reason.as_deref(), result.as_ref().err());
+                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None });
+                    events::emit(events::SHOW_MAIN, ());
                     return;
+                }
+                if last_watch.elapsed() >= capturewatch::EVERY {
+                    last_watch = Instant::now();
+                    let watch = watch.get_or_insert_with(|| capturewatch::Watch::new(kind == Kind::Call, Instant::now()));
+                    watch_capture(r, session, watch, kind, &wav);
                 }
                 let new_lines = read_live_lines(kind, &wav, since);
                 if let Some(last) = new_lines.last() {
@@ -680,6 +707,62 @@ fn spawn_ticker(session: u64) {
             }
         })
         .expect("spawn ticker");
+}
+
+/// What the notification says when a recording ends without a Stop click. `saved` is true
+/// when the audio was queued for processing. `reason` is the error of the capture thread,
+/// and `not_saved` the error of Stop, when it failed.
+fn ended_by_itself_notice(saved: bool, reason: Option<&str>, not_saved: Option<&String>) -> (String, String) {
+    if !saved {
+        return ("The recording was not saved".into(), not_saved.cloned().unwrap_or_default());
+    }
+    let body = match reason {
+        Some(reason) => format!("The recording stopped on its own: {}. Margin is processing what it recorded.", reason.trim_end_matches('.')),
+        None => "The recording stopped on its own. Margin is processing what it recorded.".into(),
+    };
+    ("Margin stopped recording".into(), body)
+}
+
+/// Read the sizes of the audio files, and for a call the level of the last second of each
+/// stem. Then let the watch judge them, and tell the person about a problem.
+fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, kind: Kind, wav: &Path) {
+    let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    let mut obs = capturewatch::Observation { sizes: capturewatch::Sizes { mixed: size(wav), ..Default::default() }, ..Default::default() };
+    if kind == Kind::Call {
+        if let Some(stems) = capture::stem_paths_for(wav) {
+            obs.sizes.voice = size(&stems.voice);
+            obs.sizes.system = size(&stems.system);
+            let level = |p: &Path| window_rms_from_end(p, 0, 1000).map(capturewatch::level_of_rms);
+            obs.mic_level = level(&stems.voice);
+            obs.system_level = level(&stems.system);
+        }
+    }
+    let before = watch.alert();
+    let events = watch.observe(Instant::now(), obs);
+    for event in events {
+        use capturewatch::Event;
+        match event {
+            Event::RemoteSilent { text } => {
+                tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
+                events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None });
+            }
+            Event::Stalled { notify } => {
+                tracing::warn!("no audio file grew for 15 seconds during a recording");
+                if notify {
+                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::STALL_TEXT.into(), meeting: None, call_app: None, job: None });
+                }
+            }
+            Event::RemoteHeard => tracing::info!("call audio from the other side came back"),
+            Event::Flowing => tracing::info!("the audio files grow again"),
+        }
+    }
+    let after = watch.alert();
+    if before != after {
+        if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+            a.capture_alert = after;
+        }
+        events::emit("recorder", r.view());
+    }
 }
 
 /// Live transcript lines after line `since`, with a You / Them guess on calls.
@@ -915,6 +998,18 @@ mod tests {
         assert!(is_screen_recording_warning("Heads up: Minutes does not have Screen Recording permission, so native call capture may not include system audio."));
         assert!(is_screen_recording_warning("macOS has not yet confirmed Screen Recording access for Minutes."));
         assert!(!is_screen_recording_warning("Minutes does not have microphone permission, so this call recording will miss your side."));
+    }
+
+    #[test]
+    fn a_recording_that_ends_by_itself_says_why() {
+        let (title, body) = ended_by_itself_notice(true, None, None);
+        assert_eq!(title, "Margin stopped recording");
+        assert!(body.starts_with("The recording stopped on its own.") && body.contains("processing"), "{body}");
+        let (_, body) = ended_by_itself_notice(true, Some("Device disconnected."), None);
+        assert!(body.starts_with("The recording stopped on its own: Device disconnected. Margin"), "{body}");
+        let failed = "Recording failed: no device".to_string();
+        let (title, body) = ended_by_itself_notice(false, None, Some(&failed));
+        assert_eq!((title.as_str(), body.as_str()), ("The recording was not saved", "Recording failed: no device"));
     }
 
     #[test]

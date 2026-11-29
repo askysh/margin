@@ -1397,3 +1397,78 @@ yet.
 - Costs: a failed write is logged and never stops a job. An older job has no facts, and the
   calls return `None` for it. The facts keep the engine that the config asks for. Core can
   use another engine when the one asked for is not available, and the facts do not show that.
+
+### D99. Margin checks the audio files while a recording runs
+- New fact: the review of 29 November 2026 (findings REC-1, REC-2, REC-3, UI-3). In a call,
+  the tap can deliver only zeros for a minute or more, and core's mixer can stop writing
+  all three files while one source delivers nothing. The meter shows only the mixed level,
+  so it looks alive. The owner learned of it after processing, or never. Core has a
+  detector for the first problem (`remote_silence::RemoteSilenceDetector`), and its
+  dual-source path, which Margin uses, does not run it.
+- Options:
+  - (a) Do nothing until upstream runs the detector in its capture loop.
+  - (b) Margin feeds core's detector from the stem files, and adds a check for files that
+    do not grow.
+  - (c) Margin writes its own detector.
+- Pick: (b). `capturewatch.rs` is a small struct. The recorder's ticker calls it once each
+  second with the file sizes and the level of the last second of each stem. The level is
+  `min(100, rms * 2000)`, the scale of core's native helper. Core's thresholds stay: the
+  other side is silent for 60 s when it was never heard, or 120 s after it was heard, with
+  at least 15 s of speech on the microphone in that time. Nothing in the code gave a reason
+  to change them.
+- A stem that did not grow since the last tick gives no sample. The detector does not count
+  that time, so a stalled file never counts as silence.
+- The stall rule: when no file (the recording, and for a call both stems) grew for 15 s,
+  Margin says that it receives no audio. It clears when a file grows again. A second
+  notification for a stall waits 5 minutes after the first. The window text shows at once.
+- What the person sees: `RecorderView.capture_alert` holds one sentence, and the UI shows it
+  as it is in the chip and the live view. A system notification goes out when the alert
+  starts. A stall comes before the silence of the other side, as it explains it.
+- The text is true in every case. It says "has not heard", and "if they are speaking". The
+  detector cannot know that anyone speaks. A false alarm can come from:
+  - the other people are muted, and you present for 2 minutes (or for 1 minute, when they
+    never spoke yet).
+  - you wait alone in a call, and talk to yourself for 15 s in one minute.
+  - the call plays on another device, a phone or a headset that the Mac does not route.
+  In each case the sentence is still correct, and it asks nothing of the person except to
+  look. The alert clears by itself after 5 s of call audio.
+- A recording that ends by itself (the capture thread returned, and no one asked for Stop)
+  sends a system notification with the reason, and brings the main window forward. The
+  toast in the window stays. The reason is the error of the capture thread, when it had one.
+- On a finished meeting, `MeetingDetail.capture_notice` has one or two sentences, made in
+  `capturenotice.rs` from the `recording_health` frontmatter: the state of the remote audio,
+  then each warning by kind and source, then the stem ratios. Margin does not show core's
+  own message text, which names "Minutes". A code that core adds for its own use gives no
+  notice.
+- Costs and what is not done:
+  - The check reads two files each second. It reads 32 KB at most from each.
+  - The check cannot tell a muted remote side from a broken tap. Only the person can.
+  - The stall rule shows the problem. It does not repair it. The repair is in core (a mixer
+    that aligns the sources by time). That is the patch for REC-4 and it is not part of
+    Margin.
+  - Not run on a real call. The test drives the struct with a fake clock and injected sizes
+    and levels.
+
+### D100. A failed job stays visible, and the log files are private and bounded
+- New fact: finding UI-1 and issue 30. A failed job showed only while the person looked at
+  it. `margin.log` holds paths, and a path holds a title. It grew to 5.3 MB in three weeks,
+  with the default mode of the umask.
+- Pick for the job: `JobView.dismissed` is true when core's job has `notice_dismissed_at`.
+  The command `dismiss_job(id)` calls core's `dismiss_job_notice`. The job stays, with its
+  audio, and a retry still works. The failure notification carries the job id, and a click
+  on it brings the window and sends `open-job` with the id.
+- Pick for the logs: at the start of the app (not the worker, not `--dev`), `margin.log` is
+  renamed to `margin.log.1` when it is larger than 5 MB. The older files move up, and 3 old
+  files stay. The file has mode 0600, an older file is changed to 0600, and so is
+  `margin-worker.log`. A worker that started before the rename keeps its handle and writes
+  to `margin.log.1` until it ends.
+- `margin-worker.log` is empty because the worker's tracing goes to `margin.log`, and the
+  worker prints nothing else. It stays for native crash output, which only stderr gets. The
+  worker now logs one line when it ends, with its exit code and the number of jobs it ran. A
+  worker with no such line was killed or crashed. A panic hook logs the panic through
+  tracing, then runs the default hook.
+- Not done: the two INFO lines for each Whisper chunk come from core
+  (`minutes_core::transcribe`, "starting whisper transcription" and "transcription
+  complete"). A directive for that target would also hide the model load, the chunk plan and
+  the decode lines of the same module, and a filter cannot choose by message text. Margin
+  leaves them.
