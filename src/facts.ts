@@ -123,6 +123,21 @@ function machineText(m: MachineFacts): string | null {
   return parts.length ? `${parts.join(", ")}.` : null;
 }
 
+/** The stages of an attempt as "Label time" parts. Two adjacent stages with one label
+ * become one part with the summed time, so "Transcribing" and "Transcribing" read as one
+ * step. Stages with no time are left out first, so they do not keep two steps apart. */
+function stageParts(a: AttemptFacts): string[] {
+  const parts: { label: string; secs: number }[] = [];
+  for (const s of a.stages) {
+    if (s.wall_secs == null) continue;
+    const label = STATE[s.state] ?? s.stage ?? s.state;
+    const last = parts[parts.length - 1];
+    if (last && last.label === label) last.secs += s.wall_secs;
+    else parts.push({ label, secs: s.wall_secs });
+  }
+  return parts.map((p) => `${p.label} ${span(p.secs * 1000)}`);
+}
+
 function attemptLines(a: AttemptFacts): string[] {
   const lines: string[] = [];
   const head: string[] = [];
@@ -130,9 +145,7 @@ function attemptLines(a: AttemptFacts): string[] {
   if (a.wall_secs != null) head.push(`in ${span(a.wall_secs * 1000)}`);
   if (a.asleep_secs != null && a.asleep_secs > ASLEEP_SECS) head.push(`(${minutes(a.asleep_secs)} asleep)`);
   if (head.length) lines.push(`${head.join(" ")}.`);
-  const stages = a.stages
-    .filter((s) => s.wall_secs != null)
-    .map((s) => `${STATE[s.state] ?? s.stage ?? s.state} ${span((s.wall_secs ?? 0) * 1000)}`);
+  const stages = stageParts(a);
   if (stages.length) lines.push(`${stages.join(", ")}.`);
   const c = a.checkpoint;
   if (c.offered > 0) {

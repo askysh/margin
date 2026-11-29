@@ -1,6 +1,6 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import type { JobFacts, RollingProgress, SourceSecs } from "./api";
+import type { AttemptFacts, JobFacts, RollingProgress, SourceSecs } from "./api";
 import { awakeLine, audioText, factRows, mainSecs, minutes, rollingChipHint, rollingNotice, waitLines } from "./facts";
 
 const progress = (extra: Partial<RollingProgress> = {}): RollingProgress => ({
@@ -149,5 +149,43 @@ describe("factRows", () => {
     const rows = factRows(facts({ rolling: { ...facts().rolling, stopped: "the model file is gone", failed: 3, redone: 1 } }));
     expect(rows[2].lines).toContain("3 failed, 1 done again.");
     expect(rows[2].lines).toContain("Stopped: the model file is gone.");
+  });
+  test("two adjacent stages with one label are one step with the summed time", () => {
+    const attempt = (stages: AttemptFacts["stages"]): AttemptFacts => ({
+      number: 1, started_at: "", ended_at: null, wall_secs: null, asleep_secs: null, outcome: null, error_kind: null, stages,
+      checkpoint: { offered: 0, accepted: 0, rejected: 0, covered_secs: 0, audio_secs: 0, rejected_by_reason: {} },
+    });
+    const stage = (state: string, wall_secs: number | null): AttemptFacts["stages"][number] => ({
+      state, stage: null, started_at: "", ended_at: null, wall_secs, asleep_secs: null,
+    });
+    const lines = (a: AttemptFacts) => factRows(facts({ attempts: [a] }))[3].lines;
+    expect(lines(attempt([stage("transcribing", 1800), stage("transcript-only", 1200)]))).toEqual(["Transcribing 50m."]);
+    expect(lines(attempt([stage("transcribing", 1800), stage("transcript-only", 1200), stage("diarizing", 300)]))).toEqual([
+      "Transcribing 50m, Telling speakers apart 5m.",
+    ]);
+  });
+  test("a label that repeats with another between stays as two rows", () => {
+    const stages: AttemptFacts["stages"] = [
+      { state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: 600, asleep_secs: null },
+      { state: "diarizing", stage: null, started_at: "", ended_at: null, wall_secs: 300, asleep_secs: null },
+      { state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: 600, asleep_secs: null },
+    ];
+    const f = facts({
+      attempts: [{ number: 1, started_at: "", ended_at: null, wall_secs: null, asleep_secs: null, outcome: null, error_kind: null, stages,
+        checkpoint: { offered: 0, accepted: 0, rejected: 0, covered_secs: 0, audio_secs: 0, rejected_by_reason: {} } }],
+    });
+    expect(factRows(f)[3].lines).toEqual(["Transcribing 10m, Telling speakers apart 5m, Transcribing 10m."]);
+  });
+  test("a stage with no time is left out, and the stages on each side still merge", () => {
+    const stages: AttemptFacts["stages"] = [
+      { state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: 600, asleep_secs: null },
+      { state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: null, asleep_secs: null },
+      { state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: 600, asleep_secs: null },
+    ];
+    const f = facts({
+      attempts: [{ number: 1, started_at: "", ended_at: null, wall_secs: null, asleep_secs: null, outcome: null, error_kind: null, stages,
+        checkpoint: { offered: 0, accepted: 0, rejected: 0, covered_secs: 0, audio_secs: 0, rejected_by_reason: {} } }],
+    });
+    expect(factRows(f)[3].lines).toEqual(["Transcribing 20m."]);
   });
 });
