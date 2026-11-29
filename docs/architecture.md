@@ -123,9 +123,12 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    second it reads the sizes of the recording files, and for a call the level of the last
    second of each stem. It feeds core's `RemoteSilenceDetector` with the levels. It also
    applies its own stall rule: when no file grew for 15 s, Margin says that it receives no
-   audio. A problem sets `RecorderView.capture_alert`, one sentence that the live view and
-   the chip show. It also sends a system notification when the alert starts. A second
-   notification for a stall waits 5 minutes. The alert clears when the audio comes back.
+   audio. Before the first growth it waits 30 s after Start. A gap of more than 5 s between
+   two ticks (sleep) starts the clock again. A problem sets `RecorderView.capture_alert`,
+   one sentence that the live view and the chip show. A system notification goes out for a
+   stall, and for a call where the other side was never heard. It does not go out when the
+   other side was heard and then fell silent. A second notification for a stall waits
+   5 minutes. The alert clears when the audio comes back.
    The check shows a problem and does not repair it.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
    priority. A piece ends where core's chunker resets (`piece_cut.rs`, D49). It never stops

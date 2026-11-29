@@ -759,14 +759,16 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
     for event in events {
         use capturewatch::Event;
         match event {
-            Event::RemoteSilent { text } => {
+            Event::RemoteSilent { text, notify } => {
                 tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
-                events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None });
+                if notify {
+                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None });
+                }
             }
             Event::Stalled { notify } => {
                 tracing::warn!("no audio file grew for 15 seconds during a recording");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::STALL_TEXT.into(), meeting: None, call_app: None, job: None });
+                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None });
                 }
             }
             Event::RemoteHeard => tracing::info!("call audio from the other side came back"),

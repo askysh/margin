@@ -7,7 +7,7 @@
 //! file has no health block, or when the block says nothing a person can act on.
 
 use minutes_core::diarize::{CaptureSource, FailureKind};
-use minutes_core::health::{NATIVE_CALL_CAPTURE_WARNING_CODE, NATIVE_CALL_INVALID_STEM_CODE, NATIVE_CALL_MICROPHONE_RECOVERY_CODE, NATIVE_CALL_SYSTEM_RECOVERY_CODE};
+use minutes_core::health::{LIVE_REMOTE_SILENCE_CODE, NATIVE_CALL_CAPTURE_WARNING_CODE, NATIVE_CALL_INVALID_STEM_CODE, NATIVE_CALL_MICROPHONE_RECOVERY_CODE, NATIVE_CALL_SYSTEM_RECOVERY_CODE};
 use minutes_core::markdown::{RecordingHealth, RemoteAudioStatus};
 
 const MIC_ONLY: &str = "The other side of this call was not recorded. The transcript has your microphone only.";
@@ -77,7 +77,7 @@ fn other_text(code: &str, source: CaptureSource) -> Option<String> {
         }),
         NATIVE_CALL_CAPTURE_WARNING_CODE => Some(GAPS.into()),
         // The live check ran in core's own app. It also sets `remote_audio`, which comes first.
-        "live-remote-audio-silent" => Some("The other side of this call was silent for a long time. Some of their words may be missing from the transcript.".into()),
+        code if code == LIVE_REMOTE_SILENCE_CODE => Some("The other side of this call was silent for a long time. Some of their words may be missing from the transcript.".into()),
         _ => None,
     }
 }

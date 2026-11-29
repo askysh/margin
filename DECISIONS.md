@@ -1451,11 +1451,23 @@ yet.
 - A stem that did not grow since the last tick gives no sample. The detector does not count
   that time, so a stalled file never counts as silence.
 - The stall rule: when no file (the recording, and for a call both stems) grew for 15 s,
-  Margin says that it receives no audio. It clears when a file grows again. A second
+  Margin says that it receives no audio. Before the first growth of any file, it waits for
+  30 s after Start, as a permission prompt or a Bluetooth microphone that connects can
+  delay the first audio. When two ticks are more than 5 s apart (the process was
+  suspended, or the Mac slept), the stall clock starts again and that tick gives no alert
+  and no sample to core's detector. A stall clears when a file grows again. A second
   notification for a stall waits 5 minutes after the first. The window text shows at once.
+- The stall sentence for a call asks for a check of the microphone and the sound of the
+  call. The sentence for an in-person recording asks for a check of the microphone only.
 - What the person sees: `RecorderView.capture_alert` holds one sentence, and the UI shows it
-  as it is in the chip and the live view. A system notification goes out when the alert
-  starts. A stall comes before the silence of the other side, as it explains it.
+  as it is in the chip and the live view. A system notification goes out when a stall
+  starts, and when the other side was never heard since Start. A stall comes before the
+  silence of the other side, as it explains it.
+  - The reviewer's decision of 2026-11-29: when the other side was heard before and then
+    is silent for 120 s while the microphone has speech, the alert shows in the chip and
+    the live view only. No system notification goes out. A person who presents for two
+    minutes to a muted audience is in a normal call, and a notification there teaches
+    people to ignore the alert.
 - The text is true in every case. It says "has not heard", and "if they are speaking". The
   detector cannot know that anyone speaks. A false alarm can come from:
   - the other people are muted, and you present for 2 minutes (or for 1 minute, when they

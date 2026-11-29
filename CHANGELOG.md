@@ -11,7 +11,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 - During a call, the live view and the recording chip warn when Margin has not heard the
   other side for a long time while you speak, and when no audio comes in at all. A
-  notification says the same (D99).
+  notification comes when no audio comes in, and when the other side was never heard. It
+  does not come when the other side was heard and then falls silent (D99).
 - A meeting says so when the other side of the call was not recorded, or was silent for a
   part of it.
 - The processing view says that Margin keeps the Mac awake until the transcript is done,
