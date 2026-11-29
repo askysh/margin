@@ -54,8 +54,8 @@ Facts that the table does not show:
 - While a job runs, the worker holds a power assertion that stops idle sleep, and it lets
   the display sleep (`power.rs`, D97). A closed lid still sleeps the Mac and pauses the job.
 - The worker records the facts of each job (stages, time asleep, what core did with the
-  rolling pieces) in `state/job-facts/<job>.json`. The app writes that file once, at Stop,
-  before it starts the worker (`jobfacts.rs`, D98). The processing view and the meeting's
+  rolling pieces) in `state/job-facts/<job>.json`. The app writes the Stop facts to it, and the
+  worker may write it first. Each write merges under a file lock (`jobfacts.rs`, D98). The processing view and the meeting's
   Details show them (section 4).
 - The worker logs one line when it ends, with its exit code and the number of jobs it ran
   ("processing worker finished"). A panic hook logs a panic through tracing before the
@@ -156,7 +156,8 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    came from (the title when the first piece started), because core makes the final
    decode hints from it. Without pieces, the job carries the title at Stop (D96).
 6. Margin writes the job facts (`state/job-facts/<job>.json`, D98). The audio left for
-   each source at Stop is in them. The app never writes that file again.
+   each source at Stop is in them. The worker may have written the file already. The write
+   merges with it under a file lock.
 7. Margin writes the drafts: `drafts/<job>.md` (notes), `drafts/<job>.live.json` (the live
    transcript, shown as the draft transcript, D44), and `drafts/<job>.title` when the
    title changed after the first piece started, or `drafts/<job>.untitled` when there was none.

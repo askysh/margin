@@ -1403,8 +1403,13 @@ yet.
 - What is never in it: a meeting title, a name of a person, transcript text, a file path or
   a file name. A test checks this with a job that has a title and paths. "Copy diagnostics"
   uses the same facts, so it has none of these either.
-- Who writes it, and when: the app writes it once, at Stop, before it starts the worker. The
-  worker writes it after that, from one lock. The two never write at the same time.
+- Who writes it, and when: both may write. Stop queues the job first and writes the Stop
+  facts after, so a worker that is busy with an earlier job can pick up the job in between.
+  Each write reads the file, merges and writes it, under an exclusive file lock
+  (`state/job-facts/.lock`) that both processes take. The app keeps the attempts that are in
+  the file. The worker keeps its own attempts and takes the Stop facts from the file when it
+  has them (`recording.stopped_at` is set). A lock that fails is logged, and the write goes
+  ahead, because facts must never stop a job.
 - Seconds asleep are measured on macOS only. Rust's `Instant` there reads `CLOCK_UPTIME_RAW`,
   which does not count sleep (the standard library of Rust 1.99.1 says so). A thread in the
   worker compares it with the wall clock every 5 s, and counts a gap of more than 2 s as

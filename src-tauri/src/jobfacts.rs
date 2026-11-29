@@ -10,12 +10,17 @@
 //! It never holds a meeting title, a name of a person, transcript text, a file path or a
 //! file name. A test checks this with a job that has a title and paths.
 //!
-//! Two processes write the same file, and they never write at the same time. The app
-//! writes it once, at Stop, before it starts the worker (`recorder.rs`). After that only
-//! the worker writes it, from two threads of its own that share one lock: the job
-//! callback, and the thread that watches for sleep. A retry starts a new worker, and the
-//! app does not write the file then. Reset clears the state folder, so it clears these
-//! files too. Core never prunes the job archive, and nothing else prunes these files.
+//! Two processes write the same file, and they can write at the same time. Stop queues the
+//! job first and writes the Stop facts after (`recorder.rs`). A worker that is busy with an
+//! earlier job can pick up the new job in between. So the worker may write a first record
+//! before the app writes the Stop facts. Each write is a read, a merge and a write under an
+//! exclusive lock on `state/job-facts/.lock`, which both processes take. The app keeps the
+//! attempts that are in the file. The worker keeps its own attempts and takes everything
+//! else from the file once the file has the Stop facts. Inside the worker, two threads
+//! share one mutex: the job callback, and the thread that watches for sleep. A retry
+//! starts a new worker, and the app does not write the file then. Reset clears the state
+//! folder, so it clears these files too. Core never prunes the job archive, and nothing
+//! else prunes these files.
 //!
 //! Seconds asleep come from two clocks. On macOS, Rust's `Instant` reads
 //! `CLOCK_UPTIME_RAW`, which does not count the time that the Mac sleeps (the standard
@@ -363,12 +368,56 @@ fn read_in(dir: &Path, job_id: &str) -> Option<JobFacts> {
     serde_json::from_slice(&std::fs::read(file_in(dir, job_id)?).ok()?).ok()
 }
 
-/// Write the facts of a job. Only `recorder.rs` calls this, at Stop. A failure is logged
-/// and never stops the job.
+/// Write the Stop facts of a job. Only `recorder.rs` calls this, at Stop. A worker may
+/// have written attempts already, and they stay. A failure is logged and never stops the job.
 pub fn write_at_stop(facts: &JobFacts) {
-    if let Err(error) = write_in(&dir(), facts) {
+    if let Err(error) = write_stop_in(&dir(), facts) {
         tracing::warn!(%error, "could not write the job facts");
     }
+}
+
+/// Run `f` while this process holds the lock of the facts folder. The lock is for the
+/// read, the merge and the write, and nothing else. Facts must never stop a job, so a
+/// lock that fails is logged and `f` runs without it.
+fn with_dir_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    let _held = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(".lock")))
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|error| tracing::warn!(%error, "could not lock the job facts"))
+        .ok();
+    // The lock goes when `_held` drops, after `f`.
+    f()
+}
+
+/// Facts that have the Stop facts in them. The app sets `recording.stopped_at` at Stop and
+/// no one else sets it, so it tells a record from Stop from a blank one that a worker made.
+fn has_stop_facts(facts: &JobFacts) -> bool {
+    facts.recording.stopped_at.is_some()
+}
+
+/// The app's write at Stop: the Stop facts, and the attempts that a faster worker wrote.
+fn write_stop_in(dir: &Path, facts: &JobFacts) -> Result<(), String> {
+    file_in(dir, &facts.job_id).ok_or("the job id is not a plain id")?;
+    with_dir_lock(dir, || {
+        let mut merged = facts.clone();
+        if let Some(on_disk) = read_in(dir, &facts.job_id) {
+            merged.attempts = on_disk.attempts;
+        }
+        write_in(dir, &merged)
+    })
+}
+
+/// The worker's write: its own attempts, and the Stop facts from the file when it has them.
+/// `facts` takes the merged record, so the next write starts from it.
+fn write_worker_in(dir: &Path, facts: &mut JobFacts) -> Result<(), String> {
+    file_in(dir, &facts.job_id).ok_or("the job id is not a plain id")?;
+    with_dir_lock(dir, || {
+        if let Some(mut on_disk) = read_in(dir, &facts.job_id).filter(has_stop_facts) {
+            on_disk.attempts = std::mem::take(&mut facts.attempts);
+            *facts = on_disk;
+        }
+        write_in(dir, facts)
+    })
 }
 
 fn write_in(dir: &Path, facts: &JobFacts) -> Result<(), String> {
@@ -661,7 +710,7 @@ impl Inner {
         if let Some(open) = facts.attempts.last_mut().filter(|a| a.outcome.is_none()) {
             open.checkpoint = counts;
         }
-        if let Err(error) = write_in(&self.dir, facts) {
+        if let Err(error) = write_worker_in(&self.dir, facts) {
             tracing::warn!(%error, "could not write the job facts");
         }
     }
@@ -819,6 +868,64 @@ mod tests {
         assert_eq!(error_kind("failed on C:\\a\\b", None), None);
         assert_eq!(error_kind("bad audio in a.wav", None), None);
         assert_eq!(error_kind("could not process Weekly Sync", Some("weekly sync")), None);
+    }
+
+    #[test]
+    fn a_worker_that_wrote_first_keeps_its_attempts_when_the_app_writes_the_stop_facts() {
+        let dir = temp_dir("worker-first");
+        let mut w = inner(&dir);
+        // The worker picked up the job before Stop wrote its facts: a blank record, one attempt.
+        w.update(&job(serde_json::json!({ "state": "transcribing" })), at(1));
+        let blank = read_in(&dir, "20261129100000000-1").unwrap();
+        assert!(!has_stop_facts(&blank) && blank.attempts.len() == 1);
+        write_stop_in(&dir, &JobFacts::at_stop(input(&[], None))).unwrap();
+        let after_app = read_in(&dir, "20261129100000000-1").unwrap();
+        assert_eq!(after_app.attempts.len(), 1, "the app kept the attempt");
+        assert_eq!(after_app.recording.audio_secs.recording, Some(3600.0));
+        // The worker writes again from the copy that it loaded before the app wrote.
+        w.update(&job(serde_json::json!({ "state": "complete" })), at(5));
+        let facts = read_in(&dir, "20261129100000000-1").unwrap();
+        assert_eq!(facts.recording.audio_secs.recording, Some(3600.0));
+        assert_eq!(facts.rolling.on, true);
+        assert_eq!(facts.kind.as_deref(), Some("call"));
+        assert_eq!(facts.attempts.len(), 1);
+        assert_eq!(facts.attempts[0].outcome.as_deref(), Some("complete"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_worker_that_starts_after_the_app_wrote_keeps_the_stop_facts() {
+        let dir = temp_dir("app-first");
+        write_stop_in(&dir, &JobFacts::at_stop(input(&[], None))).unwrap();
+        let mut w = inner(&dir);
+        w.update(&job(serde_json::json!({ "state": "transcribing" })), at(61));
+        w.update(&job(serde_json::json!({ "state": "complete" })), at(70));
+        let facts = read_in(&dir, "20261129100000000-1").unwrap();
+        assert_eq!(facts.recording.audio_secs.system, Some(3590.0));
+        assert_eq!(facts.recording.at_stop.power_source.as_deref(), Some("battery"));
+        assert_eq!(facts.attempts.len(), 1);
+        assert_eq!(facts.attempts[0].outcome.as_deref(), Some("complete"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_stop_facts_survive_a_write_from_a_copy_that_was_loaded_before_them() {
+        let dir = temp_dir("stale-copy");
+        let mut w = inner(&dir);
+        // The worker loads a blank record, and holds it while the app writes.
+        w.update(&job(serde_json::json!({ "state": "queued" })), at(1));
+        w.update(&job(serde_json::json!({ "state": "transcribing" })), at(2));
+        write_stop_in(&dir, &JobFacts::at_stop(input(&[span(CheckpointSource::Voice, 0, 60)], None))).unwrap();
+        assert!(w.facts.as_ref().is_some_and(|f| !has_stop_facts(f)), "the worker copy is stale");
+        // The sleep watch writes from the stale copy.
+        w.add_asleep(30.0);
+        let facts = read_in(&dir, "20261129100000000-1").unwrap();
+        assert!(has_stop_facts(&facts));
+        assert_eq!(facts.rolling.covered_secs.voice, Some(60.0));
+        assert_eq!(facts.attempts.last().unwrap().asleep_secs, Some(30.0));
+        // The worker copy took the merged record, so the next write keeps it too.
+        assert!(w.facts.as_ref().is_some_and(has_stop_facts));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
