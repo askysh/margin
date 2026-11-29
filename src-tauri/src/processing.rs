@@ -140,6 +140,54 @@ pub fn mark_untitled(job_id: &str) {
     let _ = std::fs::write(untitled_marker(job_id), b"");
 }
 
+/// Holds the title that the user typed or changed after Start, until the meeting is ready
+/// (D96). The job is queued with the title from Start, because that title makes the
+/// decode hints of the final pass, and the pieces of rolling transcription match those.
+fn title_marker(dir: &Path, job_id: &str) -> PathBuf {
+    dir.join(format!("{job_id}.title"))
+}
+
+/// Keep the title the user typed after Start. The job views show it, and `finish` puts it
+/// in the meeting file. It wins over the summary's title (D59), so the meeting is not
+/// marked untitled.
+pub fn save_title(job_id: &str, title: &str) {
+    if let Err(error) = save_title_in(&paths::drafts_dir(), job_id, title) {
+        tracing::warn!(%error, "could not keep the title that was typed during the meeting");
+    }
+}
+
+fn save_title_in(dir: &Path, job_id: &str, title: &str) -> std::io::Result<()> {
+    crate::fsutil::write_atomic(&title_marker(dir, job_id), title.trim().as_bytes(), Some(0o600))
+}
+
+fn saved_title_in(dir: &Path, job_id: &str) -> Option<String> {
+    let title = std::fs::read_to_string(title_marker(dir, job_id)).ok()?;
+    Some(title.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// The title to show for a job: the one the user typed after Start, while the marker
+/// exists, else the job's own.
+fn shown_title(dir: &Path, job_id: &str, job_title: Option<String>) -> Option<String> {
+    saved_title_in(dir, job_id).or(job_title)
+}
+
+/// Put the saved title into the frontmatter of a meeting that is ready, and drop the
+/// marker. The file name stays, as D59 does, so Obsidian links, the job times (D58) and
+/// Ask's chat key keep working. A failed job keeps the marker, because a retry writes the
+/// file again. If `set` fails, the marker stays and the next poll tries again.
+fn settle_title(dir: &Path, job_id: &str, state: JobState, out: &Path, set: impl Fn(&Path, &str) -> Result<(), String>) {
+    if !matches!(state, JobState::Complete | JobState::NeedsReview) {
+        return;
+    }
+    let Some(title) = saved_title_in(dir, job_id) else { return };
+    match set(out, &title) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(title_marker(dir, job_id));
+        }
+        Err(error) => tracing::warn!(%error, output = %out.display(), "could not put the typed title into the meeting"),
+    }
+}
+
 /// Held while a notes draft is written, and while `finish` moves it into the meeting file,
 /// so an edit can never land in a draft that was already moved.
 static DRAFTS: Mutex<()> = Mutex::new(());
@@ -276,8 +324,8 @@ pub fn job_views() -> Vec<JobView> {
         .map(|j| JobView {
             times: JobTimes::of(&j),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
+            title: shown_title(&paths::drafts_dir(), &j.id, j.title),
             id: j.id,
-            title: j.title,
             state: j.state,
             stage: j.stage,
             output_path: j.output_path,
@@ -348,10 +396,15 @@ pub fn spawn_watcher() {
                     let views = job_views();
                     let mut changed = false;
                     for view in &views {
-                        if last.get(&view.id) != Some(view) {
+                        let before = last.get(&view.id);
+                        if before != Some(view) {
                             changed = true;
                             if view.state.is_terminal() {
-                                finish(view, !first);
+                                // Announce a job once, when it ends. A later change of its view
+                                // (a draft or a title marker that `finish` removed) runs
+                                // `finish` again, with no second notice.
+                                let ended = before.map_or(true, |old| old.state != view.state);
+                                finish(view, !first && ended);
                             }
                         }
                     }
@@ -401,6 +454,7 @@ fn finish(job: &JobView, announce: bool) {
     let Some(output) = job.output_path.as_deref() else {
         return;
     };
+    settle_title(&paths::drafts_dir(), &job.id, job.state, Path::new(output), library::set_title);
     // A failed job may be retried, and a retry rewrites the file. Keep the drafts until a
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
@@ -492,6 +546,49 @@ mod tests {
     }
 
     use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("margin-processing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_title_typed_after_start_shows_in_the_job_and_is_put_in_the_file_when_it_is_ready() {
+        let dir = temp_dir("title");
+        let out = dir.join("m.md");
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("From Start".into()));
+        assert_eq!(shown_title(&dir, "j1", None), None);
+        save_title_in(&dir, "j1", "  Typed later \n").unwrap();
+        // The job views, and so the sidebar and "Meeting ready", show the typed title.
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("Typed later".into()));
+        assert_eq!(shown_title(&dir, "j1", None), Some("Typed later".into()));
+        assert_eq!(shown_title(&dir, "other", Some("Own".into())), Some("Own".into()));
+        // A job that is still running keeps the marker.
+        let set_seen = std::cell::RefCell::new(Vec::new());
+        let set = |path: &Path, title: &str| {
+            set_seen.borrow_mut().push((path.to_path_buf(), title.to_string()));
+            Ok(())
+        };
+        settle_title(&dir, "j1", JobState::Diarizing, &out, set);
+        assert!(set_seen.borrow().is_empty() && title_marker(&dir, "j1").exists());
+        // A failed job keeps it too: a retry writes the file again.
+        settle_title(&dir, "j1", JobState::Failed, &out, set);
+        assert!(set_seen.borrow().is_empty() && title_marker(&dir, "j1").exists());
+        // A title that could not be saved in the file stays for the next try.
+        settle_title(&dir, "j1", JobState::Complete, &out, |_, _| Err("locked".into()));
+        assert!(title_marker(&dir, "j1").exists());
+        // A ready meeting gets the title, and the marker goes.
+        settle_title(&dir, "j1", JobState::NeedsReview, &out, set);
+        assert_eq!(*set_seen.borrow(), vec![(out.clone(), "Typed later".to_string())]);
+        assert!(!title_marker(&dir, "j1").exists());
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("From Start".into()));
+        // A job with no marker calls nothing.
+        settle_title(&dir, "j2", JobState::Complete, &out, set);
+        assert_eq!(set_seen.borrow().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     fn job(json: serde_json::Value) -> jobs::ProcessingJob {
         let mut base = serde_json::json!({

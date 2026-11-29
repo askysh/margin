@@ -16,6 +16,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - A title edit, a speaker rename and an action-item tick keep the frontmatter properties
   that Margin does not use, such as `aliases`, `cssclasses` or `audio_retention: pinned`,
   with their order and comments. *Summarize again* puts those properties back too.
+- Transcribe during the meeting no longer stops for the rest of a meeting when it falls
+  behind. It keeps making pieces, oldest first, from the audio on disk, until you press
+  *Stop*. It stops early only when something fails, and it records why. How much this
+  shortens the wait after *Stop* in a real call is not measured yet (D95, #27).
+- A title that you type or change during a meeting no longer makes Margin transcribe the
+  earlier part of the meeting again after *Stop*. Margin uses the title from *Start* to
+  guide the transcript for the whole meeting, and puts your new title in the meeting when
+  it is ready. The file name comes from the title at *Start* (D96, #29).
 
 ## [0.0.11] - 2026-11-17
 

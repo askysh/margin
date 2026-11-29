@@ -54,12 +54,20 @@ pub struct RecorderView {
     pub level: u32,
     pub lines: Vec<LiveLine>,
     pub notes: String,
+    /// Rolling transcription, while it runs: how far it is behind, and why it stopped, if
+    /// it did. The UI does not show it yet.
+    pub rolling: Option<crate::rolling::Progress>,
 }
 
 struct Active {
     session: u64,
     kind: Kind,
+    /// The title now: the one typed in the window.
     title: Option<String>,
+    /// The title at Start. The job is queued with it, because the decode hints of the final
+    /// pass come from the job's title, and rolling transcription made its pieces with the
+    /// hints of Start (D96).
+    start_title: Option<String>,
     started_at: DateTime<Local>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<Result<(), String>>>,
@@ -82,6 +90,24 @@ pub struct Recorder {
 pub fn recorder() -> &'static Recorder {
     static R: OnceLock<Recorder> = OnceLock::new();
     R.get_or_init(Recorder::default)
+}
+
+/// The titles of a job at Stop (D96).
+#[derive(Debug, PartialEq)]
+struct JobTitles {
+    /// The title to queue the job with: the one at Start. The final pass makes its decode
+    /// hints from it, as rolling transcription did.
+    queued: Option<String>,
+    /// A title that is typed or changed after Start, and that the meeting must get. `None`
+    /// when the title did not change, or when it was cleared (the title of Start stays).
+    typed: Option<String>,
+}
+
+fn job_titles(start: Option<&str>, now: Option<&str>) -> JobTitles {
+    JobTitles {
+        queued: start.map(str::to_string),
+        typed: now.filter(|t| Some(*t) != start).map(str::to_string),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +141,7 @@ impl Recorder {
                 level: 0,
                 lines: vec![],
                 notes: String::new(),
+                rolling: None,
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -126,6 +153,7 @@ impl Recorder {
                 level: if a.stopping { 0 } else { capture::audio_level() },
                 lines: a.lines.clone(),
                 notes: a.notes.clone(),
+                rolling: a.rolling.as_ref().map(|r| r.progress()),
             },
         }
     }
@@ -144,10 +172,9 @@ impl Recorder {
     pub fn set_title(&self, title: Option<String>) {
         let changed = match self.active.lock().unwrap().as_mut().filter(|a| !a.stopping) {
             Some(a) => {
+                // Only the title of the meeting changes. Rolling transcription keeps the hints
+                // from Start (D96).
                 a.title = title.filter(|t| !t.trim().is_empty());
-                if let Some(rolling) = &a.rolling {
-                    rolling.set_title(a.title.clone());
-                }
                 true
             }
             None => false,
@@ -275,6 +302,7 @@ impl Recorder {
         *guard = Some(Active {
             session,
             kind,
+            start_title: title.clone(),
             title,
             started_at,
             stop,
@@ -316,10 +344,6 @@ impl Recorder {
             }
             if let Some(t) = title {
                 a.title = Some(t).filter(|t| !t.trim().is_empty());
-                // The job gets this title. Keep the rolling session on the same one.
-                if let Some(rolling) = &a.rolling {
-                    rolling.set_title(a.title.clone());
-                }
             }
             a.stop.store(true, Ordering::SeqCst);
             (a.handle.take(), a.rolling.take(), a.apple.take())
@@ -334,14 +358,16 @@ impl Recorder {
             apple.finish(Duration::from_secs(10));
         }
         // Pieces transcribed during the meeting; core transcribes the rest.
-        let checkpoint = rolling.and_then(|r| r.finish(crate::rolling::STOP_WAIT));
-        let (wav, title, started_at, draft, lines) = {
+        let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
+        let rolling_progress = rolling_done.map(|done| done.progress);
+        let (wav, titles, started_at, draft, lines) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), a.title.clone(), a.started_at, a.notes.clone(), a.lines.clone())
+            (a.wav.clone(), job_titles(a.start_title.as_deref(), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone())
         };
 
         let result = (|| {
@@ -358,9 +384,10 @@ impl Recorder {
             if let Err(error) = &capture_result {
                 tracing::warn!(%error, size, "capture ended with an error; processing what was recorded");
             }
+            let JobTitles { queued, typed } = titles;
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
-                title,
+                queued,
                 &wav,
                 notes_for_summarizer(&draft),
                 None,
@@ -383,8 +410,16 @@ impl Recorder {
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
                 format!("Couldn't queue the recording for processing: {e}. The audio is in {saved_in}.")
             })?;
-            if job.title.is_none() {
-                processing::mark_untitled(&job.id);
+            // A title typed after Start wins over the summary's title (D59), so the
+            // meeting is untitled only when nobody typed one.
+            match &typed {
+                Some(title) => processing::save_title(&job.id, title),
+                None if job.title.is_none() => processing::mark_untitled(&job.id),
+                None => {}
+            }
+            // What rolling transcription did for this job. A later step keeps it with the job.
+            if let Some(progress) = &rolling_progress {
+                tracing::info!(job = %job.id, behind_secs = progress.behind_secs, recorded_secs = progress.recorded_secs, stopped = ?progress.stopped, "rolling transcription at Stop");
             }
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
@@ -395,7 +430,7 @@ impl Recorder {
                 Some(&job.id),
                 jobs::active_job_count(),
             );
-            Ok(Stopped { job_id: job.id, title: job.title })
+            Ok(Stopped { job_id: job.id, title: typed.or(job.title) })
         })();
         let _ = pid::remove();
         let _ = pid::clear_recording_metadata();
@@ -787,6 +822,21 @@ pub fn orphaned_draft() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_title_typed_after_start_does_not_change_the_title_the_job_is_queued_with() {
+        use super::{job_titles, JobTitles};
+        let titles = |queued: Option<&str>, typed: Option<&str>| JobTitles { queued: queued.map(Into::into), typed: typed.map(Into::into) };
+        // No change.
+        assert_eq!(job_titles(Some("A"), Some("A")), titles(Some("A"), None));
+        assert_eq!(job_titles(None, None), titles(None, None));
+        // A title typed into a meeting that started with none.
+        assert_eq!(job_titles(None, Some("B")), titles(None, Some("B")));
+        // A title changed after Start.
+        assert_eq!(job_titles(Some("A"), Some("B")), titles(Some("A"), Some("B")));
+        // A title cleared after Start: the title of Start stays.
+        assert_eq!(job_titles(Some("A"), None), titles(Some("A"), None));
+    }
+
     use super::*;
 
     fn wav_with(samples: &[i16], path: &Path) {

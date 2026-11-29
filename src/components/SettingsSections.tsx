@@ -217,7 +217,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help="Most of the transcript is done by the time you press Stop, so a long meeting is ready in a few minutes, not an hour. Uses more battery while recording."
+      help="Margin transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording."
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />

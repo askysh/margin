@@ -1221,3 +1221,99 @@ The full comparison is in `docs/parity/app.md`.
 - The installer has no code signing certificate. SmartScreen warns at the first install,
   not at an update.
 - Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner.
+
+Decisions D67 to D94 are reserved for the open pull request #25. They are not in this file
+yet.
+
+### D95. Rolling transcription keeps going when it is behind
+- New fact against D47: D47 says the thread must stop when it is 8 minutes behind, to
+  protect the capture. The thread only reads the capture files. A thread that is behind
+  does not put the capture at more risk than a thread that keeps up. It can also keep its
+  backlog on disk, so it does not need memory for it.
+- New fact against D52: D52 says Best keeps up, with 298 s of compute for 660 s. That was
+  11 minutes of one call, replayed, on a debug build, with the Whisper `small` live
+  transcript. Issue #27 has the numbers from real use (Margin 0.0.11, MacBook Air M4):
+  - The thread gave up in 7 of 9 calls of 30 minutes or more.
+  - One second of stem audio cost 0.54 to 0.93 s of compute. The thread keeps up only
+    below 0.5.
+  - An idle Mac on AC power needed 442 s of compute for 480 s of one call.
+- Options:
+  - (a) Keep D47: stop for the rest of the meeting at 4 pieces of backlog.
+  - (b) Never stop for being behind. Make pieces, oldest first, until Stop.
+  - (c) As (b), and also use a lighter model for rolling. Not measured, and core takes a
+    piece only when its settings match the final pass. The model is one of the settings.
+- Pick: **(b)**.
+  - Each source keeps one window in memory, at most 1.5 pieces (what `piece_cut::cut`
+    reads). The rest of the backlog stays in the stem file.
+  - The next piece is the oldest one by start sample, across the sources and the pieces
+    that must be done again (D60). Then the pieces done are the earliest audio with no
+    gap, and what is left for the final pass is the newest audio.
+  - The thread stops early only for a real failure, and records the reason: the model
+    file is gone, a piece panics, or 3 pieces fail in a row.
+  - It keeps the utility priority, and Stop still waits at most 20 s for the piece in
+    progress. It never touches the capture.
+  - The progress has `behind_secs` and `recorded_secs`, and the `rolling` event now also
+    comes from an idle thread (at most every 30 s, when a value changed). The recorder
+    view has the progress. The window does not show it yet.
+- Not measured yet: the effect of this change on the wait after Stop in a real call. A
+  thread that is behind at Stop leaves the same work as before, and a thread that keeps
+  making pieces leaves less. How much less depends on the Mac. Measure on a real call, on
+  battery, with the Apple Speech live transcript on.
+- Cost: a thread that is always behind uses the GPU for the whole meeting, and the heat and
+  the battery go with it. No one measured that on a real call (D47 asks for it still).
+
+### D96. The decode hints from Start hold for the whole meeting
+- New fact against D60: issue #29. On 2026-11-25 (a 74-minute call) the title was typed
+  at minute 31. Core rejected 27 of 47 pieces at Stop, and the wait was 67 minutes. D60
+  does a stale piece again only when the thread has no new piece to make, so it did 3.
+  The same 8 minutes of a real call, processed twice: 429 s of Whisper time without a
+  title and 491 s with it, and 826 and 823 words. A title in the prompt cost up to 14%
+  more time and gave about the same words. Part of the 14% can be heat.
+- Options (from the issue):
+  - (a) Use the hints from Start for the whole meeting, in rolling and in the final pass.
+  - (b) Keep the hints, and make core accept a span whose hints are a subset of the final
+    hints. This needs a change in core.
+  - (c) Keep D60, and give the stale pieces a share of the thread's time when it is behind.
+    This costs compute that the thread does not have.
+- Pick: **(a)**.
+  - `rolling::start` makes the hints once, from the title at Start. A title typed or
+    changed later never changes them, and never changes the settings fingerprint.
+  - Core makes the hints of the final pass from the job's title. So the recorder queues
+    the job with the title from Start. A title that is different at Stop is kept as
+    `drafts/<job>.title`.
+  - The sidebar, the processing view and "Meeting ready" show the typed title while the
+    marker exists. When the meeting is ready (Complete or NeedsReview), `finish` puts the
+    title in the frontmatter, as D59 does, and removes the marker. A failed job keeps the
+    marker, so a retry applies it. If the file cannot be changed, the marker stays and the
+    next poll tries again.
+  - The typed title wins over the summary's title (D59). The meeting is not marked
+    untitled.
+  - A Settings change during the meeting still makes pieces stale, as D60 says. The hints
+    are made again then, from the title at Start and the new config.
+- Costs:
+  - The file name comes from the title at Start. With no title at Start, it comes from
+    core's fallback title (the first words of the transcript). The title in the
+    frontmatter is the typed one.
+  - A title that is cleared after Start does not clear the meeting's title: the title at
+    Start stays.
+  - The hints of the final pass have no words of a title that is typed later. The measured
+    effect on the words was nil (826 against 823), so this is not expected to matter.
+- Other inputs of core's settings fingerprint (`settings_fingerprint` and
+  `build_decode_hints`, checked in the pinned core, 209265f):
+  - The transcription settings (`config.transcription`) and the engine: they change when
+    the user saves Settings during the meeting. The thread reads the config file's
+    modification time every loop and does the pieces again (D60). Unchanged.
+  - The identity name and aliases: core adds them to the hints only when
+    `user_is_participant` is true, and that needs an attendee. Margin passes no attendees,
+    because it turns the calendar off (D9). So the identity is never in the hints.
+  - A calendar match at the final pass: core looks up an event with the calendar
+    integration, and Margin sets `calendar.enabled = false`. So no event is found, and the
+    calendar title and the attendees are never in the hints.
+  - The vocabulary store (`vocabulary.toml`): it is in the hints, and the user can change
+    it in Settings during the meeting. Changed with this decision: the thread now watches
+    the vocabulary file's modification time too, and makes the hints again when it
+    changes, as for the config file. A change in the last minute before Stop can still
+    leave pieces that do not match, as for D60.
+  - The minutes CLI or MCP can change the config or the vocabulary of Margin's folders
+    during a meeting. They have the same effect as Settings.
+  - The core version is part of the fingerprint. It cannot change during a meeting.
