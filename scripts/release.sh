@@ -121,8 +121,10 @@ HELPER="$APP/Contents/MacOS/calendar-events"
 [[ -x "$HELPER" ]] || die "the app has no Contents/MacOS/calendar-events helper"
 codesign --verify --strict --verbose=2 "$HELPER" || die "the Calendar helper is not signed"
 helper_entitlements="$(codesign -d --entitlements - "$HELPER" 2>/dev/null)"
+# Not a failure: it is not known yet whether macOS needs the entitlement on the helper or
+# only on the app that starts it. The first signed build with the switch on tells (D67).
 grep -q "com.apple.security.personal-information.calendars" <<<"$helper_entitlements" \
-  || die "the Calendar helper is signed without the Calendars entitlement"
+  || printf '[WARN] %s\n' "the Calendar helper is signed without the Calendars entitlement. Test 'Start notes from my calendar' on this build before you publish." >&2
 helper_details="$(codesign -d --verbose=2 "$HELPER" 2>&1)"
 grep -q "flags=.*runtime" <<<"$helper_details" || die "the Calendar helper is signed without the hardened runtime"
 details="$(codesign -d --verbose=2 "$APP" 2>&1)"
