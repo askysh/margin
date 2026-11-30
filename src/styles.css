@@ -440,6 +440,7 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 .md-link-btn:hover { color: var(--rule); }
 .ask-error .md, .ask-setup .md { font-size: inherit; color: inherit; }
 .ask-error .md p, .ask-setup .md p { margin: 0; }
+.ask-setup .ask-engine { margin: 6px 0 8px; font-size: 12.5px; color: var(--ink-2); }
 .menu-compact { width: 190px; }
 .menu-compact strong { font-weight: 500; font-size: 13px; }
 .menu button.danger strong { color: var(--tally); }
