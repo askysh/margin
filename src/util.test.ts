@@ -26,14 +26,14 @@ describe("speakerNames", () => {
 
 describe("tildify", () => {
   test("replaces a recognizable home", () => {
-    expect(tildify("/Users/sam/Documents/Meetings")).toBe("~/Documents/Meetings");
-    expect(tildify("/home/sam/notes")).toBe("~/notes");
-    expect(tildify("C:\\Users\\sam\\Meetings")).toBe("~\\Meetings");
+    expect(tildify("/Users/user/Documents/Meetings")).toBe("~/Documents/Meetings");
+    expect(tildify("/home/user/notes")).toBe("~/notes");
+    expect(tildify("C:\\Users\\user\\Meetings")).toBe("~\\Meetings");
   });
 
   test("leaves a path outside the home, and a longer name that only starts with it", () => {
-    expect(tildify("/Volumes/Work/Meetings", "/Users/sam")).toBe("/Volumes/Work/Meetings");
-    expect(tildify("/Users/samuel/Meetings", "/Users/sam")).toBe("/Users/samuel/Meetings");
+    expect(tildify("/Volumes/Work/Meetings", "/Users/user")).toBe("/Volumes/Work/Meetings");
+    expect(tildify("/Users/username/Meetings", "/Users/user")).toBe("/Users/username/Meetings");
   });
 
   test("an explicit home wins over the guess", () => {
@@ -46,9 +46,9 @@ describe("tildify", () => {
     expect(tildify("/var/folders/x/home")).toBe("~");
     expect(tildify("/var/folders/x/homework")).toBe("/var/folders/x/homework");
     // A recognizable shape wins over the learned home.
-    expect(tildify("/Users/sam/Documents")).toBe("~/Documents");
+    expect(tildify("/Users/user/Documents")).toBe("~/Documents");
     // A recognizable default folder (Windows with Documents in OneDrive) teaches nothing.
-    learnHome("C:\\Users\\sam\\OneDrive\\Documents\\Meetings");
+    learnHome("C:\\Users\\user\\OneDrive\\Documents\\Meetings");
     expect(tildify("/var/folders/x/home/Documents/Meetings")).toBe("/var/folders/x/home/Documents/Meetings");
   });
 });

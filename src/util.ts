@@ -23,7 +23,7 @@ export function tildify(path: string, home?: string): string {
   const h = home ?? guessHome(path) ?? knownHome;
   if (!h || !path.startsWith(h)) return path;
   const rest = path.slice(h.length);
-  // `/Users/samuel` only starts with `/Users/sam`: it is another folder.
+  // `/Users/username` only starts with `/Users/user`: it is another folder.
   return rest === "" || /^[\\/]/.test(rest) ? "~" + rest : path;
 }
 

@@ -1770,7 +1770,7 @@ decision says what differs from the pull request.
   the app learns it at boot from the default meetings folder, which is always
   `<home>/Documents/Meetings` (`paths::default_output_dir`). A known shape wins, because
   Windows can move Documents into OneDrive. A longer folder name that only starts with the
-  home (`/Users/samuel` for `/Users/sam`) is not shortened.
+  home (`/Users/username` for `/Users/user`) is not shortened.
 - Cost: one more command at boot, before `boot`.
 
 ### D79. Search shows the spelling it used

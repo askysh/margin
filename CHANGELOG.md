@@ -59,8 +59,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Placeholder text and the chip of an unnamed speaker have more contrast. They meet WCAG AA
   in the light and the dark theme.
 - Paths show `~` for a home folder outside `/Users`, such as `/home/<name>` or
-  `C:\Users\<name>`. A folder such as `/Users/samuel` is no longer shown as `~uel` when the
-  home is `/Users/sam` (D78).
+  `C:\Users\<name>`. A folder such as `/Users/username` is no longer shown as `~name` when the
+  home is `/Users/user` (D78).
 
 ### Fixed
 
