@@ -698,7 +698,7 @@ fn spawn_ticker(session: u64) {
                     // The window may be hidden behind the chip, or the chip may be out of
                     // sight (a full-screen call). A person who keeps talking must hear of it.
                     let (title, body) = ended_by_itself_notice(result.is_ok(), reason.as_deref(), result.as_ref().err());
-                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None });
+                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
                     events::emit(events::SHOW_MAIN, ());
                     return;
                 }
@@ -769,19 +769,19 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
             Event::RemoteSilent { text, notify } => {
                 tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None });
+                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::Stalled { notify } => {
                 tracing::warn!("no audio file grew for 15 seconds during a recording");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None });
+                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::MicSilent { notify } => {
                 tracing::warn!("the microphone track is almost silent");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None });
+                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::MicHeard => tracing::info!("the microphone is heard again"),

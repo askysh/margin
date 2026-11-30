@@ -229,13 +229,18 @@ pub fn show_main(app: &AppHandle) {
 /// With the recording chip on, the window stays away and the chip shows. Otherwise the
 /// notepad comes forward, as before. An error always brings the window, so you see it.
 pub fn start_outside(app: &AppHandle, kind: Kind) {
+    start_outside_with(app, move || ops::start_recording(kind, None).map(drop));
+}
+
+/// `start_outside` for a start that `run` does, such as notes for a calendar event.
+pub fn start_outside_with(app: &AppHandle, run: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let chip = crate::prefs::load().recording_chip();
     if !chip {
         show_main(app);
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(error) = ops::start_recording(kind, None) {
+        if let Err(error) = run() {
             if chip {
                 show_main(&app);
             }

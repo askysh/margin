@@ -508,6 +508,7 @@ fn failure_notice(job_id: &str) -> events::Notice {
         meeting: None,
         call_app: None,
         job: Some(job_id.to_string()),
+        calendar: None,
     }
 }
 
@@ -544,6 +545,7 @@ fn finish(job: &JobView, announce: bool) {
             meeting: Some(output.to_string()),
             call_app: None,
             job: None,
+            calendar: None,
         });
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();

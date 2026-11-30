@@ -37,7 +37,19 @@ pub mod ops {
         })
     }
 
+    /// The QA bridge and the developer CLI save here. They have no app to ask with, so
+    /// turning on the calendar is refused (calendar_access.rs).
     pub fn save_settings(settings: corecfg::AppSettings) -> Res<corecfg::AppSettings> {
+        save_settings_with(settings, &crate::calendar_access::refuse_in_bridge)
+    }
+
+    /// `ask` raises the Calendars prompt. It runs before anything is saved, and without
+    /// the save lock, because it can wait up to 2 minutes for an answer.
+    pub fn save_settings_with(
+        settings: corecfg::AppSettings,
+        ask: &dyn Fn() -> Res<crate::calendar_access::Access>,
+    ) -> Res<corecfg::AppSettings> {
+        crate::calendar_access::gate(settings.calendar, corecfg::load().calendar.enabled, ask)?;
         static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one_at_a_time = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let first_save = !corecfg::exists();
@@ -239,6 +251,12 @@ pub mod ops {
         Ok(view)
     }
 
+    /// Start notes for a calendar offer: a call under the event's title, and its call
+    /// link when that is an `https://` link (calendar_watch.rs).
+    pub fn start_calendar_notes(offer: crate::events::CalendarOffer) -> Res<RecorderView> {
+        crate::calendar_watch::start_notes(&offer)
+    }
+
     /// The live view's control: hide the window, so only the chip shows.
     pub fn shrink_to_chip() -> Res<()> {
         crate::events::emit(crate::events::SHRINK_TO_CHIP, ());
@@ -273,6 +291,7 @@ pub mod ops {
                     meeting: None,
                     call_app: None,
                     job: None,
+                    calendar: None,
                 });
                 Err(e)
             }
@@ -590,6 +609,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "summary_backends" => out(ops::summary_backends()),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
+        // The bridge has no calendar, and it never opens a link in a browser.
+        "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
         "recorder_view" => out(ops::recorder_view()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
@@ -653,7 +674,18 @@ pub mod tauri_cmds {
     }
 
     cmd!(boot() -> ops::Boot);
-    cmd!(save_settings(settings: corecfg::AppSettings) -> corecfg::AppSettings);
+    /// Turning on the calendar asks macOS for access first. The prompt must follow the
+    /// click, so the window comes forward, and the wait runs here on the blocking pool.
+    #[tauri::command]
+    pub async fn save_settings(app: tauri::AppHandle, settings: corecfg::AppSettings) -> Res<corecfg::AppSettings> {
+        blocking(move || {
+            ops::save_settings_with(settings, &|| {
+                crate::tray::show_main(&app);
+                Ok(crate::calendar_access::request(&app))
+            })
+        })
+        .await
+    }
     cmd!(settings_options() -> ops::SettingsOptions);
     cmd!(save_app_prefs(prefs: prefs::AppPrefs) -> prefs::AppPrefs);
     cmd!(folder_choices() -> ops::FolderChoices);
@@ -666,6 +698,7 @@ pub mod tauri_cmds {
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
+    cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
     cmd!(shrink_to_chip() -> ());

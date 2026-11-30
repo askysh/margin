@@ -2,9 +2,8 @@
 
 mod applespeech;
 mod audio;
-// Settings calls it in the next step of D67. Until then nothing uses it.
-#[allow(dead_code)]
 mod calendar_access;
+mod calendar_watch;
 mod calldetect;
 mod capturenotice;
 mod capturewatch;
@@ -140,6 +139,7 @@ fn main() {
             // Windows cannot record a call yet (D61), so it does not suggest one.
             if cfg!(target_os = "macos") {
                 calldetect::spawn();
+                calendar_watch::spawn();
             }
             updater::spawn(&handle);
             Ok(())
@@ -186,6 +186,7 @@ fn main() {
             commands::tauri_cmds::toggle_notepad,
             commands::tauri_cmds::chip_open_notes,
             commands::tauri_cmds::chip_stop,
+            commands::tauri_cmds::start_calendar_notes,
             chip::chip_hello,
             chip::chip_width,
             chip::chip_drag_start,

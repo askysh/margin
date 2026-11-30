@@ -32,6 +32,7 @@ pub fn spawn() {
                         meeting: None,
                         call_app: Some(app.clone()),
                         job: None,
+                        calendar: None,
                     });
                 }
                 last = now;

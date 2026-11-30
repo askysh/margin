@@ -35,6 +35,16 @@ pub const SHOW_MAIN: &str = "__show-main";
 /// A system notification for the host to show (the QA bridge only queues it).
 pub const NOTIFY: &str = "notify";
 
+/// A calendar event that Margin offers to take notes for (calendar_watch.rs). The page gets
+/// it as the `calendar-upcoming` event and sends it back to start the notes.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct CalendarOffer {
+    pub title: String,
+    pub start: String,
+    pub url: Option<String>,
+    pub attendees: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Notice {
     pub title: String,
@@ -46,6 +56,9 @@ pub struct Notice {
     /// The job a failure notification is about. A click opens it in the window.
     #[serde(default)]
     pub job: Option<String>,
+    /// Set for "a calendar event starts": the notification offers Start notes.
+    #[serde(default)]
+    pub calendar: Option<CalendarOffer>,
 }
 
 pub fn notify(notice: Notice) {
