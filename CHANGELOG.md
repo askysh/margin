@@ -9,6 +9,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Start notes from my calendar*, in Settings → Recording and on the last setup step, off
+  by default, macOS only. When you switch it on, macOS asks for Calendars access first.
+  When a meeting with a call link or two or more attendees starts, a banner and a
+  notification offer *Start notes*. It records the call under the event's title and opens
+  the call link. A meeting with no typed title takes the event's title. Transcribing
+  during the meeting keeps working with the calendar on (D67, D74).
 - During a call, the live view and the recording chip warn when Margin has not heard the
   other side for a long time while you speak, and when no audio comes in at all. A
   notification comes when no audio comes in, and when the other side was never heard. It

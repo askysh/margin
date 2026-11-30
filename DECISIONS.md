@@ -57,6 +57,8 @@ Product and technical decisions made without asking. Each one lists the options 
   after processing.
 
 ## D9. Calendar lookup is off in v1
+- **Changed by D67:** the calendar comes back as a switch, off by default, with its own
+  permission step in the foreground.
 - minutes-core matches a recording to the calendar event at the same time, through an
   EventKit helper. It runs inside the background processing worker, so it would raise a
   Calendars permission prompt in the middle of processing, with no explanation in the UI.
@@ -1697,6 +1699,89 @@ Each decision in this section comes from pull request #25 (author Sumanth Udupi)
 ported the feature by hand onto the code of 0.0.12, not with a merge. The first line of each
 decision says what differs from the pull request.
 
+### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- Ported from pull request 25. Differs:
+  - The helper comes from the pinned minutes-core, not from a vendored copy, and the app
+    asks for access in its own process: the helper of core v0.34.2 never asks.
+  - The rolling thread makes its decode hints with the same calendar lookup as core's
+    final pass, so that the calendar does not bring issue #29 back.
+  - The QA bridge and the dev CLI refuse the switch by design, not with a flag.
+  - The offer uses the path of the call banner: an in-app banner, and a notification with
+    *Start notes*.
+- New fact against D9: the owner asked for it. Google Meet runs in a browser, so the call
+  banner (process names) never sees it, and meetings were named with the first words
+  spoken. A calendar event has the title, the people and the call link. D9's reason was a
+  prompt that nobody asked for, in the middle of processing. With this decision, the prompt
+  follows the click that asks for it.
+- Options: keep the calendar off, turn it on for everyone, or a switch with its own
+  permission step.
+- Pick: **a switch**, *Start notes from my calendar* in Settings → Recording and on the
+  last setup step (D74), off by default. Not offered on Windows.
+  - **Access.** Turning the switch on brings the window forward and asks macOS for full
+    Calendars access before anything is saved (`calendar_access.rs`, and
+    `calendar/calendar-access.swift`, a static library that `build.rs` links into the app).
+    Margin then reads the answer through the helper's `--status`, for up to 2 minutes. Only
+    full access saves. Denied, restricted, write-only, no answer and a missing helper leave
+    the switch off, with one sentence that says which. Turning it off never asks.
+  - **Config.** The switch sets core's `calendar.enabled`,
+    `calendar.use_event_title_for_meeting_title` and `calendar.require_attendees_or_url`
+    together. So the worker names a meeting with no typed title from its event, and ignores
+    focus blocks.
+  - **The helper.** `build.rs` compiles core's `scripts/calendar-events.swift` with its
+    `calendar-helper-Info.plist`, with core's own flags, from cargo's checkout of the pin.
+    It finds the checkout with `cargo metadata --offline`, as the tests do (`coresrc.rs`).
+    No core file is in this repository. The build stops with a message when the files are
+    not there. Tauri bundles the helper as a second `externalBin` for macOS, next to
+    `margin-speech`. Core looks for it beside the binary first. `tauri.windows.conf.json`
+    sets `externalBin` to null, so the Windows build never asks for it.
+  - **Signing.** `entitlements.plist` gets `com.apple.security.personal-information.calendars`,
+    as upstream's app has. `release.sh` fails when the app lacks it, and when
+    `Contents/MacOS/calendar-events` is missing, unsigned or without the hardened runtime.
+    It only warns when the helper lacks the entitlement, as it is not known whether macOS
+    needs it on the helper.
+  - **The watcher.** `calendar_watch.rs` checks every 30 s while setup is done, nothing
+    records and the switch is on (`schedule_events(5, 2)`). An event that starts within a
+    minute, or started up to 5 minutes ago, and has a call link or two or more attendees,
+    gets one offer: a banner, and a notification with *Start notes*. *Start notes* starts a
+    call recording under the event's title, then opens the call link when it is an
+    `https://` link. Nothing records without that click.
+  - **Rolling transcription.** With the calendar on, core's final pass looks up the event
+    at the job's `recording_started_at`, and puts its title and attendees into the decode
+    hints. The rolling thread makes its hints with
+    `transcript_checkpoint::decode_hints_for_queued_meeting_at`, the fixed title (D96) and
+    the same start time that the recorder gives the job. So the hints of the pieces and of
+    the final pass match. The lookup runs the helper for up to 3 s, so it runs only on the
+    rolling thread, when the first piece starts and after a change of the config or the
+    vocabulary (D60). Start, capture and Stop make no hints. With the calendar off, the
+    lookup finds no event, and the hints are the same as before.
+  - `use_event_title_for_meeting_title` changes only the title of the meeting. A typed or
+    queued title wins, and the decode title stays the fixed title.
+- Costs:
+  - Core reads the calendar from the worker and the rolling thread too, as D9 said. With
+    access granted in the foreground first, that read raises no prompt.
+  - When the calendar changes between the first piece and Stop (a new title, a new
+    attendee, a new event at the same time), or a helper call runs past 3 s at one of the
+    two lookups, the hints differ. Core then rejects the pieces and transcribes the whole
+    meeting after Stop, as in issue #29. Core has no public way to take the event that the
+    rolling thread found, so Margin cannot pin it.
+  - A first piece that starts less than 60 s after Start makes core look up the events
+    around now, not around the start. With pieces of 120 s, this does not happen in the
+    app.
+  - A config file with no `[calendar] enabled` key turns core's lookup on, as core's
+    default is on. Margin always writes the key.
+- Not tested:
+  - The prompt, the grant, and a read of a real calendar. No test, e2e check or manual run
+    started the real helper. The e2e pass runs a copy of the binary with a fake helper
+    beside it, and `scripts/e2e/calendar-rolling.mjs` proves with a fake helper that core
+    takes the rolling pieces with the calendar on.
+  - Whether Tauri signs the helper with the entitlements file, whether the grant to Margin
+    covers the helper that it starts, and whether the prompt names Margin. Only a signed
+    build with a real calendar shows these.
+  - The banner and the notification against a real calendar.
+  - Core's helper reads the call link from the event's location. A Google Meet link that
+    is only in the event's notes or conference data is not seen. Such an event qualifies by
+    its attendees, and *Start notes* records without opening the call.
+
 ### D68. A silent microphone gets a warning thirty seconds in
 - Ported from pull request 25 (the final rule of its commit `38b7a84`). Differs: the rule is a
   third rule of `capturewatch.rs` (D99), not a separate event and banner. The chip and the
@@ -1740,6 +1825,17 @@ decision says what differs from the pull request.
 - Cost: a key on a focused button, for example in a dialog, also goes to the notes.
 - Not tested: the caret in the real WebKit view after Settings closes. The e2e pass checks
   the focus.
+
+### D74. Setup offers the calendar switch
+- Ported from pull request 25, the calendar part only. The Margin Desk and Knowledge lines
+  and the new shortcut wording are not ported.
+- New fact: the calendar switch (D67) is off on a new install, so nobody would find it.
+- Pick: the last setup step has the switch *Start notes from my calendar*, off, with the
+  line that macOS asks to read the calendar when it is switched on. It saves at once
+  through `save_settings`, which asks macOS and refuses without access. The step then
+  shows the refusal, and the switch stays off. While macOS asks, the switch and *Finish*
+  are disabled.
+- The switch is not offered on Windows, where calls cannot be recorded (D61).
 
 ### D76. UNKNOWN is shown as "Unknown speaker"
 - Ported from pull request 25 with no change.
