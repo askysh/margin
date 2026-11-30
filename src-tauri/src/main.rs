@@ -2,6 +2,9 @@
 
 mod applespeech;
 mod audio;
+// Settings calls it in the next step of D67. Until then nothing uses it.
+#[allow(dead_code)]
+mod calendar_access;
 mod calldetect;
 mod capturenotice;
 mod capturewatch;
