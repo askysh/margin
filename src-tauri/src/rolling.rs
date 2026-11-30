@@ -2,9 +2,12 @@
 //!
 //! While a meeting records, a background thread transcribes each source in pieces of
 //! about two minutes: the mic and call stems for a call, the recording itself in person.
-//! Each piece goes through core's `transcript_checkpoint::transcribe_span`, which uses the
-//! same chunking, model and settings as the final pass. A piece ends where core's chunker
-//! resets (piece_cut.rs), so its chunks, and so its words, are those of the final pass.
+//! Each piece goes through core's `transcript_checkpoint::SpanTranscriber`, which uses the
+//! same chunking, model and settings as the final pass. One transcriber serves the whole
+//! meeting, both sources, so the model loads once. The worker owns it, and it is dropped
+//! when the thread ends, so the model is out of memory before the job's own worker loads
+//! it. A piece ends at a cut of core's decode plan (piece_cut.rs), so its decode groups,
+//! and so its words, are those of the final pass. Core accepts a piece only then.
 //! At Stop, the finished pieces go to the job as a transcript checkpoint, and core
 //! transcribes only what they don't cover, usually the last minute or two. Core checks
 //! every piece against the final audio and settings, and transcribes again any range whose
@@ -24,7 +27,8 @@
 //!
 //! The thread can fall behind, because Whisper can need more than one second of compute
 //! for each second of stem audio. It does not stop for that (D95). The backlog stays in
-//! the stem file. Each source keeps at most one window of samples in memory, and the
+//! the stem file. Each source keeps at most one window of samples in memory
+//! (`piece_cut::MAX_WINDOW`), and the
 //! thread makes the oldest piece first until Stop. It stops early only for a real
 //! failure: the model file is gone, a piece panics, or 3 pieces fail in a row. The
 //! reason goes into `Progress::stopped`.
@@ -38,7 +42,7 @@
 use crate::{corecfg, events, piece_cut, prefs};
 use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
-use minutes_core::transcript_checkpoint::{self as checkpoint, CheckpointSource, CheckpointSpan, TranscriptCheckpoint};
+use minutes_core::transcript_checkpoint::{self as checkpoint, CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -237,7 +241,32 @@ fn model_path(cfg: &Config) -> PathBuf {
 /// config file, and the vocabulary file. Reading them every 2 s would cost more.
 type Stamp = (Option<SystemTime>, Option<SystemTime>);
 
-type TranscribeFn = dyn FnMut(&[f32], u64, CheckpointSource, &Config, &DecodeHints) -> Result<CheckpointSpan, String> + Send;
+/// Makes pieces for one meeting with fixed settings and hints. It may hold the model, so
+/// the worker drops it as soon as the inputs change and when its thread ends.
+trait PieceTranscriber: Send {
+    fn transcribe(&mut self, samples: &[f32], start: u64, source: CheckpointSource) -> Result<CheckpointSpan, String>;
+}
+
+/// Core's `SpanTranscriber`. It loads one Whisper context when the first piece comes, and
+/// releases it when this value drops.
+struct CoreTranscriber {
+    inner: Option<SpanTranscriber>,
+}
+
+impl PieceTranscriber for CoreTranscriber {
+    fn transcribe(&mut self, samples: &[f32], start: u64, source: CheckpointSource) -> Result<CheckpointSpan, String> {
+        let inner = self.inner.as_mut().ok_or("the transcriber is released")?;
+        inner.transcribe_span(samples, start, source).map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for CoreTranscriber {
+    fn drop(&mut self) {
+        // Drop the model first, then say so: the log shows the order against the job's own load.
+        self.inner.take();
+        tracing::info!("rolling transcription released the model");
+    }
+}
 
 /// What the worker needs from the machine. A test gives it fakes, so that no test reads
 /// the owner's config, vocabulary or models folder, or runs Whisper.
@@ -247,7 +276,8 @@ struct Env {
     model_ready: Box<dyn Fn(&Config) -> bool + Send>,
     /// The decode hints of a queued meeting with this title (the fixed title, never a later one).
     hints: Box<dyn Fn(Option<&str>, &Config) -> DecodeHints + Send>,
-    transcribe: Box<TranscribeFn>,
+    /// Makes a transcriber for these settings and hints.
+    new_transcriber: Box<dyn Fn(&Config, &DecodeHints) -> Box<dyn PieceTranscriber> + Send>,
 }
 
 fn real_env() -> Env {
@@ -257,9 +287,7 @@ fn real_env() -> Env {
         load_config: Box::new(corecfg::load),
         model_ready: Box::new(|cfg| model_path(cfg).exists()),
         hints: Box::new(|title, cfg| checkpoint::decode_hints_for_queued_meeting(title, None, cfg)),
-        transcribe: Box::new(|samples, start, source, cfg, hints| {
-            checkpoint::transcribe_span(samples, start, source, cfg, hints).map_err(|e| e.to_string())
-        }),
+        new_transcriber: Box::new(|cfg, hints| Box::new(CoreTranscriber { inner: Some(SpanTranscriber::new(cfg, hints)) })),
     }
 }
 
@@ -292,6 +320,11 @@ struct Worker {
     stop: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     env: Env,
+    /// The transcriber for `inputs`. Made before a piece, and dropped when `inputs` change.
+    /// It lives here only, so it ends with the thread.
+    transcriber: Option<Box<dyn PieceTranscriber>>,
+    /// The most samples a source keeps in memory.
+    max_window: usize,
     failures_in_a_row: u32,
     gave_up: bool,
     /// When and with which values the thread last told the UI.
@@ -313,6 +346,8 @@ impl Worker {
             stop,
             shared,
             env,
+            transcriber: None,
+            max_window: piece_cut::MAX_WINDOW,
             failures_in_a_row: 0,
             gave_up: false,
             emitted: None,
@@ -327,9 +362,17 @@ impl Worker {
                     self.emit_if_changed();
                     self.sleep(READ_EVERY);
                 }
-                Step::Stopped => return,
+                Step::Stopped => break,
             }
         }
+        // The model goes out of memory here, before the thread ends and Stop goes on.
+        self.transcriber = None;
+    }
+
+    /// The transcriber for the current inputs. It is made the first time a piece needs it.
+    fn transcriber(&mut self) -> &mut dyn PieceTranscriber {
+        let (env, cfg, inputs) = (&self.env, &self.cfg, &self.inputs);
+        self.transcriber.get_or_insert_with(|| (env.new_transcriber)(cfg, &inputs.hints)).as_mut()
     }
 
     /// One unit of work, or `Idle`. It reads no clock and starts no thread, so a test can
@@ -380,10 +423,9 @@ impl Worker {
         Step::Worked
     }
 
-    /// The most samples a source keeps in memory: what `piece_cut::cut` reads at most, in
-    /// whole 100 ms windows.
+    /// The most samples a source keeps in memory, on the 100 ms grid.
     fn window_cap(&self) -> usize {
-        (self.piece + self.piece / 2) / piece_cut::WINDOW * piece_cut::WINDOW
+        self.max_window / piece_cut::WINDOW * piece_cut::WINDOW
     }
 
     /// Fixes the title for the hints when the first piece starts, and makes the hints from
@@ -396,7 +438,12 @@ impl Worker {
         let title = shared.title.clone();
         shared.fixed_title = Some(title.clone());
         drop(shared);
-        self.inputs.hints = (self.env.hints)(title.as_deref(), &self.cfg);
+        let hints = (self.env.hints)(title.as_deref(), &self.cfg);
+        if hints != self.inputs.hints {
+            // The old transcriber has the old hints. Release its model first.
+            self.transcriber = None;
+        }
+        self.inputs.hints = hints;
     }
 
     /// The title that the hints come from: the fixed one, or the one now before the first
@@ -423,6 +470,8 @@ impl Worker {
         let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.hints_title().as_deref(), &cfg) };
         if inputs != self.inputs {
             tracing::info!(model = %cfg.transcription.model, "rolling transcription: the settings changed; earlier pieces are done again");
+            // The old transcriber has the old model. Drop it before a new one loads its own.
+            self.transcriber = None;
         }
         self.inputs = inputs;
         self.cfg = cfg;
@@ -431,7 +480,8 @@ impl Worker {
     /// The oldest piece to make, or `None`.
     fn next_unit(&self) -> Option<Unit> {
         // (start sample, 0 for a new piece and 1 for a piece again, index)
-        let fresh = self.sources.iter().enumerate().filter_map(|(i, t)| Some(((t.next_start, 0u8, i), Unit::New { i, cut: t.next_cut(self.piece)? })));
+        let cap = self.window_cap();
+        let fresh = self.sources.iter().enumerate().filter_map(|(i, t)| Some(((t.next_start, 0u8, i), Unit::New { i, cut: t.next_cut(self.piece, cap)? })));
         let shared = lock(&self.shared);
         let again = shared
             .done
@@ -448,7 +498,7 @@ impl Worker {
         let source = self.sources[i].source;
         let inputs = self.inputs.clone();
         let t = Instant::now();
-        let result = (self.env.transcribe)(&samples, start, source, &self.cfg, &inputs.hints);
+        let result = self.transcriber().transcribe(&samples, start, source);
         let compute = t.elapsed().as_secs_f64();
         let secs = samples.len() as f64 / SR as f64;
         let mut shared = lock(&self.shared);
@@ -486,7 +536,7 @@ impl Worker {
             .find(|tail| tail.source == source)
             .ok_or_else(|| "no such source".to_string())
             .and_then(|tail| tail.read_range(start, end));
-        let result = samples.and_then(|samples| (self.env.transcribe)(&samples, start, source, &self.cfg, &inputs.hints));
+        let result = samples.and_then(|samples| self.transcriber().transcribe(&samples, start, source));
         let compute = t.elapsed().as_secs_f64();
         let mut shared = lock(&self.shared);
         shared.progress.compute_secs += compute;
@@ -558,7 +608,7 @@ impl Worker {
 }
 
 /// The transcription settings as core's fingerprint sees them (`format!("{:?}")` of
-/// `config.transcription`, in transcript_checkpoint.rs at 209265f).
+/// `config.transcription`, in transcript_checkpoint.rs).
 fn settings_key(cfg: &Config) -> String {
     format!("{:?}", cfg.transcription)
 }
@@ -599,12 +649,15 @@ struct Tail {
     /// The source sample at which the next piece starts, and at which `window` starts.
     next_start: u64,
     window: Vec<f32>,
+    /// The window length at the last look that gave no cut. Planning the VAD over a window
+    /// of minutes costs time, so the tail plans again only after a second more audio.
+    checked_len: std::cell::Cell<usize>,
     unusable: bool,
 }
 
 impl Tail {
     fn new(source: CheckpointSource, path: PathBuf) -> Self {
-        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), unusable: false }
+        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), checked_len: std::cell::Cell::new(0), unusable: false }
     }
 
     /// Counts the samples in the file, and fills `window` up to `cap` samples.
@@ -641,15 +694,23 @@ impl Tail {
     }
 
     /// Where the next piece ends, as a count of samples from `next_start`, or `None` when
-    /// the window has no piece yet.
-    fn next_cut(&self, piece: usize) -> Option<usize> {
-        piece_cut::cut(&self.window, piece)
+    /// the window has no piece yet. `max_window` is the cap of the window.
+    fn next_cut(&self, piece: usize, max_window: usize) -> Option<usize> {
+        let len = self.window.len();
+        // A full window does not grow, so it must be planned once more, or the source waits forever.
+        if len < piece || (len < max_window && len < self.checked_len.get() + SR) {
+            return None;
+        }
+        let cut = piece_cut::cut(&self.window, piece, max_window);
+        self.checked_len.set(if cut.is_some() { 0 } else { len });
+        cut
     }
 
     /// Takes the first `cut` samples of the window as a piece. Returns them with their
     /// start sample.
     fn take(&mut self, cut: usize) -> (Vec<f32>, u64) {
         let samples: Vec<f32> = self.window.drain(..cut).collect();
+        self.checked_len.set(0);
         let start = self.next_start;
         self.next_start += cut as u64;
         (samples, start)
@@ -771,10 +832,11 @@ pub fn bench(cfg: &Config, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Segment boundaries, as the rolling thread cuts them (piece_cut.rs).
+/// Segment boundaries, as the rolling thread cuts them (piece_cut.rs): the source grows by
+/// `READ_EVERY` at a time, and each cut is a cut of core's decode plan.
 fn cut_points(samples: &[i16], target: usize) -> Vec<(usize, usize)> {
     let samples: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
-    piece_cut::pieces(&samples, target, READ_EVERY.as_secs() as usize * SR)
+    piece_cut::pieces(&samples, target, READ_EVERY.as_secs() as usize * SR, piece_cut::MAX_WINDOW)
 }
 
 /// `[m:ss] text` → (seconds + offset, text).
@@ -916,24 +978,26 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
 
-    /// The piece length of these tests: 20 s. A period of the test audio below is 20.5 s, so
-    /// each piece ends at the long pause that closes a period.
-    const PIECE: usize = 20 * SR;
+    /// The piece length of these tests: 30 s. A period of the test audio below is 24 s, and
+    /// core's decode plan has one group for each period, so each piece is a period.
+    const PIECE: usize = 30 * SR;
 
     fn spec() -> hound::WavSpec {
         hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int }
     }
 
-    /// 20.5 s of synthetic speech: four 3 s tone bursts with 1.5 s gaps, then 4 s of
-    /// silence. `piece_cut::cut` finds a reset point at each gap and a longer one at the
-    /// end.
+    /// 24 s of synthetic speech: two 10 s tone bursts with a 1.5 s gap, then 2.5 s of
+    /// silence. Each burst is one chunk. Two chunks are 22 s of audio with the kept pause, and
+    /// a third would pass the 30 s group target, so a period is one decode group. The cut of
+    /// that group is 800 ms after its last chunk. The plan finishes the group once the first
+    /// chunk of the period after it is in view.
     fn period() -> Vec<i16> {
         let tone = |secs: f64| (0..(secs * SR as f64) as usize).map(|i| ((i as f64 * 440.0 * std::f64::consts::TAU / SR as f64).sin() * 0.3 * 32767.0) as i16);
         let silence = |secs: f64| std::iter::repeat(0i16).take((secs * SR as f64) as usize);
         let mut out = Vec::new();
-        for burst in 0..4 {
-            out.extend(tone(3.0));
-            out.extend(silence(if burst < 3 { 1.5 } else { 4.0 }));
+        for burst in 0..2 {
+            out.extend(tone(10.0));
+            out.extend(silence(if burst < 1 { 1.5 } else { 2.5 }));
         }
         out
     }
@@ -972,8 +1036,51 @@ mod tests {
         start: u64,
     }
 
+    /// What the fake transcriber did: `new:<model>` and `drop`, in order.
+    type Events = Arc<Mutex<Vec<String>>>;
+
+    /// The fake transcriber. It writes the settings that it was made with into each span.
+    struct FakeTranscriber {
+        cfg: Config,
+        hints: DecodeHints,
+        calls: Arc<Mutex<Vec<Call>>>,
+        script: Arc<Mutex<VecDeque<bool>>>,
+        stop_after: Arc<AtomicUsize>,
+        stop: Arc<AtomicBool>,
+        events: Events,
+    }
+
+    impl PieceTranscriber for FakeTranscriber {
+        fn transcribe(&mut self, samples: &[f32], start: u64, source: CheckpointSource) -> Result<CheckpointSpan, String> {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(Call { source, start });
+            if calls.len() >= self.stop_after.load(Ordering::SeqCst) {
+                self.stop.store(true, Ordering::SeqCst);
+            }
+            if self.script.lock().unwrap().pop_front().unwrap_or(false) {
+                return Err("a fake failure".into());
+            }
+            Ok(CheckpointSpan {
+                source,
+                start_sample: start,
+                end_sample: start + samples.len() as u64,
+                settings: fake_settings(&self.cfg, &self.hints),
+                pcm_sha256: String::new(),
+                lines: vec![],
+                sherpa_fell_back_to_whisper: false,
+            })
+        }
+    }
+
+    impl Drop for FakeTranscriber {
+        fn drop(&mut self) {
+            self.events.lock().unwrap().push("drop".into());
+        }
+    }
+
     /// The fakes behind a worker, and what they saw.
     struct Rig {
+        events: Events,
         calls: Arc<Mutex<Vec<Call>>>,
         cfg: Arc<Mutex<Config>>,
         stamp: Arc<AtomicUsize>,
@@ -1001,6 +1108,7 @@ mod tests {
         fn worker(sources: Vec<(CheckpointSource, PathBuf)>, title: Option<&str>) -> (Worker, Rig) {
             let shared = Arc::new(Mutex::new(Shared { title: title.map(str::to_string), ..Default::default() }));
             let rig = Rig {
+                events: Arc::default(),
                 calls: Arc::default(),
                 cfg: Arc::new(Mutex::new(Config::default())),
                 stamp: Arc::default(),
@@ -1011,7 +1119,7 @@ mod tests {
                 stop: Arc::default(),
                 shared,
             };
-            let (calls, script, stop_after, stop) = (rig.calls.clone(), rig.script.clone(), rig.stop_after.clone(), rig.stop.clone());
+            let (calls, script, stop_after, stop, events) = (rig.calls.clone(), rig.script.clone(), rig.stop_after.clone(), rig.stop.clone(), rig.events.clone());
             let (cfg, stamp, model_ok, titles) = (rig.cfg.clone(), rig.stamp.clone(), rig.model_ok.clone(), rig.hint_titles.clone());
             let env = Env {
                 stamp: Box::new(move || (Some(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp.load(Ordering::SeqCst) as u64)), None)),
@@ -1021,23 +1129,16 @@ mod tests {
                     titles.lock().unwrap().push(title.map(str::to_string));
                     fake_hints(title)
                 }),
-                transcribe: Box::new(move |samples, start, source, cfg, hints| {
-                    let mut calls = calls.lock().unwrap();
-                    calls.push(Call { source, start });
-                    if calls.len() >= stop_after.load(Ordering::SeqCst) {
-                        stop.store(true, Ordering::SeqCst);
-                    }
-                    if script.lock().unwrap().pop_front().unwrap_or(false) {
-                        return Err("a fake failure".into());
-                    }
-                    Ok(CheckpointSpan {
-                        source,
-                        start_sample: start,
-                        end_sample: start + samples.len() as u64,
-                        settings: fake_settings(cfg, hints),
-                        pcm_sha256: String::new(),
-                        lines: vec![],
-                        sherpa_fell_back_to_whisper: false,
+                new_transcriber: Box::new(move |cfg, hints| {
+                    events.lock().unwrap().push(format!("new:{}", cfg.transcription.model));
+                    Box::new(FakeTranscriber {
+                        cfg: cfg.clone(),
+                        hints: hints.clone(),
+                        calls: calls.clone(),
+                        script: script.clone(),
+                        stop_after: stop_after.clone(),
+                        stop: stop.clone(),
+                        events: events.clone(),
                     })
                 }),
             };
@@ -1130,6 +1231,19 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_reaches_its_cap_is_planned_again_at_once() {
+        // 4 s pieces and a 10 s cap. One long tone has no cut, so the tail waits.
+        let (piece, cap) = (4 * SR, 10 * SR);
+        let tone: Vec<f32> = (0..cap).map(|i| if i % 32 < 16 { 0.3 } else { -0.3 }).collect();
+        let mut tail = Tail::new(CheckpointSource::Voice, PathBuf::from("unused.wav"));
+        tail.window = tone[..cap - SR / 2].to_vec();
+        assert_eq!(tail.next_cut(piece, cap), None);
+        // Half a second more fills the window. It can't grow, so it is planned now, not after a second more.
+        tail.window = tone.clone();
+        assert!(tail.next_cut(piece, cap).is_some());
+    }
+
+    #[test]
     fn tail_skips_audio_that_is_not_16k_mono() {
         let dir = temp_dir("fmt");
         let path = dir.join("stereo.wav");
@@ -1160,7 +1274,7 @@ mod tests {
         let dir = temp_dir("backlog");
         let (voice, system) = (dir.join("a.voice.wav"), dir.join("a.system.wav"));
         for path in [&voice, &system] {
-            Growing::new(path).add_periods(10);
+            Growing::new(path).add_periods(12);
         }
         let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Voice, voice), (CheckpointSource::System, system)], Some("T"));
         worker.step();
@@ -1211,6 +1325,8 @@ mod tests {
         let path = dir.join("a.wav");
         Growing::new(&path).add_periods(30);
         let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], None);
+        // The production cap is 600 s. A small one shows that the window is bounded.
+        worker.max_window = PIECE + PIECE / 2;
         let cap = worker.window_cap();
         assert_eq!(cap, PIECE + PIECE / 2);
         let (mut biggest, mut steps) = (0, 0);
@@ -1301,6 +1417,77 @@ mod tests {
 
     fn session_of(rig: &Rig) -> Session {
         Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: None }
+    }
+
+    /// One transcriber serves many pieces of both sources: the model loads once.
+    #[test]
+    fn one_transcriber_serves_every_piece_of_both_sources() {
+        let dir = temp_dir("one-transcriber");
+        let (voice, system) = (dir.join("a.voice.wav"), dir.join("a.system.wav"));
+        for path in [&voice, &system] {
+            Growing::new(path).add_periods(8);
+        }
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Voice, voice), (CheckpointSource::System, system)], Some("T"));
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let spans = rig.spans();
+        assert!(spans.len() >= 6, "{} pieces", spans.len());
+        assert!(spans.iter().any(|s| s.source == CheckpointSource::Voice) && spans.iter().any(|s| s.source == CheckpointSource::System));
+        assert_eq!(*rig.events.lock().unwrap(), vec![format!("new:{}", Config::default().transcription.model)]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A Settings change that changes the model makes a new transcriber. The old one is
+    /// dropped before the new one is made, so two models are never in memory.
+    #[test]
+    fn a_new_model_gets_a_new_transcriber_after_the_old_one_is_dropped() {
+        let dir = temp_dir("new-transcriber");
+        let path = dir.join("a.wav");
+        let mut file = Growing::new(&path);
+        file.add_periods(5);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        rig.cfg.lock().unwrap().transcription.model = "another".into();
+        rig.stamp.store(1, Ordering::SeqCst);
+        file.add_periods(5);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let first = format!("new:{}", Config::default().transcription.model);
+        assert_eq!(*rig.events.lock().unwrap(), vec![first, "drop".to_string(), "new:another".to_string()]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// `Session::finish` waits for the thread, and the thread drops the transcriber when it ends.
+    #[test]
+    fn the_transcriber_is_dropped_when_the_thread_ends_at_stop() {
+        let dir = temp_dir("drop-at-stop");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(4);
+        let (worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        let handle = std::thread::spawn(move || worker.run());
+        let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: Some(handle) };
+        let until = Instant::now() + Duration::from_secs(20);
+        while rig.progress().pieces < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rig.progress().pieces >= 2, "no pieces made");
+        assert_eq!(rig.events.lock().unwrap().len(), 1, "the transcriber is alive");
+        let finished = session.finish(Duration::from_secs(10));
+        assert!(finished.checkpoint.is_some());
+        assert_eq!(rig.events.lock().unwrap().last().map(String::as_str), Some("drop"), "finish returned with the model still loaded");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The thread also drops it when it gives up.
+    #[test]
+    fn the_transcriber_is_dropped_when_the_worker_gives_up() {
+        let dir = temp_dir("drop-gave-up");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(10);
+        let (worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], None);
+        *rig.script.lock().unwrap() = VecDeque::from([true, true, true]);
+        worker.run();
+        assert_eq!(rig.progress().stopped.as_deref(), Some("3 pieces failed in a row"));
+        assert_eq!(rig.events.lock().unwrap().last().map(String::as_str), Some("drop"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// (a) A title set on the session before the first piece is the title of the hints, and
