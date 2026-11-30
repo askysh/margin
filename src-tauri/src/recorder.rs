@@ -315,7 +315,7 @@ impl Recorder {
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         let machine_at_start = crate::jobfacts::Machine::now();
         let title = title.filter(|t| !t.trim().is_empty());
-        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone());
+        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone(), started_at);
         let apple = apple_locale.and_then(|locale| {
             let sources = match (kind, capture::stem_paths_for(&wav)) {
                 (Kind::Call, Some(stems)) => vec![(stems.voice, Some("you")), (stems.system, Some("them"))],

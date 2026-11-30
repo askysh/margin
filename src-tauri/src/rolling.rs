@@ -22,6 +22,14 @@
 //! pieces useless at Stop. The thread then transcribes them again from the stem file,
 //! with the settings that the final pass will use (D60).
 //!
+//! With the calendar on, core's final pass also looks up the calendar event at the time
+//! that the recording started, and the event adds its title and attendees to the hints. The
+//! worker makes its hints the same way, with the same start time (`start`'s `started_at`
+//! is the one that the recorder gives the job). The lookup runs a helper for up to 3 s,
+//! so it runs only on the worker thread, in `fix_title` and `refresh`. Start, capture
+//! and Stop never make hints. If the calendar changes between the first piece and Stop,
+//! the hints differ, core rejects the pieces, and the final pass transcribes in full.
+//!
 //! The thread only reads the growing capture files and never blocks the capture. It runs
 //! at utility priority. A failed piece is dropped (the final pass covers that range).
 //!
@@ -43,6 +51,7 @@ use crate::{corecfg, events, piece_cut, prefs};
 use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
 use minutes_core::transcript_checkpoint::{self as checkpoint, CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
+use chrono::{DateTime, Local};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -139,7 +148,12 @@ pub struct Session {
 /// rolling transcription is off or the model isn't installed. `title` is the title at
 /// Start. It is the first value for `Session::set_title`. The decode hints come from the
 /// title when the first piece starts, and they never change after that.
-pub fn start(call: bool, wav: &Path, title: Option<String>) -> Option<Session> {
+///
+/// `started_at` is the time that the recorder later gives the job as `recording_started_at`.
+/// Core's final pass looks up the calendar event at that time, so the hints here use the
+/// same time. This function makes no hints and does no calendar lookup. The worker thread
+/// does, because the lookup runs a helper and may take up to 3 s.
+pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime<Local>) -> Option<Session> {
     // The worker transcribes with this same config (processing.rs changes only the
     // summary engine), so the pieces match the final pass.
     let cfg = corecfg::load();
@@ -162,7 +176,7 @@ pub fn start(call: bool, wav: &Path, title: Option<String>) -> Option<Session> {
     };
     let stop = Arc::new(AtomicBool::new(false));
     let shared: Arc<Mutex<Shared>> = Arc::new(Mutex::new(Shared { title, ..Default::default() }));
-    let worker = Worker::new(cfg, piece_samples(), sources, real_env(), stop.clone(), shared.clone());
+    let worker = Worker::new(cfg, piece_samples(), sources, real_env(), started_at, stop.clone(), shared.clone());
     tracing::info!(model = %worker.cfg.transcription.model, call, "rolling transcription on");
     let handle = std::thread::Builder::new()
         .name("margin-rolling".into())
@@ -274,8 +288,10 @@ struct Env {
     stamp: Box<dyn Fn() -> Stamp + Send>,
     load_config: Box<dyn Fn() -> Config + Send>,
     model_ready: Box<dyn Fn(&Config) -> bool + Send>,
-    /// The decode hints of a queued meeting with this title (the fixed title, never a later one).
-    hints: Box<dyn Fn(Option<&str>, &Config) -> DecodeHints + Send>,
+    /// The decode hints of a queued meeting with this title (the fixed title, never a later
+    /// one) and this recording start time. A calendar lookup may run inside, so the worker
+    /// thread calls it and no other thread does.
+    hints: Box<dyn Fn(Option<&str>, DateTime<Local>, &Config) -> DecodeHints + Send>,
     /// Makes a transcriber for these settings and hints.
     new_transcriber: Box<dyn Fn(&Config, &DecodeHints) -> Box<dyn PieceTranscriber> + Send>,
 }
@@ -286,7 +302,10 @@ fn real_env() -> Env {
         stamp: Box::new(move || (modified(crate::paths::config_path()), modified(minutes_core::vocabulary::default_path()))),
         load_config: Box::new(corecfg::load),
         model_ready: Box::new(|cfg| model_path(cfg).exists()),
-        hints: Box::new(|title, cfg| checkpoint::decode_hints_for_queued_meeting(title, None, cfg)),
+        // The same call as core's final pass: the queued title, no context and the calendar at
+        // the recording start. With the calendar off, core finds no event and gives the same
+        // hints as `decode_hints_for_queued_meeting` (same vocabulary, same identity).
+        hints: Box::new(|title, recorded_at, cfg| checkpoint::decode_hints_for_queued_meeting_at(title, None, recorded_at, cfg)),
         new_transcriber: Box::new(|cfg, hints| Box::new(CoreTranscriber { inner: Some(SpanTranscriber::new(cfg, hints)) })),
     }
 }
@@ -312,6 +331,8 @@ enum Unit {
 
 struct Worker {
     cfg: Config,
+    /// The recording start time. The hints look up the calendar at this time.
+    started_at: DateTime<Local>,
     /// The inputs a piece gets now. `refresh` keeps them in step with the config file.
     inputs: Inputs,
     stamp: Stamp,
@@ -332,12 +353,12 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(cfg: Config, piece: usize, sources: Vec<(CheckpointSource, PathBuf)>, env: Env, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>) -> Self {
-        // No title is fixed yet, so these hints are for the title now. `fix_title` makes them
-        // again before the first piece.
-        let title = lock(&shared).title.clone();
-        let inputs = Inputs { settings: settings_key(&cfg), hints: (env.hints)(title.as_deref(), &cfg) };
+    fn new(cfg: Config, piece: usize, sources: Vec<(CheckpointSource, PathBuf)>, env: Env, started_at: DateTime<Local>, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>) -> Self {
+        // This runs on the thread of Start. The hints may look up the calendar, so they are
+        // not made here. No piece is made before `fix_title` makes them on the worker thread.
+        let inputs = Inputs { settings: settings_key(&cfg), hints: DecodeHints::default() };
         Self {
+            started_at,
             stamp: (env.stamp)(),
             cfg,
             inputs,
@@ -438,7 +459,7 @@ impl Worker {
         let title = shared.title.clone();
         shared.fixed_title = Some(title.clone());
         drop(shared);
-        let hints = (self.env.hints)(title.as_deref(), &self.cfg);
+        let hints = (self.env.hints)(title.as_deref(), self.started_at, &self.cfg);
         if hints != self.inputs.hints {
             // The old transcriber has the old hints. Release its model first.
             self.transcriber = None;
@@ -467,7 +488,7 @@ impl Worker {
         if !(self.env.model_ready)(&cfg) {
             return;
         }
-        let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.hints_title().as_deref(), &cfg) };
+        let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.hints_title().as_deref(), self.started_at, &cfg) };
         if inputs != self.inputs {
             tracing::info!(model = %cfg.transcription.model, "rolling transcription: the settings changed; earlier pieces are done again");
             // The old transcriber has the old model. Drop it before a new one loads its own.
@@ -899,7 +920,9 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         writers.push(hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?);
     }
     let title = Some("Rolling measurement".to_string());
-    let session = if off { None } else { start(call, &dest, title.clone()) };
+    // The same time goes to the session and to the job, as in the app.
+    let started_at = chrono::Local::now();
+    let session = if off { None } else { start(call, &dest, title.clone(), started_at) };
     eprintln!("rolling {}", if session.is_some() { "on" } else { "off" });
     let total = tracks[0].0.len();
     let started = Instant::now();
@@ -935,7 +958,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         &dest,
         None,
         None,
-        Some(chrono::Local::now()),
+        Some(started_at),
         Some(chrono::Local::now()),
         None,
         None,
@@ -979,6 +1002,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
 
@@ -1124,11 +1148,25 @@ mod tests {
         script: Arc<Mutex<VecDeque<bool>>>,
         /// The titles that the hints were made for.
         hint_titles: Arc<Mutex<Vec<Option<String>>>>,
+        /// The recording start time and the thread of each hints call.
+        hint_calls: Arc<Mutex<Vec<(DateTime<Local>, std::thread::ThreadId)>>>,
+        /// What the fake hints answer. A test changes it, as a calendar edit would.
+        hints_for: Arc<Mutex<HintsFor>>,
+        started_at: DateTime<Local>,
         model_ok: Arc<AtomicBool>,
         /// The worker's stop flag is set when this many calls are done.
         stop_after: Arc<AtomicUsize>,
         stop: Arc<AtomicBool>,
         shared: Arc<Mutex<Shared>>,
+    }
+
+    type HintsFor = Box<dyn Fn(Option<&str>, DateTime<Local>) -> DecodeHints + Send>;
+
+    /// Hints that depend on the start time, as a calendar lookup does: one event at that time.
+    fn calendar_hints(title: Option<&str>, at: DateTime<Local>) -> DecodeHints {
+        let mut names: Vec<String> = title.map(|t| vec![t.to_string()]).unwrap_or_default();
+        names.push(format!("event-{}", at.timestamp()));
+        DecodeHints::from_candidates(&[], &names)
     }
 
     fn fake_hints(title: Option<&str>) -> DecodeHints {
@@ -1150,6 +1188,9 @@ mod tests {
                 stamp: Arc::default(),
                 script: Arc::default(),
                 hint_titles: Arc::default(),
+                hint_calls: Arc::default(),
+                hints_for: Arc::new(Mutex::new(Box::new(|title, _| fake_hints(title)))),
+                started_at: Local.with_ymd_and_hms(2026, 1, 2, 9, 30, 15).unwrap(),
                 model_ok: Arc::new(AtomicBool::new(true)),
                 stop_after: Arc::new(AtomicUsize::new(usize::MAX)),
                 stop: Arc::default(),
@@ -1157,13 +1198,15 @@ mod tests {
             };
             let (calls, script, stop_after, stop, events) = (rig.calls.clone(), rig.script.clone(), rig.stop_after.clone(), rig.stop.clone(), rig.events.clone());
             let (cfg, stamp, model_ok, titles) = (rig.cfg.clone(), rig.stamp.clone(), rig.model_ok.clone(), rig.hint_titles.clone());
+            let (hint_calls, hints_for) = (rig.hint_calls.clone(), rig.hints_for.clone());
             let env = Env {
                 stamp: Box::new(move || (Some(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp.load(Ordering::SeqCst) as u64)), None)),
                 load_config: Box::new(move || cfg.lock().unwrap().clone()),
                 model_ready: Box::new(move |_| model_ok.load(Ordering::SeqCst)),
-                hints: Box::new(move |title, _| {
+                hints: Box::new(move |title, at, _| {
                     titles.lock().unwrap().push(title.map(str::to_string));
-                    fake_hints(title)
+                    hint_calls.lock().unwrap().push((at, std::thread::current().id()));
+                    (hints_for.lock().unwrap())(title, at)
                 }),
                 new_transcriber: Box::new(move |cfg, hints| {
                     events.lock().unwrap().push(format!("new:{}", cfg.transcription.model));
@@ -1178,7 +1221,7 @@ mod tests {
                     })
                 }),
             };
-            let worker = Worker::new(Config::default(), PIECE, sources, env, rig.stop.clone(), rig.shared.clone());
+            let worker = Worker::new(Config::default(), PIECE, sources, env, rig.started_at, rig.stop.clone(), rig.shared.clone());
             (worker, rig)
         }
 
@@ -1588,19 +1631,128 @@ mod tests {
             let want = fake_settings(&rig.cfg.lock().unwrap(), &fake_hints(first));
             assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than the fixed title");
             assert_eq!(rig.progress().redone, 0);
-            assert_eq!(rig.hint_titles.lock().unwrap().len(), 2, "made at new, and again at the first piece");
+            assert_eq!(rig.hint_titles.lock().unwrap().len(), 1, "made once, when the first piece starts");
             // A Settings change makes new hints, still from the fixed title.
             rig.cfg.lock().unwrap().transcription.model = "another".into();
             rig.stamp.fetch_add(1, Ordering::SeqCst);
             assert_eq!(run_to_idle(&mut worker), Step::Idle);
             let titles = rig.hint_titles.lock().unwrap().clone();
-            assert!(titles[2..].iter().all(|t| t.as_deref() == first), "{titles:?}");
-            assert_eq!(titles.len(), 3);
+            assert!(titles[1..].iter().all(|t| t.as_deref() == first), "{titles:?}");
+            assert_eq!(titles.len(), 2);
             assert_eq!(rig.progress().redone, spans.len());
             // The title cleared later does not clear the fixed one.
             session.set_title(None);
             assert_eq!(session.finish(Duration::ZERO).hints_title, Some(first.map(str::to_string)));
         }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The start time that the session gets is the time of every hints call: at the first
+    /// piece, and again after a Settings change (D60). It is the time that the recorder
+    /// gives the job, so the lookup is the one of the final pass.
+    #[test]
+    fn every_hints_call_gets_the_start_time_of_the_session() {
+        let dir = temp_dir("hints-time");
+        let path = dir.join("a.wav");
+        let mut file = Growing::new(&path);
+        file.add_periods(4);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        assert!(rig.hint_calls.lock().unwrap().is_empty(), "Worker::new made hints");
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        assert_eq!(rig.hint_calls.lock().unwrap().len(), 1);
+        rig.cfg.lock().unwrap().transcription.model = "another".into();
+        rig.stamp.fetch_add(1, Ordering::SeqCst);
+        file.add_periods(2);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let calls = rig.hint_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 2, "the first piece and the Settings change");
+        assert!(calls.iter().all(|(at, _)| *at == rig.started_at), "a call got another time");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The lookup may run a helper for 3 s. It must run on the worker thread only, never on
+    /// the thread of `start` (Start) or `finish` (Stop).
+    #[test]
+    fn hints_are_made_on_the_worker_thread_only() {
+        let dir = temp_dir("hints-thread");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(4);
+        let me = std::thread::current().id();
+        let (worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        assert!(rig.hint_calls.lock().unwrap().is_empty(), "Worker::new (Start) made hints");
+        let handle = std::thread::spawn(move || worker.run());
+        let worker_thread = handle.thread().id();
+        let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: Some(handle) };
+        let until = Instant::now() + Duration::from_secs(20);
+        while rig.progress().pieces < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rig.progress().pieces >= 2, "no pieces made");
+        session.set_title(Some("Typed".into()));
+        let before_stop = rig.hint_calls.lock().unwrap().len();
+        let finished = session.finish(Duration::from_secs(10));
+        assert!(finished.checkpoint.is_some());
+        let calls = rig.hint_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), before_stop, "finish (Stop) made hints");
+        assert!(!calls.is_empty());
+        assert!(calls.iter().all(|(_, thread)| *thread == worker_thread && *thread != me), "hints ran off the worker thread");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Pieces carry the hints that the final pass computes for the recorder's start time.
+    /// The fake lookup depends on the time, as the calendar does.
+    #[test]
+    fn pieces_carry_the_hints_of_the_final_pass() {
+        let dir = temp_dir("hints-final");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(4);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        *rig.hints_for.lock().unwrap() = Box::new(|title, at| calendar_hints(title, at));
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let finished = session_of(&rig).finish(Duration::ZERO);
+        // The final pass: the queued title, which is the hints title, and the recorder's time.
+        let queued_title = finished.hints_title.clone().flatten();
+        let want = fake_settings(&rig.cfg.lock().unwrap(), &calendar_hints(queued_title.as_deref(), rig.started_at));
+        let spans = rig.spans();
+        assert!(spans.len() >= 3);
+        assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than the final pass");
+        // A lookup at another time gives other hints, so the time matters.
+        let other = calendar_hints(queued_title.as_deref(), rig.started_at + chrono::Duration::seconds(5));
+        assert_ne!(fake_settings(&rig.cfg.lock().unwrap(), &other), want);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The calendar changes between the first piece and Stop (a moved event, a new
+    /// attendee). Nothing asks the lookup again until the config or the vocabulary changes.
+    /// Then the earlier pieces are made again, as in D60. If nothing else changes, the pieces
+    /// keep the old hints, and core rejects them at Stop and transcribes in full.
+    #[test]
+    fn a_calendar_change_marks_earlier_pieces_stale_at_the_next_refresh() {
+        let dir = temp_dir("hints-calendar-edit");
+        let path = dir.join("a.wav");
+        let mut file = Growing::new(&path);
+        file.add_periods(4);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        *rig.hints_for.lock().unwrap() = Box::new(|title, at| calendar_hints(title, at));
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let first = rig.spans();
+        assert!(first.len() >= 3);
+        // The calendar edit alone changes nothing in the worker.
+        *rig.hints_for.lock().unwrap() = Box::new(|title, at| {
+            let mut names = vec!["edited-attendee".to_string()];
+            names.extend(title.map(str::to_string));
+            names.push(format!("event-{}", at.timestamp()));
+            DecodeHints::from_candidates(&[], &names)
+        });
+        file.add_periods(2);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        assert_eq!(rig.progress().redone, 0);
+        // A vocabulary change makes the worker ask again. The earlier pieces are stale.
+        rig.stamp.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        assert_eq!(rig.progress().redone, rig.spans().len(), "every earlier piece is made again");
+        let want = fake_settings(&rig.cfg.lock().unwrap(), &(rig.hints_for.lock().unwrap())(Some("T"), rig.started_at));
+        assert!(rig.spans().iter().all(|s| s.settings == want), "a piece kept the old hints");
         std::fs::remove_dir_all(dir).ok();
     }
 }
