@@ -1037,6 +1037,7 @@ mod tests {
                         settings: fake_settings(cfg, hints),
                         pcm_sha256: String::new(),
                         lines: vec![],
+                        sherpa_fell_back_to_whisper: false,
                     })
                 }),
             };

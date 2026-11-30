@@ -856,6 +856,7 @@ mod tests {
             settings: "s".into(),
             pcm_sha256: "h".into(),
             lines: vec!["[0:00] some text that must not be copied".into()],
+            sherpa_fell_back_to_whisper: false,
         }
     }
 
