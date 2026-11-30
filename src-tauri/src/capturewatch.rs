@@ -7,6 +7,13 @@
 //! 2. No file grows. Core's mixer writes nothing to the mixed file or to the stems while
 //!    one source delivers no audio, and the meter then keeps its last value.
 //!
+//! 3. The microphone is dead. A call that kept only the other side, because the headset
+//!    microphone peaked at 0.002 of full scale for 75 minutes, showed no sign of it. Thirty
+//!    seconds after Start, the recorder reads the peak of the last 20 seconds of the
+//!    microphone track. A peak under `MIC_DEAD_PEAK` raises an alert. It clears when the
+//!    peak reaches the limit. The recorder reads that audio only when `wants_mic_peak`
+//!    says so, as 20 seconds of samples are too much to read each second.
+//!
 //! The struct takes the time and the file facts as arguments, so a test drives it with a
 //! fake clock. The recorder's ticker reads the files and acts on the events.
 
@@ -36,6 +43,24 @@ const STALL_RENOTIFY: Duration = Duration::from_secs(5 * 60);
 pub const STALL_TEXT: &str =
     "Margin is receiving no audio. Check your microphone and the sound of the call. If this does not stop, stop the recording and start again.";
 
+/// The microphone track is dead when its loudest sample in the window is below this share
+/// of full scale. A working microphone in a quiet room passes it within seconds (breath,
+/// a key, the room). A muted or wrong device does not.
+pub const MIC_DEAD_PEAK: f32 = 0.004;
+
+/// The microphone is checked once this long after Start.
+pub const MIC_CHECK_AFTER: Duration = Duration::from_secs(30);
+
+/// The length of audio that the peak covers. It is the same for a call and in person.
+pub const MIC_WINDOW_MS: u64 = 20_000;
+
+/// After a warning, the recorder reads the peak again this often.
+pub const MIC_RECHECK: Duration = Duration::from_secs(5);
+
+/// The sentence for a dead microphone. It says "almost nothing", as a peak under the limit
+/// can still hold a faint sound, and it is the same for a call and in person.
+pub const MIC_TEXT: &str = "Margin hears almost nothing from your microphone. Check that the right microphone is selected and not muted.";
+
 /// The sentence for a recording without a call. It does not name the sound of a call.
 pub const STALL_TEXT_IN_PERSON: &str = "Margin is receiving no audio. Check your microphone. If this does not stop, stop the recording and start again.";
 
@@ -57,12 +82,15 @@ pub struct Sizes {
 }
 
 /// What the recorder read from the files at one tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Observation {
     pub sizes: Sizes,
     /// Level of the last second of each stem on core's scale, 0 to 100.
     pub mic_level: Option<u32>,
     pub system_level: Option<u32>,
+    /// Peak of the last `MIC_WINDOW_MS` of the microphone track, 0 to 1. The recorder fills
+    /// it only on a tick after `Watch::wants_mic_peak` answered true.
+    pub mic_peak: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +106,21 @@ pub enum Event {
     Stalled { notify: bool },
     /// A file grows again after a stall.
     Flowing,
+    /// The microphone track is almost silent. `notify` is true once for each recording.
+    MicSilent { notify: bool },
+    /// The microphone is heard again after a warning.
+    MicHeard,
+}
+
+/// Where the microphone check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MicCheck {
+    /// Not read yet.
+    Pending,
+    /// Warned. The peak is read again every `MIC_RECHECK`.
+    Warned { last_read: Instant },
+    /// The first read found a working microphone, or a warning was taken back. No more reads.
+    Done,
 }
 
 pub struct Watch {
@@ -91,6 +134,8 @@ pub struct Watch {
     stalled: bool,
     last_stall_notice: Option<Instant>,
     remote_text: Option<String>,
+    mic: MicCheck,
+    mic_notified: bool,
 }
 
 /// Core's level scale: the native call helper reports `min(100, rms * 2000)`.
@@ -112,16 +157,37 @@ impl Watch {
             stalled: false,
             last_stall_notice: None,
             remote_text: None,
+            mic: MicCheck::Pending,
+            mic_notified: false,
         }
     }
 
     /// The sentence for the chip and the live view now, or `None` when all is well. A stall
-    /// comes first: it explains the silence of the other side as well.
+    /// comes first: it explains the silence of the other side as well. A dead microphone
+    /// comes next. Core's detector counts the other side only while the microphone has
+    /// speech, so a dead microphone and a silent other side are rarely true together. When
+    /// they are, the microphone is the cause that the person can fix.
     pub fn alert(&self) -> Option<String> {
         if self.stalled {
             return Some(stall_text(self.call).to_string());
         }
+        if matches!(self.mic, MicCheck::Warned { .. }) {
+            return Some(MIC_TEXT.to_string());
+        }
         self.remote_text.clone()
+    }
+
+    /// True when the next `observe` should get `Observation::mic_peak`. It is false while a
+    /// stall holds, as no file grows and the peak would be old data.
+    pub fn wants_mic_peak(&self, now: Instant) -> bool {
+        if self.stalled || now.saturating_duration_since(self.started) < MIC_CHECK_AFTER {
+            return false;
+        }
+        match self.mic {
+            MicCheck::Pending => true,
+            MicCheck::Warned { last_read } => now.saturating_duration_since(last_read) >= MIC_RECHECK,
+            MicCheck::Done => false,
+        }
     }
 
     pub fn observe(&mut self, now: Instant, obs: Observation) -> Vec<Event> {
@@ -153,6 +219,27 @@ impl Watch {
                 self.last_stall_notice = Some(now);
             }
             events.push(Event::Stalled { notify });
+        }
+
+        // A peak read during a stall or after a gap is old data: no file grew. It is not read
+        // or counted then.
+        if let Some(peak) = obs.mic_peak.filter(|_| !self.stalled && !gap) {
+            let dead = peak < MIC_DEAD_PEAK;
+            match (self.mic, dead) {
+                (MicCheck::Pending, true) | (MicCheck::Warned { .. }, true) => {
+                    let was_warned = matches!(self.mic, MicCheck::Warned { .. });
+                    self.mic = MicCheck::Warned { last_read: now };
+                    if !was_warned {
+                        events.push(Event::MicSilent { notify: !std::mem::replace(&mut self.mic_notified, true) });
+                    }
+                }
+                (MicCheck::Warned { .. }, false) => {
+                    self.mic = MicCheck::Done;
+                    events.push(Event::MicHeard);
+                }
+                (MicCheck::Pending, false) => self.mic = MicCheck::Done,
+                (MicCheck::Done, _) => {}
+            }
         }
 
         if self.call {
@@ -223,6 +310,7 @@ mod tests {
                 sizes: Sizes { mixed: Some(self.bytes), voice: Some(self.bytes), system: Some(self.bytes) },
                 mic_level: Some(mic),
                 system_level: Some(system),
+                mic_peak: None,
             }
         }
     }
@@ -425,6 +513,150 @@ mod tests {
         let events = run(&mut watch, &mut clock, 10, 125, 30, 0);
         assert!(matches!(&events[..], [(_, Event::RemoteSilent { notify: false, .. })]), "{events:?}");
         assert!(watch.alert().is_some());
+    }
+
+    /// One tick for the microphone rule: the files grow, and the peak is given when the
+    /// watch asks for it.
+    fn mic_tick(watch: &mut Watch, clock: &mut Clock, t: u64, peak: f32) -> Vec<Event> {
+        let mut obs = clock.growing(0, 0);
+        if watch.wants_mic_peak(clock.at(t)) {
+            obs.mic_peak = Some(peak);
+        }
+        watch.observe(clock.at(t), obs)
+    }
+
+    #[test]
+    fn a_dead_microphone_warns_at_thirty_seconds_and_not_before() {
+        for call in [false, true] {
+            let mut clock = Clock::new();
+            let mut watch = Watch::new(call, clock.at(0));
+            for t in 0..30 {
+                assert!(!watch.wants_mic_peak(clock.at(t)), "tick {t}");
+                assert!(mic_tick(&mut watch, &mut clock, t, 0.002).is_empty());
+            }
+            assert_eq!(watch.alert(), None);
+            assert_eq!(mic_tick(&mut watch, &mut clock, 30, 0.002), vec![Event::MicSilent { notify: true }]);
+            assert_eq!(watch.alert().as_deref(), Some(MIC_TEXT));
+        }
+    }
+
+    #[test]
+    fn a_quiet_but_working_microphone_does_not_warn() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(false, clock.at(0));
+        assert!(watch.wants_mic_peak(clock.at(30)));
+        assert!(mic_tick(&mut watch, &mut clock, 30, 0.01).is_empty());
+        assert_eq!(watch.alert(), None);
+        // One look is enough: the audio is not read again.
+        assert!(!watch.wants_mic_peak(clock.at(31)));
+        assert!(!watch.wants_mic_peak(clock.at(600)));
+        // The limit itself counts as heard.
+        let mut watch = Watch::new(false, clock.at(0));
+        assert!(mic_tick(&mut watch, &mut clock, 30, MIC_DEAD_PEAK).is_empty());
+    }
+
+    #[test]
+    fn the_warning_is_checked_every_five_seconds_and_clears_when_the_peak_returns() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        assert_eq!(mic_tick(&mut watch, &mut clock, 30, 0.0), vec![Event::MicSilent { notify: true }]);
+        for t in 31..35 {
+            assert!(!watch.wants_mic_peak(clock.at(t)), "tick {t}");
+            assert!(mic_tick(&mut watch, &mut clock, t, 0.5).is_empty());
+        }
+        assert_eq!(watch.alert().as_deref(), Some(MIC_TEXT));
+        assert!(watch.wants_mic_peak(clock.at(35)));
+        // Still dead: no new event, no new notification.
+        assert!(mic_tick(&mut watch, &mut clock, 35, 0.001).is_empty());
+        assert!(watch.wants_mic_peak(clock.at(40)));
+        assert_eq!(mic_tick(&mut watch, &mut clock, 40, 0.02), vec![Event::MicHeard]);
+        assert_eq!(watch.alert(), None);
+        assert!(!watch.wants_mic_peak(clock.at(45)));
+    }
+
+    #[test]
+    fn a_recording_gets_one_notification_for_the_microphone() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(false, clock.at(0));
+        let mut notes = 0;
+        for t in 0..120 {
+            for event in mic_tick(&mut watch, &mut clock, t, 0.0) {
+                if event == (Event::MicSilent { notify: true }) {
+                    notes += 1;
+                }
+            }
+        }
+        assert_eq!(notes, 1);
+        assert_eq!(watch.alert().as_deref(), Some(MIC_TEXT));
+    }
+
+    #[test]
+    fn a_stall_outranks_a_dead_microphone_and_the_stalled_ticks_are_not_read() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(false, clock.at(0));
+        assert_eq!(mic_tick(&mut watch, &mut clock, 30, 0.0), vec![Event::MicSilent { notify: true }]);
+        // No file grows from 31 s on. The stall comes at 46 s, and then it shows first.
+        let frozen = clock.growing(0, 0);
+        let events = frozen_ticks(&mut watch, &clock, frozen, 31, 46);
+        assert_eq!(events, vec![(46, Event::Stalled { notify: true })]);
+        assert_eq!(watch.alert().as_deref(), Some(STALL_TEXT_IN_PERSON));
+        // While it holds, the recorder is not asked for audio, and a peak it gives is ignored.
+        assert!(!watch.wants_mic_peak(clock.at(60)));
+        let mut loud = frozen;
+        loud.mic_peak = Some(0.5);
+        assert!(watch.observe(clock.at(60), loud).is_empty());
+        assert_eq!(watch.alert().as_deref(), Some(STALL_TEXT_IN_PERSON));
+        // The files grow again: the warning shows again, then the next read clears it.
+        assert_eq!(mic_tick(&mut watch, &mut clock, 61, 0.0), vec![Event::Flowing]);
+        assert_eq!(watch.alert().as_deref(), Some(MIC_TEXT));
+        assert_eq!(mic_tick(&mut watch, &mut clock, 62, 0.3), vec![Event::MicHeard]);
+        assert_eq!(watch.alert(), None);
+    }
+
+    #[test]
+    fn a_stall_before_the_first_read_delays_the_read() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(false, clock.at(0));
+        let grown = clock.growing(0, 0);
+        assert!(watch.observe(clock.at(1), grown).is_empty());
+        assert!(!frozen_ticks(&mut watch, &clock, grown, 2, 30).is_empty());
+        assert!(!watch.wants_mic_peak(clock.at(31)));
+        let mut with_peak = grown;
+        with_peak.mic_peak = Some(0.0);
+        assert!(watch.observe(clock.at(31), with_peak).is_empty());
+        assert_eq!(watch.alert().as_deref(), Some(STALL_TEXT_IN_PERSON));
+    }
+
+    #[test]
+    fn a_dead_microphone_outranks_a_silent_other_side() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        // The other side is silent and the microphone has speech: core's detector alerts at 60 s.
+        // The microphone track reads dead at the same time (a stem that is not the one we heard).
+        let mut remote = None;
+        for t in 0..70 {
+            let mut obs = clock.growing(30, 0);
+            if watch.wants_mic_peak(clock.at(t)) {
+                obs.mic_peak = Some(0.001);
+            }
+            for e in watch.observe(clock.at(t), obs) {
+                if let Event::RemoteSilent { text, .. } = e {
+                    remote = Some(text);
+                }
+            }
+        }
+        let remote = remote.expect("remote alert");
+        assert_ne!(remote, MIC_TEXT);
+        assert_eq!(watch.alert().as_deref(), Some(MIC_TEXT));
+        // The microphone comes back: the other side alert shows.
+        for t in 70..80 {
+            let mut obs = clock.growing(30, 0);
+            if watch.wants_mic_peak(clock.at(t)) {
+                obs.mic_peak = Some(0.2);
+            }
+            watch.observe(clock.at(t), obs);
+        }
+        assert_eq!(watch.alert().as_deref(), Some(remote.as_str()));
     }
 
     #[test]

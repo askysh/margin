@@ -754,8 +754,15 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
             obs.system_level = level(&stems.system);
         }
     }
+    let now = Instant::now();
+    // The microphone track: the voice stem on a call, the meeting file in person. Twenty
+    // seconds of samples are read only when the watch asks (D68).
+    if watch.wants_mic_peak(now) {
+        let mic = if kind == Kind::Call { capture::stem_paths_for(wav).map(|s| s.voice) } else { Some(wav.to_path_buf()) };
+        obs.mic_peak = mic.and_then(|p| window_peak_from_end(&p, 0, capturewatch::MIC_WINDOW_MS));
+    }
     let before = watch.alert();
-    let events = watch.observe(Instant::now(), obs);
+    let events = watch.observe(now, obs);
     for event in events {
         use capturewatch::Event;
         match event {
@@ -771,6 +778,13 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
                     events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None });
                 }
             }
+            Event::MicSilent { notify } => {
+                tracing::warn!("the microphone track is almost silent");
+                if notify {
+                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None });
+                }
+            }
+            Event::MicHeard => tracing::info!("the microphone is heard again"),
             Event::RemoteHeard => tracing::info!("call audio from the other side came back"),
             Event::Flowing => tracing::info!("the audio files grow again"),
         }
@@ -832,10 +846,12 @@ fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64) -> Option<&'
     }
 }
 
-/// RMS of a 16 kHz, 16-bit mono WAV over `[end - duration, end]`, where `end` is `lag_ms`
-/// before the end of the data written so far. The file may still be growing, so its
-/// header sizes aren't final; we read the raw samples after the `data` chunk id.
-fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+/// The samples of a 16 kHz, 16-bit mono WAV over `[end - duration, end]`, as shares of full
+/// scale, where `end` is `lag_ms` before the end of the data written so far. The file may
+/// still be growing, so its header sizes are not final: this reads the raw samples after
+/// the `data` chunk id. `duration_ms` is held between 200 ms and 30 s. `None` when less than
+/// 100 ms is there.
+fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<Vec<f32>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -852,9 +868,21 @@ fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32
     file.seek(SeekFrom::Start(data_at + start_ms * 32)).ok()?;
     let mut buf = vec![0u8; bytes];
     let read = file.read(&mut buf).ok()?;
-    let samples = buf[..read - read % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0);
-    let (sum, count) = samples.fold((0f64, 0usize), |(s, c), x| (s + (x * x) as f64, c + 1));
+    Some(buf[..read - read % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+}
+
+/// RMS of the window that `window_samples_from_end` reads.
+fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    let (sum, count) = samples.iter().fold((0f64, 0usize), |(s, c), x| (s + (x * x) as f64, c + 1));
     (count > 0).then(|| (sum / count as f64).sqrt() as f32)
+}
+
+/// The largest absolute sample of the same window, 0 to 1. The check for a dead microphone
+/// uses it, as a quiet room has a low RMS and a working microphone still peaks (D68).
+fn window_peak_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    (!samples.is_empty()).then(|| samples.iter().fold(0f32, |m, x| m.max(x.abs())))
 }
 
 /// Debug builds only: `MARGIN_SIMULATE_CAPTURE=<wav>` replaces the microphone with a file,
@@ -991,6 +1019,32 @@ mod tests {
         let quiet = window_rms_from_end(&p, 1000, 1000).unwrap();
         assert!(loud > 0.2, "loud {loud}");
         assert!(quiet < 0.01, "quiet {quiet}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_peak_window_reads_the_last_seconds_of_a_growing_file() {
+        let dir = std::env::temp_dir().join(format!("margin-peak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 3 s of a loud sound, then 4 s of almost nothing: peak 0.002.
+        let mut s = vec![16_000i16; 48_000];
+        s.extend((0..64_000).map(|i| if i % 100 == 0 { 66i16 } else { 0 }));
+        let p = dir.join("x.wav");
+        wav_with(&s, &p);
+        let tail = window_peak_from_end(&p, 0, 4000).unwrap();
+        assert!((0.0019..0.0021).contains(&tail), "tail {tail}");
+        // A window that reaches back into the loud part sees it. 20 s is held to the file.
+        let all = window_peak_from_end(&p, 0, 20_000).unwrap();
+        assert!((0.48..0.49).contains(&all), "all {all}");
+        // Negative samples count by size.
+        let q = dir.join("neg.wav");
+        wav_with(&vec![-8_192i16; 16_000], &q);
+        assert_eq!(window_peak_from_end(&q, 0, 1000), Some(0.25));
+        // A file that is too short, and one that is not there.
+        let short = dir.join("short.wav");
+        wav_with(&[1000i16; 800], &short);
+        assert_eq!(window_peak_from_end(&short, 0, 1000), None);
+        assert_eq!(window_peak_from_end(&dir.join("none.wav"), 0, 1000), None);
         std::fs::remove_dir_all(dir).ok();
     }
 
