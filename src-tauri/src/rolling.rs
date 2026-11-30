@@ -892,19 +892,22 @@ fn write_i16(path: &Path, samples: &[i16]) -> Result<(), String> {
 
 // ---------------------------------------------------------------- measurement
 
-/// `margin --dev rolling-job <wav> [speed] [--off]`: what a recording of `<wav>` (and its
-/// call stems) does from Start to Complete, without a microphone.
+/// `margin --dev rolling-job <wav> [speed] [--off] [--untitled]`: what a recording of `<wav>`
+/// (and its call stems) does from Start to Complete, without a microphone.
 ///
 /// The files grow at `speed` × real time at the path the recorder uses, while the real
 /// rolling `Session` transcribes them. At the end it stops the session as Stop does, queues
 /// the job with the checkpoint and processes it in this process. It prints the time after
 /// Stop to transcript-ready and to Complete. With `--off` there is no rolling session and
-/// the files are written at once.
+/// the files are written at once. With `--untitled` the recording has no title, as one that
+/// the person never named. Core then picks the calendar event itself, and with the calendar
+/// on it can name the meeting after the event (scripts/e2e/calendar-rolling.mjs).
 pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     use minutes_core::{jobs, pid};
-    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off]")?);
+    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off] [--untitled]")?);
     let speed: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let off = args.iter().any(|a| a == "--off");
+    let untitled = args.iter().any(|a| a == "--untitled");
     cfg.ensure_dirs().map_err(|e| e.to_string())?;
     let dest = pid::current_wav_path();
     let mut tracks = vec![(read_i16(&wav)?, dest.clone())];
@@ -919,7 +922,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     for (_, path) in &tracks {
         writers.push(hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?);
     }
-    let title = Some("Rolling measurement".to_string());
+    let title = (!untitled).then(|| "Rolling measurement".to_string());
     // The same time goes to the session and to the job, as in the app.
     let started_at = chrono::Local::now();
     let session = if off { None } else { start(call, &dest, title.clone(), started_at) };

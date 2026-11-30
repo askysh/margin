@@ -6,8 +6,8 @@
 //!                                  in-process, printing the time of each stage
 //!   margin --dev live-replay <wav> [speed] [model]   run a WAV through the live sidecar
 //!   margin --dev rolling <wav> [segment-secs] [out.md]   the rolling-transcription prototype
-//!   margin --dev rolling-job <wav> [speed] [--off]   a recording with rolling transcription,
-//!                                  from Start to Complete, with the time after Stop
+//!   margin --dev rolling-job <wav> [speed] [--off] [--untitled]   a recording with rolling
+//!                                  transcription, from Start to Complete, with the time after Stop
 //!   margin --dev list              list meetings as JSON
 //!   margin --dev rename <md> <label> <name> [--no-voice]
 //!   margin --dev permissions       print permission state

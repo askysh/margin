@@ -81,7 +81,13 @@ Run the Rust tests and the end-to-end pass locally.
   calls.
 - It uses a sandbox `HOME` and `MARGIN_HOME`. Your settings, meetings and voices are never
   touched.
-- The bridge refuses permission requests, so no macOS prompt can appear.
+- The bridge refuses permission requests, so no macOS prompt can appear. It also refuses
+  the "Start notes from my calendar" switch, and the pass checks that.
+- On macOS the pass runs a copy of `debug/margin` in `$E2E_DIR/bin/`. It puts a fake
+  `calendar-events` beside the copy. Core looks for the helper beside the running binary
+  first, so the real helper, which reads your calendar, never runs. The fake logs its
+  arguments to `$E2E_DIR/calendar-helper.log`. The calendar is off in the pass, so a check
+  asserts that the log is empty at the end.
 - In debug builds, `--simulate` plays a WAV in place of the microphone. It also plays
   `<wav>.voice.wav`, `<wav>.system.wav` and `<wav>.live.jsonl` when they exist. So the whole
   flow (record, live transcript, stop, process) runs without permissions.
@@ -110,6 +116,31 @@ Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 `/tmp/margin-e2e/out` by default. `E2E_BRIDGE_PORT`, `E2E_UI_PORT`, `E2E_OLLAMA_PORT` and
 `CARGO_TARGET_DIR` move a run off the default ports and build folder. The comment at the
 top of `run.mjs` lists every option.
+
+### The calendar and rolling transcription
+
+`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when the
+calendar is on (issue 29). It needs the same build, the `call.wav` fixture and the models:
+
+```bash
+node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
+```
+
+- It makes two sandboxes under `$E2E_DIR/calendar-rolling`. Each runs a copy of
+  `debug/margin` with a fake `calendar-events` beside it. The fake logs its calls and
+  answers with one generic event that overlaps the recording.
+- The binary writes a fresh config, and the script turns the calendar on in it. The QA bridge
+  refuses that switch, so the script does not use the bridge.
+- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`. The pieces are long and
+  the speed is low, so the first piece starts more than 60 s after Start. Inside 60 s core
+  asks the helper for "now" and sends no reference time. Later it sends the recording start.
+  The script checks the arguments that the fake logged.
+- Run 1 asserts that the helper ran at least twice with the same reference time, that core
+  took every piece and refused none, and that the meeting has the event title.
+- Run 2 is the control. The fake gives another title from the second call on, and core must
+  refuse the pieces as `settings_or_hints`. It shows that the check can fail.
+- The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
+  the options.
 
 ### README screenshots
 
@@ -147,7 +178,7 @@ $M --dev summarize <file.md> claude|ollama
 $M --dev ask [--meeting <file.md>] "question" ["follow-up" ...]   # Ask, with timings
 $M --dev live-replay <wav> [speed] [model]    # the live transcript, from a WAV
 $M --dev rolling <wav> [segment-secs] [out.md]  # rolling transcription, one source
-$M --dev rolling-job <wav> [speed] [--off]      # a whole job, with and without rolling
+$M --dev rolling-job <wav> [speed] [--off] [--untitled]   # a whole job, with and without rolling
 $M --dev reset [--meetings] [--models] [--voices]
 $M --dev serve [port]                    # QA bridge for scripts/e2e
 ```

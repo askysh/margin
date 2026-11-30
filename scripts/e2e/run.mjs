@@ -22,6 +22,13 @@
 // Screenshots and report.json go to $E2E_OUT (default /tmp/margin-e2e/out).
 // E2E_BRIDGE_PORT, E2E_UI_PORT, E2E_OLLAMA_PORT and CARGO_TARGET_DIR move a run off the defaults.
 //
+// On macOS the pass runs a copy of debug/margin, not the build itself. The copy sits in
+// $E2E_DIR/bin/ with margin-speech (if built) and a fake calendar-events. Core looks for
+// that helper beside the running binary first, so the real helper (it reads your calendar)
+// can never run. The fake writes its arguments to $E2E_DIR/calendar-helper.log and prints
+// nothing. With `--status` it says the access is denied. The calendar is off in this pass,
+// so a check asserts that the log is empty at the end.
+//
 // On Windows the pass runs as far as the Windows build goes (DECISIONS.md D61):
 // - The sandbox is in the temp folder, and it sets USERPROFILE, APPDATA and LOCALAPPDATA too.
 // - minutes-core keeps voices.db in the real profile folder on Windows, whatever the
@@ -69,7 +76,22 @@ const meetingsDir = path.join(home, "Documents/Meetings");
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
 const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
-const bin = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), windows ? "debug/margin.exe" : "debug/margin");
+const builtDir = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug");
+let bin = path.join(builtDir, windows ? "margin.exe" : "margin");
+// macOS: run a copy with a fake calendar helper beside it (see the header).
+const calendarLog = path.join(base, "calendar-helper.log");
+if (!windows) {
+  const copyDir = path.join(base, "bin");
+  fs.rmSync(copyDir, { recursive: true, force: true });
+  fs.mkdirSync(copyDir, { recursive: true });
+  for (const name of ["margin", "margin-speech"]) {
+    if (fs.existsSync(path.join(builtDir, name))) fs.copyFileSync(path.join(builtDir, name), path.join(copyDir, name));
+  }
+  fs.writeFileSync(path.join(copyDir, "calendar-events"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calendarLog}'\n[ "$1" = "--status" ] && echo '{"calendar_access":"denied"}'\nexit 0\n`);
+  for (const name of fs.readdirSync(copyDir)) fs.chmodSync(path.join(copyDir, name), 0o755);
+  fs.rmSync(calendarLog, { force: true });
+  bin = path.join(copyDir, "margin");
+}
 // Windows: send the real %USERPROFILE%.minutes (voices.db) into the sandbox with a junction.
 const realMinutes = windows ? path.join(os.homedir(), ".minutes") : null;
 if (realMinutes) {
@@ -227,6 +249,18 @@ await check("summaries step: none preselected and saved", async () => {
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   assert(/\[summarization\][^[]*engine = "none"/s.test(cfg), "summaries choice not saved");
 });
+await check("ready step: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
+  const calendar = page.getByRole("switch", { name: "Start notes from my calendar" });
+  await calendar.waitFor();
+  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
+  await page.getByText(/asks to read your calendar when you switch this on/).waitFor();
+  // The bridge never asks for Calendars access. The save is refused and the switch stays off.
+  await calendar.click();
+  const refusal = await page.locator(".ob-error").waitFor({ timeout: 15000 }).then(() => page.locator(".ob-error").innerText());
+  assert(refusal.includes("The QA bridge cannot ask for Calendars access. Turn this on in the Margin app."), `refusal: ${refusal}`);
+  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
+  assert(/\[calendar\][^[]*enabled = false/s.test(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8")), "calendar was turned on without access");
+});
 await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText("From the menu bar.").waitFor();
   await page.getByText(/⌘⇧R/).first().waitFor();
@@ -261,6 +295,24 @@ if (simulate) {
   const drafts = path.join(marginHome, "drafts");
   const draftFiles = () => (fs.existsSync(drafts) ? fs.readdirSync(drafts) : []);
   let stoppedAt = 0;
+  await check("notes keep the keyboard after Settings, and a key on the bare page goes to them (D73)", async () => {
+    const notes = page.locator('.page-live [aria-label="Your notes"]');
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+    await openSettings("General");
+    await closeSettings();
+    await page.locator(".page-live").waitFor();
+    assert((await focused()) === "Your notes", `focus after Back: ${await focused()}`);
+    // With nothing to type in, a letter moves the focus to the notes and is typed at their end.
+    const before = await notes.inputValue();
+    await page.evaluate(() => document.activeElement.blur());
+    assert((await focused()) === "BODY", `focus after blur: ${await focused()}`);
+    await page.keyboard.press("q");
+    assert((await focused()) === "Your notes", `focus after a key on the bare page: ${await focused()}`);
+    assert((await notes.inputValue()) === `${before}q`, `notes after the key: ${await notes.inputValue()}`);
+    // Leave the notes as they were, with the caret at the end, for the check that follows.
+    await page.keyboard.press("Backspace");
+    assert((await notes.inputValue()) === before, "the test key was not removed");
+  });
   await check("rolling makes a piece of each stem before Stop", async () => {
     // A piece ends only where core closes a decode group (D102). Wait until both stems have one.
     const pieces = async () => (await bridgeEvents()).filter((e) => e.event === "rolling").map((e) => e.payload.pieces).at(-1) ?? 0;
@@ -591,6 +643,24 @@ await check("action items from the frontmatter can be ticked and copied", async 
   await page.locator(".action-items").getByRole("button", { name: "Copy" }).click();
   assert((await copied()) === "- [x] @Priya: send the deck (due Friday)\n- [ ] book the room", `copied: ${await copied()}`);
 });
+await check("a speaker labelled UNKNOWN shows as Unknown speaker with the unnamed chip, and the file keeps it (D76)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-02-qa-unknown-speaker.md");
+  const body = [
+    "---", "title: QA unknown speaker", "type: meeting", "date: 2026-11-02T10:00:00+05:30", "duration: 1m", "---", "",
+    "## Transcript", "", "[UNKNOWN 0:00] First line of a stretch that matched no speaker.", "[SPEAKER_00 0:05] Second line.", "",
+  ].join("\n");
+  fs.writeFileSync(fixture, body, { mode: 0o600 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.locator(".row").filter({ hasText: "QA unknown speaker" }).first().click();
+  const chip = page.locator(".chip", { hasText: "Unknown speaker" });
+  await chip.waitFor({ timeout: 5000 });
+  assert((await chip.getAttribute("class")).includes("unnamed"), "the Unknown speaker chip is not the unnamed chip");
+  assert(!(await page.locator(".chip", { hasText: /^UNKNOWN$/ }).count()), "a chip shows the raw label UNKNOWN");
+  const rows = await page.locator(".turn-speaker").allInnerTexts();
+  assert(rows[0] === "Unknown speaker" && rows[1] === "Speaker 2", `row labels: ${rows.join(", ")}`);
+  assert(fs.readFileSync(fixture, "utf8") === body, "opening the meeting changed the file");
+  assert(fs.readFileSync(fixture, "utf8").includes("[UNKNOWN 0:00]"), "the file lost the UNKNOWN label");
+});
 await check("rename the meeting from its title", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
   const title = page.getByLabel("Meeting title");
@@ -653,9 +723,21 @@ await check("search finds a meeting by transcript text", async () => {
   await page.locator(".row-hit").first().waitFor({ timeout: 5000 });
   assert((await page.locator(".row-hit").first().innerText()).toLowerCase().includes("legal review"), "hit excerpt wrong");
 });
-await check("search with no match says so", async () => {
+await check("search with a typo shows the meeting and the spelling it used (D79, D93)", async () => {
+  // The fixture says "legal review". "legl" is one edit from "legal" and in no meeting.
+  await page.getByLabel("Search meetings").fill("legl review");
+  await page.getByText("Showing results for “legal review”").waitFor({ timeout: 5000 });
+  await page.locator(".row-hit").first().waitFor({ timeout: 5000 });
+  assert((await page.locator(".row-hit").first().innerText()).toLowerCase().includes("legal review"), "hit excerpt wrong");
+  // Typing the word right again shows no correction line.
+  await page.getByLabel("Search meetings").fill("legal review");
+  await page.locator(".search-corrected").waitFor({ state: "detached", timeout: 5000 });
+  await page.locator(".row-hit").first().waitFor({ timeout: 5000 });
+});
+await check("search with no match says so, and shows no correction", async () => {
   await page.getByLabel("Search meetings").fill("zebra unicorn");
   await page.getByText(/No meetings mention/).waitFor();
+  assert((await page.locator(".search-corrected").count()) === 0, "a correction shows for a word that is in no meeting");
   await page.getByLabel("Search meetings").press("Escape");
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().waitFor();
 });
@@ -944,6 +1026,17 @@ await check("settings: hiding from screen sharing is off, and the switch reaches
   const sent = (await asked()).slice(before);
   assert(JSON.stringify(sent) === "[true,false]", `windows not told: ${JSON.stringify(sent)}`);
 });
+await check("settings: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
+  await openSettings("Recording");
+  const calendar = toggle(/Start notes from my calendar/);
+  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
+  await settingsPage().getByText(/asks to read your calendar when you switch this on/).waitFor();
+  await calendar.click();
+  await page.locator(".toast").filter({ hasText: "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app." }).waitFor({ timeout: 15000 });
+  await settled();
+  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
+  assert(inSection("calendar", "enabled = false"), "calendar was turned on without access");
+});
 await check("settings: call suggestions follow the switch", async () => {
   // A stand-in process for a call app. (A copy of /bin/sleep is killed by macOS; a symlink
   // keeps its own name in `ps`.) It has a name that only the sandbox config lists. With
@@ -1070,12 +1163,20 @@ await check("ask: not signed in says how to fix it", async () => {
   try {
     await page.locator(".ask-setup", { hasText: /isn't signed in.*run claude/ }).waitFor({ timeout: 8000 });
     assert(await page.locator(".ask-compose").getByRole("button", { name: "Ask" }).isDisabled(), "Ask enabled while not signed in");
+    // D77: the input is locked, and the callout says that Ask never uses the summary engine.
+    const input = page.getByLabel("Ask a question");
+    assert(await input.isDisabled(), "the Ask input is enabled while Claude is not ready");
+    assert((await input.getAttribute("placeholder")) === "Sign in to Claude to ask", `placeholder: ${await input.getAttribute("placeholder")}`);
+    assert((await page.locator(".ask-setup").innerText()).includes("Ask always uses Claude Code."), "the callout does not say that Ask uses Claude Code");
     await page.screenshot({ path: path.join(out, "ask-not-signed-in.png") });
   } finally {
     fs.rmSync(path.join(claudeDir, "logged-out"), { force: true });
   }
   await button("Check again").click();
   await page.locator(".ask-setup").waitFor({ state: "detached", timeout: 8000 });
+  const input = page.getByLabel("Ask a question");
+  assert(!(await input.isDisabled()), "the Ask input stays locked when Claude is ready");
+  assert((await input.getAttribute("placeholder")) !== "Sign in to Claude to ask", "the sign-in placeholder stays when Claude is ready");
 });
 await check("ask across all meetings streams an answer with meeting links", async () => {
   await page.locator(".ask").getByRole("radio", { name: "All meetings" }).click();
@@ -1550,6 +1651,12 @@ await check("deleting meetings requires typing delete", async () => {
   await closeSettings();
 });
 
+if (!windows) {
+  await check("the fake calendar helper was never called, because the calendar is off", async () => {
+    const log = fs.existsSync(calendarLog) ? fs.readFileSync(calendarLog, "utf8").trim() : "";
+    assert(log === "", `the helper ran ${log.split("\n").length} time(s): ${log.split("\n").slice(0, 3).join(" | ")}`);
+  });
+}
 await check("no UI errors or failed commands", async () => {
   const errs = await page.evaluate(() => window.__E2E__.errors);
   const real = errs.filter((e) => !e.startsWith("request_permission"));
