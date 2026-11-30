@@ -4,14 +4,15 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 17 November 2026.
+Last change: 30 November 2026.
 
 ## The short version
 
 - Margin has no account, no analytics and no advertising.
 - The publisher has no server that receives your data. The publisher cannot see your
   meetings.
-- Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask.
+- Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
+  or the meetings folder is in iCloud Drive (on a Mac) or OneDrive (on Windows).
 
 ## What Margin accesses
 
@@ -22,17 +23,27 @@ Last change: 17 November 2026.
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
+| Calendar events (macOS only, off by default) | To offer to start notes, to name the meeting and to help the transcript spell names. Margin reads the title, the time, the attendees, the call link and the calendar name. | Margin keeps no copy of them. A meeting that takes its name from an event carries that title. |
 
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
+
+Margin reads your calendar only when you switch on *Start notes from my calendar* in
+Settings or in setup. macOS then asks for your permission. While the switch is on and
+nothing records, Margin reads the events of the next minutes every 30 seconds. It also
+reads them at the first piece of a recording and when it processes the meeting. It uses
+them to offer to start notes, to name the meeting and to help the transcript spell names.
+The events stay on your computer. To stop this, switch the setting off, or turn off
+Calendars for Margin in System Settings → Privacy & Security.
 
 Margin shows a recording state for the whole time it records. On Windows, the microphone
 icon of Windows also shows in the taskbar.
 
 ## When data leaves your computer
 
-Nothing leaves your computer unless you turn on one of these. Both are off after setup
-until you choose an engine in Settings.
+Nothing leaves your computer unless you turn on Summaries or Ask, or the meetings folder
+is in iCloud Drive or OneDrive. Summaries and Ask are off after setup until you choose an engine in
+Settings.
 
 - **Summaries.** With **Claude**, Margin gives the transcript and your notes to the
   `claude` program that you installed and signed in to. That program sends them to
@@ -43,7 +54,16 @@ until you choose an engine in Settings.
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.
 
-To stop this, set Summaries to None in Settings, and do not use Ask.
+- **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
+  in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the
+  default folder, in Documents. On Windows, the meetings folder can be in OneDrive. The
+  service then uploads the meetings, their audio and the summaries under your own account
+  and its terms. Margin does not upload them. Margin detects only these two services. When
+  it detects one, Setup and Settings show a note. Margin does not detect other services,
+  such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
+  Margin shows no note for them. Choose a folder that does not sync to stop this.
+
+To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask.
 
 ## Other connections to the internet
 
@@ -74,7 +94,7 @@ share a recording with anyone.
 - **Delete everything.** *Reset Margin…* in Settings clears Margin's settings. You choose
   if it also removes the models, the saved voices and the meetings.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
-  settings of macOS or Windows.
+  settings of macOS or Windows. On a Mac, Calendars works the same way.
 - **Uninstall.** Uninstalling removes the app. Your meetings folder and the saved voices
   stay, because the files are yours. *Reset Margin…* can remove the voices.
 

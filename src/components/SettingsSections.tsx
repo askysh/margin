@@ -6,8 +6,8 @@ import { DownloadProgress, MODEL_CHOICES } from "./Models";
 import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
-import { OneDriveNote } from "./OneDriveNote";
-import { canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, SHOW_IN_FILES, TRAY } from "../platform";
+import { SyncNote } from "./SyncNote";
+import { CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = (patch: Partial<Settings>) => void;
 
@@ -31,7 +31,7 @@ export function GeneralSection({ s, save, options }: SettingsView) {
         <NameRow s={s} save={save} />
       </Card>
       <Card title="Meetings" note="Changing the folder affects new meetings. Meetings already saved stay where they are.">
-        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><OneDriveNote dir={s.output_dir} onChoose={changeFolder} className="set-help" /></>}>
+        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" /></>}>
           <button className="btn btn-quiet" onClick={() => api.reveal(s.output_dir)}>{SHOW_IN_FILES}</button>
           <button className="btn btn-quiet" onClick={changeFolder}>Change…</button>
         </Row>
@@ -122,6 +122,9 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
             checked={s.call_detection ?? true}
             onChange={(on) => save({ call_detection: on })}
           />
+        )}
+        {hasCalendar && (
+          <ToggleRow title={CALENDAR_TITLE} help={CALENDAR_HELP} checked={s.calendar ?? false} onChange={(on) => save({ calendar: on })} />
         )}
         <ToggleRow
           title="Keyboard shortcut in every app"
@@ -217,7 +220,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help="Most of the transcript is done by the time you press Stop, so a long meeting is ready in a few minutes, not an hour. Uses more battery while recording."
+      help="Margin transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording."
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />

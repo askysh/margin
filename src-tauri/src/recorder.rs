@@ -5,8 +5,13 @@
 //! A recording stays "active" from Start until its audio is queued for processing,
 //! including the seconds spent finalizing after Stop. Quit and Reset look at that state,
 //! so they can never cut a recording off half-saved.
+//!
+//! The job's title is the title that rolling transcription made its decode hints from,
+//! which is the title when its first piece started (D96). Core makes the final hints
+//! from the job's title, so the two must be the same. Without pieces, the job gets the
+//! title at Stop. The recorder passes each title change to the rolling session.
 
-use crate::{corecfg, events, paths, processing};
+use crate::{capturewatch, corecfg, events, paths, processing};
 use chrono::{DateTime, Local};
 use minutes_core::capture::{self, RecordingIntent, RecordingStartedContext};
 use minutes_core::config::{Config, SourcesConfig};
@@ -54,11 +59,18 @@ pub struct RecorderView {
     pub level: u32,
     pub lines: Vec<LiveLine>,
     pub notes: String,
+    /// Rolling transcription, while it runs: how far it is behind, and why it stopped, if
+    /// it did. The UI does not show it yet.
+    pub rolling: Option<crate::rolling::Progress>,
+    /// A sentence about a problem with the audio now, for the chip and the live view to
+    /// show as it is, or `None` (capturewatch.rs, D99).
+    pub capture_alert: Option<String>,
 }
 
 struct Active {
     session: u64,
     kind: Kind,
+    /// The title now: the one typed in the window.
     title: Option<String>,
     started_at: DateTime<Local>,
     stop: Arc<AtomicBool>,
@@ -71,17 +83,49 @@ struct Active {
     rolling: Option<crate::rolling::Session>,
     /// The Apple Speech live transcript, in place of core's (applespeech.rs, D56).
     apple: Option<crate::applespeech::Session>,
+    /// Power source and thermal state at Start, for the job facts (jobfacts.rs, D98).
+    machine_at_start: crate::jobfacts::Machine,
+    /// The problem with the audio now, from the ticker's check of the files.
+    capture_alert: Option<String>,
 }
 
 #[derive(Default)]
 pub struct Recorder {
     active: Mutex<Option<Active>>,
     sessions: AtomicU64,
+    /// Why the last capture thread ended with an error. Stop reads the thread's result, so
+    /// the ticker, which needs the reason for a notification, reads it here.
+    capture_error: Mutex<Option<String>>,
 }
 
 pub fn recorder() -> &'static Recorder {
     static R: OnceLock<Recorder> = OnceLock::new();
     R.get_or_init(Recorder::default)
+}
+
+/// The titles of a job at Stop (D96).
+#[derive(Debug, PartialEq)]
+struct JobTitles {
+    /// The title to queue the job with. The final pass makes its decode hints from it, as
+    /// rolling transcription did with the fixed title.
+    queued: Option<String>,
+    /// A title that is typed or changed after the first piece started, and that the meeting
+    /// must get. `None` when the title did not change since, or when it was cleared (the
+    /// fixed title stays).
+    typed: Option<String>,
+}
+
+/// `fixed` is the title that the hints of the pieces came from, and it is `Some` only when
+/// the checkpoint has pieces: without them, no hints are at stake. The outer `None` then
+/// gives the job the title at Stop, with no marker. `stop` is the title at Stop.
+fn job_titles(fixed: Option<Option<&str>>, stop: Option<&str>) -> JobTitles {
+    match fixed {
+        None => JobTitles { queued: stop.map(str::to_string), typed: None },
+        Some(fixed) => JobTitles {
+            queued: fixed.map(str::to_string),
+            typed: stop.filter(|t| Some(*t) != fixed).map(str::to_string),
+        },
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +159,8 @@ impl Recorder {
                 level: 0,
                 lines: vec![],
                 notes: String::new(),
+                rolling: None,
+                capture_alert: None,
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -126,6 +172,8 @@ impl Recorder {
                 level: if a.stopping { 0 } else { capture::audio_level() },
                 lines: a.lines.clone(),
                 notes: a.notes.clone(),
+                rolling: a.rolling.as_ref().map(|r| r.progress()),
+                capture_alert: a.capture_alert.clone().filter(|_| !a.stopping),
             },
         }
     }
@@ -141,12 +189,14 @@ impl Recorder {
         }
     }
 
+    /// The title now. Rolling transcription uses it until its first piece starts, and
+    /// ignores it after that (D96).
     pub fn set_title(&self, title: Option<String>) {
         let changed = match self.active.lock().unwrap().as_mut().filter(|a| !a.stopping) {
             Some(a) => {
                 a.title = title.filter(|t| !t.trim().is_empty());
-                if let Some(rolling) = &a.rolling {
-                    rolling.set_title(a.title.clone());
+                if let Some(r) = &a.rolling {
+                    r.set_title(a.title.clone());
                 }
                 true
             }
@@ -263,8 +313,9 @@ impl Recorder {
         };
 
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
+        let machine_at_start = crate::jobfacts::Machine::now();
         let title = title.filter(|t| !t.trim().is_empty());
-        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone());
+        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone(), started_at);
         let apple = apple_locale.and_then(|locale| {
             let sources = match (kind, capture::stem_paths_for(&wav)) {
                 (Kind::Call, Some(stems)) => vec![(stems.voice, Some("you")), (stems.system, Some("them"))],
@@ -285,7 +336,10 @@ impl Recorder {
             stopping: false,
             rolling,
             apple,
+            machine_at_start,
+            capture_alert: None,
         });
+        *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
         let view = self.view();
@@ -301,7 +355,7 @@ impl Recorder {
     }
 
     fn stop_session(&self, session: Option<u64>, notes: Option<String>, title: Option<String>) -> Result<Stopped, String> {
-        let (handle, rolling, apple) = {
+        let (handle, rolling, apple, rolling_on) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().ok_or("Not recording.")?;
             if session.is_some_and(|s| s != a.session) {
@@ -316,32 +370,39 @@ impl Recorder {
             }
             if let Some(t) = title {
                 a.title = Some(t).filter(|t| !t.trim().is_empty());
-                // The job gets this title. Keep the rolling session on the same one.
-                if let Some(rolling) = &a.rolling {
-                    rolling.set_title(a.title.clone());
-                }
             }
             a.stop.store(true, Ordering::SeqCst);
-            (a.handle.take(), a.rolling.take(), a.apple.take())
+            let rolling_on = a.rolling.is_some();
+            // A piece that starts in the last moment uses the title that the job gets.
+            if let Some(r) = &a.rolling {
+                r.set_title(a.title.clone());
+            }
+            (a.handle.take(), a.rolling.take(), a.apple.take(), rolling_on)
         };
         events::emit("recorder", self.view());
         let capture_result = handle
             .map(|h| h.join().unwrap_or_else(|_| Err("The recorder crashed.".into())))
             .unwrap_or(Ok(()));
         let finished_at = Local::now();
+        *self.capture_error.lock().unwrap() = capture_result.as_ref().err().cloned();
         // The last Apple Speech lines come once the helpers have the end of the audio.
         if let Some(apple) = apple {
             apple.finish(Duration::from_secs(10));
         }
         // Pieces transcribed during the meeting; core transcribes the rest.
-        let checkpoint = rolling.and_then(|r| r.finish(crate::rolling::STOP_WAIT));
-        let (wav, title, started_at, draft, lines) = {
+        let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
+        // The fixed title counts only when pieces went to the job. A piece that finished
+        // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
+        let fixed_title = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.hints_title.clone());
+        let rolling_progress = rolling_done.map(|done| done.progress);
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), a.title.clone(), a.started_at, a.notes.clone(), a.lines.clone())
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
         };
 
         let result = (|| {
@@ -358,9 +419,12 @@ impl Recorder {
             if let Err(error) = &capture_result {
                 tracing::warn!(%error, size, "capture ended with an error; processing what was recorded");
             }
+            let JobTitles { queued, typed } = titles;
+            // Measured before the queue moves the audio. The facts keep seconds, never paths.
+            let audio_secs = crate::jobfacts::audio_secs(&wav, kind == Kind::Call);
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
-                title,
+                queued,
                 &wav,
                 notes_for_summarizer(&draft),
                 None,
@@ -383,9 +447,34 @@ impl Recorder {
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
                 format!("Couldn't queue the recording for processing: {e}. The audio is in {saved_in}.")
             })?;
-            if job.title.is_none() {
-                processing::mark_untitled(&job.id);
+            // A title typed after Start wins over the summary's title (D59), so the
+            // meeting is untitled only when nobody typed one.
+            match &typed {
+                Some(title) => processing::save_title(&job.id, title),
+                None if job.title.is_none() => processing::mark_untitled(&job.id),
+                None => {}
             }
+            // What rolling transcription did for this job. A later step keeps it with the job.
+            if let Some(progress) = &rolling_progress {
+                tracing::info!(job = %job.id, behind_secs = progress.behind_secs, recorded_secs = progress.recorded_secs, stopped = ?progress.stopped, "rolling transcription at Stop");
+            }
+            // The facts of this job, before the worker starts: the worker writes the same file
+            // after this, and the app never writes it again (jobfacts.rs).
+            let cfg = corecfg::load();
+            crate::jobfacts::write_at_stop(&crate::jobfacts::JobFacts::at_stop(crate::jobfacts::StopInput {
+                job_id: &job.id,
+                call: kind == Kind::Call,
+                started_at,
+                stopped_at: finished_at,
+                audio_secs,
+                at_start: machine_at_start,
+                at_stop: crate::jobfacts::Machine::now(),
+                rolling_on,
+                progress: rolling_progress.as_ref(),
+                spans: checkpoint.as_ref().map_or(&[][..], |c| &c.spans[..]),
+                model: Some(cfg.transcription.model.clone()),
+                engine: Some(cfg.transcription.engine.clone()),
+            }));
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
             let _ = pid::set_processing_status(
@@ -395,7 +484,7 @@ impl Recorder {
                 Some(&job.id),
                 jobs::active_job_count(),
             );
-            Ok(Stopped { job_id: job.id, title: job.title })
+            Ok(Stopped { job_id: job.id, title: typed.or(job.title) })
         })();
         let _ = pid::remove();
         let _ = pid::clear_recording_metadata();
@@ -583,6 +672,8 @@ fn spawn_ticker(session: u64) {
         .spawn(move || {
             let r = recorder();
             let mut since = 0usize;
+            let mut watch: Option<capturewatch::Watch> = None;
+            let mut last_watch = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
                 let (kind, wav, ended) = {
@@ -596,13 +687,25 @@ fn spawn_ticker(session: u64) {
                 };
                 if ended {
                     // Silence auto-stop, max duration, low disk space, or a capture error.
-                    match r.stop_session(Some(session), None, None) {
+                    let result = r.stop_session(Some(session), None, None);
+                    let reason = r.capture_error.lock().unwrap().clone();
+                    match &result {
                         Ok(_) => events::emit("recording-ended", "The recording stopped on its own and is being processed."),
                         // A Stop click got there first; that path reports its own result.
-                        Err(e) if e == ALREADY_STOPPING || e == ENDED => {}
+                        Err(e) if matches!(e.as_str(), ALREADY_STOPPING | ENDED | "Not recording.") => return,
                         Err(e) => events::emit("error-toast", e),
                     }
+                    // The window may be hidden behind the chip, or the chip may be out of
+                    // sight (a full-screen call). A person who keeps talking must hear of it.
+                    let (title, body) = ended_by_itself_notice(result.is_ok(), reason.as_deref(), result.as_ref().err());
+                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
+                    events::emit(events::SHOW_MAIN, ());
                     return;
+                }
+                if last_watch.elapsed() >= capturewatch::EVERY {
+                    last_watch = Instant::now();
+                    let watch = watch.get_or_insert_with(|| capturewatch::Watch::new(kind == Kind::Call, Instant::now()));
+                    watch_capture(r, session, watch, kind, &wav);
                 }
                 let new_lines = read_live_lines(kind, &wav, since);
                 if let Some(last) = new_lines.last() {
@@ -621,6 +724,78 @@ fn spawn_ticker(session: u64) {
             }
         })
         .expect("spawn ticker");
+}
+
+/// What the notification says when a recording ends without a Stop click. `saved` is true
+/// when the audio was queued for processing. `reason` is the error of the capture thread,
+/// and `not_saved` the error of Stop, when it failed.
+fn ended_by_itself_notice(saved: bool, reason: Option<&str>, not_saved: Option<&String>) -> (String, String) {
+    if !saved {
+        return ("The recording was not saved".into(), not_saved.cloned().unwrap_or_default());
+    }
+    let body = match reason {
+        Some(reason) => format!("The recording stopped on its own: {}. Margin is processing what it recorded.", reason.trim_end_matches('.')),
+        None => "The recording stopped on its own. Margin is processing what it recorded.".into(),
+    };
+    ("Margin stopped recording".into(), body)
+}
+
+/// Read the sizes of the audio files, and for a call the level of the last second of each
+/// stem. Then let the watch judge them, and tell the person about a problem.
+fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, kind: Kind, wav: &Path) {
+    let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    let mut obs = capturewatch::Observation { sizes: capturewatch::Sizes { mixed: size(wav), ..Default::default() }, ..Default::default() };
+    if kind == Kind::Call {
+        if let Some(stems) = capture::stem_paths_for(wav) {
+            obs.sizes.voice = size(&stems.voice);
+            obs.sizes.system = size(&stems.system);
+            let level = |p: &Path| window_rms_from_end(p, 0, 1000).map(capturewatch::level_of_rms);
+            obs.mic_level = level(&stems.voice);
+            obs.system_level = level(&stems.system);
+        }
+    }
+    let now = Instant::now();
+    // The microphone track: the voice stem on a call, the meeting file in person. Twenty
+    // seconds of samples are read only when the watch asks (D68).
+    if watch.wants_mic_peak(now) {
+        let mic = if kind == Kind::Call { capture::stem_paths_for(wav).map(|s| s.voice) } else { Some(wav.to_path_buf()) };
+        obs.mic_peak = mic.and_then(|p| window_peak_from_end(&p, 0, capturewatch::MIC_WINDOW_MS));
+    }
+    let before = watch.alert();
+    let events = watch.observe(now, obs);
+    for event in events {
+        use capturewatch::Event;
+        match event {
+            Event::RemoteSilent { text, notify } => {
+                tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
+                if notify {
+                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
+                }
+            }
+            Event::Stalled { notify } => {
+                tracing::warn!("no audio file grew for 15 seconds during a recording");
+                if notify {
+                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
+                }
+            }
+            Event::MicSilent { notify } => {
+                tracing::warn!("the microphone track is almost silent");
+                if notify {
+                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
+                }
+            }
+            Event::MicHeard => tracing::info!("the microphone is heard again"),
+            Event::RemoteHeard => tracing::info!("call audio from the other side came back"),
+            Event::Flowing => tracing::info!("the audio files grow again"),
+        }
+    }
+    let after = watch.alert();
+    if before != after {
+        if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+            a.capture_alert = after;
+        }
+        events::emit("recorder", r.view());
+    }
 }
 
 /// Live transcript lines after line `since`, with a You / Them guess on calls.
@@ -671,10 +846,12 @@ fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64) -> Option<&'
     }
 }
 
-/// RMS of a 16 kHz, 16-bit mono WAV over `[end - duration, end]`, where `end` is `lag_ms`
-/// before the end of the data written so far. The file may still be growing, so its
-/// header sizes aren't final; we read the raw samples after the `data` chunk id.
-fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+/// The samples of a 16 kHz, 16-bit mono WAV over `[end - duration, end]`, as shares of full
+/// scale, where `end` is `lag_ms` before the end of the data written so far. The file may
+/// still be growing, so its header sizes are not final: this reads the raw samples after
+/// the `data` chunk id. `duration_ms` is held between 200 ms and 30 s. `None` when less than
+/// 100 ms is there.
+fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<Vec<f32>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -691,9 +868,21 @@ fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32
     file.seek(SeekFrom::Start(data_at + start_ms * 32)).ok()?;
     let mut buf = vec![0u8; bytes];
     let read = file.read(&mut buf).ok()?;
-    let samples = buf[..read - read % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0);
-    let (sum, count) = samples.fold((0f64, 0usize), |(s, c), x| (s + (x * x) as f64, c + 1));
+    Some(buf[..read - read % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+}
+
+/// RMS of the window that `window_samples_from_end` reads.
+fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    let (sum, count) = samples.iter().fold((0f64, 0usize), |(s, c), x| (s + (x * x) as f64, c + 1));
     (count > 0).then(|| (sum / count as f64).sqrt() as f32)
+}
+
+/// The largest absolute sample of the same window, 0 to 1. The check for a dead microphone
+/// uses it, as a quiet room has a low RMS and a working microphone still peaks (D68).
+fn window_peak_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
+    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    (!samples.is_empty()).then(|| samples.iter().fold(0f32, |m, x| m.max(x.abs())))
 }
 
 /// Debug builds only: `MARGIN_SIMULATE_CAPTURE=<wav>` replaces the microphone with a file,
@@ -787,6 +976,25 @@ pub fn orphaned_draft() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_job_gets_the_title_that_the_pieces_were_made_with() {
+        use super::{job_titles, JobTitles};
+        let titles = |queued: Option<&str>, typed: Option<&str>| JobTitles { queued: queued.map(Into::into), typed: typed.map(Into::into) };
+        // Pieces, and the title at the first piece is the title at Stop: nothing is stale.
+        assert_eq!(job_titles(Some(Some("A")), Some("A")), titles(Some("A"), None));
+        // Pieces, and a title typed after the first piece into a meeting with none.
+        assert_eq!(job_titles(Some(None), Some("B")), titles(None, Some("B")));
+        // Pieces, and a title changed after the first piece.
+        assert_eq!(job_titles(Some(Some("A")), Some("B")), titles(Some("A"), Some("B")));
+        // Pieces, and a title cleared after the first piece: the fixed title stays.
+        assert_eq!(job_titles(Some(Some("A")), None), titles(Some("A"), None));
+        // Pieces, no title at all.
+        assert_eq!(job_titles(Some(None), None), titles(None, None));
+        // No pieces: the title at Stop, with no marker.
+        assert_eq!(job_titles(None, Some("B")), titles(Some("B"), None));
+        assert_eq!(job_titles(None, None), titles(None, None));
+    }
+
     use super::*;
 
     fn wav_with(samples: &[i16], path: &Path) {
@@ -811,6 +1019,32 @@ mod tests {
         let quiet = window_rms_from_end(&p, 1000, 1000).unwrap();
         assert!(loud > 0.2, "loud {loud}");
         assert!(quiet < 0.01, "quiet {quiet}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_peak_window_reads_the_last_seconds_of_a_growing_file() {
+        let dir = std::env::temp_dir().join(format!("margin-peak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 3 s of a loud sound, then 4 s of almost nothing: peak 0.002.
+        let mut s = vec![16_000i16; 48_000];
+        s.extend((0..64_000).map(|i| if i % 100 == 0 { 66i16 } else { 0 }));
+        let p = dir.join("x.wav");
+        wav_with(&s, &p);
+        let tail = window_peak_from_end(&p, 0, 4000).unwrap();
+        assert!((0.0019..0.0021).contains(&tail), "tail {tail}");
+        // A window that reaches back into the loud part sees it. 20 s is held to the file.
+        let all = window_peak_from_end(&p, 0, 20_000).unwrap();
+        assert!((0.48..0.49).contains(&all), "all {all}");
+        // Negative samples count by size.
+        let q = dir.join("neg.wav");
+        wav_with(&vec![-8_192i16; 16_000], &q);
+        assert_eq!(window_peak_from_end(&q, 0, 1000), Some(0.25));
+        // A file that is too short, and one that is not there.
+        let short = dir.join("short.wav");
+        wav_with(&[1000i16; 800], &short);
+        assert_eq!(window_peak_from_end(&short, 0, 1000), None);
+        assert_eq!(window_peak_from_end(&dir.join("none.wav"), 0, 1000), None);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -841,6 +1075,18 @@ mod tests {
         assert!(is_screen_recording_warning("Heads up: Minutes does not have Screen Recording permission, so native call capture may not include system audio."));
         assert!(is_screen_recording_warning("macOS has not yet confirmed Screen Recording access for Minutes."));
         assert!(!is_screen_recording_warning("Minutes does not have microphone permission, so this call recording will miss your side."));
+    }
+
+    #[test]
+    fn a_recording_that_ends_by_itself_says_why() {
+        let (title, body) = ended_by_itself_notice(true, None, None);
+        assert_eq!(title, "Margin stopped recording");
+        assert!(body.starts_with("The recording stopped on its own.") && body.contains("processing"), "{body}");
+        let (_, body) = ended_by_itself_notice(true, Some("Device disconnected."), None);
+        assert!(body.starts_with("The recording stopped on its own: Device disconnected. Margin"), "{body}");
+        let failed = "Recording failed: no device".to_string();
+        let (title, body) = ended_by_itself_notice(false, None, Some(&failed));
+        assert_eq!((title.as_str(), body.as_str()), ("The recording was not saved", "Recording failed: no device"));
     }
 
     #[test]

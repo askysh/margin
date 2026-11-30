@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, on, type LiveLine, type RecorderView } from "../api";
+import { api, on, type LiveLine, type RecorderView, type RollingProgress } from "../api";
+import { rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
+import { isEditable, keyGoesToNotes } from "../notesFocus";
 import { NotesEditor } from "./NotesEditor";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 
@@ -8,6 +10,8 @@ interface Props {
   recorder: RecorderView;
   lines: LiveLine[];
   level: number;
+  /** False while Settings covers the notes. App keeps this view mounted underneath it. */
+  active: boolean;
 }
 
 /** The latest notes and title typed, newer than the last debounced save. Stop sends them,
@@ -17,7 +21,7 @@ export const liveDraft: { session: string | null; notes: string | null; title: s
 /** The notepad during a meeting: your notes on the left and the live transcript on the
  * right. The rule between them is the recording light and level meter. A narrow window
  * shows one of the two, picked with a switch. */
-export function LiveView({ recorder, lines, level }: Props) {
+export function LiveView({ recorder, lines, level, active }: Props) {
   // Coming back to the live view mid-recording: what you typed lives in liveDraft, which is
   // newer than the recorder snapshot App holds.
   const same = liveDraft.session === recorder.started_at;
@@ -48,10 +52,15 @@ export function LiveView({ recorder, lines, level }: Props) {
     };
   }, [recorder.started_at]);
 
+  const column = useRef<HTMLDivElement>(null);
+  useNotesFocus(column, active);
+
   const startedLabel = useMemo(
     () => (recorder.started_at ? new Date(recorder.started_at) : new Date()).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
     [recorder.started_at],
   );
+  const rolling = useRolling(recorder);
+  const notice = rollingNotice(rolling);
   const kindLabel = recorder.kind === "call" ? "Call" : "In person";
   const oneColumn = useOneColumn();
   const [side, setSide] = useState<Side>("notes");
@@ -61,7 +70,7 @@ export function LiveView({ recorder, lines, level }: Props) {
     <div className={`page page-live${oneColumn ? " page-compact" : ""}`}>
       {oneColumn && <SideSwitch side={side} onSide={setSide} transcriptLabel="Live transcript" />}
       {/* Hidden, not removed, so the caret and the scroll stay where you left them. */}
-      <div className={`notes-col${notesHidden ? " is-hidden" : ""}`}>
+      <div ref={column} className={`notes-col${notesHidden ? " is-hidden" : ""}`}>
         <input
           className="title-input"
           placeholder="Untitled meeting"
@@ -74,6 +83,12 @@ export function LiveView({ recorder, lines, level }: Props) {
           <span className="dot-sep" />
           <span>{kindLabel}</span>
         </div>
+        {recorder.capture_alert && (
+          <div className="callout callout-error" role="alert">
+            <p>{recorder.capture_alert}</p>
+          </div>
+        )}
+        {notice && <p className="quiet-note rolling-note" role="status">{notice}</p>}
         <NotesEditor
           value={notes}
           onChange={setNotes}
@@ -85,6 +100,38 @@ export function LiveView({ recorder, lines, level }: Props) {
       {(!oneColumn || side === "transcript") && <LiveTranscript lines={lines} call={recorder.kind === "call"} />}
     </div>
   );
+}
+
+/** Keeps the caret in the notes during a recording (D73). Settings hides this view, and a
+ * hidden field loses focus, so notes typed after Back went nowhere: focus returns when the
+ * view does, unless a field has focus. A printable key pressed with nothing to type in goes
+ * to the notes too, and the browser types it there. */
+function useNotesFocus(column: React.RefObject<HTMLDivElement | null>, active: boolean) {
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const notes = () => column.current?.querySelector("textarea");
+    if (active && !wasActive.current && !isEditable(document.activeElement)) notes()?.focus();
+    wasActive.current = active;
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const bare = e.target === document.body || e.target === document.documentElement;
+      if (!keyGoesToNotes({ key: e.key, defaultPrevented: e.defaultPrevented, composing: e.isComposing, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, inEditable: isEditable(e.target), onBarePage: bare })) return;
+      notes()?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, column]);
+}
+
+/** How far transcribing during the meeting has come. The `rolling` event is newer than
+ * the recorder snapshot, so it wins. A new recording starts again from its own snapshot. */
+function useRolling(recorder: RecorderView): RollingProgress | null {
+  const [seen, setSeen] = useState<{ session: string | null; p: RollingProgress } | null>(null);
+  useEffect(() => {
+    const sub = on<RollingProgress>("rolling", (p) => setSeen({ session: recorder.started_at, p }));
+    return () => { sub.then((u) => u()); };
+  }, [recorder.started_at]);
+  return seen && seen.session === recorder.started_at ? seen.p : recorder.rolling ?? null;
 }
 
 export function Rule({ level, live }: { level: number; live: boolean }) {

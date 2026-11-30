@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
-import { clock, groupLabel, meetingFileReady, shortTime } from "../util";
+import { clock, groupLabel, shortTime } from "../util";
+import { jobSelection } from "../jobs";
 import { Logo } from "./Logo";
 
 interface Props {
@@ -20,19 +21,30 @@ interface Props {
 export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, elapsed, onSelect, person, onPerson }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, string> | null>(null);
+  // The spelling that the search used instead of the query (D93).
+  const [corrected, setCorrected] = useState<string | null>(null);
 
   useEffect(() => {
     const q = query.trim();
     if (!q) {
       setHits(null);
+      setCorrected(null);
       return;
     }
     let cancelled = false;
     const t = setTimeout(() => {
       api
         .search(q)
-        .then((r) => !cancelled && setHits(new Map(r.map((h) => [h.path, h.excerpt]))))
-        .catch(() => !cancelled && setHits(new Map()));
+        .then((r) => {
+          if (cancelled) return;
+          setHits(new Map(r.hits.map((h) => [h.path, h.excerpt])));
+          setCorrected(r.corrected);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setHits(new Map());
+          setCorrected(null);
+        });
     }, 180);
     return () => {
       cancelled = true;
@@ -72,6 +84,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
           aria-label="Search meetings"
         />
       </label>
+      {hits && corrected && <p className="search-corrected" role="status">Showing results for “{corrected}”</p>}
       {person && (
         <div className="filter-pill" role="status">
           <span>With <strong>{person}</strong></span>
@@ -90,10 +103,14 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
           <button
             key={j.id}
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
-            onClick={() => onSelect(meetingFileReady(j) ? { type: "meeting", path: j.output_path, jobId: j.id } : { type: "processing", jobId: j.id, notes: "", title: j.title })}
+            onClick={() => onSelect(jobSelection(j))}
           >
             <span className="row-title">{j.title || "New meeting"}</span>
-            <span className="row-meta"><span className="spinner" aria-hidden />{j.stage ?? "Processing"}</span>
+            {j.state === "failed" ? (
+              <span className="row-meta">Couldn't process</span>
+            ) : (
+              <span className="row-meta"><span className="spinner" aria-hidden />{j.stage ?? "Processing"}</span>
+            )}
           </button>
         ))}
 

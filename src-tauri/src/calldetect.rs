@@ -31,6 +31,8 @@ pub fn spawn() {
                         body: "Record this call in Margin?".into(),
                         meeting: None,
                         call_app: Some(app.clone()),
+                        job: None,
+                        calendar: None,
                     });
                 }
                 last = now;

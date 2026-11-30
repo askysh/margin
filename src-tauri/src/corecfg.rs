@@ -59,6 +59,10 @@ pub struct AppSettings {
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
+    /// Start notes from my calendar (calendar_watch.rs). Core's `[calendar]` section holds
+    /// it. Turning it on needs Calendars access, so `commands.rs` asks first (D67).
+    #[serde(default)]
+    pub calendar: Option<bool>,
 }
 
 /// Choices offered for "Stop after silence", in minutes. 30 is core's default.
@@ -119,6 +123,10 @@ pub fn exists() -> bool {
 
 /// Defaults for a first run. Nothing is written until `save`.
 pub fn fresh() -> Config {
+    fresh_with(&crate::prefs::load())
+}
+
+fn fresh_with(prefs: &crate::prefs::Prefs) -> Config {
     let mut cfg = Config::default();
     cfg.output_dir = paths::default_output_dir();
     cfg.transcription.engine = "whisper".into();
@@ -126,10 +134,10 @@ pub fn fresh() -> Config {
     cfg.summarization.engine = "none".into();
     cfg.diarization.engine = "auto".into();
     cfg.identity.name = full_user_name();
-    // Off in v1: core would query EventKit from the background worker, which raises a
-    // Calendars prompt nobody asked for (DECISIONS.md D9).
+    // Off until the person turns on "Start notes from my calendar", which asks for
+    // Calendars access first (D9, D67). Core's own default is on.
     cfg.calendar.enabled = false;
-    pin_owned_keys(&mut cfg);
+    pin_with(&mut cfg, prefs);
     cfg
 }
 
@@ -190,6 +198,7 @@ pub fn settings(cfg: &Config) -> AppSettings {
         summary_instructions: None,
         open_at_login: None,
         rolling_transcription: None,
+        calendar: Some(cfg.calendar.enabled),
     }
 }
 
@@ -237,7 +246,23 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     if let Some(on) = s.hide_from_screen_share {
         cfg.privacy.hide_from_screen_share = on;
     }
+    if let Some(on) = s.calendar {
+        apply_calendar(cfg, on);
+    }
     Ok(())
+}
+
+/// One switch sets the three keys together: core reads the calendar, names a meeting
+/// from its event, and skips events with no people and no link (focus blocks). A save
+/// that repeats the stored value leaves the keys alone, so a hand edit of the other two
+/// survives every other change in Settings.
+fn apply_calendar(cfg: &mut Config, on: bool) {
+    if on == cfg.calendar.enabled {
+        return;
+    }
+    cfg.calendar.enabled = on;
+    cfg.calendar.use_event_title_for_meeting_title = on;
+    cfg.calendar.require_attendees_or_url = on;
 }
 
 fn apply_recording(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
@@ -386,6 +411,44 @@ mod tests {
         let on = crate::prefs::Prefs { hide_from_screen_share: true, ..Default::default() };
         pin_with(&mut cfg, &on);
         assert!(cfg.privacy.hide_from_screen_share);
+    }
+
+    #[test]
+    fn the_calendar_switch_sets_the_three_core_keys() {
+        let (mut cfg, mut s) = base();
+        cfg.calendar.enabled = false;
+        s.calendar = Some(true);
+        apply(&mut cfg, &s).unwrap();
+        assert!(cfg.calendar.enabled && cfg.calendar.use_event_title_for_meeting_title && cfg.calendar.require_attendees_or_url);
+        assert_eq!(settings(&cfg).calendar, Some(true));
+        s.calendar = Some(false);
+        apply(&mut cfg, &s).unwrap();
+        assert!(!cfg.calendar.enabled && !cfg.calendar.use_event_title_for_meeting_title && !cfg.calendar.require_attendees_or_url);
+        assert_eq!(settings(&cfg).calendar, Some(false));
+    }
+
+    #[test]
+    fn a_save_without_a_change_keeps_the_calendar_keys() {
+        let (mut cfg, mut s) = base();
+        cfg.calendar.enabled = true;
+        cfg.calendar.require_attendees_or_url = false;
+        s.calendar = None;
+        apply(&mut cfg, &s).unwrap();
+        s.calendar = Some(true);
+        apply(&mut cfg, &s).unwrap();
+        assert!(cfg.calendar.enabled && !cfg.calendar.require_attendees_or_url);
+    }
+
+    #[test]
+    fn nothing_but_the_switch_turns_the_calendar_on_or_off() {
+        let prefs = crate::prefs::Prefs::default();
+        assert!(!fresh_with(&prefs).calendar.enabled);
+        let mut cfg = fresh_with(&prefs);
+        pin_with(&mut cfg, &prefs);
+        assert!(!cfg.calendar.enabled);
+        cfg.calendar.enabled = true;
+        pin_with(&mut cfg, &prefs);
+        assert!(cfg.calendar.enabled, "a load must not turn the person's choice off");
     }
 
     #[test]

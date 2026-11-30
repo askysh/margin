@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, on, type AppPrefs, type Boot, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
@@ -8,10 +8,12 @@ import { Home } from "./components/Home";
 import { AskPanel, type AskScope } from "./components/AskPanel";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
-import { clock, meetingFileReady } from "./util";
+import { eventTime } from "./times";
+import { clock, learnHome, meetingFileReady } from "./util";
+import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { canRecordCalls, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -24,8 +26,6 @@ export type Selection =
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
   | { type: "meeting"; path: string; jobId?: string };
-
-const DONE: Job["state"][] = ["complete", "failed", "needs-review"];
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -50,6 +50,11 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [callApp, setCallApp] = useState<string | null>(null);
+  // A calendar event that Margin offers to take notes for (calendar_watch.rs).
+  const [calendarOffer, setCalendarOffer] = useState<CalendarOffer | null>(null);
+  // A recording that started another way (the menu bar, the notification) ends the offer.
+  const isRecording = !!recorder?.recording;
+  useEffect(() => { if (isRecording) setCalendarOffer(null); }, [isRecording]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -62,6 +67,8 @@ export default function App() {
   useEffect(() => { if (!compact) setDrawer(false); }, [compact]);
   const oneColumn = useMediaQuery(oneColumnQuery(!compact && sidebarShown));
   useCues(boot?.prefs.sound_cues ?? false);
+  const jobsRef = useRef<Job[]>([]);
+  jobsRef.current = jobs;
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const recorderRef = useRef<RecorderView | null>(null);
@@ -89,8 +96,11 @@ export default function App() {
   );
 
   const reboot = useCallback(() => {
+    // The home folder is learned first, so no screen shows an absolute path before `~` is known.
     api
-      .boot()
+      .folderChoices()
+      .then((c) => learnHome(c.default_dir), () => {})
+      .then(() => api.boot())
       .then((b) => {
         setBoot(b);
         recorderRef.current = b.recorder;
@@ -141,10 +151,28 @@ export default function App() {
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
       on<string | null>("call-detected", (a) => setCallApp(a)),
+      on<CalendarOffer>("calendar-upcoming", (o) => setCalendarOffer(o)),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
         setSelection({ type: "meeting", path });
+        blurSettingsField();
+        setSettings(null);
+      }),
+      // A click on a "couldn't process" notification: the failed job, with its reason. The job
+      // can be missing from the list at a cold start, so the list is read again first.
+      on<string>("open-job", async (id) => {
+        if (resettingRef.current) return;
+        let job = jobsRef.current.find((j) => j.id === id);
+        if (!job) {
+          const list = await api.listJobs().catch(() => null);
+          if (list) {
+            setJobs(list);
+            job = list.find((j) => j.id === id);
+          }
+        }
+        if (!job) return;
+        setSelection(jobSelection(job));
         blurSettingsField();
         setSettings(null);
       }),
@@ -212,11 +240,12 @@ export default function App() {
     setSettings(null);
   }, []);
 
-  const start = async (kind: Kind) => {
+  const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
     setCallApp(null);
+    setCalendarOffer(null);
     try {
-      const v = await api.startRecording(kind);
+      const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
       recorderRef.current = v;
       setRecorder(v);
       setLines([]);
@@ -258,7 +287,8 @@ export default function App() {
 
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
-  const active = jobs.filter((j) => !DONE.includes(j.state));
+  const active = jobs.filter(isActiveJob);
+  const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
   // Settings brings its own nav, so the sidebar state applies only outside it.
   const sidebarHidden = !settings && (compact || !sidebarShown);
@@ -310,7 +340,7 @@ export default function App() {
       {/* Kept mounted under Settings, so search, scroll and an open meeting are as you left them. */}
       <Sidebar
         meetings={meetings}
-        jobs={active}
+        jobs={listed}
         selection={selection}
         recording={recording}
         recordingTitle={recorder?.title ?? null}
@@ -322,6 +352,13 @@ export default function App() {
       <main className="pane">
         <header className="toolbar" data-tauri-drag-region>
           <div className="toolbar-spacer" data-tauri-drag-region />
+          {calendarOffer && !recording && hasCalendar && (
+            <div className="call-banner" role="status">
+              <span>{calendarOffer.title}{eventTime(calendarOffer.start) && ` at ${eventTime(calendarOffer.start)}`}</span>
+              <button className="link-btn" onClick={() => start("call", calendarOffer)}>Start notes</button>
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
+            </div>
+          )}
           {callApp && !recording && canRecordCalls && (
             <div className="call-banner" role="status">
               <span>{callApp} looks active.</span>
@@ -371,7 +408,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} />
+            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView
@@ -382,6 +419,13 @@ export default function App() {
               title={selection.title}
               onOpen={(path) => setSelection({ type: "meeting", path })}
               onRetry={(id) => api.retryJob(id).catch((e) => notify(errorText(e), "error"))}
+              onDismiss={(id) =>
+                api
+                  .dismissJob(id)
+                  .then(() => api.listJobs().then(setJobs))
+                  .then(goHome)
+                  .catch((e) => notify(errorText(e), "error"))
+              }
             />
           )}
           {selection.type === "meeting" && (

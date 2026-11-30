@@ -81,7 +81,13 @@ Run the Rust tests and the end-to-end pass locally.
   calls.
 - It uses a sandbox `HOME` and `MARGIN_HOME`. Your settings, meetings and voices are never
   touched.
-- The bridge refuses permission requests, so no macOS prompt can appear.
+- The bridge refuses permission requests, so no macOS prompt can appear. It also refuses
+  the "Start notes from my calendar" switch, and the pass checks that.
+- On macOS the pass runs a copy of `debug/margin` in `$E2E_DIR/bin/`. It puts a fake
+  `calendar-events` beside the copy. Core looks for the helper beside the running binary
+  first, so the real helper, which reads your calendar, never runs. The fake logs its
+  arguments to `$E2E_DIR/calendar-helper.log`. The calendar is off in the pass, so a check
+  asserts that the log is empty at the end.
 - In debug builds, `--simulate` plays a WAV in place of the microphone. It also plays
   `<wav>.voice.wav`, `<wav>.system.wav` and `<wav>.live.jsonl` when they exist. So the whole
   flow (record, live transcript, stop, process) runs without permissions.
@@ -91,7 +97,7 @@ Run the Rust tests and the end-to-end pass locally.
 and `afconvert`). The same command makes the same files on each Mac:
 
 - `meeting.wav`: 29 s, two voices. It says "legal review", which the search check finds.
-- `call.wav`: a 65 s call with `call.voice.wav`, `call.system.wav` and `call.live.jsonl`.
+- `call.wav`: a 139 s call with `call.voice.wav`, `call.system.wav` and `call.live.jsonl`.
   The speech stops after 25 s. The silence after it lets the test press Stop.
 - `models/`: links to `ggml-small.bin`, `ggml-silero-v6.2.0.bin` and `diarization/` in
   your Margin install, if they exist. Links use no disk space. Give this folder to
@@ -110,6 +116,31 @@ Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 `/tmp/margin-e2e/out` by default. `E2E_BRIDGE_PORT`, `E2E_UI_PORT`, `E2E_OLLAMA_PORT` and
 `CARGO_TARGET_DIR` move a run off the default ports and build folder. The comment at the
 top of `run.mjs` lists every option.
+
+### The calendar and rolling transcription
+
+`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when the
+calendar is on (issue 29). It needs the same build, the `call.wav` fixture and the models:
+
+```bash
+node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
+```
+
+- It makes two sandboxes under `$E2E_DIR/calendar-rolling`. Each runs a copy of
+  `debug/margin` with a fake `calendar-events` beside it. The fake logs its calls and
+  answers with one generic event that overlaps the recording.
+- The binary writes a fresh config, and the script turns the calendar on in it. The QA bridge
+  refuses that switch, so the script does not use the bridge.
+- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`. The pieces are long and
+  the speed is low, so the first piece starts more than 60 s after Start. Inside 60 s core
+  asks the helper for "now" and sends no reference time. Later it sends the recording start.
+  The script checks the arguments that the fake logged.
+- Run 1 asserts that the helper ran at least twice with the same reference time, that core
+  took every piece and refused none, and that the meeting has the event title.
+- Run 2 is the control. The fake gives another title from the second call on, and core must
+  refuse the pieces as `settings_or_hints`. It shows that the check can fail.
+- The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
+  the options.
 
 ### README screenshots
 
@@ -147,7 +178,7 @@ $M --dev summarize <file.md> claude|ollama
 $M --dev ask [--meeting <file.md>] "question" ["follow-up" ...]   # Ask, with timings
 $M --dev live-replay <wav> [speed] [model]    # the live transcript, from a WAV
 $M --dev rolling <wav> [segment-secs] [out.md]  # rolling transcription, one source
-$M --dev rolling-job <wav> [speed] [--off]      # a whole job, with and without rolling
+$M --dev rolling-job <wav> [speed] [--off] [--untitled]   # a whole job, with and without rolling
 $M --dev reset [--meetings] [--models] [--voices]
 $M --dev serve [port]                    # QA bridge for scripts/e2e
 ```
@@ -559,9 +590,8 @@ What to know about a `vulkan` build:
 Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes). Rolling transcription needs
 the transcript checkpoint patch, which upstream merged in
-[PR #1316](https://github.com/silverstein/minutes/pull/1316). No upstream release contains
-it yet, so `src-tauri/Cargo.toml` pins minutes-core by commit `209265f` (upstream `main`
-with the patch). When upstream tags a release that contains the patch, move to that tag.
+[PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
+`src-tauri/Cargo.toml` pins minutes-core by tag. The pin is `v0.34.2` (commit `1eeef6d`).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
@@ -624,6 +654,54 @@ approve pull requests** must be on. Without it, the last job fails.
 
 A Windows check goes in this workflow as a job on `windows-latest`, next to the macOS job,
 when the Windows port is on `next-release`.
+
+### The steps of a minutes-core bump
+
+Margin keeps copies of some core behavior. A new core can change that behavior and leave
+Margin's copy wrong. Do these steps for each move of the pin:
+
+1. Read the upstream release notes and the commits since the pin. Look for changes to
+   the chunker, `decode_groups.rs`, `transcript_checkpoint.rs`, the transcription settings
+   and the job queue.
+2. Run `scripts/bump-upstream.sh <tag-or-full-sha>`, or let `upstream-bump.yml` open the
+   pull request. Do not edit `src-tauri/Cargo.lock` by hand. The core version that Settings
+   shows, the core commit in the job facts and the first log line come from `Cargo.lock`
+   (`build.rs`), so no other file needs an edit.
+3. Review the pull request. A red test is a signal, not noise. Read the failure before you
+   change the test.
+4. Check the tests that guard Margin's copies of core behavior. Most of them read the
+   pinned core source through `src-tauri/src/coresrc.rs`, which finds it with
+   `cargo metadata --offline`:
+   - `the_group_target_is_what_core_picks_for_whisper` in `piece_cut.rs`. It fails when
+     core changes the group target that Margin copies.
+   - `pieces_that_margin_cuts_pass_cores_check`,
+     `a_cut_at_a_chunker_reset_inside_a_group_is_rejected` and
+     `a_sparse_stem_gets_long_pieces_that_core_accepts` in `piece_cut.rs`. They run
+     core's own `matches_span` on Margin's pieces. These are the acceptance tests. A red
+     one means that core rejects pieces that Margin cuts.
+   - `core_hashes_the_inputs_that_the_settings_key_covers` in `rolling.rs`. It checks that
+     `settings_key` still covers the inputs of core's checkpoint fingerprint. A different
+     fingerprint makes core reject every piece.
+   - `core_still_logs_the_events_and_reasons_that_the_layer_counts` and
+     `the_error_kinds_are_texts_that_core_has` in `jobfacts.rs`. They fail when core
+     rewords a log line, a rejection reason or an error text that the job facts count.
+   - `the_core_pin_in_cargo_toml_matches_the_lock` in `jobfacts.rs`. It fails when
+     `Cargo.toml` and `Cargo.lock` name different refs.
+5. Check by hand what no test checks. A green `cargo test` does not prove that core accepts
+   Margin's pieces in a real run. Run `margin --dev rolling-job <wav> 4` in a sandbox.
+   Then run the end-to-end pass (see "The end-to-end pass" above), with `--simulate` for a
+   call.
+6. Check that core accepts every piece that it is offered. The e2e check "rolling: pieces
+   are transcribed during the recording and reused" compares the counts. The reset check
+   at the end of the pass deletes the log, so for the numbers use the `rolling-job` run: in
+   its `state/logs/margin.log`, each line "meeting transcription with checkpoint spans" must
+   have `accepted` equal to `offered`. A piece that core rejects is transcribed again after
+   Stop.
+7. Update [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) for each patch that the new core
+   ships, and the decisions that name the old pin.
+8. Measure again each claim that depends on the core version. The list is in
+   [open-risks.md](open-risks.md). Two examples are the wait after Stop and the number of
+   Whisper calls.
 
 A change that Margin needs in minutes-core goes upstream as a pull request. Each
 candidate is in [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md): what, why and where.

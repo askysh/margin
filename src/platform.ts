@@ -19,6 +19,11 @@ export const ENTER_KEY = isWindows ? "Enter" : "Return";
 /** The global shortcut, as shortcut.rs registers it. */
 export const GLOBAL_SHORTCUT = isWindows ? "Ctrl+Alt+Shift+R" : "⌃⌥⌘R";
 
+/** Start notes from my calendar reads the macOS calendar. Windows has no such switch yet. */
+export const hasCalendar = !isWindows;
+export const CALENDAR_TITLE = "Start notes from my calendar";
+export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
+
 /** Windows cannot record the other people on a call yet. */
 export const canRecordCalls = !isWindows;
 /** The recording chip, Open at login and Apple Speech are macOS only for now. */
@@ -34,9 +39,6 @@ export const hasSystemAudioPermission = !isWindows;
 /** The Windows build runs Whisper on the graphics card, and Settings can turn that off.
  * The macOS build always uses the GPU of Apple Silicon. */
 export const hasGpuSwitch = isWindows;
-/** Windows can keep Documents in OneDrive, so the UI says when the meetings folder is
- * there. */
-export const hasOneDriveNote = isWindows;
 
 /** The label of an in-window shortcut: `keys("⌘⇧N", "Ctrl+Shift+N")`. */
 export function keys(mac: string, windows: string): string {

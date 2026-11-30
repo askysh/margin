@@ -1,7 +1,11 @@
-# CI: type-check and build the UI on every push. The Rust side (minutes-core
-# with whisper.cpp) needs a macOS runner and a long build, so it runs only in
-# the release workflow and locally (see docs/development.md, Testing).
+# CI: type-check, test and build the UI on every pull request. The Rust tests run on
+# macOS (minutes-core with whisper.cpp builds there, and the first build takes long).
+# The release workflow still builds, signs and notarizes the app. See docs/development.md,
+# Testing.
 name: ci
+
+permissions:
+  contents: read
 
 on:
   push:
@@ -16,7 +20,55 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
+      - run: bun test
       - run: bun run build
+
+  # The Rust unit tests, on the runner the release uses (the Speech APIs need macOS 26 and
+  # Xcode 26). The setup copies release.yml. The frontend build comes first, because
+  # tauri::generate_context! reads the dist folder at compile time. The cache key starts with
+  # cargo-test-, so it never shares an entry with the release cache (cargo-macOS-...): a
+  # debug target folder is a different size and must not replace the release one.
+  rust-macos:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Use the newest Xcode
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -n 1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-${{ runner.arch }}-
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+      - name: cargo test
+        working-directory: src-tauri
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.4"
+        run: |
+          sdk="$(xcrun --show-sdk-path)"
+          export CXXFLAGS="-I$sdk/usr/include/c++/v1"
+          cargo test --locked
 
   # Every file that holds the version must agree (scripts/bump-version.sh sets them). The
   # release pull request (next-release into main) must also have a new version and a
@@ -42,11 +94,11 @@ jobs:
           section="$(awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on { print }' CHANGELOG.md | tr -d '[:space:]')"
           [[ -n "$section" ]] || { echo "::error file=CHANGELOG.md::the ## [$VERSION] section is empty. It becomes the release notes."; exit 1; }
 
-  # The Windows installer builds only for the release pull request (next-release into
-  # main). The build takes a long time, and the release workflow builds it again with the
-  # updater key. A failure here shows before the merge, not in the release.
+  # The Windows installer builds for a pull request into main and for a release/* branch.
+  # The build takes a long time, and the release workflow builds it again with the updater
+  # key. A failure here shows before the merge, not in the release.
   windows:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.head_ref, 'release/'))
     uses: ./.github/workflows/windows-installer.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}

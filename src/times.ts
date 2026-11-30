@@ -8,6 +8,12 @@ export interface Zone {
   timeZone?: string;
 }
 
+/** The clock time of a calendar event: "10:30" from "2026-11-27 10:30". Empty when the text
+ * has no time, so the banner shows the title alone. */
+export function eventTime(start: string): string {
+  return /^\d{4}-\d{2}-\d{2} (\d{2}:\d{2})/.exec(start)?.[1] ?? "";
+}
+
 /** A length of time, in the style core writes durations: "2h 36m", "4m 12s", "48s". */
 export function span(ms: number): string {
   const secs = Math.max(0, Math.round(ms / 1000));

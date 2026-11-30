@@ -11,6 +11,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | Path | What it holds |
 |---|---|
 | `src/` | The React UI. `App.tsx` is the shell, `api.ts` the backend commands and their types, `components/` one file per view. |
+| `docs/architecture.md` | The processes, who owns which file, and the life of a meeting from Start to the file. Read it before a change that moves work between processes. |
 | `src-tauri/src/` | The Rust backend, one module per area. `main.rs` registers the commands. `commands.rs` is the command surface the UI calls. |
 | `src-tauri/src/recorder.rs`, `rolling.rs`, `processing.rs` | Recording, rolling transcription, and the processing worker. |
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
@@ -23,6 +24,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `windows/` | The Microsoft Store package for Windows: the MSIX manifest, its logos and the listing images (D61). |
 | `scripts/` | `build-app.sh`, `release.sh`, `bump-version.sh`, `bump-upstream.sh`, the Homebrew renderer and `e2e/`. |
 | `docs/` | Development, releasing, research and parity notes. [docs/README.md](docs/README.md) is the map. |
+| `docs/open-risks.md` | Every open risk and "not measured" line from DECISIONS.md, in one table. |
 | `DECISIONS.md` | Every product and technical decision, numbered `D1`, `D2` and so on. |
 | `UPSTREAM-PATCHES.md` | minutes-core changes that Margin needs, sent or to send upstream. |
 

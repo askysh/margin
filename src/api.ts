@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { SyncService } from "./sync";
+import { searchResponse } from "./util";
 
 export type Kind = "call" | "in-person";
 
@@ -25,6 +27,16 @@ export interface Settings {
   open_at_login?: boolean;
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
+  /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
+  calendar?: boolean;
+}
+
+/** A calendar event that Margin offers to take notes for. `start` reads "YYYY-MM-DD HH:MM". */
+export interface CalendarOffer {
+  title: string;
+  start: string;
+  url: string | null;
+  attendees: string[];
 }
 
 export interface SettingsOptions {
@@ -51,6 +63,24 @@ export interface RecorderView {
   level: number;
   lines: LiveLine[];
   notes: string;
+  /** How far transcribing during the meeting has come (the `rolling` event has the same). */
+  rolling: RollingProgress | null;
+  /** A sentence to show as it is while the call audio has a problem now. Null when all is well. */
+  capture_alert: string | null;
+}
+
+/** Transcribing during the meeting, as rolling.rs reports it. */
+export interface RollingProgress {
+  pieces: number;
+  failed: number;
+  covered_secs: number;
+  compute_secs: number;
+  redone: number;
+  /** Why it stopped early. Null while it works. */
+  stopped: string | null;
+  /** Seconds of the meeting that are not transcribed yet. */
+  behind_secs: number;
+  recorded_secs: number;
 }
 
 /** Margin's own preferences (prefs.json), not minutes-core's config. */
@@ -124,6 +154,8 @@ export interface MeetingDetail extends MeetingSummary {
   summarizing: boolean;
   /** From core's record of the job that wrote this file, or null when there is none (D58). */
   times: JobTimes | null;
+  /** One or two sentences, when the call side was not captured in this meeting. Null when there is nothing to say. */
+  capture_notice: string | null;
 }
 
 /** RFC 3339 times from core's job record. A field is null when the record does not have it. */
@@ -155,6 +187,8 @@ export interface Job extends JobTimes {
   created_at: string;
   error: string | null;
   draft: string | null;
+  /** The user dismissed this failed job, so the sidebar no longer lists it. */
+  dismissed: boolean;
 }
 
 export interface ModelFile {
@@ -234,6 +268,94 @@ export interface ChatReadiness {
   message: string | null;
 }
 
+/** Seconds of audio for each source. A call has all three. A meeting in person has `recording`. */
+export interface SourceSecs {
+  recording: number | null;
+  voice: number | null;
+  system: number | null;
+}
+export interface MachineFacts {
+  /** "ac", "battery" or "ups". */
+  power_source: string | null;
+  /** "nominal", "fair", "serious" or "critical". */
+  thermal_state: string | null;
+}
+export interface CheckpointFacts {
+  offered: number;
+  accepted: number;
+  rejected: number;
+  covered_secs: number;
+  audio_secs: number;
+  rejected_by_reason: Record<string, number>;
+}
+export interface StageFacts {
+  state: string;
+  stage: string | null;
+  started_at: string;
+  ended_at: string | null;
+  wall_secs: number | null;
+  /** Null where Margin does not measure sleep (Windows). */
+  asleep_secs: number | null;
+}
+export interface AttemptFacts {
+  number: number;
+  started_at: string;
+  ended_at: string | null;
+  wall_secs: number | null;
+  asleep_secs: number | null;
+  /** "complete", "needs-review", "failed", or "interrupted". */
+  outcome: string | null;
+  error_kind: string | null;
+  stages: StageFacts[];
+  checkpoint: CheckpointFacts;
+}
+/** Why a job took the time it took (jobfacts.rs). It has no title, name or file name. */
+export interface JobFacts {
+  version: number;
+  job_id: string;
+  margin_version: string;
+  core_commit: string;
+  model: string | null;
+  engine: string | null;
+  kind: "call" | "in-person" | null;
+  recording: {
+    started_at: string | null;
+    stopped_at: string | null;
+    audio_secs: SourceSecs;
+    at_start: MachineFacts;
+    at_stop: MachineFacts;
+  };
+  rolling: {
+    on: boolean;
+    pieces: number;
+    failed: number;
+    redone: number;
+    compute_secs: number;
+    behind_secs: number;
+    recorded_secs: number;
+    stopped: string | null;
+    covered_secs: SourceSecs;
+  };
+  attempts: AttemptFacts[];
+  /** The audio that rolling transcription had not covered at Stop, for each source. */
+  audio_left_at_stop: SourceSecs;
+  /** Seconds that the Mac slept during the job. Null where it is not measured. */
+  asleep_secs: number | null;
+}
+
+export interface SearchHit {
+  path: string;
+  excerpt: string;
+}
+
+/** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
+ * instead of the query, such as "warranty" for "warrnty". It is null when the query was used
+ * as typed. */
+export interface SearchResponse {
+  hits: SearchHit[];
+  corrected?: string | null;
+}
+
 export const api = {
   boot: () => invoke<Boot>("boot"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
@@ -244,8 +366,8 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   folderChoices: () =>
     invoke<{ default_dir: string; obsidian_vaults: { name: string; path: string }[] }>("folder_choices"),
-  /** Windows: the folder is inside OneDrive. Always false on macOS. */
-  folderInOneDrive: (path: string) => invoke<boolean>("folder_in_onedrive", { path }),
+  /** The service that syncs the folder: OneDrive on Windows, iCloud on macOS. Null if none. */
+  folderSyncService: (path: string) => invoke<SyncService | null>("folder_sync_service", { path }),
   completeOnboarding: () => invoke<void>("complete_onboarding"),
   modelsStatus: () => invoke<ModelFile[]>("models_status"),
   downloadModels: () => invoke<void>("download_models"),
@@ -254,6 +376,8 @@ export const api = {
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
+  /** Record a call under the event's title. The backend opens its call link only when it is https. */
+  startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),
   recorderView: () => invoke<RecorderView>("recorder_view"),
@@ -268,11 +392,12 @@ export const api = {
   /** The live transcript lines kept with a job, shown as a draft until the meeting opens. */
   liveDraft: (jobId: string) => invoke<LiveLine[]>("live_draft", { jobId }),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
+  dismissJob: (id: string) => invoke<void>("dismiss_job", { id }),
   listMeetings: () => invoke<MeetingSummary[]>("list_meetings"),
   readMeeting: (path: string) => invoke<MeetingDetail>("read_meeting", { path }),
   saveNotes: (path: string, notes: string) => invoke<void>("save_notes", { path, notes }),
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
-  search: (query: string) => invoke<{ path: string; excerpt: string }[]>("search_meetings", { query }),
+  search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
@@ -296,6 +421,12 @@ export const api = {
   chatSend: (meeting: string | null, text: string) => invoke<ChatThread>("chat_send", { meeting, text }),
   chatStop: (meeting: string | null) => invoke<void>("chat_stop", { meeting }),
   chatClear: (meeting: string | null) => invoke<void>("chat_clear", { meeting }),
+  /** The facts of a job, or null when it has none (an older job). */
+  jobFacts: (jobId: string) => invoke<JobFacts | null>("job_facts", { jobId }),
+  /** The facts of the newest job that wrote this meeting file. */
+  meetingFacts: (path: string) => invoke<JobFacts | null>("meeting_facts", { path }),
+  /** Plain text for "Copy diagnostics": no title, no names, no file names. */
+  diagnosticsText: (jobId: string) => invoke<string | null>("diagnostics_text", { jobId }),
 };
 
 /** The recording chip's window (src/chip, src-tauri/src/chip.rs). */

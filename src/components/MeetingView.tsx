@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type MeetingDetail, type Turn } from "../api";
-import { isRawSpeaker, speakerNames, useDebounced } from "../util";
+import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Turn } from "../api";
+import { copyText, isRawSpeaker, speakerNames, useDebounced } from "../util";
+import { factRows } from "../facts";
 import { readyText, whenParts } from "../times";
 import { Markdown } from "./Markdown";
 import { NotesEditor } from "./NotesEditor";
@@ -13,7 +14,7 @@ import { CopyMenu } from "./CopyMenu";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
-import { isWindows, SHOW_IN_FILES } from "../platform";
+import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 
 interface Props {
   path: string;
@@ -44,6 +45,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const [summarizing, setSummarizing] = useState(false);
   // Margin writes the summary after processing (D40); this follows that run.
   const [writing, setWriting] = useState(false);
+  const [details, setDetails] = useState(false);
   const player = useRef<AudioHandle>(null);
   const [activeTurn, setActiveTurn] = useState(-1);
   // Every edit bumps `edits`; a save records the count it wrote. Unsaved = they differ.
@@ -76,6 +78,14 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const jobState = job?.state;
   useEffect(load, [load, jobState]);
   useEffect(() => { if (m) setWriting(m.summarizing); }, [m]);
+  // The facts of the job that wrote this file, for Details. An older meeting has none.
+  const [facts, setFacts] = useState<JobFacts | null>(null);
+  useEffect(() => {
+    let live = true;
+    setFacts(null);
+    api.meetingFacts(path).then((f) => live && setFacts(f)).catch(() => {});
+    return () => { live = false; };
+  }, [path, jobState]);
   useEffect(() => {
     const sub = on<{ path: string; running: boolean; error?: string | null }>("summary-status", (e) => {
       if (e.path !== path) return;
@@ -174,6 +184,17 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     }
   };
 
+  const rows = factRows(facts, DEVICE);
+  const copyDiagnostics = async () => {
+    if (!facts) return;
+    try {
+      const text = await api.diagnosticsText(facts.job_id);
+      notify(text && (await copyText(text)) ? "Diagnostics copied." : "Couldn't copy to the clipboard.", "info");
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
+  };
+
   const trash = async () => {
     const sure = await ask(`“${m.title}” and its audio will be moved to the Trash. You can restore them from there.`, {
       title: "Move this meeting to the Trash?",
@@ -236,6 +257,23 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
               {ready.split(" · ").map((part) => <span key={part}>{part}</span>)}
             </p>
           )}
+          {rows.length > 0 && (
+            <>
+              <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+                {details ? "Hide details" : "Details"}
+              </button>
+              {details && (
+                <dl className="facts">
+                  {rows.map((r) => (
+                    <div key={r.label} className="facts-row">
+                      <dt>{r.label}</dt>
+                      <dd>{r.lines.map((l, i) => <span key={i}>{l}</span>)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </>
+          )}
         </div>
         <div className="actions">
           <CopyMenu choices={copyChoices} notify={notify} />
@@ -250,6 +288,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <MoreMenu
             choices={[
               { label: SHOW_IN_FILES, onSelect: () => api.reveal(path) },
+              ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }] : []),
               ...(m.in_obsidian_vault ? [{ label: "Open in Obsidian", onSelect: () => api.openInObsidian(path).catch((e) => notify(errorText(e), "error")) }] : []),
               { label: "Move to Trash…", onSelect: trash, danger: true },
             ]}
@@ -261,6 +300,12 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             <span className="spinner" aria-hidden />
             <span><strong>{finishingLabel(job.state)}</strong> You can read and add notes now. Renaming unlocks when it's done.</span>
           </p>
+        )}
+
+        {m.capture_notice && (
+          <div className="callout">
+            <p>{m.capture_notice}</p>
+          </div>
         )}
 
         {m.status === "no-speech" && (

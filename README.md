@@ -28,7 +28,8 @@
 - **The notepad comes first.** You type notes in your own words while Margin records the
   call. The live transcript stays beside your notes, not in their place.
 - **Everything runs on your Mac.** Transcription, speaker separation and voice recognition
-  are local. Summaries and Ask are optional, and off until you choose an engine.
+  are local. Summaries and Ask are optional, and off until you choose an engine. A synced
+  meetings folder, such as iCloud Drive, uploads the files that Margin saves in it.
 - **Your meetings are plain Markdown.** Each meeting is a `.md` file with YAML frontmatter
   in a folder you choose. Obsidian, iCloud Drive and any text editor can read it.
 - **It is built on [minutes-core](https://github.com/silverstein/minutes)** (MIT).
@@ -71,16 +72,23 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     becomes a drawer (⌘\ hides it in a wide window), and a switch picks Notes or
     Transcript.
   - Margin transcribes the meeting in 2-minute pieces while it records, with every model.
-    After *Stop*, only the last piece or two is left. Settings → Transcription →
-    "Transcribe during the meeting" turns this off.
+    This leaves less to do after *Stop*. In a long call the work can fall behind, mostly
+    with Best. Margin then keeps making pieces, oldest first, until *Stop*, and transcribes
+    the rest after *Stop*. How much shorter the wait becomes is not measured on a real call
+    yet. In nine calls of 30 minutes or more on a MacBook Air M4 with Margin 0.0.11, the
+    pieces stopped in seven, and the wait after *Stop* was 13 to 104 minutes in those seven.
+    Settings → Transcription → "Transcribe during the meeting" turns this off.
   - A meeting shows when it started and stopped, and when it was ready after *Stop*.
   - After *Stop*, the meeting opens as soon as its transcript is ready. Speaker names and
     the summary fill in when they are done. Your notes stay editable the whole time.
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
 - **The meeting.** Edit your notes and the title. Margin saves the notes into the file's
-  `## Notes` section and keeps the frontmatter and other sections byte for byte. The file
-  name does not change, so Obsidian links keep working.
+  `## Notes` section and keeps the frontmatter and other sections byte for byte. A title
+  edit, a speaker rename or an action-item tick changes only the frontmatter keys it needs.
+  Properties that Margin does not use, such as `aliases`, stay. *Summarize again* keeps
+  them too, but can change the order of the keys that minutes-core writes. The file name
+  does not change, so Obsidian links keep working.
   - **Copy** puts the summary, your notes, the transcript or the whole meeting on the
     clipboard as Markdown.
   - **Action items** show as a checklist with owner and due date.
@@ -98,12 +106,18 @@ Margin, never during a recording. Settings → Updates turns the automatic check
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
   app. A banner offers to record when a call app such as Zoom starts.
+- **Notes from your calendar (macOS).** Off until you switch on *Start notes from my
+  calendar* in Settings → Recording, or in the last step of setup. macOS then asks to read
+  your calendar. When an event with a call link or two or more attendees starts, a banner
+  (and a notification, when the window is not in front) offers *Start notes*. It opens the
+  call link when the link is an `https://` link, and records the call under the event's
+  title. Nothing records until you click it.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin
     from screen sharing, open at login.
-  - **Recording:** the microphone, stop after silence, call suggestions, the global
-    shortcut, sounds and the recording chip.
+  - **Recording:** the microphone, stop after silence, call suggestions, starting notes
+    from your calendar, the global shortcut, sounds and the recording chip.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
   - **Summaries**, **Voices**, **Permissions**, **Integrations** (an MCP snippet, so
@@ -141,13 +155,21 @@ Margin does not read or write the upstream Minutes app's `~/.config/minutes` or
 
 ## Privacy
 
-Audio, transcripts and notes stay on your Mac unless you turn on one of these:
+Audio, transcripts and notes stay on your Mac unless you turn on one of these, or unless
+the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
   Mac.
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
   the meetings folder only. It cannot write files or run commands.
+
+- **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
+  switch it on. While it is on and nothing records, Margin reads the title, time,
+  attendees, call link and calendar name of the events that start soon, every 30 seconds.
+  It also reads them at the first rolling piece of a recording and when it processes the
+  meeting. It uses them to offer to start notes, to name the meeting and to help the
+  transcript spell names. They stay on your Mac.
 
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which
@@ -177,8 +199,6 @@ you can turn off in Settings → Updates. Margin has no account and sends no ana
 - **Voices are shared with the upstream Minutes app.** minutes-core always uses
   `~/.minutes/voices.db` ([UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) #1).
 - **Not yet in Margin:**
-  - Meeting titles and attendees from your calendar (off by design,
-    [DECISIONS.md](DECISIONS.md) D9).
   - Reloading when another app changes a meeting file. The meeting view reloads when the
     window comes to the front.
   - Live partial transcripts. You see finished lines only, a few seconds behind.
@@ -192,8 +212,14 @@ Product and technical decisions are in [DECISIONS.md](DECISIONS.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. For a
-bug, attach `margin.log` from `~/Library/Application Support/Margin/state/logs/`.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+For a bug, open the meeting in Margin, choose *More* → *Copy diagnostics*, and paste the text
+into the issue. The text has no titles, no names and no file names.
+
+The log file `margin.log`, in `~/Library/Application Support/Margin/state/logs/`, can help
+too. It holds file names, and a file name holds the meeting title. Read it before you attach
+it.
 
 ## Security
 

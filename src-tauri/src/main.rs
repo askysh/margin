@@ -2,7 +2,11 @@
 
 mod applespeech;
 mod audio;
+mod calendar_access;
+mod calendar_watch;
 mod calldetect;
+mod capturenotice;
+mod capturewatch;
 mod chat;
 #[cfg(target_os = "macos")]
 mod chip;
@@ -12,12 +16,17 @@ mod chip;
 mod chip;
 mod commands;
 mod corecfg;
+#[cfg(test)]
+mod coresrc;
 mod devcli;
 mod devserve;
 mod events;
 mod extras;
+mod frontmatter;
 mod fsutil;
+mod jobfacts;
 mod library;
+mod logs;
 mod models;
 #[cfg(target_os = "macos")]
 mod notepad;
@@ -29,6 +38,7 @@ mod notify;
 mod paths;
 mod permissions;
 mod piece_cut;
+mod power;
 mod prefs;
 mod processing;
 mod recorder;
@@ -38,6 +48,7 @@ mod screenshare;
 mod shortcut;
 mod speakers;
 mod summaries;
+mod syncfolder;
 mod tray;
 mod updater;
 #[cfg(windows)]
@@ -68,6 +79,7 @@ fn main() {
     let dev = std::env::args().nth(1).as_deref() == Some("--dev");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        core = env!("MARGIN_CORE_LABEL"),
         pid = std::process::id(),
         role = if worker { "worker" } else if dev { "dev" } else { "app" },
         "Margin started"
@@ -127,6 +139,7 @@ fn main() {
             // Windows cannot record a call yet (D61), so it does not suggest one.
             if cfg!(target_os = "macos") {
                 calldetect::spawn();
+                calendar_watch::spawn();
             }
             updater::spawn(&handle);
             Ok(())
@@ -158,7 +171,7 @@ fn main() {
             commands::tauri_cmds::settings_options,
             commands::tauri_cmds::save_app_prefs,
             commands::tauri_cmds::folder_choices,
-            commands::tauri_cmds::folder_in_onedrive,
+            commands::tauri_cmds::folder_sync_service,
             commands::tauri_cmds::complete_onboarding,
             commands::tauri_cmds::models_status,
             commands::tauri_cmds::download_models,
@@ -173,6 +186,7 @@ fn main() {
             commands::tauri_cmds::toggle_notepad,
             commands::tauri_cmds::chip_open_notes,
             commands::tauri_cmds::chip_stop,
+            commands::tauri_cmds::start_calendar_notes,
             chip::chip_hello,
             chip::chip_width,
             chip::chip_drag_start,
@@ -186,6 +200,10 @@ fn main() {
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::dismiss_job,
+            commands::tauri_cmds::job_facts,
+            commands::tauri_cmds::meeting_facts,
+            commands::tauri_cmds::diagnostics_text,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
             commands::tauri_cmds::save_notes,
@@ -255,6 +273,7 @@ fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
         events::TRAY_REFRESH => tray::refresh(app),
         events::SHORTCUT_REFRESH => shortcut::refresh(app),
         events::SCREEN_SHARE_REFRESH => screenshare::apply(app),
+        events::SHOW_MAIN => tray::show_main(app),
         events::NOTIFY => {
             if let Ok(notice) = serde_json::from_value(payload) {
                 notify::show(app, notice);
@@ -283,11 +302,39 @@ fn init_logging() {
     let _ = std::fs::create_dir_all(&dir);
     let filter = EnvFilter::try_from_env("MARGIN_LOG")
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
+    let log_path = dir.join("margin.log");
+    let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
+    let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    // Only the app rotates the log, as it starts. A worker or a dev command that starts
+    // later would rotate the file under a running app.
+    if !worker && !dev {
+        logs::rotate(&log_path, logs::MAX_BYTES, logs::KEEP);
+    }
+    let file = logs::open_private(&log_path);
+    if worker {
+        init_worker_logging(filter, file.ok());
+        return;
+    }
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
-    match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("margin.log")) {
+    match file {
         Ok(file) => builder.with_writer(std::sync::Mutex::new(file)).init(),
         Err(_) => builder.init(),
     }
+}
+
+/// The worker logs as the app does, and counts what core says about the pieces it was
+/// offered (jobfacts.rs). The counting layer has its own filter, so `MARGIN_LOG` cannot
+/// hide the two events from it.
+fn init_worker_logging(filter: tracing_subscriber::EnvFilter, file: Option<std::fs::File>) {
+    use tracing_subscriber::fmt::writer::BoxMakeWriter;
+    use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt, Layer};
+    let writer = match file {
+        Some(file) => BoxMakeWriter::new(std::sync::Mutex::new(file)),
+        None => BoxMakeWriter::new(std::io::stderr),
+    };
+    let log = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer).with_filter(filter);
+    let counts = jobfacts::worker_layer().with_filter(filter_fn(|meta| meta.target() == jobfacts::CHECKPOINT_TARGET));
+    tracing_subscriber::registry().with(log).with(counts).init();
 }
 
 /// Windows: a program started from the Start menu has the full PATH of the account. Add

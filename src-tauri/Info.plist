@@ -13,7 +13,7 @@
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>With Apple Speech chosen for the live transcript, Margin turns speech into text on this Mac. Nothing is uploaded.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>
-  <string>Margin can name meetings and list attendees from the calendar event happening while you record.</string>
+  <string>Margin reads the title, time, people and call link of your calendar events. It uses them to offer to start notes and to name the meeting. Events stay on this Mac.</string>
   <key>LSUIElement</key>
   <false/>
 </dict>

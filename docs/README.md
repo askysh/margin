@@ -10,6 +10,7 @@ Margin. Everything here is for people who work on it.
 | [development.md](development.md) | Build, run and test Margin. The developer CLI. Move to a new minutes-core, by hand or with the upstream-bump workflow. |
 | [releasing.md](releasing.md) | Sign, notarize and publish a release. The in-app update and the Homebrew cask. |
 | [windows-store.md](windows-store.md) | Margin Notes on the Microsoft Store: the identity, the package, the listing text and the checks before a submission. |
+| [architecture.md](architecture.md) | The processes, who owns which file, how each part updates, and the life of a meeting from Start to the file. |
 | [perf.md](perf.md) | Performance measurements, and the scripts in [perf-scripts/](perf-scripts/). |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to send a change. |
 | [../AGENTS.md](../AGENTS.md) | Guidance for AI coding agents. |
@@ -19,6 +20,7 @@ Margin. Everything here is for people who work on it.
 | File | Covers |
 |---|---|
 | [../DECISIONS.md](../DECISIONS.md) | Product and technical decisions, each with the options considered. |
+| [open-risks.md](open-risks.md) | Every open risk, known cost and open measurement from the decisions, with its state today. |
 | [../UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) | minutes-core changes that Margin needs or would like, sent or to send upstream. |
 | [research.md](research.md) | The first survey of minutes-core, the choice of shell, the v1 scope and UI sketch. |
 | [research/](research/) | The detailed surveys, and [live-transcription.md](research/live-transcription.md): the research behind rolling transcription. |
