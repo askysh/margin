@@ -1,6 +1,6 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { isRawSpeaker, learnHome, speakerNames, tildify, withoutPatch } from "./util";
+import { isRawSpeaker, learnHome, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -50,5 +50,23 @@ describe("tildify", () => {
     // A recognizable default folder (Windows with Documents in OneDrive) teaches nothing.
     learnHome("C:\\Users\\sam\\OneDrive\\Documents\\Meetings");
     expect(tildify("/var/folders/x/home/Documents/Meetings")).toBe("/var/folders/x/home/Documents/Meetings");
+  });
+});
+
+describe("searchResponse", () => {
+  const hit = { path: "/a.md", excerpt: "x" };
+
+  test("reads the answer with a corrected spelling", () => {
+    expect(searchResponse({ hits: [hit], corrected: "warranty" })).toEqual({ hits: [hit], corrected: "warranty" });
+  });
+
+  test("treats null and a missing field as no correction", () => {
+    expect(searchResponse({ hits: [hit], corrected: null }).corrected).toBeNull();
+    expect(searchResponse({ hits: [hit] }).corrected).toBeNull();
+    expect(searchResponse({ hits: [], corrected: "" }).corrected).toBeNull();
+  });
+
+  test("accepts the bare list of an older backend", () => {
+    expect(searchResponse([hit])).toEqual({ hits: [hit], corrected: null });
   });
 });

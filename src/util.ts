@@ -1,4 +1,4 @@
-import type { Job } from "./api";
+import type { Job, SearchHit, SearchResponse } from "./api";
 import { useEffect, useRef } from "react";
 
 export function clock(secs: number): string {
@@ -160,4 +160,11 @@ export function withoutPatch<T extends object>(current: T, patch: Partial<T>, ba
     if (Object.is(out[k], patch[k])) out[k] = base[k];
   }
   return out;
+}
+
+/** The answer of `search_meetings` in one shape. An older backend answers with the bare list
+ * of hits, and a missing or null `corrected` means that the query was used as typed. */
+export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchHit[]; corrected: string | null } {
+  if (Array.isArray(r)) return { hits: r, corrected: null };
+  return { hits: r.hits, corrected: r.corrected || null };
 }
