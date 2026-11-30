@@ -112,6 +112,19 @@ codesign --verify --deep --strict --verbose=2 "$APP"
 entitlements="$(codesign -d --entitlements - "$APP" 2>/dev/null)"
 grep -q "com.apple.security.device.audio-input" <<<"$entitlements" \
   || die "the app is signed without the microphone entitlement"
+grep -q "com.apple.security.personal-information.calendars" <<<"$entitlements" \
+  || die "the app is signed without the Calendars entitlement"
+# The Calendar helper (D67) is an externalBin. The bundler signs it with the app's identity.
+# Core finds it beside the app binary, so it must exist, verify, and keep the runtime flag
+# and the Calendars entitlement, as the app does.
+HELPER="$APP/Contents/MacOS/calendar-events"
+[[ -x "$HELPER" ]] || die "the app has no Contents/MacOS/calendar-events helper"
+codesign --verify --strict --verbose=2 "$HELPER" || die "the Calendar helper is not signed"
+helper_entitlements="$(codesign -d --entitlements - "$HELPER" 2>/dev/null)"
+grep -q "com.apple.security.personal-information.calendars" <<<"$helper_entitlements" \
+  || die "the Calendar helper is signed without the Calendars entitlement"
+helper_details="$(codesign -d --verbose=2 "$HELPER" 2>&1)"
+grep -q "flags=.*runtime" <<<"$helper_details" || die "the Calendar helper is signed without the hardened runtime"
 details="$(codesign -d --verbose=2 "$APP" 2>&1)"
 grep -q "flags=.*runtime" <<<"$details" || die "the app is signed without the hardened runtime"
 ok "signed: $(sed -n 's/^Authority=//p' <<<"$details" | head -n 1)"
