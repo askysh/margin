@@ -5,7 +5,7 @@
 #   scripts/e2e/make-fixtures.sh <out-dir>
 #
 # <out-dir>/meeting.wav          29 s, two voices, mentions "legal review" (for --audio)
-# <out-dir>/call.wav             65 s call: 25 s of speech, then silence (for --simulate)
+# <out-dir>/call.wav             about 140 s call: 4 rounds of 4 turns, then silence (for --simulate)
 # <out-dir>/call.voice.wav       your side of the call (the mic stem)
 # <out-dir>/call.system.wav      the other side (the system-audio stem)
 # <out-dir>/call.live.jsonl      the live transcript lines --simulate plays back
@@ -13,6 +13,10 @@
 #                                your Margin install, when it has them (for --seed-models)
 #
 # The call ends in 40 s of silence so the test, not the end of the file, stops it.
+#
+# The call repeats its four turns 4 times. Rolling transcription can cut a piece only after
+# core closes a decode group of about 30 s of speech (DECISIONS.md D102). With 4 rounds,
+# each stem has more than 30 s of speech, so each stem gets a piece before Stop.
 set -euo pipefail
 
 out="${1:?usage: make-fixtures.sh <out-dir>}"
@@ -57,10 +61,11 @@ with writer("meeting.wav") as m:
     for d in speech:
         m.writeframes(d + gap)
 
-# The call: the first four turns, with one stem per side and the live transcript.
+# The call: the first four turns, 4 times, with one stem per side and the live transcript.
 main, voice, system = writer("call.wav"), writer("call.voice.wav"), writer("call.system.wav")
 live, t = [], 0
-for i, d in enumerate(speech[:4]):
+for n in range(16):
+    i, d = n % 4, speech[n % 4]
     quiet = b"\0" * len(d)
     main.writeframes(d + gap)
     (voice if i % 2 == 0 else system).writeframes(d + gap)

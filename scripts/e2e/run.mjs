@@ -64,7 +64,8 @@ if (seed) {
   fs.cpSync(seed, dest, { recursive: true });
 }
 const meetingsDir = path.join(home, "Documents/Meetings");
-// With --simulate, rolling transcription cuts 8 s pieces, so the short call has several.
+// With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
+// core closes a decode group (about 30 s of speech), so each stem of the call gets one piece.
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
 const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
@@ -260,6 +261,13 @@ if (simulate) {
   const drafts = path.join(marginHome, "drafts");
   const draftFiles = () => (fs.existsSync(drafts) ? fs.readdirSync(drafts) : []);
   let stoppedAt = 0;
+  await check("rolling makes a piece of each stem before Stop", async () => {
+    // A piece ends only where core closes a decode group (D102). Wait until both stems have one.
+    const pieces = async () => (await bridgeEvents()).filter((e) => e.event === "rolling").map((e) => e.payload.pieces).at(-1) ?? 0;
+    const until = Date.now() + 150000;
+    while ((await pieces()) < 2 && Date.now() < until) await page.waitForTimeout(1000);
+    assert((await pieces()) >= 2, `pieces before Stop: ${await pieces()}`);
+  });
   await check("typing right up to Stop keeps every word", async () => {
     fs.writeFileSync(hold, "");
     await page.keyboard.press("Enter");
