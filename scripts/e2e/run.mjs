@@ -312,7 +312,12 @@ if (simulate) {
       document.querySelector(".page-meeting").dataset.e2eSame = "1";
       const col = document.querySelector(".transcript-col");
       col.scrollTop = 40;
-      window.__e2eScroll = col.scrollTop;
+      // The first transcript line in view, and where it is. The speaker chips appear above the
+      // lines when the job completes, so scrollTop changes. The line in view must not move.
+      const top = col.getBoundingClientRect().top;
+      const rows = [...col.querySelectorAll(".turn")];
+      const i = rows.findIndex((r) => r.getBoundingClientRect().bottom > top);
+      window.__e2eScroll = i >= 0 && { i, text: rows[i].querySelector(".turn-text").textContent, at: rows[i].getBoundingClientRect().top - top };
     });
   });
   await check("notes typed while it finishes go to the draft, not the file", async () => {
@@ -334,8 +339,14 @@ if (simulate) {
     await page.locator(".finishing").waitFor({ state: "detached", timeout: 120000 });
     await page.locator(".chip").first().waitFor({ timeout: 5000 });
     assert(await page.evaluate(() => document.querySelector(".page-meeting")?.dataset.e2eSame === "1"), "the meeting view was rebuilt, not updated");
-    const scroll = await page.evaluate(() => [document.querySelector(".transcript-col").scrollTop, window.__e2eScroll]);
-    assert(scroll[0] === scroll[1], `transcript scroll moved: ${scroll}`);
+    const scroll = await page.evaluate(() => {
+      const col = document.querySelector(".transcript-col");
+      const was = window.__e2eScroll;
+      const row = was && col.querySelectorAll(".turn")[was.i];
+      if (row?.querySelector(".turn-text").textContent !== was?.text) return { was, now: null };
+      return { was, now: row ? row.getBoundingClientRect().top - col.getBoundingClientRect().top : null };
+    });
+    assert(scroll.was && scroll.now !== null && Math.abs(scroll.now - scroll.was.at) <= 2, `the transcript line in view moved: ${JSON.stringify(scroll)}`);
     assert(!(await page.getByLabel("Meeting title").isDisabled()), "title still locked");
     assert((await page.getByLabel("Your notes").inputValue()).endsWith("- typed while finishing (just typed)"), "the latest edit was lost");
     await page.getByText("Saved", { exact: true }).waitFor({ timeout: 5000 });
@@ -383,7 +394,7 @@ if (simulate) {
     assert(last && last.pieces >= 2 && !last.stopped, `progress before Stop: ${JSON.stringify(last)}`);
     // Core checks each piece against the final audio and settings before it reuses it.
     const log = fs.readFileSync(path.join(marginHome, "state/logs/margin.log"), "utf8");
-    const used = [...log.matchAll(/checkpoint spans offered=(\d+) accepted=(\d+)/g)].map((m) => [+m[1], +m[2]]);
+    const used = [...log.matchAll(/checkpoint spans (?:source=\w+ )?offered=(\d+) accepted=(\d+)/g)].map((m) => [+m[1], +m[2]]);
     const offered = used.reduce((n, [o]) => n + o, 0);
     const accepted = used.reduce((n, [, a]) => n + a, 0);
     assert(used.length === 2 && accepted === offered && accepted === last.pieces, `offered ${offered}, accepted ${accepted}, pieces ${last.pieces}`);
