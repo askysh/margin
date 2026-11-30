@@ -2,7 +2,7 @@
 //!
 //! minutes-core's live transcript runs Whisper on the GPU. While Margin transcribes an
 //! earlier meeting, the two compete for the GPU, and the live transcript drops lines. Core
-//! has Apple Speech code, but at 209265f it never uses it during a recording. So Margin
+//! has Apple Speech code, but at v0.34.2 it never uses it during a recording. So Margin
 //! runs its own helper, `margin-speech` (src-tauri/speech), which uses the macOS 26
 //! SpeechAnalyzer on the Neural Engine.
 //!

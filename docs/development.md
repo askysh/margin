@@ -559,9 +559,8 @@ What to know about a `vulkan` build:
 Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes). Rolling transcription needs
 the transcript checkpoint patch, which upstream merged in
-[PR #1316](https://github.com/silverstein/minutes/pull/1316). No upstream release contains
-it yet, so `src-tauri/Cargo.toml` pins minutes-core by commit `209265f` (upstream `main`
-with the patch). When upstream tags a release that contains the patch, move to that tag.
+[PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
+`src-tauri/Cargo.toml` pins minutes-core by tag. The pin is `v0.34.2` (commit `1eeef6d`).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
@@ -631,32 +630,45 @@ Margin keeps copies of some core behavior. A new core can change that behavior a
 Margin's copy wrong. Do these steps for each move of the pin:
 
 1. Read the upstream release notes and the commits since the pin. Look for changes to
-   the chunker, `transcript_checkpoint.rs`, the transcription settings and the job queue.
+   the chunker, `decode_groups.rs`, `transcript_checkpoint.rs`, the transcription settings
+   and the job queue.
 2. Run `scripts/bump-upstream.sh <tag-or-full-sha>`, or let `upstream-bump.yml` open the
-   pull request. Do not edit `src-tauri/Cargo.lock` by hand.
+   pull request. Do not edit `src-tauri/Cargo.lock` by hand. The core version that Settings
+   shows, the core commit in the job facts and the first log line come from `Cargo.lock`
+   (`build.rs`), so no other file needs an edit.
 3. Review the pull request. A red test is a signal, not noise. Read the failure before you
    change the test.
-4. Check the tests that guard Margin's copies of core behavior:
-   - `margin_chunker_is_cores_chunker` and `pieces_give_cores_chunks_of_the_whole_stem` in
-     `src-tauri/src/piece_cut.rs`. The first compiles core's chunker from the pinned source
-     and compares it with Margin's copy. A compile error means that core moved or renamed
-     code that the test copies. Find out what core changed before you fix the test.
-   - `settings_key` in `src-tauri/src/rolling.rs`. It copies how core makes the settings
-     fingerprint (`format!("{:?}")` of `config.transcription`). Compare it with
-     `transcript_checkpoint.rs` in the new core. A different fingerprint makes core reject
-     every piece, and it transcribes the whole meeting after Stop.
+4. Check the tests that guard Margin's copies of core behavior. Most of them read the
+   pinned core source through `src-tauri/src/coresrc.rs`, which finds it with
+   `cargo metadata --offline`:
+   - `the_group_target_is_what_core_picks_for_whisper` in `piece_cut.rs`. It fails when
+     core changes the group target that Margin copies.
+   - `pieces_that_margin_cuts_pass_cores_check`,
+     `a_cut_at_a_chunker_reset_inside_a_group_is_rejected` and
+     `a_sparse_stem_gets_long_pieces_that_core_accepts` in `piece_cut.rs`. They run
+     core's own `matches_span` on Margin's pieces. These are the acceptance tests. A red
+     one means that core rejects pieces that Margin cuts.
+   - `core_hashes_the_inputs_that_the_settings_key_covers` in `rolling.rs`. It checks that
+     `settings_key` still covers the inputs of core's checkpoint fingerprint. A different
+     fingerprint makes core reject every piece.
+   - `core_still_logs_the_events_and_reasons_that_the_layer_counts` and
+     `the_error_kinds_are_texts_that_core_has` in `jobfacts.rs`. They fail when core
+     rewords a log line, a rejection reason or an error text that the job facts count.
+   - `the_core_pin_in_cargo_toml_matches_the_lock` in `jobfacts.rs`. It fails when
+     `Cargo.toml` and `Cargo.lock` name different refs.
 5. Check by hand what no test checks. A green `cargo test` does not prove that core accepts
-   Margin's pieces. Run a rolling transcription on a real stem with
-   `margin --dev rolling <wav> 120` in a sandbox. Look in the log for "rolling
-   transcription finished". Then watch the wait after Stop. A piece that core rejects is
-   transcribed again after Stop.
-6. Run the end-to-end pass (see "The end-to-end pass" above), with `--simulate` for a
+   Margin's pieces in a real run. Run `margin --dev rolling-job <wav> 4` in a sandbox.
+   Then run the end-to-end pass (see "The end-to-end pass" above), with `--simulate` for a
    call.
-7. Update the core version that Settings shows. It is the string `upstream_tag` in
-   `src-tauri/src/commands.rs`. The script sets it, so check that the value is right.
-8. Update [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) for each patch that the new core
+6. Check that core accepts every piece that it is offered. The e2e check "rolling: pieces
+   are transcribed during the recording and reused" compares the counts. The reset check
+   at the end of the pass deletes the log, so for the numbers use the `rolling-job` run: in
+   its `state/logs/margin.log`, each line "meeting transcription with checkpoint spans" must
+   have `accepted` equal to `offered`. A piece that core rejects is transcribed again after
+   Stop.
+7. Update [UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) for each patch that the new core
    ships, and the decisions that name the old pin.
-9. Measure again each claim that depends on the core version. The list is in
+8. Measure again each claim that depends on the core version. The list is in
    [open-risks.md](open-risks.md). Two examples are the wait after Stop and the number of
    Whisper calls.
 

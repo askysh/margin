@@ -2,7 +2,7 @@
 
 This page says which process runs what, who owns which file, how each part updates, and
 what happens to a meeting from Start to the finished file. It describes Margin 0.0.12 with
-minutes-core at commit `209265f`. Decisions are linked by number ([DECISIONS.md](../DECISIONS.md)).
+minutes-core v0.34.2. Decisions are linked by number ([DECISIONS.md](../DECISIONS.md)).
 
 When a change moves work to another process, adds a file, or changes a step below, change
 this page in the same commit.
@@ -10,7 +10,7 @@ this page in the same commit.
 Names: "Margin" is the app. "Core" is minutes-core, the upstream library that Margin
 compiles in. A "job" is core's record of one recording that waits for or goes through
 processing. A "piece" is a span of about 2 minutes that rolling transcription makes during
-the meeting. A "meeting file" is the Markdown file in the meetings folder.
+the meeting. It is longer when one side of a call speaks little. A "meeting file" is the Markdown file in the meetings folder.
 
 ## 1. The processes
 
@@ -39,7 +39,7 @@ the meeting. A "meeting file" is the Markdown file in the meetings folder.
 | **Window and chip** (`chip.rs`, `src/chip/`) | The app. The chip is a second webview (`chip.html`). | The chip hides when the main window is visible (D53). | Recorder events from the app. | Nothing on disk. |
 | **Capture thread** (`recorder.rs`) | The app, at Start. It runs core's `record_to_wav_with_lifecycle`. | At Stop. | The microphone, and for a call the Core Audio process tap. | `state/current.wav`, and for a call `current.voice.wav` and `current.system.wav`, `state/recording.pid`. The ticker watches these files while it records (section 4). |
 | **Core live transcript sidecar** | Core, inside the capture thread, as a thread. Off when Apple Speech is on. | At Stop. | The growing recording. | `state/live-transcript.jsonl`. |
-| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it gets at most 20 s to finish one piece). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | Pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
+| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it gets at most 20 s to finish one piece). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
 | **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
 | **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. The audio decode role runs on every platform. The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
@@ -131,8 +131,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    5 minutes. The alert clears when the audio comes back.
    The check shows a problem and does not repair it.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
-   priority. A piece ends where core's chunker resets (`piece_cut.rs`, D49). It never stops
-   for being behind (D95). It makes a piece again when the settings or the vocabulary
+   priority. A piece ends at a cut of core's decode plan (`piece_cut.rs`, D102). Each source
+   keeps a window of at most 600 s in memory. One `SpanTranscriber` serves both sources and
+   keeps the model loaded until the thread ends. It never stops for being behind (D95). It makes a piece again when the settings or the vocabulary
    file change (D60, D96).
 4. The recorder gives each new title to the rolling session (`Session::set_title`). Before
    the first piece starts, the title is the title for the hints. After that, a new title
@@ -150,8 +151,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 1. The capture thread is told to stop and joined. Notes and title from the UI replace the
    last debounced values.
 2. The `margin-speech` helpers get up to 10 s to deliver their last lines.
-3. The rolling thread finishes (at most 20 s for the piece in progress). Its finished
-   pieces become a transcript checkpoint.
+3. The rolling thread finishes (at most 20 s for the piece in progress). It drops the
+   model, and logs "rolling transcription released the model". Its finished pieces become a
+   transcript checkpoint.
 4. The last live lines are read. A recording under one second is discarded.
 5. Core's `queue_live_capture_with_transcript_checkpoint` makes the job. It moves the
    audio to `state/jobs/<job>.wav` (and the stems), writes `state/jobs/<job>.json` and the
@@ -214,8 +216,9 @@ The watcher polls the job files once a second. For a job that ended, it does the
   `notice_dismissed_at`, and `JobView.dismissed` is true. The job and its audio stay, and
   a retry still works. The sidebar stops listing the job.
 - Retry (`retry_job`) calls core's `requeue_job` and starts the worker. D55 records that a retry
-  transcribed a call again from the start. Core 209265f has no resume. A later core
-  release may ([open-risks.md](open-risks.md)).
+  transcribed a call again from the start at core 209265f. Core v0.34 continues where the
+  final pass stopped, and keeps a checkpoint file for the job. Margin did not test this
+  ([open-risks.md](open-risks.md)).
 - A job whose worker died goes back to the queue on the next poll (core's `list_jobs`).
   The watcher starts a new worker. The log has no "processing worker finished" line for the
   worker that died.

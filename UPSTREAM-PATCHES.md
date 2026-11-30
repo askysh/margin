@@ -1,7 +1,9 @@
 # Upstream patches (candidates for PRs to silverstein/minutes)
 
-Each entry: what, why, where. Upstream merged #11 (transcript checkpoints). Nothing else
-here has been applied to upstream, and we work around each of the others locally.
+Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
+It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
+found no change. Margin did not check the rest. Line numbers are for the commit that the entry
+names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
 - **Where:** `crates/core/src/voice.rs` `db_path()` (v0.32.1 ~line 135). It hardcodes
@@ -111,9 +113,8 @@ here has been applied to upstream, and we work around each of the others locally
 - **Workaround:** none. Margin has no pause.
 
 ## 11. Let a meeting job start from transcript checkpoints (rolling transcription)
-- **Merged upstream** as https://github.com/silverstein/minutes/pull/1316 (merge commit
-  `209265f`, 2026-11-06). Margin pins that commit on upstream main until a tag has it
-  (DECISIONS.md, "Back on upstream minutes-core").
+- **Shipped upstream in v0.33.0.** Merged as https://github.com/silverstein/minutes/pull/1316
+  (merge commit `209265f`, 2026-11-06). Margin moved to the tag v0.34.2 (DECISIONS.md D102).
 - **Where:** `crates/core/src/jobs.rs` (`ProcessingJob`, `queue_live_capture_with_recording_health`)
   and `crates/core/src/pipeline.rs` `transcribe_independent_stems` (v0.32.1 ~line 2509).
 - **Why:** the job always transcribes the whole WAV after Stop. For a long call that is
@@ -139,7 +140,7 @@ here has been applied to upstream, and we work around each of the others locally
     fingerprint. The final pass reuses only spans that match the final file and settings,
     and transcribes every other range, so a failed piece in the middle is fine.
   - `jobs::queue_live_capture_with_transcript_checkpoint` saves them beside the job.
-- **Workaround:** none now. Until 0.0.4, Margin used the same patch from the
+- **Workaround:** none needed. Until 0.0.4, Margin used the same patch from the
   `askysh/minutes` fork.
 
 ## 12. Whisper meeting chunks: reuse the state, flash attention, fewer calls
@@ -157,6 +158,12 @@ here has been applied to upstream, and we work around each of the others locally
 - **Evidence:** a prototype is in `docs/research/patches/minutes-core-whisper-chunks.prototype.diff`.
   On a 20-minute call: −13% (state reuse), −11% (flash attention), −29% (all three). The
   WER of each stem was unchanged.
+- **Status: partly shipped in v0.34.0** (upstream #1345, Whisper decode groups). One call
+  now decodes up to 30 s of audio, so there are fewer calls. On a synthetic call of 139 s,
+  Margin saw 16 calls at 209265f and 5 at v0.34.2, with the same words. A reviewer
+  measured v0.34.1 on 8 minutes of a real call: 91 chunks became 75 calls, and the timing
+  was the same as at the pin. Still missing: `flash_attn` (no `flash_attn` in
+  core's source at v0.34.2). Margin did not check the reuse of one state for many chunks.
 - **Workaround:** none.
 
 ## 13. A cap on whisper's temperature fallback for meeting chunks
@@ -191,7 +198,7 @@ here has been applied to upstream, and we work around each of the others locally
 
 ## 16. A public cut helper for transcript checkpoint spans
 - **Where:** `crates/core/src/transcribe.rs` `detect_meeting_vad_chunks` (~line 2387 at
-  `209265f`) is `pub(crate)`. The doc of `transcript_checkpoint::transcribe_span` says to
+  `209265f`) was `pub(crate)`. The doc of `transcript_checkpoint::transcribe_span` says to
   cut a span in a pause, but core gives no way to find a good cut.
 - **Why:** a span gets the same chunks as the final pass only when it starts where the
   chunker resets, on its 100 ms grid from the start of the source. A span that starts
@@ -201,9 +208,14 @@ here has been applied to upstream, and we work around each of the others locally
 - **Patch:** make a cut helper public, for example `transcript_checkpoint::span_cut(pending:
   &[f32], target: usize) -> Option<usize>`, as `capture_checkpoint::span_cut` in
   silverstein/minutes#1319. At least, make `detect_meeting_vad_chunks` public.
-- **Workaround:** `src-tauri/src/piece_cut.rs` has Margin's copy of the chunker's rules
-  (DECISIONS.md D49). A test compiles core's own chunker from the pinned source and
-  compares the two.
+- **Status: partly shipped in v0.34.0.** Core now has a public `DecodePlan` with
+  `for_growing_source`, `cuts` and `matches_span` (`decode_groups.rs`). Margin cuts at
+  `DecodePlan` cuts and no longer copies the chunker (DECISIONS.md D102). Still missing:
+  `transcribe::meeting_group_target` is `pub(crate)`, so `piece_cut::group_target` copies it
+  (for the engine whisper, `WHISPER_GROUP_TARGET_SAMPLES`). A test reads core's source and
+  fails when it changes. The patch that is left: make `meeting_group_target` public.
+- **Workaround:** `src-tauri/src/piece_cut.rs` asks `DecodePlan` for the cuts and copies the
+  group target.
 
 ## 17. No Screen Recording warning for a process-tap call capture
 - **Where:** `crates/core/src/capture.rs` `evaluate_permission_preflight` (~line 843 at

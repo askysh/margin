@@ -27,6 +27,24 @@ on) point to [DECISIONS.md](DECISIONS.md).
   "Desktop & Documents Folders" setting of iCloud. The meetings and their audio then leave
   the Mac. The README and the privacy notice now say so (D101, FIELD-1).
 
+### Changed
+
+- Margin now uses minutes-core v0.34.2. These changes come from upstream and are not tested
+  in Margin. Echo suppression is on by default: in a call without headphones, a microphone
+  line that almost repeats the other side's line at the same time is dropped from the
+  transcript. A device switch in a call keeps the audio of both sides. A retry after a
+  failure continues where the transcript stopped. Transcripts can differ from earlier
+  versions in punctuation and line breaks (D102).
+- Transcribe during the meeting works with the new core: core takes each piece, and
+  transcribes only the audio after the last piece. A piece now ends where core's own plan
+  cuts the audio, and it can be longer than 2 minutes when one side of a call speaks
+  little. Margin did not measure the speed of this on a real call (D102).
+- Margin loads the transcription model once for a meeting, not for each piece. The model
+  stays in memory from the first piece until *Stop*. The memory use is not measured (D102).
+- Settings shows the minutes-core version that Margin was built with.
+- When core did not take a piece, a meeting's *Details* give the reason as one of a few
+  fixed labels, not as core's own text (D98, D102).
+
 ### Fixed
 
 - A code fence typed in your notes no longer deletes the transcript from the meeting file.

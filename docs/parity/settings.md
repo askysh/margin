@@ -1,13 +1,14 @@
 # Settings parity with the upstream Minutes app
 
 This table lists every user-facing setting in the upstream Minutes desktop app at
-v0.32.1 and compares it with Margin. DECISIONS.md D54 adds the core options at commit
-209265f.
+v0.32.1 and compares it with Margin. DECISIONS.md D54 adds the core options. Margin now
+uses minutes-core v0.34.2 (D102). The settings panel was not read again at v0.34.2. A diff
+of `config.rs` from 209265f to v0.34.2 found the new keys that the table lists.
 
 Sources:
 - The upstream settings panel: `tauri/src/index.html`.
 - Its backend: `cmd_get_settings` and `cmd_set_setting` in `tauri/src-tauri/src/commands.rs`.
-- The core config: `crates/core/src/config.rs` at tag v0.32.1.
+- The core config: `crates/core/src/config.rs` at tag v0.32.1, and its diff to tag v0.34.2.
 
 Status:
 - **has**: Margin had it before this work.
@@ -35,12 +36,13 @@ Status:
 |---|---|---|---|
 | Microphone picker (`recording.device`) | The input device. Upstream shows it in the main window. | added | Settings → Recording → Microphone. Calls use it too. A missing device falls back to the system default. |
 | Meeting audio source (`recording.desktop_audio_source`) | How system audio is captured. | skipped | Margin always uses the Core Audio process tap (D5). |
-| Live transcript backend (`live_transcript.backend`) | Engine for the live transcript. | skipped | Developer feature. Only whisper works at v0.32.1. |
+| Live transcript backend (`live_transcript.backend`) | Engine for the live transcript. | skipped | Developer feature. Only whisper works at v0.32.1. Not checked again at v0.34.2. |
 | Live transcript shortcut (`live_transcript.shortcut`) | A global key for a standalone live transcript. | skipped | Margin has no standalone live transcript. |
 | Command palette shortcut (`palette`) | A global key for the palette. | skipped | Margin has no command palette. |
 | Silence auto-stop (`recording.silence_auto_stop_secs`) | Stops a recording after a period with no sound. Config file only upstream. | added | "Stop after silence": Never, 5, 15, 30 (default) or 60 minutes. |
 | Silence reminder, max duration, minimum disk space (`recording.*`) | Other recording safety limits. Config file only. | skipped | Core defaults are good. Few choices. |
 | Recording shortcut | Margin's ⌘⇧R / ⌘⇧I work in the window. Upstream has no global record key. | added | ⌃⌥⌘R starts and stops a recording from any app. It is off by default (DECISIONS.md D23). |
+| Transcript checkpoints (`recording.transcript_checkpoints`) | New in v0.33.0, on by default. Core transcribes finished spans of a native call during capture. | skipped | It drives core's own producer, which Margin does not use. Margin has its own rolling thread (D47, D102). |
 
 ## Transcription
 
@@ -52,6 +54,8 @@ Status:
 | Transcription language (`transcription.language`) | Forces a language, or auto-detects. | added | "Language spoken in meetings": Auto-detect or one of whisper's 100 languages. |
 | Speaker diarization (`diarization.engine`) | Tells speakers apart. | added | "Tell speakers apart". Off writes `engine = "none"`. |
 | Personal dictionary (`vocabulary.toml`) | Names and terms to spell right. Upstream adds them from speaker confirmations and dictation. | added | "Names and words to spell right". Core passes up to 8 to whisper as hints. |
+
+| Echo suppression (`transcription.cross_source_echo_suppression`) | New in v0.33.2, on by default. In the final merge of a call, it drops mic lines of 4 or more words that almost match the system line at the same time. | skipped | Margin does not set the key, so core's default (on) holds. It affects calls without headphones. Not tested on a real call (D102). |
 
 ## Dictation
 

@@ -505,6 +505,8 @@ The full comparison is in `docs/parity/app.md`.
 ## 0.0.7: pieces that match the final pass
 
 ### D49. A rolling piece ends where core's chunker resets
+- **Changed by D102:** core v0.34 accepts a piece only at decode-group cuts. Pieces now end
+  at the cuts of core's `DecodePlan`, and Margin no longer copies the chunker.
 - New fact: on the owner's real 80-minute call, the transcript from rolling pieces was
   different from the whole-file pass in about 12% of the words. Whisper on this Mac gives
   the same words for the same audio: two whole-file passes gave the same transcript. So
@@ -974,7 +976,8 @@ The full comparison is in `docs/parity/app.md`.
 - New fact: on the owner's real call on 2026-11-10, a title typed after Start changed the
   decode hints. Core rejected the first microphone piece (114 s of audio) at Stop with
   "different transcription settings" and transcribed it again. That took 55 s of the wait
-  after Stop. D47 knew about the rejection, but not its cost.
+  after Stop. D47 knew about the rejection, but not its cost. Core v0.34 words this reason
+  "different transcription settings or decode hints (title/context/calendar/vocabulary)".
 - Related risk: rolling loads the config at Start, and the worker loads it again at Stop.
   A Settings change during a meeting made every piece fail the check.
 - Options:
@@ -1226,6 +1229,8 @@ Decisions D67 to D94 are reserved for the open pull request #25. They are not in
 yet.
 
 ### D95. Rolling transcription keeps going when it is behind
+- **Changed by D102:** the window of each source is at most 600 s, not 1.5 pieces, and one
+  `SpanTranscriber` keeps the model loaded for the whole meeting.
 - New fact against D47: D47 says the thread must stop when it is 8 minutes behind, to
   protect the capture. The thread only reads the capture files. A thread that is behind
   does not put the capture at more risk than a thread that keeps up. It can also keep its
@@ -1545,3 +1550,117 @@ yet.
   risk (two Macs that edit one meeting can make a conflict copy). It offers another folder.
 - Not done: file coordination for iCloud (DATA-6), and a limit or a view of the space that
   audio uses (DATA-5).
+
+### D102. minutes-core v0.34.2: pieces end at decode-group cuts, and one transcriber serves the meeting
+- New fact against D49: from v0.34, core accepts a rolling piece only when its decode groups
+  are exactly the groups of the whole stem (`DecodePlan::matches_span`). The rejection
+  reason is "span edges are not decode-group boundaries". D49 cut a piece where core's VAD
+  chunker resets. Many of those points are inside a group. With the D49 cutter on v0.34,
+  core would reject most pieces and transcribe the whole meeting after Stop. Two tests that
+  copy core's code also went red. The real break was larger than the tests.
+- New fact against D95: D95 keeps each source's window at 1.5 pieces (180 s). A group
+  closes only when the next chunk cannot join it. Kept pauses count as at most 1 s. On a
+  call stem where one side speaks little, one 30 s group can span minutes. A window of 180 s
+  can hold no cut at all.
+- New fact: core v0.34 has public `DecodePlan::for_growing_source`, `cuts` and `matches_span`
+  (UPSTREAM-PATCHES.md #16, in part), and `SpanTranscriber`, which keeps a loaded model
+  across spans. At 209265f core loaded the model for every piece.
+- Options:
+  - (a) Stay at 209265f. Upstream is 84 commits ahead. Fixes in v0.34.1 and v0.34.2 stay
+    out, among them the queued audio after a capture restart.
+  - (b) Move the pin and make the two red tests green by copying core's moved constants.
+    This leaves the real break. Core rejects the pieces, and no test says so.
+  - (c) Move the pin. Cut at the cuts of core's decode plan. Use one `SpanTranscriber`.
+    Add a test that runs core's own check on Margin's pieces.
+- Pick: **(c)**. `scripts/bump-upstream.sh v0.34.2` moves minutes-core from `209265f`
+  (v0.32.1 plus 6 commits, 2026-11-06) to the tag `v0.34.2` (commit `1eeef6d`).
+- The cut: `piece_cut::cut` asks `DecodePlan::for_growing_source` for the cuts. It uses the
+  policy of core's own recording-time cutter (`capture_checkpoint::span_cut`):
+  1. Wait for a piece length (2 minutes).
+  2. Prefer the cut at or after the piece length minus 15 s with the longest pause.
+  3. At 1.5 pieces, take the latest cut.
+  4. With no speech, cut at the piece length.
+- Where Margin differs from core's policy: on speech with no cut in 1.5 pieces, Margin
+  plans the whole window and takes the first cut. It uses the quiet-window cut only when
+  the window is full. Core rejects a quiet-window cut, so a piece that ends there is a
+  last resort. The reason is the sparse stem above: a piece that core rejects is worse
+  than a long one.
+- The window per source is now at most 600 s (`piece_cut::MAX_WINDOW`, about 38 MB as
+  f32), not 1.5 pieces. This changes D95. A piece on a sparse stem can be up to 600 s long.
+  Margin no longer copies core's chunker. The test `margin_chunker_is_cores_chunker` of
+  D49 is gone.
+- The group target is a copy of core's `meeting_group_target`, which is `pub(crate)`. For
+  the engine whisper it is `WHISPER_GROUP_TARGET_SAMPLES`. A test reads core's source and
+  fails when that function changes.
+- The transcriber: `SpanTranscriber` is one for each meeting. The rolling worker thread
+  owns it. It loads on the first piece and serves both stems. Margin drops it and makes a
+  new one when the settings or the hints change, for example a new model in Settings. It
+  is also dropped when the thread ends, at Stop or when the thread gives up. The log line
+  is "rolling transcription released the model". In the e2e log it comes before the job's
+  own transcription starts. If a piece is still running when `STOP_WAIT` (20 s) ends, the
+  model stays until that piece ends, as before.
+- Other changes in this round:
+  - `build.rs` reads the minutes-core entry of `Cargo.lock`. The core commit in the job
+    facts, the core label in Settings and the first log line ("Margin started ...
+    core=v0.34.2") come from it. The bump script no longer edits `commands.rs`.
+  - The job facts count core's rejection reasons under fixed names: `settings_or_hints`,
+    `not_group_boundary`, `audio_differs`, `overlap`, `range` and `other`. The UI shows a
+    short label for each. Core reworded the settings reason (see D60).
+  - The rolling settings key now also has core's effective engine.
+- Checked:
+  - `cargo test`. Tests read core's pinned source and fail when core changes the group
+    target, the inputs of the checkpoint fingerprint, the log lines and reasons that the job
+    facts count, or the error texts of `ERROR_KINDS`. One test runs core's `matches_span` on
+    pieces that Margin cut from synthetic dense speech and from a sparse stem. One test
+    shows that a cut at a chunker reset inside a group fails the check.
+  - The e2e pass with `--simulate call.wav`: 89 of 89. Core was offered 2 pieces and
+    accepted 2, one for each stem (0 to 34 s of the mic stem, 0 to 50.2 s of the system
+    stem). The e2e call now repeats its four turns 4 times (139 s). The e2e waits for a
+    piece of each stem before Stop, because no piece is possible before a 30 s group
+    closes.
+  - `margin --dev rolling-job call.wav 4` (4 times real time): 4 pieces offered, 4
+    accepted.
+  - `margin --dev process` on the 139 s call with the small model, on synthetic speech.
+    At aea3257: 16 Whisper calls, 20 transcript lines, 272 words. At v0.34.2: 5 Whisper
+    calls (decode groups), 18 lines, 270 words. The words are the same. Punctuation and two
+    line breaks differ. This is a sanity check, not a speed measurement.
+- What changes for the user, verified in Margin: rolling transcription works with the new
+  core, and core takes the pieces (e2e). The model loads once for each meeting, not for each
+  piece. Settings shows the core version from the build. The job facts say why core did not
+  take a piece.
+- What changes for the user, from upstream and not tested in Margin (release notes and a
+  source diff of `209265f` to `v0.34.2`):
+  - v0.33.0: transcript checkpoints from upstream (UPSTREAM-PATCHES.md #11).
+  - v0.33.2: echo suppression is on by default (`transcription.cross_source_echo_suppression
+    = true`). In the final merge, mic lines of 4 or more words that almost match the system
+    line at the same time are dropped. It affects calls without headphones. Margin does not
+    set it.
+  - v0.33.2: summaries use the configured name.
+  - v0.34.0: Whisper decode groups (upstream #1345). One call decodes up to 30 s of audio,
+    with a loop guard and a lost-speech guard. Final transcripts can differ in punctuation
+    and line breaks.
+  - v0.34.0: a retry continues where the final pass stopped (upstream #1346). The job's
+    checkpoint file (`<jobs>/<id>.checkpoint.json`, transcript lines, mode 0600) stays after
+    a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that
+    removes it.
+  - v0.34.1: a restart of a dual-source capture keeps the queued audio (upstream #1376). A
+    device switch in a call no longer leaves one side silent or out of step.
+  - v0.34.1: a sensitive meeting started from the minutes CLI stays on until
+    `minutes sensitive stop`. Margin's Start is refused while it is on.
+  - No change: `markdown.rs` (no new headings or frontmatter keys), `remote_silence.rs`,
+    `health.rs` and `diarize.rs`. Margin's hints for rolling are still the hints of the
+    final pass (calendar off, no pre-context). Nothing that Margin calls is renamed,
+    removed or gated to macOS.
+- Not measured:
+  - Speed on the owner's Hindi and English audio. A reviewer measured v0.34.1 on 8 minutes
+    of a real call: 91 chunks became 75 calls, and in 19 of 25 groups core decoded chunks a
+    second time (the lost-speech guard). The timing was the same as the pin, not faster.
+    Margin makes no claim of a speed gain.
+  - The wait after Stop in a real call.
+  - The memory of the loaded model, and the effect of echo suppression on a real call.
+- Costs:
+  - The model stays in memory for the whole meeting once the first piece starts, about 1.6 GB
+    for large-v3-turbo. Before, it was in memory only while a piece ran. Not measured.
+  - A piece on a sparse stem can be up to 600 s. A full window with no cut gives a piece
+    that core rejects, and core transcribes that range after Stop.
+  - Margin copies the group target, because core keeps it `pub(crate)`.
