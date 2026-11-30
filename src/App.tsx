@@ -8,7 +8,7 @@ import { Home } from "./components/Home";
 import { AskPanel, type AskScope } from "./components/AskPanel";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
-import { clock, meetingFileReady } from "./util";
+import { clock, learnHome, meetingFileReady } from "./util";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
@@ -90,8 +90,11 @@ export default function App() {
   );
 
   const reboot = useCallback(() => {
+    // The home folder is learned first, so no screen shows an absolute path before `~` is known.
     api
-      .boot()
+      .folderChoices()
+      .then((c) => learnHome(c.default_dir), () => {})
+      .then(() => api.boot())
       .then((b) => {
         setBoot(b);
         recorderRef.current = b.recorder;

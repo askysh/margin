@@ -16,13 +16,30 @@ export function bytes(n: number): string {
   return `${n} B`;
 }
 
+/** `path` with the home folder as `~`. The home comes from `home`, else the folder the app
+ * learned with `learnHome`, else a guess from the path's shape. A recognizable shape wins over
+ * the learned home, so the learned one never has to be right for a normal path. */
 export function tildify(path: string, home?: string): string {
-  const h = home ?? guessHome(path);
-  return h && path.startsWith(h) ? "~" + path.slice(h.length) : path;
+  const h = home ?? guessHome(path) ?? knownHome;
+  if (!h || !path.startsWith(h)) return path;
+  const rest = path.slice(h.length);
+  // `/Users/samuel` only starts with `/Users/sam`: it is another folder.
+  return rest === "" || /^[\\/]/.test(rest) ? "~" + rest : path;
+}
+
+let knownHome: string | null = null;
+
+/** The backend gives no home folder, but the default meetings folder is `<home>/Documents/Meetings`
+ * on macOS (paths.rs `default_output_dir`). That is the only way to know a home whose path has no
+ * recognizable shape, such as a sandbox HOME. Where the shape is recognizable, the shape stands:
+ * Windows can move Documents into OneDrive, and then this would name the wrong folder. */
+export function learnHome(defaultMeetingsDir: string): void {
+  const m = guessHome(defaultMeetingsDir) ? null : defaultMeetingsDir.match(/^(.+?)[\\/]Documents[\\/]Meetings$/);
+  knownHome = m ? m[1] : null;
 }
 
 function guessHome(path: string): string | null {
-  const m = path.match(/^\/Users\/[^/]+/);
+  const m = path.match(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/);
   return m ? m[0] : null;
 }
 
