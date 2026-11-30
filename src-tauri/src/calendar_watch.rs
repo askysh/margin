@@ -10,7 +10,7 @@
 //!
 //! The thread starts on macOS only. Core reads no calendar on other systems.
 
-use crate::events::{self, CalendarOffer, Notice};
+use crate::events::CalendarOffer;
 use crate::recorder::{Kind, RecorderView};
 use minutes_core::calendar::CalendarEvent;
 use std::collections::HashSet;
@@ -57,6 +57,7 @@ fn check(ready: bool, fetch: impl FnOnce() -> Vec<CalendarEvent>, offered: &mut 
 
 #[cfg(target_os = "macos")]
 pub fn spawn() {
+    use crate::events::{self, Notice};
     use std::time::Duration;
     std::thread::Builder::new()
         .name("margin-calendar-watch".into())
