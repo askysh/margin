@@ -55,7 +55,7 @@ fn check(ready: bool, fetch: impl FnOnce() -> Vec<CalendarEvent>, offered: &mut 
     new_offers(&fetch(), offered)
 }
 
-#[cfg(target_os = "macos")]
+/// Compiled for every system, as `calldetect::spawn` is. `main.rs` starts it on macOS only.
 pub fn spawn() {
     use crate::events::{self, Notice};
     use std::time::Duration;
