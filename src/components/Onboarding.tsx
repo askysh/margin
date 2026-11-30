@@ -6,7 +6,7 @@ import { Logo } from "./Logo";
 import { DownloadProgress, MODEL_CHOICES } from "./Models";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { SummaryChoice } from "./SummaryChoice";
-import { APP_NAME, canRecordCalls, DEVICE, ENTER_KEY, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";
+import { APP_NAME, CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, ENTER_KEY, hasCalendar, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";
 import { SyncNote } from "./SyncNote";
 
 const STEPS = ["You", "Setup", "Permissions", "Summaries", "Ready"] as const;
@@ -34,6 +34,20 @@ export function Onboarding({ initial, onDone }: { initial: Settings; onDone: () 
       setS(await api.saveSettings({ ...s, ...patch }));
       if (step === SETUP) api.downloadModels().catch((e) => setError(errorText(e)));
       setStep((n) => n + 1);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // The switch asks macOS for Calendars access before it saves, and that can take a while.
+  // A refusal shows its message here, and the switch stays as saved: off.
+  const change = async (patch: Partial<Settings>) => {
+    setSaving(true);
+    setError(null);
+    try {
+      setS(await api.saveSettings({ ...s, ...patch }));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -69,7 +83,7 @@ export function Onboarding({ initial, onDone }: { initial: Settings; onDone: () 
           {step === 1 && <StepSetup s={s} saving={saving} onNext={next} />}
           {step === 2 && <StepPermissions onNext={() => setStep(3)} />}
           {step === 3 && <StepSummaries s={s} saving={saving} onNext={next} />}
-          {step === READY && <StepReady s={s} saving={saving} onFinish={finish} />}
+          {step === READY && <StepReady s={s} saving={saving} onChange={change} onFinish={finish} />}
         </div>
         {error && <p className="ob-error" role="alert">{error}</p>}
         {step > SETUP && step < READY && <div className="ob-foot"><DownloadProgress compact /></div>}
@@ -238,7 +252,7 @@ function StepSummaries({ s, onNext, saving }: { s: Settings; onNext: (patch: Par
   );
 }
 
-function StepReady({ s, saving, onFinish }: { s: Settings; saving: boolean; onFinish: () => void }) {
+function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boolean; onChange: (patch: Partial<Settings>) => void; onFinish: () => void }) {
   return (
     <>
       <h1 className="ob-title">You're ready.</h1>
@@ -264,6 +278,14 @@ function StepReady({ s, saving, onFinish }: { s: Settings; saving: boolean; onFi
           )}
         </li>
       </ul>
+      {hasCalendar && (
+        <label className="ob-toggle">
+          <span>
+            <strong>{CALENDAR_TITLE}.</strong> {CALENDAR_HELP}
+          </span>
+          <input type="checkbox" role="switch" className="switch" aria-label={CALENDAR_TITLE} checked={s.calendar ?? false} disabled={saving} onChange={(e) => onChange({ calendar: e.target.checked })} />
+        </label>
+      )}
       <DownloadProgress pendingNote="Recording works once this finishes. You can look around meanwhile." />
       <Continue label={`Start using ${APP_NAME}`} disabled={saving} onClick={onFinish} />
     </>

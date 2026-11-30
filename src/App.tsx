@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, on, type AppPrefs, type Boot, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
@@ -8,11 +8,12 @@ import { Home } from "./components/Home";
 import { AskPanel, type AskScope } from "./components/AskPanel";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
-import { clock, meetingFileReady } from "./util";
+import { eventTime } from "./times";
+import { clock, learnHome, meetingFileReady } from "./util";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { canRecordCalls, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -49,6 +50,11 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [callApp, setCallApp] = useState<string | null>(null);
+  // A calendar event that Margin offers to take notes for (calendar_watch.rs).
+  const [calendarOffer, setCalendarOffer] = useState<CalendarOffer | null>(null);
+  // A recording that started another way (the menu bar, the notification) ends the offer.
+  const isRecording = !!recorder?.recording;
+  useEffect(() => { if (isRecording) setCalendarOffer(null); }, [isRecording]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -90,8 +96,11 @@ export default function App() {
   );
 
   const reboot = useCallback(() => {
+    // The home folder is learned first, so no screen shows an absolute path before `~` is known.
     api
-      .boot()
+      .folderChoices()
+      .then((c) => learnHome(c.default_dir), () => {})
+      .then(() => api.boot())
       .then((b) => {
         setBoot(b);
         recorderRef.current = b.recorder;
@@ -142,6 +151,7 @@ export default function App() {
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
       on<string | null>("call-detected", (a) => setCallApp(a)),
+      on<CalendarOffer>("calendar-upcoming", (o) => setCalendarOffer(o)),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
@@ -230,11 +240,12 @@ export default function App() {
     setSettings(null);
   }, []);
 
-  const start = async (kind: Kind) => {
+  const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
     setCallApp(null);
+    setCalendarOffer(null);
     try {
-      const v = await api.startRecording(kind);
+      const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
       recorderRef.current = v;
       setRecorder(v);
       setLines([]);
@@ -341,6 +352,13 @@ export default function App() {
       <main className="pane">
         <header className="toolbar" data-tauri-drag-region>
           <div className="toolbar-spacer" data-tauri-drag-region />
+          {calendarOffer && !recording && hasCalendar && (
+            <div className="call-banner" role="status">
+              <span>{calendarOffer.title}{eventTime(calendarOffer.start) && ` at ${eventTime(calendarOffer.start)}`}</span>
+              <button className="link-btn" onClick={() => start("call", calendarOffer)}>Start notes</button>
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
+            </div>
+          )}
           {callApp && !recording && canRecordCalls && (
             <div className="call-banner" role="status">
               <span>{callApp} looks active.</span>
@@ -390,7 +408,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} />
+            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView

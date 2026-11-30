@@ -9,12 +9,21 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Start notes from my calendar*, in Settings → Recording and on the last setup step, off
+  by default, macOS only. When you switch it on, macOS asks for Calendars access first.
+  When a meeting with a call link or two or more attendees starts, a banner and a
+  notification offer *Start notes*. It records the call under the event's title and opens
+  the call link. A meeting with no typed title takes the event's title. Transcribing
+  during the meeting keeps working with the calendar on (D67, D74).
 - During a call, the live view and the recording chip warn when Margin has not heard the
   other side for a long time while you speak, and when no audio comes in at all. A
   notification comes when no audio comes in, and when the other side was never heard. It
   does not come when the other side was heard and then falls silent (D99).
 - A meeting says so when the other side of the call was not recorded, or was silent for a
   part of it.
+- The live view and the recording chip warn when your microphone gives almost no sound 30 s
+  into a recording, in a call and in person. One notification comes with it. The warning
+  goes away when the microphone is heard (D68).
 - The processing view says that Margin keeps the Mac awake until the transcript is done,
   and that closing the lid pauses it. When the wait is long, it says why: how much audio
   was left to transcribe at *Stop*, and how long the Mac was asleep (D97, D98).
@@ -26,6 +35,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Setup and Settings say when the meetings folder is in iCloud Drive, also through the
   "Desktop & Documents Folders" setting of iCloud. The meetings and their audio then leave
   the Mac. The README and the privacy notice now say so (D101, FIELD-1).
+- When a search finds nothing, Margin tries the closest word in your meetings, for example
+  "warranty" for "warrnty". The sidebar says which spelling it used (D79, D93).
 
 ### Changed
 
@@ -47,9 +58,25 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Settings shows the minutes-core version that Margin was built with.
 - When core did not take a piece, a meeting's *Details* give the reason as one of a few
   fixed labels, not as core's own text (D98, D102).
+- Ask says that it always uses Claude Code, whatever the summary engine is. When Claude is
+  not ready, the Ask box is off and says "Sign in to Claude to ask" (D77).
+- A speaker that core could not match shows as *Unknown speaker* with the dashed chip of an
+  unnamed speaker. The file keeps `UNKNOWN` (D76).
+- Placeholder text and the chip of an unnamed speaker have more contrast. They meet WCAG AA
+  in the light and the dark theme.
+- Paths show `~` for a home folder outside `/Users`, such as `/home/<name>` or
+  `C:\Users\<name>`. A folder such as `/Users/username` is no longer shown as `~name` when the
+  home is `/Users/user` (D78).
 
 ### Fixed
 
+- A summary no longer starts with a line such as "Here is a summary of the meeting" or ends
+  with an offer such as "Let me know if...". Margin removes these lines after each summary
+  and changes nothing else in the file (D94).
+- Notes that you type after you close Settings during a recording go into the notes again.
+  Before, the notes lost the keyboard, and the words went nowhere. A key that you press
+  when nothing has the focus now goes to the notes. The caret starts at the end of notes
+  that are already there (D73).
 - A code fence typed in your notes no longer deletes the transcript from the meeting file.
   Before, the second autosave after an unclosed fence removed everything after the notes.
   Margin now refuses a notes save that would change any other part of the file, and says

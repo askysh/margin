@@ -1,6 +1,7 @@
-//! System notifications: "meeting ready", "processing failed" and "a call app is active".
-//! They are shown only when the window isn't in front, since the window already shows the
-//! same news. A click opens the meeting; the call notification offers Record call.
+//! System notifications: "meeting ready", "processing failed", "a call app is active" and
+//! "a calendar event starts". They are shown only when the window isn't in front, since the
+//! window already shows the same news. A click opens the meeting. The call notification
+//! offers Record call, and the calendar notification offers Start notes.
 //! Backend modules send them as `events::NOTIFY`, so the QA bridge can see them without
 //! showing anything.
 
@@ -14,15 +15,22 @@ use tauri_plugin_notification::{Action, ActionPerformed, ActionType, Notificatio
 
 const CALL_ACTIONS: &str = "margin-call";
 const RECORD: &str = "record";
+const CALENDAR_ACTIONS: &str = "margin-calendar";
+const START_NOTES: &str = "start-notes";
 
 static NEXT_ID: AtomicI32 = AtomicI32::new(1);
 static SHOWN: Mutex<Option<HashMap<i32, Notice>>> = Mutex::new(None);
 
 pub fn init(app: &AppHandle) {
     let n = app.notification();
-    let _ = n.register_action_types(vec![ActionType::builder(CALL_ACTIONS)
-        .actions(vec![Action::builder(RECORD, "Record call").foreground(true).build()])
-        .build()]);
+    let _ = n.register_action_types(vec![
+        ActionType::builder(CALL_ACTIONS)
+            .actions(vec![Action::builder(RECORD, "Record call").foreground(true).build()])
+            .build(),
+        ActionType::builder(CALENDAR_ACTIONS)
+            .actions(vec![Action::builder(START_NOTES, "Start notes").foreground(true).build()])
+            .build(),
+    ]);
     let handle = app.clone();
     let _ = n.on_action(move |performed| clicked(&handle, performed));
 }
@@ -38,6 +46,8 @@ pub fn show(app: &AppHandle, notice: Notice) {
     let mut builder = app.notification().builder().id(id).title(&notice.title).body(&notice.body);
     if notice.call_app.is_some() {
         builder = builder.action_type_id(CALL_ACTIONS);
+    } else if notice.calendar.is_some() {
+        builder = builder.action_type_id(CALENDAR_ACTIONS);
     }
     SHOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, notice);
     if let Err(error) = builder.show() {
@@ -51,6 +61,9 @@ fn clicked(app: &AppHandle, performed: &ActionPerformed) {
         .and_then(|n| SHOWN.lock().unwrap().as_mut()?.remove(&n.id()));
     match notice {
         Some(Notice { call_app: Some(_), .. }) if performed.action_id() == RECORD => tray::start_outside(app, Kind::Call),
+        Some(Notice { calendar: Some(offer), .. }) if performed.action_id() == START_NOTES => {
+            tray::start_outside_with(app, move || crate::calendar_watch::start_notes(&offer).map(drop));
+        }
         Some(Notice { meeting: Some(path), .. }) => {
             tray::show_main(app);
             events::emit("open-meeting", path);

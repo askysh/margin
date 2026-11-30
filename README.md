@@ -106,12 +106,18 @@ Margin, never during a recording. Settings → Updates turns the automatic check
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
   app. A banner offers to record when a call app such as Zoom starts.
+- **Notes from your calendar (macOS).** Off until you switch on *Start notes from my
+  calendar* in Settings → Recording, or in the last step of setup. macOS then asks to read
+  your calendar. When an event with a call link or two or more attendees starts, a banner
+  (and a notification, when the window is not in front) offers *Start notes*. It opens the
+  call link when the link is an `https://` link, and records the call under the event's
+  title. Nothing records until you click it.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin
     from screen sharing, open at login.
-  - **Recording:** the microphone, stop after silence, call suggestions, the global
-    shortcut, sounds and the recording chip.
+  - **Recording:** the microphone, stop after silence, call suggestions, starting notes
+    from your calendar, the global shortcut, sounds and the recording chip.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
   - **Summaries**, **Voices**, **Permissions**, **Integrations** (an MCP snippet, so
@@ -158,6 +164,13 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
   the meetings folder only. It cannot write files or run commands.
 
+- **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
+  switch it on. While it is on and nothing records, Margin reads the title, time,
+  attendees, call link and calendar name of the events that start soon, every 30 seconds.
+  It also reads them at the first rolling piece of a recording and when it processes the
+  meeting. It uses them to offer to start notes, to name the meeting and to help the
+  transcript spell names. They stay on your Mac.
+
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which
 you can turn off in Settings → Updates. Margin has no account and sends no analytics.
@@ -186,8 +199,6 @@ you can turn off in Settings → Updates. Margin has no account and sends no ana
 - **Voices are shared with the upstream Minutes app.** minutes-core always uses
   `~/.minutes/voices.db` ([UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) #1).
 - **Not yet in Margin:**
-  - Meeting titles and attendees from your calendar (off by design,
-    [DECISIONS.md](DECISIONS.md) D9).
   - Reloading when another app changes a meeting file. The meeting view reloads when the
     window comes to the front.
   - Live partial transcripts. You see finished lines only, a few seconds behind.

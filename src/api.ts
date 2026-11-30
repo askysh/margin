@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SyncService } from "./sync";
+import { searchResponse } from "./util";
 
 export type Kind = "call" | "in-person";
 
@@ -26,6 +27,16 @@ export interface Settings {
   open_at_login?: boolean;
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
+  /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
+  calendar?: boolean;
+}
+
+/** A calendar event that Margin offers to take notes for. `start` reads "YYYY-MM-DD HH:MM". */
+export interface CalendarOffer {
+  title: string;
+  start: string;
+  url: string | null;
+  attendees: string[];
 }
 
 export interface SettingsOptions {
@@ -332,6 +343,19 @@ export interface JobFacts {
   asleep_secs: number | null;
 }
 
+export interface SearchHit {
+  path: string;
+  excerpt: string;
+}
+
+/** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
+ * instead of the query, such as "warranty" for "warrnty". It is null when the query was used
+ * as typed. */
+export interface SearchResponse {
+  hits: SearchHit[];
+  corrected?: string | null;
+}
+
 export const api = {
   boot: () => invoke<Boot>("boot"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
@@ -352,6 +376,8 @@ export const api = {
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
+  /** Record a call under the event's title. The backend opens its call link only when it is https. */
+  startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),
   recorderView: () => invoke<RecorderView>("recorder_view"),
@@ -371,7 +397,7 @@ export const api = {
   readMeeting: (path: string) => invoke<MeetingDetail>("read_meeting", { path }),
   saveNotes: (path: string, notes: string) => invoke<void>("save_notes", { path, notes }),
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
-  search: (query: string) => invoke<{ path: string; excerpt: string }[]>("search_meetings", { query }),
+  search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
