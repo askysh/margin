@@ -282,6 +282,100 @@ fn title_from_summary(path: &std::path::Path, fallback: &str) {
     }
 }
 
+const PREAMBLE_OPENERS: &[&str] = &[
+    "based on the transcript", "based on the meeting", "based on the provided", "based on the conversation", "based on the audio",
+    "here is", "here's", "here are", "below is", "below are", "the following is", "the following summary",
+    "sure", "certainly", "of course", "absolutely", "okay", "i've summarized", "i have summarized", "this is a summary",
+];
+const PREAMBLE_TOPICS: &[&str] = &["summar", "overview", "takeaway", "notes", "recap", "breakdown"];
+const POSTAMBLE_OPENERS: &[&str] = &["let me know", "i hope this", "feel free to", "if you'd like", "if you would like", "would you like me", "i can also"];
+
+fn plain_lower(line: &str) -> String {
+    line.trim().trim_start_matches(['*', '#', '>', '_', ' ']).to_lowercase()
+}
+
+/// A line that talks about the summary instead of being part of it: short, it begins like
+/// an assistant's reply, and it names what it introduces.
+fn is_preamble(line: &str) -> bool {
+    let l = plain_lower(line);
+    l.chars().count() <= 400 && PREAMBLE_OPENERS.iter().any(|o| l.starts_with(o)) && PREAMBLE_TOPICS.iter().any(|t| l.contains(t))
+}
+
+/// A closing line that offers more work.
+fn is_postamble(line: &str) -> bool {
+    let l = plain_lower(line);
+    l.chars().count() <= 300 && POSTAMBLE_OPENERS.iter().any(|o| l.starts_with(o))
+}
+
+/// The meeting file with the model's lead-in line and closing offer removed from
+/// `## Summary` (D94). `None` when there is nothing to remove. Only the first and the last
+/// non-empty line of the section are read, and only when they read as chatter. Every byte
+/// outside those lines, and outside the section, stays as it is.
+pub fn strip_summary_chatter(content: &str) -> Option<String> {
+    let (_, body) = minutes_core::markdown::split_frontmatter(content);
+    let base = content.len() - body.len();
+    let span = crate::library::section_spans(body).into_iter().find(|s| s.heading == "Summary")?;
+    let (from, to) = (base + span.content_start, base + span.end);
+    let lines: Vec<&str> = content[from..to].split_inclusive('\n').collect();
+    let blank = |l: &str| l.trim().is_empty();
+    let first = lines.iter().position(|l| !blank(l))?;
+    let mut keep = vec![true; lines.len()];
+    let mut changed = false;
+    if is_preamble(lines[first]) {
+        keep[first] = false;
+        changed = true;
+        // The blank lines after it go too, unless nothing else is left in the section: then
+        // they separate the heading from the next one.
+        if lines[first + 1..].iter().any(|l| !blank(l)) {
+            for i in first + 1..lines.len() {
+                if !blank(lines[i]) {
+                    break;
+                }
+                keep[i] = false;
+            }
+        }
+    }
+    // An open code fence makes the last line part of the code, not an offer.
+    let fences = lines.iter().filter(|l| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~")).count();
+    if fences % 2 == 0 {
+        if let Some(last) = (0..lines.len()).rev().find(|&i| keep[i] && !blank(lines[i])) {
+            if is_postamble(lines[last]) {
+                keep[last] = false;
+                changed = true;
+                // The blank lines before it go too. The ones after it stay.
+                if (0..last).any(|i| keep[i] && !blank(lines[i])) {
+                    let mut i = last;
+                    while i > 0 && keep[i - 1] && blank(lines[i - 1]) {
+                        i -= 1;
+                        keep[i] = false;
+                    }
+                }
+            }
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let kept: String = lines.iter().zip(&keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
+    Some(format!("{}{}{}", &content[..from], kept, &content[to..]))
+}
+
+/// Removes the lead-in and the closing offer from the summary that core just wrote (D94).
+/// The caller holds the file's lock. Returns true when it wrote the file. The file is not
+/// written when nothing changes, and not when the new text differs from the old one anywhere
+/// but in the Summary section. A failure leaves the summary as it is.
+pub fn clean_summary_locked(path: &std::path::Path) -> Result<bool, String> {
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let Some(clean) = strip_summary_chatter(&content) else { return Ok(false) };
+    if let Err(reason) = crate::library::only_section_changed(&content, &clean, "Summary", "a section other than Summary would change") {
+        tracing::warn!(reason, "summary clean-up refused: it would change other parts of the meeting file");
+        return Err(reason.into());
+    }
+    crate::fsutil::write_atomic(path, clean.as_bytes(), None).map_err(|e| e.to_string())?;
+    let _ = minutes_core::derived::refresh_derived_views(path, &crate::corecfg::load(), &Default::default());
+    Ok(true)
+}
+
 /// The model's answer as a title, or None when it is not one: one line, no label or
 /// quotes, 2 to 12 words, at most 80 characters, and not a sentence about the task.
 fn clean_title(answer: &str) -> Option<String> {
@@ -297,7 +391,7 @@ fn clean_title(answer: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_title;
+    use super::{clean_title, strip_summary_chatter};
 
     #[test]
     fn a_title_answer_is_cleaned_or_refused() {
@@ -308,5 +402,99 @@ mod tests {
         assert_eq!(clean_title("Akash"), None);
         assert_eq!(clean_title(""), None);
         assert_eq!(clean_title(&"word ".repeat(20)), None);
+    }
+
+    /// A file with every kind of part around the summary: frontmatter with an unknown key,
+    /// a fenced heading in the transcript, and sections after it.
+    fn file(summary: &str, eol: &str) -> String {
+        let lf = format!(
+            "---\ntitle: T\ntype: meeting\nx_unknown: 1\n---\n\n## Summary\n\n{summary}\n\n## Notes\n\n- keep me\n\n## Decisions\n\n- one\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n```\n## Plan\nHere is a summary\nLet me know if x\n```\n[SPEAKER_1 0:05] there\n"
+        );
+        if eol == "\n" { lf } else { lf.replace('\n', eol) }
+    }
+
+    /// Every byte outside the Summary section.
+    fn outside(content: &str) -> (String, String) {
+        let (fm, body) = minutes_core::markdown::split_frontmatter(content);
+        let span = crate::library::section_spans(body).into_iter().find(|s| s.heading == "Summary").unwrap();
+        (format!("{fm}{}", &body[..span.start]), body[span.end..].to_string())
+    }
+
+    #[test]
+    fn a_lead_in_line_is_removed_and_nothing_else_changes() {
+        for eol in ["\n", "\r\n"] {
+            let before = file("Based on the transcript provided, here is a structured summary.\n\nThe team agreed to ship on Friday.", eol);
+            let after = strip_summary_chatter(&before).expect("changed");
+            assert_eq!(after, file("The team agreed to ship on Friday.", eol), "{eol:?}");
+            assert_eq!(outside(&after), outside(&before));
+            assert_eq!(crate::library::only_section_changed(&before, &after, "Summary", "x"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_closing_offer_is_removed_and_nothing_else_changes() {
+        for eol in ["\n", "\r\n"] {
+            let before = file("The team agreed to ship on Friday.\n\n- Budget approved\n\nLet me know if you want more detail.", eol);
+            let after = strip_summary_chatter(&before).expect("changed");
+            assert_eq!(after, file("The team agreed to ship on Friday.\n\n- Budget approved", eol), "{eol:?}");
+            assert_eq!(outside(&after), outside(&before));
+        }
+    }
+
+    #[test]
+    fn both_ends_go_together() {
+        let before = file("**Here's a summary of the meeting:**\n\nShip on Friday.\nI can also list the action items.", "\n");
+        assert_eq!(strip_summary_chatter(&before).unwrap(), file("Ship on Friday.", "\n"));
+    }
+
+    #[test]
+    fn a_normal_summary_is_not_changed() {
+        let before = file("The team agreed to ship on Friday.\n\nSure, the budget is fine. Notes went to Ana.", "\n");
+        assert_eq!(strip_summary_chatter(&before), None);
+        // The opener alone is not enough: the line must name a summary.
+        assert_eq!(strip_summary_chatter(&file("Here is the plan: ship on Friday.", "\n")), None);
+        // A closing offer in the middle is part of the text.
+        assert_eq!(strip_summary_chatter(&file("Ship on Friday.\n\nLet me know if you want more detail.\n\nThen test.", "\n")), None);
+    }
+
+    #[test]
+    fn a_summary_of_only_a_lead_in_keeps_the_heading_and_the_spacing() {
+        let before = file("Here is a summary of the meeting:", "\n");
+        let after = strip_summary_chatter(&before).unwrap();
+        assert_eq!(after, file("", "\n").replacen("## Summary\n\n\n\n## Notes", "## Summary\n\n\n## Notes", 1));
+        assert_eq!(outside(&after), outside(&before));
+    }
+
+    #[test]
+    fn a_file_with_no_summary_section_is_left_alone() {
+        let no_summary = "---\ntitle: T\n---\n\n## Notes\n\nHere is a summary\n\n## Transcript\n\n[0:00] hi\n";
+        assert_eq!(strip_summary_chatter(no_summary), None);
+        // A second Summary heading (core's headings start a section even inside a fence)
+        // is another part of the file. Only the first Summary section changes.
+        let two = "---\ntitle: T\n---\n\n## Summary\n\nHere is a summary:\n\nShip.\n\n## Transcript\n\n```\n## Summary\nHere is a summary:\n```\n";
+        let out = strip_summary_chatter(two).unwrap();
+        assert_eq!(out, "---\ntitle: T\n---\n\n## Summary\n\nShip.\n\n## Transcript\n\n```\n## Summary\nHere is a summary:\n```\n");
+    }
+
+    #[test]
+    fn an_open_code_fence_hides_the_last_line() {
+        let before = file("Ship on Friday.\n```\nLet me know if x", "\n");
+        assert_eq!(strip_summary_chatter(&before), None);
+    }
+
+    #[test]
+    fn the_clean_up_does_not_write_when_nothing_changes() {
+        let dir = std::env::temp_dir().join(format!("margin-summary-clean-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.md");
+        std::fs::write(&path, file("The team agreed to ship on Friday.", "\n")).unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(super::clean_summary_locked(&path), Ok(false));
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before);
+        std::fs::write(&path, file("Here is a summary of the meeting:\n\nShip.", "\n")).unwrap();
+        assert_eq!(super::clean_summary_locked(&path), Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file("Ship.", "\n"));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

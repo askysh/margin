@@ -465,6 +465,12 @@ pub mod ops {
                     if let Err(error) = crate::frontmatter::restore_unknown_keys(&p, before) {
                         tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
                     }
+                    // The model's lead-in and closing offer go, under the same lock (D94).
+                    match summaries::clean_summary_locked(&p) {
+                        Ok(true) => tracing::info!("removed chatter from the summary"),
+                        Ok(false) => {}
+                        Err(error) => tracing::warn!(%error, "could not clean the summary"),
+                    }
                 }
             }
             report

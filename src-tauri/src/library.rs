@@ -631,6 +631,12 @@ fn replace_notes_locked(path: &Path, notes: &str) -> Result<(), String> {
 /// Blank lines at the end of a section do not count, because adding Notes at the end of a
 /// file adds one blank line after the section before it.
 fn only_notes_changed(old: &str, new: &str) -> Result<(), &'static str> {
+    only_section_changed(old, new, "Notes", "a section other than Notes would change")
+}
+
+/// The same check for the first section with the heading `heading`. `reason` is the answer
+/// when another part differs. The summary clean-up (D94) uses it with "Summary".
+pub(crate) fn only_section_changed(old: &str, new: &str, heading: &str, reason: &'static str) -> Result<(), &'static str> {
     let (_, old_body) = split_frontmatter(old);
     let (_, new_body) = split_frontmatter(new);
     if old[..old.len() - old_body.len()] != new[..new.len() - new_body.len()] {
@@ -639,11 +645,11 @@ fn only_notes_changed(old: &str, new: &str) -> Result<(), &'static str> {
     let kept = |body: &str| -> (String, Vec<(String, String)>) {
         let spans = section_spans(body);
         let first = spans.first().map_or(body.len(), |s| s.start);
-        let notes = spans.iter().position(|s| s.heading == "Notes");
+        let target = spans.iter().position(|s| s.heading == heading);
         let rest = spans
             .iter()
             .enumerate()
-            .filter(|(i, _)| Some(*i) != notes)
+            .filter(|(i, _)| Some(*i) != target)
             .map(|(_, s)| (s.heading.clone(), body[s.start..s.end].trim_end_matches(['\n', '\r']).to_string()))
             .collect();
         (body[..first].trim_end_matches(['\n', '\r']).to_string(), rest)
@@ -651,7 +657,7 @@ fn only_notes_changed(old: &str, new: &str) -> Result<(), &'static str> {
     if kept(old_body) == kept(new_body) {
         Ok(())
     } else {
-        Err("a section other than Notes would change")
+        Err(reason)
     }
 }
 
@@ -976,6 +982,17 @@ mod tests {
         assert!(only_notes_changed(FILE, swapped).is_err());
         // A section that is new.
         assert!(only_notes_changed(FILE, &format!("{good}\n## Extra\n\nx\n")).is_err());
+    }
+
+    #[test]
+    fn the_summary_guard_refuses_a_change_outside_the_summary() {
+        let old = "---\ntitle: T\n---\n\n## Summary\n\nHere is a summary:\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\nhi\n";
+        let ok = old.replace("Here is a summary:\n\n", "");
+        assert_eq!(only_section_changed(old, &ok, "Summary", "r"), Ok(()));
+        assert!(only_section_changed(old, &ok.replace("- a", "- b"), "Summary", "r").is_err());
+        assert!(only_section_changed(old, &ok.replace("hi\n", "ho\n"), "Summary", "r").is_err());
+        assert!(only_section_changed(old, &ok.replace("title: T", "title: U"), "Summary", "r").is_err());
+        assert!(only_section_changed(old, &ok.replace("## Notes", "## Other"), "Summary", "r").is_err());
     }
 
     #[test]
