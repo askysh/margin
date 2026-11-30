@@ -132,8 +132,6 @@ pub fn pieces(samples: &[f32], piece: usize, step: usize, max_window: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     const PIECE: usize = 60 * RATE;
 
@@ -216,7 +214,7 @@ mod tests {
     /// source is the check: it fails when core changes how it picks the target.
     #[test]
     fn the_group_target_is_what_core_picks_for_whisper() {
-        let source = std::fs::read_to_string(core_file("transcribe.rs")).expect("read core's transcribe.rs");
+        let source = crate::coresrc::core_source("transcribe.rs");
         let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         let body = |name: &str| {
             let at = source.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("core has no `{name}` any more. Check piece_cut::group_target against core's group target."));
@@ -248,36 +246,11 @@ mod tests {
             ),
             "core changed meeting_group_target. Check piece_cut::group_target."
         );
-        let groups = std::fs::read_to_string(core_file("decode_groups.rs")).expect("read core's decode_groups.rs");
+        let groups = crate::coresrc::core_source("decode_groups.rs");
         assert!(
             squash(&groups).contains("pub(crate) fn whisper_group_target_samples() -> usize { WHISPER_GROUP_TARGET_SAMPLES }"),
             "core's Whisper group target is no longer WHISPER_GROUP_TARGET_SAMPLES. Check piece_cut::group_target."
         );
-    }
-
-    /// A file of the pinned minutes-core's `src/`, found with `cargo metadata`.
-    fn core_file(name: &str) -> PathBuf {
-        let rustc = Path::new(env!("CARGO")).with_file_name("rustc");
-        let rustc = if rustc.exists() { rustc } else { PathBuf::from("rustc") };
-        // Only the host's dependencies: the others are not downloaded.
-        let version = Command::new(rustc).arg("-vV").output().expect("run rustc -vV");
-        let version = String::from_utf8_lossy(&version.stdout);
-        let host = version.lines().find_map(|l| l.strip_prefix("host: ")).expect("rustc host");
-        let out = Command::new(env!("CARGO"))
-            .args(["metadata", "--format-version", "1", "--offline", "--filter-platform", host, "--manifest-path"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
-            .output()
-            .expect("run cargo metadata");
-        assert!(out.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&out.stderr));
-        let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let manifest = meta["packages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["name"] == "minutes-core")
-            .and_then(|p| p["manifest_path"].as_str())
-            .expect("minutes-core in cargo metadata");
-        Path::new(manifest).with_file_name("src").join(name)
     }
 
     /// Core's own check on each piece that Margin cuts: the whole stem's plan must match the

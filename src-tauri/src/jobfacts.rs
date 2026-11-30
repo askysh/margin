@@ -43,8 +43,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const VERSION: u32 = 1;
 
-/// The commit of minutes-core in `Cargo.toml`. A test checks that they match.
-pub const CORE_COMMIT: &str = "209265f";
+/// The first 7 characters of the minutes-core commit in `Cargo.lock`. `build.rs` reads the lock.
+pub const CORE_COMMIT: &str = env!("MARGIN_CORE_COMMIT");
 
 /// The log target of the two core events that the worker counts.
 pub const CHECKPOINT_TARGET: &str = "minutes_core::transcript_checkpoint";
@@ -52,6 +52,32 @@ pub const CHECKPOINT_TARGET: &str = "minutes_core::transcript_checkpoint";
 /// Core's log text for the pieces it was offered and accepted, and for one it did not take.
 const OFFERED_EVENT: &str = "meeting transcription with checkpoint spans";
 const REJECTED_EVENT: &str = "ignoring checkpoint span; that range is transcribed again";
+
+/// The names of the fields of those two events.
+const FIELD_OFFERED: &str = "offered";
+const FIELD_ACCEPTED: &str = "accepted";
+const FIELD_COVERED: &str = "covered_secs";
+const FIELD_AUDIO: &str = "audio_secs";
+const FIELD_REASON: &str = "reason";
+
+/// Core's reason text for a refused piece (`accepted_spans` in `transcript_checkpoint.rs`),
+/// and the fixed name that the facts keep for it. The text is free text of core. The facts
+/// keep the name only, so a job's facts stay the same when core rewords a reason. The text
+/// that no entry has is "other". A test reads the pinned source and fails when core adds,
+/// removes or rewords a reason.
+const REJECT_REASONS: &[(&str, &str)] = &[
+    ("empty range", "range"),
+    ("ends after the audio", "range"),
+    ("overlaps an earlier span", "overlap"),
+    ("different transcription settings or decode hints (title/context/calendar/vocabulary)", "settings_or_hints"),
+    ("audio differs", "audio_differs"),
+    ("span edges are not decode-group boundaries", "not_group_boundary"),
+];
+
+/// The name that the facts keep for core's reason text.
+fn reject_reason_name(text: &str) -> &'static str {
+    REJECT_REASONS.iter().find(|(known, _)| *known == text).map_or("other", |(_, name)| name)
+}
 
 /// The sample rate of the recording and its stems.
 const SAMPLE_RATE: f64 = 16_000.0;
@@ -127,7 +153,7 @@ pub struct CheckpointFacts {
     pub rejected: u32,
     pub covered_secs: f64,
     pub audio_secs: f64,
-    /// Rejected pieces by core's reason, for example "different transcription settings".
+    /// Rejected pieces by core's reason, by Margin's fixed name, for example "settings_or_hints" (`REJECT_REASONS`).
     pub rejected_by_reason: BTreeMap<String, u32>,
 }
 
@@ -544,22 +570,22 @@ struct EventFields {
 impl tracing::field::Visit for EventFields {
     fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
         match field.name() {
-            "offered" => self.offered = Some(value),
-            "accepted" => self.accepted = Some(value),
+            FIELD_OFFERED => self.offered = Some(value),
+            FIELD_ACCEPTED => self.accepted = Some(value),
             _ => {}
         }
     }
 
     fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
         match field.name() {
-            "covered_secs" => self.covered_secs = Some(value),
-            "audio_secs" => self.audio_secs = Some(value),
+            FIELD_COVERED => self.covered_secs = Some(value),
+            FIELD_AUDIO => self.audio_secs = Some(value),
             _ => {}
         }
     }
 
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if field.name() == "reason" {
+        if field.name() == FIELD_REASON {
             self.reason = Some(value.to_string());
         }
     }
@@ -588,8 +614,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CheckpointLayer {
             }
             REJECTED_EVENT => {
                 counts.rejected += 1;
-                let reason = fields.reason.unwrap_or_else(|| "not given".into());
-                *counts.rejected_by_reason.entry(reason).or_insert(0) += 1;
+                let name = fields.reason.as_deref().map_or("other", reject_reason_name);
+                *counts.rejected_by_reason.entry(name.to_string()).or_insert(0) += 1;
             }
             _ => {}
         }
@@ -1070,8 +1096,8 @@ mod tests {
             // The same target and fields as core's `transcript_checkpoint.rs`.
             tracing::info!(target: "minutes_core::transcript_checkpoint", offered = 20usize, accepted = 18usize, covered_secs = 2160.0f64, audio_secs = 2400.0f64, "meeting transcription with checkpoint spans");
             tracing::info!(target: "minutes_core::transcript_checkpoint", offered = 10usize, accepted = 10usize, covered_secs = 1200.0f64, audio_secs = 1300.0f64, "meeting transcription with checkpoint spans");
-            tracing::warn!(target: "minutes_core::transcript_checkpoint", source = ?CheckpointSource::Voice, start_sample = 1u64, end_sample = 2u64, reason = "different transcription settings", "ignoring checkpoint span; that range is transcribed again");
-            tracing::warn!(target: "minutes_core::transcript_checkpoint", source = ?CheckpointSource::Voice, start_sample = 3u64, end_sample = 4u64, reason = "different transcription settings", "ignoring checkpoint span; that range is transcribed again");
+            tracing::warn!(target: "minutes_core::transcript_checkpoint", source = ?CheckpointSource::Voice, start_sample = 1u64, end_sample = 2u64, reason = "different transcription settings or decode hints (title/context/calendar/vocabulary)", "ignoring checkpoint span; that range is transcribed again");
+            tracing::warn!(target: "minutes_core::transcript_checkpoint", source = ?CheckpointSource::Voice, start_sample = 3u64, end_sample = 4u64, reason = "different transcription settings or decode hints (title/context/calendar/vocabulary)", "ignoring checkpoint span; that range is transcribed again");
             tracing::warn!(target: "minutes_core::transcript_checkpoint", source = ?CheckpointSource::System, start_sample = 3u64, end_sample = 4u64, reason = "audio differs", "ignoring checkpoint span; that range is transcribed again");
             // Other events are not counted.
             tracing::info!(target: "minutes_core::transcript_checkpoint", "some other event");
@@ -1080,8 +1106,8 @@ mod tests {
         let c = counts.lock().unwrap().clone();
         assert_eq!((c.offered, c.accepted, c.rejected), (30, 28, 3));
         assert_eq!((c.covered_secs, c.audio_secs), (3360.0, 3700.0));
-        assert_eq!(c.rejected_by_reason.get("different transcription settings"), Some(&2));
-        assert_eq!(c.rejected_by_reason.get("audio differs"), Some(&1));
+        assert_eq!(c.rejected_by_reason.get("settings_or_hints"), Some(&2));
+        assert_eq!(c.rejected_by_reason.get("audio_differs"), Some(&1));
     }
 
     #[test]
@@ -1163,10 +1189,77 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// The ref (tag or rev) of the minutes-core lines in `Cargo.toml` is the ref in the lock,
+    /// and `CORE_COMMIT` is the start of the lock's commit.
     #[test]
-    fn the_core_commit_matches_cargo_toml() {
-        let cargo = include_str!("../Cargo.toml");
-        assert!(cargo.contains(&format!("rev = \"{CORE_COMMIT}")), "CORE_COMMIT is not the rev in Cargo.toml");
+    fn the_core_pin_in_cargo_toml_matches_the_lock() {
+        let refs: Vec<String> = include_str!("../Cargo.toml")
+            .lines()
+            .filter(|l| l.starts_with("minutes-core = "))
+            .map(|l| {
+                let at = l.find("tag = \"").map(|i| i + 7).or_else(|| l.find("rev = \"").map(|i| i + 7)).expect("tag or rev on a minutes-core line");
+                l[at..].split('"').next().unwrap().to_string()
+            })
+            .collect();
+        assert!(refs.len() >= 2, "expected the minutes-core lines of both dependency tables, got {refs:?}");
+        assert!(refs.iter().all(|r| r == &refs[0]), "the minutes-core lines of Cargo.toml disagree: {refs:?}");
+        let lock = include_str!("../Cargo.lock");
+        let entry = lock.split("[[package]]").find(|b| b.lines().any(|l| l == "name = \"minutes-core\"")).expect("minutes-core in Cargo.lock");
+        let source = entry.lines().find_map(|l| l.strip_prefix("source = \"")?.strip_suffix('"')).expect("source of minutes-core in Cargo.lock");
+        let (spec, sha) = source.rsplit_once('#').expect("a commit in the lock's source");
+        let pinned = spec.rsplit_once(['=']).expect("a tag or rev in the lock's source").1;
+        assert_eq!(refs[0], pinned, "Cargo.toml and Cargo.lock pin different minutes-core refs");
+        assert_eq!(CORE_COMMIT, &sha[..7]);
+        assert_eq!(CORE_COMMIT.len(), 7);
+    }
+
+    /// The two events that the layer counts are still in core's source with the same module,
+    /// message and fields, and every reason text is known. If core renames a text, the counts
+    /// go to zero without a sound, so this test is the alarm.
+    #[test]
+    fn core_still_logs_the_events_and_reasons_that_the_layer_counts() {
+        let source = crate::coresrc::core_source("transcript_checkpoint.rs");
+        let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = squash(&source);
+        // The log target is the module path of the file. Core sets no `target:` of its own.
+        assert_eq!(CHECKPOINT_TARGET, "minutes_core::transcript_checkpoint");
+        assert!(squash(&crate::coresrc::core_source("lib.rs")).contains("pub mod transcript_checkpoint;"), "core's module is not transcript_checkpoint any more");
+        assert!(!text.contains("(target:"), "core sets a log target in transcript_checkpoint.rs. Check CHECKPOINT_TARGET.");
+        // The call that holds `message`, from its macro to the message text.
+        let call = |macro_name: &str, message: &str| {
+            let end = text.find(&format!("\"{message}\"")).unwrap_or_else(|| panic!("core no longer logs \"{message}\". Check the layer in jobfacts.rs."));
+            let start = text[..end].rfind(macro_name).unwrap_or_else(|| panic!("the message \"{message}\" is not in a {macro_name} call"));
+            text[start..end].to_string()
+        };
+        let has_field = |call: &str, name: &str| call.contains(&format!("{name} =")) || call.contains(&format!("{name},"));
+        let offered = call("tracing::info!(", OFFERED_EVENT);
+        for field in [FIELD_OFFERED, FIELD_ACCEPTED, FIELD_COVERED, FIELD_AUDIO] {
+            assert!(has_field(&offered, field), "core's \"{OFFERED_EVENT}\" has no field `{field}`: {offered}");
+        }
+        let rejected = call("tracing::warn!(", REJECTED_EVENT);
+        assert!(has_field(&rejected, FIELD_REASON), "core's \"{REJECTED_EVENT}\" has no field `{FIELD_REASON}`: {rejected}");
+        // The reasons: the texts of `Some("...")` between `let reason = if` and `match reason`.
+        let from = text.find("let reason = if").expect("core has no `let reason = if` in accepted_spans any more");
+        let block = &text[from..from + text[from..].find("match reason").expect("`match reason` in accepted_spans")];
+        let in_core: std::collections::BTreeSet<&str> = block.split("Some(\"").skip(1).map(|rest| &rest[..rest.find("\")").unwrap()]).collect();
+        let known: std::collections::BTreeSet<&str> = REJECT_REASONS.iter().map(|(text, _)| *text).collect();
+        assert_eq!(in_core, known, "core's checkpoint rejection reasons changed. Update REJECT_REASONS and src/facts.ts.");
+        for (reason, name) in REJECT_REASONS {
+            assert_eq!(reject_reason_name(reason), *name);
+        }
+        assert_eq!(reject_reason_name("something new"), "other");
+    }
+
+    /// Each fixed text of `ERROR_KINDS` is in core's source: the ones named `job.*` in
+    /// `jobs.rs`, the others in `error.rs`.
+    #[test]
+    fn the_error_kinds_are_texts_that_core_has() {
+        let error = crate::coresrc::core_source("error.rs");
+        let jobs = crate::coresrc::core_source("jobs.rs");
+        for (prefix, name) in ERROR_KINDS {
+            let (file, source) = if name.starts_with("job.") { ("jobs.rs", &jobs) } else { ("error.rs", &error) };
+            assert!(source.contains(prefix), "core's {file} has no text that starts with {prefix:?} (for {name}). Check ERROR_KINDS.");
+        }
     }
 
     #[test]

@@ -138,6 +138,21 @@ function stageParts(a: AttemptFacts): string[] {
   return parts.map((p) => `${p.label} ${span(p.secs * 1000)}`);
 }
 
+/** What a user reads for each fixed reason name of jobfacts.rs (`REJECT_REASONS`). A name that
+ * is not here, for example the free text that an older Margin kept, shows as it is. */
+const REJECT_LABELS: Record<string, string> = {
+  settings_or_hints: "settings or hints changed",
+  not_group_boundary: "edges not at a decode-group boundary",
+  audio_differs: "audio differs",
+  overlap: "overlaps an earlier piece",
+  range: "range is empty or past the audio",
+  other: "other reason",
+};
+
+export function rejectLabel(reason: string): string {
+  return REJECT_LABELS[reason] ?? reason;
+}
+
 function attemptLines(a: AttemptFacts): string[] {
   const lines: string[] = [];
   const head: string[] = [];
@@ -149,7 +164,7 @@ function attemptLines(a: AttemptFacts): string[] {
   if (stages.length) lines.push(`${stages.join(", ")}.`);
   const c = a.checkpoint;
   if (c.offered > 0) {
-    const why = Object.entries(c.rejected_by_reason).map(([reason, n]) => `${n} ${reason}`);
+    const why = Object.entries(c.rejected_by_reason).map(([reason, n]) => `${n} ${rejectLabel(reason)}`);
     lines.push(
       `${c.offered} pieces offered, ${c.accepted} accepted, ${c.rejected} refused${why.length ? ` (${why.join(", ")})` : ""}.`,
     );

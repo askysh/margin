@@ -607,10 +607,14 @@ impl Worker {
     }
 }
 
-/// The transcription settings as core's fingerprint sees them (`format!("{:?}")` of
-/// `config.transcription`, in transcript_checkpoint.rs).
+/// The settings that core's fingerprint sees (`fingerprint_with_strategy` in
+/// transcript_checkpoint.rs): the effective engine and `format!("{:?}")` of
+/// `config.transcription`. The effective engine can change with no change to the config, for
+/// example when a model file appears or goes, so it is part of the key. Core also hashes its
+/// own version and the strategy. Both are fixed for one run. A test reads the pinned source
+/// and fails when core hashes another input.
 fn settings_key(cfg: &Config) -> String {
-    format!("{:?}", cfg.transcription)
+    format!("{}\0{:?}", minutes_core::transcribe::effective_transcription_engine(cfg), cfg.transcription)
 }
 
 /// Windows: below-normal priority for this thread. Whisper's own worker threads keep the
@@ -977,6 +981,38 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
+
+    /// The inputs of core's checkpoint fingerprint are the ones that `settings_key` and
+    /// `Inputs` cover. The pinned source is the check.
+    #[test]
+    fn core_hashes_the_inputs_that_the_settings_key_covers() {
+        let source = crate::coresrc::core_source("transcript_checkpoint.rs");
+        let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let at = source.find("fn fingerprint_with_strategy(").expect("core has no fingerprint_with_strategy any more. Recheck settings_key and Inputs.");
+        let body = squash(&source[at..at + source[at..].find("\n}\n").expect("end of fingerprint_with_strategy")]);
+        let args: Vec<&str> = body.split("hasher.update(").skip(1).map(|rest| &rest[..rest.find(");").expect("end of a hasher.update")]).collect();
+        assert_eq!(
+            args,
+            [
+                r#"env!("CARGO_PKG_VERSION").as_bytes()"#,
+                "[0]",
+                "transcribe::effective_batch_engine(config).as_bytes()",
+                "[0]",
+                "strategy.as_bytes()",
+                "[0]",
+                r#"format!("{:?}", config.transcription).as_bytes()"#,
+                "[0]",
+                r#"format!("{:?}", hints.without_audio_format_extension()).as_bytes()"#,
+            ],
+            "core changed what the checkpoint fingerprint hashes. Recheck settings_key and Inputs in rolling.rs."
+        );
+        // `effective_transcription_engine`, which settings_key calls, is the engine that core hashes.
+        let transcribe = squash(&crate::coresrc::core_source("transcribe.rs"));
+        assert!(
+            transcribe.contains("pub fn effective_transcription_engine(config: &Config) -> &str { effective_batch_engine(config) }"),
+            "core's effective_transcription_engine is not effective_batch_engine any more. Recheck settings_key."
+        );
+    }
 
     /// The piece length of these tests: 30 s. A period of the test audio below is 24 s, and
     /// core's decode plan has one group for each period, so each piece is a period.

@@ -1,7 +1,7 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
 import type { AttemptFacts, JobFacts, RollingProgress, SourceSecs } from "./api";
-import { awakeLine, audioText, factRows, mainSecs, minutes, rollingChipHint, rollingNotice, waitLines } from "./facts";
+import { awakeLine, audioText, factRows, mainSecs, minutes, rejectLabel, rollingChipHint, rollingNotice, waitLines } from "./facts";
 
 const progress = (extra: Partial<RollingProgress> = {}): RollingProgress => ({
   pieces: 3, failed: 0, covered_secs: 600, compute_secs: 90, redone: 0, stopped: null, behind_secs: 0, recorded_secs: 700, ...extra,
@@ -121,6 +121,11 @@ describe("factRows", () => {
     expect(rows.map((r) => r.label)).toEqual(["Model", "Audio", "During the meeting"]);
     expect(rows[2].lines[0]).toBe("Covered 50m of 1h 1m.");
   });
+  test("each reason name has a plain label, and an older free text shows as it is", () => {
+    expect(rejectLabel("not_group_boundary")).toBe("edges not at a decode-group boundary");
+    expect(rejectLabel("other")).toBe("other reason");
+    expect(rejectLabel("different transcription settings")).toBe("different transcription settings");
+  });
   test("pieces, reasons, sleep, power and heat", () => {
     const f = facts({
       asleep_secs: 2400,
@@ -128,13 +133,13 @@ describe("factRows", () => {
       attempts: [{
         number: 1, started_at: "", ended_at: null, wall_secs: 3720, asleep_secs: 2400, outcome: "complete", error_kind: null,
         stages: [{ state: "transcribing", stage: null, started_at: "", ended_at: null, wall_secs: 3000, asleep_secs: null }],
-        checkpoint: { offered: 12, accepted: 11, rejected: 1, covered_secs: 0, audio_secs: 0, rejected_by_reason: { "different transcription settings": 1 } },
+        checkpoint: { offered: 12, accepted: 11, rejected: 1, covered_secs: 0, audio_secs: 0, rejected_by_reason: { settings_or_hints: 1 } },
       }],
     });
     const byLabel = Object.fromEntries(factRows(f).map((r) => [r.label, r.lines]));
     expect(byLabel["Processing"][0]).toBe("complete in 1h 2m (40 minutes asleep).");
     expect(byLabel["Processing"][1]).toBe("Transcribing 50m.");
-    expect(byLabel["Processing"][2]).toBe("12 pieces offered, 11 accepted, 1 refused (1 different transcription settings).");
+    expect(byLabel["Processing"][2]).toBe("12 pieces offered, 11 accepted, 1 refused (1 settings or hints changed).");
     expect(byLabel["Asleep"]).toEqual(["The Mac was asleep for 40 minutes."]);
     expect(byLabel["At Start"]).toEqual(["Power plugged in, heat normal."]);
     expect(byLabel["At Stop"]).toEqual(["Power on battery, heat serious."]);

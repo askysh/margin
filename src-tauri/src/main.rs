@@ -14,6 +14,8 @@ mod chip;
 mod chip;
 mod commands;
 mod corecfg;
+#[cfg(test)]
+mod coresrc;
 mod devcli;
 mod devserve;
 mod events;
@@ -75,6 +77,7 @@ fn main() {
     let dev = std::env::args().nth(1).as_deref() == Some("--dev");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        core = env!("MARGIN_CORE_LABEL"),
         pid = std::process::id(),
         role = if worker { "worker" } else if dev { "dev" } else { "app" },
         "Margin started"

@@ -32,7 +32,7 @@ pub mod ops {
             prefs: prefs::load().app(),
             recorder: recorder().view(),
             orphaned_draft: crate::recorder::orphaned_draft(),
-            upstream_tag: "v0.34.2",
+            upstream_tag: env!("MARGIN_CORE_LABEL"),
             version: env!("CARGO_PKG_VERSION"),
         })
     }
