@@ -29,6 +29,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Setup and Settings say when the meetings folder is in iCloud Drive, also through the
   "Desktop & Documents Folders" setting of iCloud. The meetings and their audio then leave
   the Mac. The README and the privacy notice now say so (D101, FIELD-1).
+- When a search finds nothing, Margin tries the closest word in your meetings, for example
+  "warranty" for "warrnty". The sidebar says which spelling it used (D79, D93).
 
 ### Changed
 

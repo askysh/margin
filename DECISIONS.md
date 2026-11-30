@@ -1773,6 +1773,31 @@ decision says what differs from the pull request.
   home (`/Users/samuel` for `/Users/sam`) is not shortened.
 - Cost: one more command at boot, before `boot`.
 
+### D79. Search shows the spelling it used
+- Ported from pull request 25 with no change in the answer. Differs: a correction that
+  finds nothing is not shown.
+- New fact: the backend can now correct a typo in a meeting search ("warrnty", D93).
+- Pick: `search_meetings` answers `{ hits: [{ path, excerpt }], corrected: string | null }`.
+  When `corrected` is a string, the sidebar shows *Showing results for "<corrected>"* under
+  the search box. The UI also accepts the bare list of an older backend, and treats null as
+  absent.
+
+### D93. Search tries the closest library word when nothing matches
+- Ported from pull request 25 with the same rules. Differs: `library::search_in` takes the
+  meetings as an argument, so the tests run without files.
+- New fact: "warrnty" found nothing. Margin's search is its own substring scan, not core's
+  index, so the fallback is Margin's.
+- Pick: with no hits, each query word of 3 letters or more that is not a word in the
+  library is replaced by the closest library word within 2 edits (1 edit for words of 3 or
+  4 letters, a swap of two neighbor letters is one edit, ties go to the more frequent
+  word). The search runs again with that query. A correction that finds nothing is
+  dropped, and the answer is the empty result of the typed query.
+- Cost: the extra pass reads every file once more, and runs only on a search with no hits.
+  Measured on 300 generated meeting files (3.4 MB, 9,089 distinct words), debug build, this
+  Mac, median of 5 runs: a search with hits about 6 ms, no hits and a correction about
+  150 to 160 ms, no hits and no correction about 136 to 140 ms. A release build is faster.
+- Not measured: a real library, which has more distinct words, and a release build.
+
 ### D94. A model's lead-in line is removed from the summary
 - Ported from pull request 25. Differs: the edit goes through Margin's section parser
   (`library::section_spans`), and a guard (`only_section_changed`, the guard of the notes

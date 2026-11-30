@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_normal_summary_is_not_changed() {
-        let before = file("The team agreed to ship on Friday.\n\nSure, the budget is fine. Notes went to Ana.", "\n");
+        let before = file("The team agreed to ship on Friday.\n\nSure, the budget is fine. Notes went to the team.", "\n");
         assert_eq!(strip_summary_chatter(&before), None);
         // The opener alone is not enough: the line must name a summary.
         assert_eq!(strip_summary_chatter(&file("Here is the plan: ship on Friday.", "\n")), None);
