@@ -1772,8 +1772,13 @@ decision says what differs from the pull request.
 - Not tested:
   - The prompt, the grant, and a read of a real calendar. No test, e2e check or manual run
     started the real helper. The e2e pass runs a copy of the binary with a fake helper
-    beside it, and `scripts/e2e/calendar-rolling.mjs` proves with a fake helper that core
-    takes the rolling pieces with the calendar on.
+    beside it, and the pass checks that the fake was never called.
+- Tested with a fake helper (`scripts/e2e/calendar-rolling.mjs`, 30 November 2026): the
+  dev CLI `rolling-job` ran the call fixture from a copy of the binary with the calendar
+  on. The fake helper ran 3 times, each time with the same reference time (the start of
+  the recording). Core took 2 of 2 pieces, and the meeting got the event's title. In the
+  negative control, the fake gave another title from its second call on: core rejected
+  2 of 2 pieces with the label `settings_or_hints`. So the check can fail.
   - Whether Tauri signs the helper with the entitlements file, whether the grant to Margin
     covers the helper that it starts, and whether the prompt names Margin. Only a signed
     build with a real calendar shows these.

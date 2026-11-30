@@ -97,7 +97,7 @@ Run the Rust tests and the end-to-end pass locally.
 and `afconvert`). The same command makes the same files on each Mac:
 
 - `meeting.wav`: 29 s, two voices. It says "legal review", which the search check finds.
-- `call.wav`: a 65 s call with `call.voice.wav`, `call.system.wav` and `call.live.jsonl`.
+- `call.wav`: a 139 s call with `call.voice.wav`, `call.system.wav` and `call.live.jsonl`.
   The speech stops after 25 s. The silence after it lets the test press Stop.
 - `models/`: links to `ggml-small.bin`, `ggml-silero-v6.2.0.bin` and `diarization/` in
   your Margin install, if they exist. Links use no disk space. Give this folder to
