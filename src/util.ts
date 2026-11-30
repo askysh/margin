@@ -65,15 +65,18 @@ export function speakerNames(order: string[]): Map<string, string> {
   for (const label of order) {
     if (out.has(label)) continue;
     n++;
-    out.set(label, label === "MICROPHONE" ? "You" : label === "SYSTEM" ? "Them" : isRawSpeaker(label) ? `Speaker ${n}` : label);
+    out.set(label, label === "MICROPHONE" ? "You" : label === "SYSTEM" ? "Them" : label === UNKNOWN_SPEAKER ? "Unknown speaker" : isRawSpeaker(label) ? `Speaker ${n}` : label);
   }
   return out;
 }
 
-/** Labels core writes before anyone is named: diarized `SPEAKER_n`, or the capture source
- * (`MICROPHONE` = your mic, `SYSTEM` = the call) on call recordings. */
+/** The label core writes for a stretch that matched no speaker. The file keeps it. */
+const UNKNOWN_SPEAKER = "UNKNOWN";
+
+/** Labels core writes before anyone is named: diarized `SPEAKER_n`, `UNKNOWN`, or the capture
+ * source (`MICROPHONE` = your mic, `SYSTEM` = the call) on call recordings. */
 export function isRawSpeaker(label: string | null): boolean {
-  return !!label && /^(SPEAKER_\d+|MICROPHONE|SYSTEM)$/.test(label);
+  return !!label && /^(SPEAKER_\d+|UNKNOWN|MICROPHONE|SYSTEM)$/.test(label);
 }
 
 /** Run `fn(value)` once `value` has been stable for `ms`. A change still pending when the
