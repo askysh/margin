@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 29 November 2026.
+Last change: 30 November 2026.
 
 ## The short version
 
@@ -23,9 +23,18 @@ Last change: 29 November 2026.
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
+| Calendar events (macOS only, off by default) | To offer to start notes, to name the meeting and to help the transcript spell names. Margin reads the title, the time, the attendees, the call link and the calendar name. | Margin keeps no copy of them. A meeting that takes its name from an event carries that title. |
 
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
+
+Margin reads your calendar only when you switch on *Start notes from my calendar* in
+Settings or in setup. macOS then asks for your permission. While the switch is on and
+nothing records, Margin reads the events of the next minutes every 30 seconds. It also
+reads them at the first piece of a recording and when it processes the meeting. It uses
+them to offer to start notes, to name the meeting and to help the transcript spell names.
+The events stay on your computer. To stop this, switch the setting off, or turn off
+Calendars for Margin in System Settings → Privacy & Security.
 
 Margin shows a recording state for the whole time it records. On Windows, the microphone
 icon of Windows also shows in the taskbar.
@@ -85,7 +94,7 @@ share a recording with anyone.
 - **Delete everything.** *Reset Margin…* in Settings clears Margin's settings. You choose
   if it also removes the models, the saved voices and the meetings.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
-  settings of macOS or Windows.
+  settings of macOS or Windows. On a Mac, Calendars works the same way.
 - **Uninstall.** Uninstalling removes the app. Your meetings folder and the saved voices
   stay, because the files are yours. *Reset Margin…* can remove the voices.
 
