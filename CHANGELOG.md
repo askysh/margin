@@ -15,6 +15,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   does not come when the other side was heard and then falls silent (D99).
 - A meeting says so when the other side of the call was not recorded, or was silent for a
   part of it.
+- The live view and the recording chip warn when your microphone gives almost no sound 30 s
+  into a recording, in a call and in person. One notification comes with it. The warning
+  goes away when the microphone is heard (D68).
 - The processing view says that Margin keeps the Mac awake until the transcript is done,
   and that closing the lid pauses it. When the wait is long, it says why: how much audio
   was left to transcribe at *Stop*, and how long the Mac was asleep (D97, D98).
@@ -59,6 +62,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A summary no longer starts with a line such as "Here is a summary of the meeting" or ends
+  with an offer such as "Let me know if...". Margin removes these lines after each summary
+  and changes nothing else in the file (D94).
 - Notes that you type after you close Settings during a recording go into the notes again.
   Before, the notes lost the keyboard, and the words went nowhere. A key that you press
   when nothing has the focus now goes to the notes. The caret starts at the end of notes

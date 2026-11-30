@@ -1697,6 +1697,34 @@ Each decision in this section comes from pull request #25 (author Sumanth Udupi)
 ported the feature by hand onto the code of 0.0.12, not with a merge. The first line of each
 decision says what differs from the pull request.
 
+### D68. A silent microphone gets a warning thirty seconds in
+- Ported from pull request 25 (the final rule of its commit `38b7a84`). Differs: the rule is a
+  third rule of `capturewatch.rs` (D99), not a separate event and banner. The chip and the
+  live view show it through `capture_alert`, and it has one notification.
+- New fact: a 75-minute call on a Bluetooth headset kept only the other side. The
+  microphone stem peaked at 0.002 of full scale for the whole call, and nothing said so.
+- Pick: 30 s after Start, the recorder reads the peak of the last 20 s of the microphone
+  track: the voice stem on a call, the meeting file in person. A peak under 0.004 shows
+  "Margin hears almost nothing from your microphone. Check that the right microphone is
+  selected and not muted." After a warning, the recorder reads the peak again every 5 s,
+  and takes the warning back when the peak reaches 0.004. Then it checks no more. The
+  recording goes on in every case.
+- `Watch` stays pure: `wants_mic_peak` says when the recorder must read the 20 s of audio.
+  It reads them at most once each 5 s, not each second.
+- One system notification per recording, when the warning first shows.
+- Rank when two alerts are true: the stall (D99) first, then the silent microphone, then
+  the silent other side. A stall means that no file grows, so a peak is old data: the
+  recorder does not read it during a stall or after a gap. Core's detector counts the
+  other side only while the microphone has speech, so a silent microphone and a silent
+  other side are rarely true together. When they are, the microphone is the cause that the
+  person can fix.
+- Why the peak, not the loudness: a quiet room has a low average, but a working microphone
+  passes 0.01 within seconds (typing, breathing). A dead one does not.
+- Cost: a working microphone in a silent room for 20 s can warn once. The text only asks
+  for a check. A microphone that stops after the first check is not found by this rule.
+- Not tested on a real device. The tests drive `Watch` with a fake clock and given peaks,
+  and read the peak of a small WAV file.
+
 ### D73. The notes get the keyboard back after Settings, and a stray key goes to them
 - Ported from pull request 25. Differs: there is no microphone banner in this code, so only
   Settings gives the focus back. The rule for a key is a pure function (`keyGoesToNotes` in
@@ -1744,3 +1772,21 @@ decision says what differs from the pull request.
   Windows can move Documents into OneDrive. A longer folder name that only starts with the
   home (`/Users/samuel` for `/Users/sam`) is not shortened.
 - Cost: one more command at boot, before `boot`.
+
+### D94. A model's lead-in line is removed from the summary
+- Ported from pull request 25. Differs: the edit goes through Margin's section parser
+  (`library::section_spans`), and a guard (`only_section_changed`, the guard of the notes
+  save made general) refuses a write that would change any byte outside `## Summary`. The
+  silence scrub, the no-speech rule and the title rules of the pull request (D71, D90, D91,
+  D92) are not ported.
+- New fact: a summary began "Based on the transcript provided, here is a structured summary
+  of ...". The model answered in free text, and core stores that as `## Summary`. The prompt
+  is core's, so Margin does not edit it.
+- Pick: after each summary that Margin starts (the summary after a meeting is ready, and
+  *Summarize again*), Margin removes the first line of `## Summary` when it reads as an
+  assistant's lead-in ("Based on the transcript...", "Here is...", "Sure..." and it names a
+  summary or an overview), and a last line that offers more ("Let me know if..."). Nothing
+  else in the summary changes. The edit runs under the lock that the summary run holds. The
+  file is not written when nothing changes.
+- Cost: a real first line that starts like a lead-in and names a summary is removed. A last
+  line in an open code fence is never removed.
