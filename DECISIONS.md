@@ -1225,8 +1225,9 @@ The full comparison is in `docs/parity/app.md`.
   not at an update.
 - Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner.
 
-Decisions D67 to D94 are reserved for the open pull request #25. They are not in this file
-yet.
+Decisions D67 to D94 belong to pull request #25. Release 0.0.12 ports some of its features
+by hand, and keeps their numbers: D67, D68, D73, D74, D76, D77, D78, D79, D93 and D94. They
+come after D102, in their own section. The other numbers stay reserved for pull request #25.
 
 ### D95. Rolling transcription keeps going when it is behind
 - **Changed by D102:** the window of each source is at most 600 s, not 1.5 pieces, and one
@@ -1689,3 +1690,57 @@ yet.
   - A piece on a sparse stem can be up to 600 s. A full window with no cut gives a piece
     that core rejects, and core transcribes that range after Stop.
   - Margin copies the group target, because core keeps it `pub(crate)`.
+
+## Ported from pull request 25 (0.0.12)
+
+Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
+ported the feature by hand onto the code of 0.0.12, not with a merge. The first line of each
+decision says what differs from the pull request.
+
+### D73. The notes get the keyboard back after Settings, and a stray key goes to them
+- Ported from pull request 25. Differs: there is no microphone banner in this code, so only
+  Settings gives the focus back. The rule for a key is a pure function (`keyGoesToNotes` in
+  `src/notesFocus.ts`) with tests.
+- New fact: during a recording, Settings hides the live view with `visibility: hidden`. A
+  hidden field loses its focus. After Settings closed, typing went nowhere, and the notes
+  lost those words.
+- Pick: `LiveView` knows when Settings covers it (`active`). When the view shows again, the
+  notes take the focus, unless a field already has it. While nothing editable has the focus,
+  a printable key without ⌘, Ctrl or Alt moves the focus to the notes, and the browser types
+  the key there. Space does this only on a bare page, because on a button it presses the
+  button. The notes editor puts the caret at the end of notes that are already there.
+- Cost: a key on a focused button, for example in a dialog, also goes to the notes.
+- Not tested: the caret in the real WebKit view after Settings closes. The e2e pass checks
+  the focus.
+
+### D76. UNKNOWN is shown as "Unknown speaker"
+- Ported from pull request 25 with no change.
+- New fact: core writes `UNKNOWN` for a stretch that it could not match to a speaker. The
+  chip showed it in capitals.
+- Pick: `UNKNOWN` is a raw label, like `SPEAKER_n`. It shows as *Unknown speaker* with the
+  dashed chip of an unnamed speaker. The other speakers keep their numbers. The file keeps
+  `UNKNOWN`.
+
+### D77. Ask says that it is Claude only
+- Ported from pull request 25. Differs: the sentence is in the UI, under the backend's
+  sign-in message, not in the backend's message.
+- New fact: Ask runs the user's `claude` CLI with read-only tools (D26). The summary engine
+  does not matter to it. With Ollama, or with summaries off, "Claude is not signed in" read
+  as if Ask could use something else.
+- Options: Ask through Ollama (it cannot be held to read-only files the way
+  `claude --tools Read,Grep,Glob` is), or say it plainly.
+- Pick: say it. When Ask is not ready, the callout says that Ask always uses Claude Code and
+  ignores the summary engine. The input is off, with the placeholder "Sign in to Claude to
+  ask".
+
+### D78. Paths show `~` for any home folder
+- Ported from pull request 25 with no change in the rule. The home is learned from
+  `folder_choices().default_dir`, which already existed.
+- New fact: `tildify` knew only `/Users/<name>`. A home elsewhere (a sandbox, Linux,
+  Windows) showed the full path on the home page, in setup and in Settings.
+- Pick: it also knows `/home/<name>` and `C:\Users\<name>`. For a home with no such shape,
+  the app learns it at boot from the default meetings folder, which is always
+  `<home>/Documents/Meetings` (`paths::default_output_dir`). A known shape wins, because
+  Windows can move Documents into OneDrive. A longer folder name that only starts with the
+  home (`/Users/samuel` for `/Users/sam`) is not shortened.
+- Cost: one more command at boot, before `boot`.

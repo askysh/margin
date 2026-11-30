@@ -47,9 +47,22 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Settings shows the minutes-core version that Margin was built with.
 - When core did not take a piece, a meeting's *Details* give the reason as one of a few
   fixed labels, not as core's own text (D98, D102).
+- Ask says that it always uses Claude Code, whatever the summary engine is. When Claude is
+  not ready, the Ask box is off and says "Sign in to Claude to ask" (D77).
+- A speaker that core could not match shows as *Unknown speaker* with the dashed chip of an
+  unnamed speaker. The file keeps `UNKNOWN` (D76).
+- Placeholder text and the chip of an unnamed speaker have more contrast. They meet WCAG AA
+  in the light and the dark theme.
+- Paths show `~` for a home folder outside `/Users`, such as `/home/<name>` or
+  `C:\Users\<name>`. A folder such as `/Users/samuel` is no longer shown as `~uel` when the
+  home is `/Users/sam` (D78).
 
 ### Fixed
 
+- Notes that you type after you close Settings during a recording go into the notes again.
+  Before, the notes lost the keyboard, and the words went nowhere. A key that you press
+  when nothing has the focus now goes to the notes. The caret starts at the end of notes
+  that are already there (D73).
 - A code fence typed in your notes no longer deletes the transcript from the meeting file.
   Before, the second autosave after an unclosed fence removed everything after the notes.
   Margin now refuses a notes save that would change any other part of the file, and says
