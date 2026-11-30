@@ -154,7 +154,7 @@ mod tests {
     }
 
     fn offer(url: Option<&str>) -> CalendarOffer {
-        CalendarOffer { title: "Weekly sync".into(), start: "2026-11-27 10:00".into(), url: url.map(String::from), attendees: vec![] }
+        CalendarOffer { title: "Event title".into(), start: "2026-11-27 10:00".into(), url: url.map(String::from), attendees: vec![] }
     }
 
     #[test]
@@ -219,7 +219,7 @@ mod tests {
         let order = RefCell::new(Vec::new());
         let o = offer(Some("https://meet.example.com/abc"));
         start_with(&o, |t| { order.borrow_mut().push(format!("record {t:?}")); Ok(()) }, |u| order.borrow_mut().push(format!("open {u}"))).unwrap();
-        assert_eq!(*order.borrow(), vec!["record Some(\"Weekly sync\")".to_string(), "open https://meet.example.com/abc".to_string()]);
+        assert_eq!(*order.borrow(), vec!["record Some(\"Event title\")".to_string(), "open https://meet.example.com/abc".to_string()]);
     }
 
     #[test]
