@@ -8,6 +8,23 @@ describe("storedNotes", () => {
     expect(storedNotes("### Keep\n#### Keep")).toBe("### Keep\n#### Keep");
     expect(storedNotes("a\r\nb")).toBe("a\nb");
   });
+
+  test("changes a level-2 heading inside a code fence too", () => {
+    expect(storedNotes("```\n## Plan\ncode\n```")).toBe("```\n### Plan\ncode\n```");
+    expect(storedNotes("- a\n```")).toBe("- a\n```");
+    expect(storedNotes("~~~\n## Transcript")).toBe("~~~\n### Transcript");
+    expect(storedNotes("- a\n  ```\n  ## not at column 0")).toBe("- a\n  ```\n  ## not at column 0");
+  });
+
+  test("handles CRLF lines, also inside a fence", () => {
+    expect(storedNotes("```\r\n## Plan\r\nx\r\n```\r\n")).toBe("```\n### Plan\nx\n```");
+    expect(storedNotes("a\r\n\r\nb\r\n")).toBe("a\n\nb");
+  });
+
+  test("trims the characters that Rust trims, not the ones that only JavaScript trims", () => {
+    expect(storedNotes("\u0085 a \u00a0\u3000")).toBe("a");
+    expect(storedNotes("\ufeffa")).toBe("\ufeffa");
+  });
 });
 
 describe("sameNotes", () => {
@@ -15,6 +32,7 @@ describe("sameNotes", () => {
     expect(sameNotes("- a\n", "- a")).toBe(true);
     expect(sameNotes("## Plan\n- x ", "### Plan\n- x")).toBe(true);
     expect(sameNotes("draft as typed\n", "draft as typed\n")).toBe(true);
+    expect(sameNotes("- a\n```\r\n", "- a\n```")).toBe(true);
   });
 
   test("takes an edit made somewhere else", () => {

@@ -64,7 +64,8 @@ if (seed) {
   fs.cpSync(seed, dest, { recursive: true });
 }
 const meetingsDir = path.join(home, "Documents/Meetings");
-// With --simulate, rolling transcription cuts 8 s pieces, so the short call has several.
+// With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
+// core closes a decode group (about 30 s of speech), so each stem of the call gets one piece.
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
 const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
@@ -124,6 +125,9 @@ const assert = (cond, msg) => {
 };
 const dev = (...a) => execFileSync(bin, ["--dev", ...a], { env, encoding: "utf8" });
 const meetingFiles = () => (fs.existsSync(meetingsDir) ? fs.readdirSync(meetingsDir).filter((f) => f.endsWith(".md")) : []);
+// D96: a title typed after the first piece started does not name the file. It reaches the
+// frontmatter when the meeting is ready, so look for the file by the title in it.
+const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(fs.readFileSync(path.join(meetingsDir, f), "utf8")));
 
 const browser = await webkit.launch();
 // src/platform.ts reads the user agent. The checks look for the macOS text and keys.
@@ -257,6 +261,13 @@ if (simulate) {
   const drafts = path.join(marginHome, "drafts");
   const draftFiles = () => (fs.existsSync(drafts) ? fs.readdirSync(drafts) : []);
   let stoppedAt = 0;
+  await check("rolling makes a piece of each stem before Stop", async () => {
+    // A piece ends only where core closes a decode group (D102). Wait until both stems have one.
+    const pieces = async () => (await bridgeEvents()).filter((e) => e.event === "rolling").map((e) => e.payload.pieces).at(-1) ?? 0;
+    const until = Date.now() + 150000;
+    while ((await pieces()) < 2 && Date.now() < until) await page.waitForTimeout(1000);
+    assert((await pieces()) >= 2, `pieces before Stop: ${await pieces()}`);
+  });
   await check("typing right up to Stop keeps every word", async () => {
     fs.writeFileSync(hold, "");
     await page.keyboard.press("Enter");
@@ -281,6 +292,7 @@ if (simulate) {
     console.log(`     draft shown ${waited} ms after Stop`);
   });
   let liveFile = null;
+  let liveJobId = null;
   await check("the meeting opens while speakers are still being separated", async () => {
     await page.getByText("Finishing: separating speakers…").waitFor({ timeout: 180000 });
     assert((await page.getByLabel("Meeting title").inputValue()) === "QA live call", "did not land on the processed meeting");
@@ -291,15 +303,21 @@ if (simulate) {
     assert(await page.getByLabel("Meeting title").isDisabled(), "title editable while core still writes the file");
     assert((await page.locator(".chip").count()) === 0, "speaker rename offered while core still writes the file");
     assert((await page.getByLabel("Your notes").getAttribute("readonly")) === null, "notes locked while finishing");
-    const f = meetingFiles().find((x) => x.includes("qa-live-call"));
-    assert(f, "no qa-live-call file yet");
-    liveFile = path.join(meetingsDir, f);
+    // D96: a title typed after the first piece started does not name the file, so find it from the job.
+    assert(job.output_path && fs.existsSync(job.output_path), `no meeting file yet: ${job.output_path}`);
+    liveJobId = job.id;
+    liveFile = job.output_path;
     // The page and the transcript column must survive the update (checked below).
     await page.evaluate(() => {
       document.querySelector(".page-meeting").dataset.e2eSame = "1";
       const col = document.querySelector(".transcript-col");
       col.scrollTop = 40;
-      window.__e2eScroll = col.scrollTop;
+      // The first transcript line in view, and where it is. The speaker chips appear above the
+      // lines when the job completes, so scrollTop changes. The line in view must not move.
+      const top = col.getBoundingClientRect().top;
+      const rows = [...col.querySelectorAll(".turn")];
+      const i = rows.findIndex((r) => r.getBoundingClientRect().bottom > top);
+      window.__e2eScroll = i >= 0 && { i, text: rows[i].querySelector(".turn-text").textContent, at: rows[i].getBoundingClientRect().top - top };
     });
   });
   await check("notes typed while it finishes go to the draft, not the file", async () => {
@@ -321,8 +339,14 @@ if (simulate) {
     await page.locator(".finishing").waitFor({ state: "detached", timeout: 120000 });
     await page.locator(".chip").first().waitFor({ timeout: 5000 });
     assert(await page.evaluate(() => document.querySelector(".page-meeting")?.dataset.e2eSame === "1"), "the meeting view was rebuilt, not updated");
-    const scroll = await page.evaluate(() => [document.querySelector(".transcript-col").scrollTop, window.__e2eScroll]);
-    assert(scroll[0] === scroll[1], `transcript scroll moved: ${scroll}`);
+    const scroll = await page.evaluate(() => {
+      const col = document.querySelector(".transcript-col");
+      const was = window.__e2eScroll;
+      const row = was && col.querySelectorAll(".turn")[was.i];
+      if (row?.querySelector(".turn-text").textContent !== was?.text) return { was, now: null };
+      return { was, now: row ? row.getBoundingClientRect().top - col.getBoundingClientRect().top : null };
+    });
+    assert(scroll.was && scroll.now !== null && Math.abs(scroll.now - scroll.was.at) <= 2, `the transcript line in view moved: ${JSON.stringify(scroll)}`);
     assert(!(await page.getByLabel("Meeting title").isDisabled()), "title still locked");
     assert((await page.getByLabel("Your notes").inputValue()).endsWith("- typed while finishing (just typed)"), "the latest edit was lost");
     await page.getByText("Saved", { exact: true }).waitFor({ timeout: 5000 });
@@ -338,7 +362,9 @@ if (simulate) {
     assert(/\d:\d\d/.test(when) && !/(\d+:\d\d\s*[AP]?M?)\s*–\s*\1/.test(when), `start and Stop: ${when}`);
     const ready = await page.locator(".meta-ready").innerText();
     assert(/^Ready at [\s\S]+ after Stop$/.test(ready), `ready line: ${ready}`);
-    const job = (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_jobs"))).find((j) => j.title === "QA live call");
+    // The typed title is in the file now, and its marker is gone (D96), so the job is found by id.
+    assert(/^title: ["']?QA live call["']?$/m.test(liveMd), "the typed title is not in the frontmatter");
+    const job = (await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_jobs"))).find((j) => j.id === liveJobId);
     assert(job.recording_started_at && job.recording_finished_at && job.ready_at, `job times: ${JSON.stringify(job)}`);
     const wait = (Date.parse(job.ready_at) - Date.parse(job.recording_finished_at)) / 1000;
     assert(wait > 0 && wait < 600, `ready ${wait} s after Stop`);
@@ -368,7 +394,7 @@ if (simulate) {
     assert(last && last.pieces >= 2 && !last.stopped, `progress before Stop: ${JSON.stringify(last)}`);
     // Core checks each piece against the final audio and settings before it reuses it.
     const log = fs.readFileSync(path.join(marginHome, "state/logs/margin.log"), "utf8");
-    const used = [...log.matchAll(/checkpoint spans offered=(\d+) accepted=(\d+)/g)].map((m) => [+m[1], +m[2]]);
+    const used = [...log.matchAll(/checkpoint spans (?:source=\w+ )?offered=(\d+) accepted=(\d+)/g)].map((m) => [+m[1], +m[2]]);
     const offered = used.reduce((n, [o]) => n + o, 0);
     const accepted = used.reduce((n, [, a]) => n + a, 0);
     assert(used.length === 2 && accepted === offered && accepted === last.pieces, `offered ${offered}, accepted ${accepted}, pieces ${last.pieces}`);
@@ -376,14 +402,15 @@ if (simulate) {
   await check("rolling: the meeting matches a normal run", async () => {
     // The audio this meeting recorded (kept beside it, with its stems), processed after
     // Stop only, in a separate sandbox.
-    const recorded = path.join(meetingsDir, meetingFiles().find((x) => x.includes("qa-live-call")).replace(/\.md$/, ".wav"));
+    const recorded = liveFile.replace(/\.md$/, ".wav");
     assert(fs.existsSync(recorded.replace(/\.wav$/, ".voice.wav")), "no recorded stems beside the meeting");
     const sb = path.join(base, "batch");
     fs.rmSync(sb, { recursive: true, force: true });
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
     fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
-    execFileSync(bin, ["--dev", "process", recorded, "QA live call"], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    // The final pass of the meeting used the title when the first piece started (D96). This run has none.
+    execFileSync(bin, ["--dev", "process", recorded], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const dir = path.join(sb, "home/Documents/Meetings");
     const batch = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".md"))), "utf8");
     const words = (md) => md.slice(md.indexOf("## Transcript")).replace(/^\[[^\]]*\]/gm, "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
@@ -614,7 +641,8 @@ if (simulate) {
     await page.waitForTimeout(8000); // a first sentence of speech
     await page.getByRole("button", { name: "Stop" }).click();
     await page.locator(".turn").first().waitFor({ timeout: 180000 });
-    const f = meetingFiles().find((x) => x.includes("qa-in-person"));
+    for (let i = 0; i < 240 && !fileTitled("QA in person"); i++) await page.waitForTimeout(500); // the title lands when the job is ready
+    const f = fileTitled("QA in person");
     assert(f && fs.readFileSync(path.join(meetingsDir, f), "utf8").includes("- kept across navigation"), "notes missing in saved file");
   });
 }
@@ -1372,11 +1400,11 @@ await check("chip: Stop needs two clicks, says Saving, and keeps the notes", asy
   await chip.locator(".chip.saving").waitFor({ timeout: 3000 });
   await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
   const deadline = Date.now() + 180000;
-  while (!meetingFiles().some((f) => f.includes("qa-chip")) || (await page.locator(".row-job").count()) > 0) {
+  while (!fileTitled("QA chip") || (await page.locator(".row-job").count()) > 0) {
     assert(Date.now() < deadline, "the meeting stopped from the chip did not finish");
     await page.waitForTimeout(500);
   }
-  const md = fs.readFileSync(path.join(meetingsDir, meetingFiles().find((f) => f.includes("qa-chip"))), "utf8");
+  const md = fs.readFileSync(path.join(meetingsDir, fileTitled("QA chip")), "utf8");
   assert(md.includes("- typed before the chip\n- the last line"), "notes typed before the chip Stop are missing");
   await chip.close();
 });
@@ -1395,7 +1423,7 @@ if (simulate) {
     // Wait for the file and the end of the job. The job row can go before the file is
     // written, and a file written later changes the meeting count that reset checks.
     const deadline = Date.now() + 180000;
-    while (!meetingFiles().some((f) => f.includes("qa-from-settings")) || (await page.locator(".row-job").count()) > 0) {
+    while (!fileTitled("QA from settings") || (await page.locator(".row-job").count()) > 0) {
       assert(Date.now() < deadline, "the meeting recorded from Settings did not finish");
       await page.waitForTimeout(500);
     }

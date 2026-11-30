@@ -55,6 +55,11 @@ fn clicked(app: &AppHandle, performed: &ActionPerformed) {
             tray::show_main(app);
             events::emit("open-meeting", path);
         }
+        // A failed job has no meeting to open. The UI shows the job.
+        Some(Notice { job: Some(id), .. }) => {
+            tray::show_main(app);
+            events::emit("open-job", id);
+        }
         _ => tray::show_main(app),
     }
 }

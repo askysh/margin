@@ -69,8 +69,6 @@ fi
 
 curl -fsSL "https://raw.githubusercontent.com/silverstein/minutes/${ref}/Cargo.lock" -o "$lock"
 sed -i '' -E "s#^minutes-core = \{ git = \"[^\"]+\", (tag|rev) = \"[^\"]+\"#minutes-core = { ${source_spec}#" "$manifest"
-sed -i '' -E "s#^\# Now: .*#\# Now: ${label}.#" "$manifest"
-sed -i '' -E "s#upstream_tag: \"[^\"]+\"#upstream_tag: \"${label}\"#" "$root/src-tauri/src/commands.rs"
 grep '^minutes-core' "$manifest"
 
 # The ort pin in Cargo.toml must match the version in upstream's lock.

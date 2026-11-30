@@ -505,6 +505,8 @@ The full comparison is in `docs/parity/app.md`.
 ## 0.0.7: pieces that match the final pass
 
 ### D49. A rolling piece ends where core's chunker resets
+- **Changed by D102:** core v0.34 accepts a piece only at decode-group cuts. Pieces now end
+  at the cuts of core's `DecodePlan`, and Margin no longer copies the chunker.
 - New fact: on the owner's real 80-minute call, the transcript from rolling pieces was
   different from the whole-file pass in about 12% of the words. Whisper on this Mac gives
   the same words for the same audio: two whole-file passes gave the same transcript. So
@@ -974,7 +976,8 @@ The full comparison is in `docs/parity/app.md`.
 - New fact: on the owner's real call on 2026-11-10, a title typed after Start changed the
   decode hints. Core rejected the first microphone piece (114 s of audio) at Stop with
   "different transcription settings" and transcribed it again. That took 55 s of the wait
-  after Stop. D47 knew about the rejection, but not its cost.
+  after Stop. D47 knew about the rejection, but not its cost. Core v0.34 words this reason
+  "different transcription settings or decode hints (title/context/calendar/vocabulary)".
 - Related risk: rolling loads the config at Start, and the worker loads it again at Stop.
   A Settings change during a meeting made every piece fail the check.
 - Options:
@@ -1221,3 +1224,468 @@ The full comparison is in `docs/parity/app.md`.
 - The installer has no code signing certificate. SmartScreen warns at the first install,
   not at an update.
 - Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner.
+
+Decisions D67 to D94 are reserved for the open pull request #25. They are not in this file
+yet.
+
+### D95. Rolling transcription keeps going when it is behind
+- **Changed by D102:** the window of each source is at most 600 s, not 1.5 pieces, and one
+  `SpanTranscriber` keeps the model loaded for the whole meeting.
+- New fact against D47: D47 says the thread must stop when it is 8 minutes behind, to
+  protect the capture. The thread only reads the capture files. A thread that is behind
+  does not put the capture at more risk than a thread that keeps up. It can also keep its
+  backlog on disk, so it does not need memory for it.
+- New fact against D52: D52 says Best keeps up, with 298 s of compute for 660 s. That was
+  11 minutes of one call, replayed, on a debug build, with the Whisper `small` live
+  transcript. Issue #27 has the numbers from real use (Margin 0.0.11, MacBook Air M4):
+  - The thread gave up in 7 of 9 calls of 30 minutes or more.
+  - One second of stem audio cost 0.54 to 0.93 s of compute. The thread keeps up only
+    below 0.5.
+  - An idle Mac on AC power needed 442 s of compute for 480 s of one call.
+- Options:
+  - (a) Keep D47: stop for the rest of the meeting at 4 pieces of backlog.
+  - (b) Never stop for being behind. Make pieces, oldest first, until Stop.
+  - (c) As (b), and also use a lighter model for rolling. Not measured, and core takes a
+    piece only when its settings match the final pass. The model is one of the settings.
+- Pick: **(b)**.
+  - Each source keeps one window in memory, at most 1.5 pieces (what `piece_cut::cut`
+    reads). The rest of the backlog stays in the stem file.
+  - The next piece is the oldest one by start sample, across the sources and the pieces
+    that must be done again (D60). Then the pieces done are the earliest audio with no
+    gap, and what is left for the final pass is the newest audio.
+  - The thread stops early only for a real failure, and records the reason: the model
+    file is gone, a piece panics, or 3 pieces fail in a row.
+  - It keeps the utility priority, and Stop still waits at most 20 s for the piece in
+    progress. It never touches the capture.
+  - The progress has `behind_secs` and `recorded_secs`, and the `rolling` event now also
+    comes from an idle thread (at most every 30 s, when a value changed). The recorder
+    view has the progress. The live view says when the thread is more than 4 minutes
+    behind or has stopped, and the chip's tooltip says the same (`src/facts.ts`).
+- Not measured yet: the effect of this change on the wait after Stop in a real call. A
+  thread that is behind at Stop leaves the same work as before, and a thread that keeps
+  making pieces leaves less. How much less depends on the Mac. Measure on a real call, on
+  battery, with the Apple Speech live transcript on.
+- Cost: a thread that is always behind uses the GPU for the whole meeting, and the heat and
+  the battery go with it. No one measured that on a real call (D47 asks for it still).
+
+### D96. The decode hints from the first piece hold for the whole meeting
+- New fact against D60: issue #29. On 2026-11-25 (a 74-minute call) the title was typed
+  at minute 31. Core rejected 27 of 47 pieces at Stop, and the wait was 67 minutes. D60
+  does a stale piece again only when the thread has no new piece to make, so it did 3.
+  The same 8 minutes of a real call, processed twice: 429 s of Whisper time without a
+  title and 491 s with it, and 826 and 823 words. A title in the prompt cost up to 14%
+  more time and gave about the same words. Part of the 14% can be heat.
+- New fact against phase 1 of D96: phase 1 fixed the hints and the job title at Start.
+  The owner types the title in the first minute or two after Start, so the title at Start
+  is usually empty. The first piece starts only after about `PIECE_SECS` (120 s) of audio
+  plus the cut. So with phase 1, most meeting files got a name from the first words of
+  the transcript again. The title is known well before the first piece, so fixing the
+  hints at the first piece keeps the file name and costs nothing in stale pieces.
+- Options (from the issue):
+  - (a) Use one set of hints for the whole meeting, in rolling and in the final pass.
+  - (b) Keep the hints, and make core accept a span whose hints are a subset of the final
+    hints. This needs a change in core.
+  - (c) Keep D60, and give the stale pieces a share of the thread's time when it is behind.
+    This costs compute that the thread does not have.
+  - For (a), the moment that fixes the hints: Start (phase 1), or the start of the first
+    piece. The first piece is the pick, for the reason above.
+- Pick: **(a)**, with the hints fixed when the first piece starts.
+  - `rolling::start` takes the title at Start. The recorder gives the session each new
+    title (`Session::set_title`), and Stop gives it the title from the UI. When the worker
+    starts its first piece, it fixes the title and makes the decode hints from it. A title
+    typed or changed after that never changes the hints, and never changes the settings
+    fingerprint.
+  - `Session::finish` reports the fixed title (`Finished::hints_title`). Core makes the
+    hints of the final pass from the job's title. So when the checkpoint has pieces, the
+    recorder queues the job with the fixed title. A piece that was in progress at Stop
+    and finished inside the 20 s wait is in the checkpoint, so the fixed title holds. A
+    piece that runs longer is dropped, and then it is as if no piece existed.
+  - When rolling transcription is off, has no model, or hands over no pieces, no hints are
+    at stake. The job is queued with the title at Stop, as before phase 1. There is no
+    marker file.
+  - A title typed or changed after the first piece started, and that is different at Stop,
+    is kept as `drafts/<job>.title`. The sidebar, the processing view, the meeting view
+    (`read_meeting`), the meeting list (`list_meetings`) and "Meeting ready" show the typed
+    title while the marker exists. When the meeting is ready (Complete or NeedsReview),
+    `finish` puts the title in the frontmatter, as D59 does, and removes the marker. A
+    failed job keeps the marker, so a retry applies it. If the file cannot be changed, the
+    marker stays and the next poll tries again.
+  - The typed title wins over the summary's title (D59). The meeting is not marked
+    untitled.
+  - A Settings change during the meeting still makes pieces stale, as D60 says. The hints
+    are made again then, from the fixed title and the new config.
+- Costs:
+  - A title typed after the first piece started does not name the file. The file name
+    comes from the title at that moment, or from core's fallback title (the first words of
+    the transcript) when there was none. The title in the frontmatter is the typed one.
+  - A title that is cleared after the first piece started does not clear the meeting's
+    title: the fixed title stays.
+  - A tool that looks for the meeting file by its name (the e2e pass did) must use the
+    job's `output_path`, or the title in the frontmatter, in its place.
+  - The hints of the final pass have no words of a title that is typed after the first
+    piece started. The measured effect on the words was nil (826 against 823), so this is
+    not expected to matter.
+- Other inputs of core's settings fingerprint (`settings_fingerprint` and
+  `build_decode_hints`, checked in the pinned core, 209265f):
+  - The transcription settings (`config.transcription`) and the engine: they change when
+    the user saves Settings during the meeting. The thread reads the config file's
+    modification time every loop and does the pieces again (D60). Unchanged.
+  - The identity name and aliases: core adds them to the hints only when
+    `user_is_participant` is true, and that needs an attendee. Margin passes no attendees,
+    because it turns the calendar off (D9). So the identity is never in the hints.
+  - A calendar match at the final pass: core looks up an event with the calendar
+    integration, and Margin sets `calendar.enabled = false`. So no event is found, and the
+    calendar title and the attendees are never in the hints.
+  - The vocabulary store (`vocabulary.toml`): it is in the hints, and the user can change
+    it in Settings during the meeting. Changed with this decision: the thread now watches
+    the vocabulary file's modification time too, and makes the hints again when it
+    changes, as for the config file. A change in the last minute before Stop can still
+    leave pieces that do not match, as for D60.
+  - The minutes CLI or MCP can change the config or the vocabulary of Margin's folders
+    during a meeting. They have the same effect as Settings.
+  - The core version is part of the fingerprint. It cannot change during a meeting.
+
+### D97. The worker keeps the Mac awake while it transcribes
+- New fact: issue #28. After Stop, nothing told macOS that the worker was busy. On Margin
+  0.0.11 the Mac slept for 25 of 69 minutes, 4 of 57 and 63 of 106 during three jobs, and
+  the worker made progress only in the short wakes that macOS makes by itself.
+- Options:
+  - (a) Do nothing and tell the user to keep the Mac awake.
+  - (b) An IOKit assertion of type `PreventUserIdleSystemSleep`, held by the worker.
+  - (c) `ProcessInfo.beginActivity` with `.idleSystemSleepDisabled`.
+  - (d) A `caffeinate -i -w <pid>` child process.
+- Pick: (b). `power.rs` makes the assertion with three IOKit calls that Margin declares
+  itself, so no new crate is needed. It holds the assertion while
+  `jobs::process_pending_jobs` runs, and the worker exits when the queue is empty. Windows
+  uses `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on the same thread.
+  The code for Windows is not compiled or run on the Mac that wrote it.
+- Why (b):
+  - (a) leaves the bug.
+  - (c) goes through Objective-C and needs an activity token object that must stay alive.
+    It does the same thing as (b), with more bridging code.
+  - (d) starts a second process that can outlive the worker or die before it. The assertion
+    name in `pmset -g assertions` then shows `caffeinate`, not Margin.
+  - (b) shows in `pmset -g assertions` and in Activity Monitor with the name "Margin is
+    transcribing a meeting". It does not keep the display on.
+- A closed lid still sleeps the Mac. So do a low battery, the Apple menu and a thermal
+  emergency (Apple's header `IOPMLib.h` and Technical Q&A QA1340 say so). The assertion
+  helps when the lid is open and the user walks away. It does not help when the user closes
+  the lid.
+- What the app says: while a meeting transcribes, the processing view says "Margin keeps
+  your Mac awake until this is done. Closing the lid pauses it." With the facts of D98, it
+  also says how much audio was left at Stop and how long the Mac slept. It gives no
+  estimate of the time left ("About N minutes"), which issue #28 asked for: the speed of
+  one Whisper call changes about threefold with heat (issue #27), and the worker also
+  separates speakers after the words, so Margin has no honest number.
+- Checked on 2026-11-29 on this Mac: `pmset -g assertions` listed `PreventUserIdleSystemSleep`
+  with the name while the guard lived, and did not after it was dropped. After `kill -9` of
+  the process, it did not list it either. No document that I found says the second part,
+  so it is one observation. A real worker on a real job, and a real sleep, are not tested.
+
+### D98. A record of facts for each job
+- New fact: issue #30. To find why the transcripts of 19 to 29 November were slow, a reader
+  had to parse 50,000 log lines, the macOS power log and the job archive. Core's job record
+  has `started_at` and `finished_at` only.
+- Options: (a) ask core to keep more in its record. (b) Parse the logs when needed. (c) Keep a
+  record of Margin's own.
+- Pick: (c). `jobfacts.rs` keeps one JSON file for each job in `state/job-facts/`, with mode
+  0600, written with `write_atomic`. Core needs no change.
+- What is in it:
+  - Margin's version, the core commit, the model and the engine, and the kind (call or in
+    person).
+  - The start and stop times, and seconds of audio for each source at Stop (the recording,
+    and for a call the voice and system stems).
+  - The power source and the thermal state at Start and at Stop. macOS gives both. Windows
+    gives `None`.
+  - What rolling transcription did: on or off, pieces, failed, redone, compute seconds,
+    behind and recorded seconds at Stop, why it stopped, and the seconds that the pieces
+    cover for each source.
+  - For each attempt (a retry is a new one): each stage that core reports, with its start,
+    end, wall seconds and seconds asleep. Also the outcome, and a fixed name for the kind of
+    core's error, such as `transcribe.model_not_found`. It is never text from the error: an
+    allowlist (`ERROR_KINDS`) maps the fixed start of each core error format to a name, and
+    any other text is `other`. A title can look like any word, so a list of things to refuse
+    is not safe. A test builds the real core errors and fails if core changes a text. Also how many pieces core was offered, took and refused,
+    and the refusals by reason. The worker counts the last two from two core log events with
+    a tracing layer.
+- What is never in it: a meeting title, a name of a person, transcript text, a file path or
+  a file name. A test checks this with a job that has a title and paths. "Copy diagnostics"
+  uses the same facts, so it has none of these either.
+- Who writes it, and when: both may write. Stop queues the job first and writes the Stop
+  facts after, so a worker that is busy with an earlier job can pick up the job in between.
+  Each write reads the file, merges and writes it, under an exclusive file lock
+  (`state/job-facts/.lock`) that both processes take. The app keeps the attempts that are in
+  the file. The worker keeps its own attempts and takes the Stop facts from the file when it
+  has them (`recording.stopped_at` is set). A lock that fails is logged, and the write goes
+  ahead, because facts must never stop a job.
+- Seconds asleep are measured on macOS only. Rust's `Instant` there reads `CLOCK_UPTIME_RAW`,
+  which does not count sleep (the standard library of Rust 1.99.1 says so). A thread in the
+  worker compares it with the wall clock every 5 s, and counts a gap of more than 2 s as
+  sleep. Windows has no such clock in Rust's standard library, so the record says `null`
+  there and not zero.
+- Keep time: the files stay until Reset. Reset removes everything in `state/` except the
+  models, so it removes the facts too. Core never prunes its job archive, and Margin does
+  not prune the facts. Moving a meeting to the Trash does not remove them. They hold no
+  title, so that leaves nothing about the meeting.
+- Reads: `job_facts(job_id)`, `meeting_facts(path)` (the newest job that wrote the file) and
+  `diagnostics_text(job_id)`. The UI gets `audio_left_at_stop` for each source and
+  `asleep_secs` with the facts. The estimate of the wait and the processing view text are
+  not part of this decision.
+- Costs: a failed write is logged and never stops a job. An older job has no facts, and the
+  calls return `None` for it. The facts keep the engine that the config asks for. Core can
+  use another engine when the one asked for is not available, and the facts do not show that.
+
+### D99. Margin checks the audio files while a recording runs
+- New fact: the review of 29 November 2026 (findings REC-1, REC-2, REC-3, UI-3). In a call,
+  the tap can deliver only zeros for a minute or more, and core's mixer can stop writing
+  all three files while one source delivers nothing. The meter shows only the mixed level,
+  so it looks alive. The owner learned of it after processing, or never. Core has a
+  detector for the first problem (`remote_silence::RemoteSilenceDetector`), and its
+  dual-source path, which Margin uses, does not run it.
+- Options:
+  - (a) Do nothing until upstream runs the detector in its capture loop.
+  - (b) Margin feeds core's detector from the stem files, and adds a check for files that
+    do not grow.
+  - (c) Margin writes its own detector.
+- Pick: (b). `capturewatch.rs` is a small struct. The recorder's ticker calls it once each
+  second with the file sizes and the level of the last second of each stem. The level is
+  `min(100, rms * 2000)`, the scale of core's native helper. Core's thresholds stay: the
+  other side is silent for 60 s when it was never heard, or 120 s after it was heard, with
+  at least 15 s of speech on the microphone in that time. Nothing in the code gave a reason
+  to change them.
+- A stem that did not grow since the last tick gives no sample. The detector does not count
+  that time, so a stalled file never counts as silence.
+- The stall rule: when no file (the recording, and for a call both stems) grew for 15 s,
+  Margin says that it receives no audio. Before the first growth of any file, it waits for
+  30 s after Start, as a permission prompt or a Bluetooth microphone that connects can
+  delay the first audio. When two ticks are more than 5 s apart (the process was
+  suspended, or the Mac slept), the stall clock starts again and that tick gives no alert
+  and no sample to core's detector. A stall clears when a file grows again. A second
+  notification for a stall waits 5 minutes after the first. The window text shows at once.
+- The stall sentence for a call asks for a check of the microphone and the sound of the
+  call. The sentence for an in-person recording asks for a check of the microphone only.
+- What the person sees: `RecorderView.capture_alert` holds one sentence, and the UI shows it
+  as it is in the chip and the live view. A system notification goes out when a stall
+  starts, and when the other side was never heard since Start. A stall comes before the
+  silence of the other side, as it explains it.
+  - The reviewer's decision of 2026-11-29: when the other side was heard before and then
+    is silent for 120 s while the microphone has speech, the alert shows in the chip and
+    the live view only. No system notification goes out. A person who presents for two
+    minutes to a muted audience is in a normal call, and a notification there teaches
+    people to ignore the alert.
+- The text is true in every case. It says "has not heard", and "if they are speaking". The
+  detector cannot know that anyone speaks. A false alarm can come from:
+  - the other people are muted, and you present for 2 minutes (or for 1 minute, when they
+    never spoke yet).
+  - you wait alone in a call, and talk to yourself for 15 s in one minute.
+  - the call plays on another device, a phone or a headset that the Mac does not route.
+  In each case the sentence is still correct, and it asks nothing of the person except to
+  look. The alert clears by itself after 5 s of call audio.
+- A recording that ends by itself (the capture thread returned, and no one asked for Stop)
+  sends a system notification with the reason, and brings the main window forward. The
+  toast in the window stays. The reason is the error of the capture thread, when it had one.
+- On a finished meeting, `MeetingDetail.capture_notice` has one or two sentences, made in
+  `capturenotice.rs` from the `recording_health` frontmatter: the state of the remote audio,
+  then each warning by kind and source, then the stem ratios. Margin does not show core's
+  own message text, which names "Minutes". A code that core adds for its own use gives no
+  notice.
+- Costs and what is not done:
+  - The check reads two files each second. It reads 32 KB at most from each.
+  - The check cannot tell a muted remote side from a broken tap. Only the person can.
+  - The stall rule shows the problem. It does not repair it. The repair is in core (a mixer
+    that aligns the sources by time). That is the patch for REC-4 and it is not part of
+    Margin.
+  - Not run on a real call. The test drives the struct with a fake clock and injected sizes
+    and levels.
+
+### D100. A failed job stays visible, and the log files are private and bounded
+- New fact: finding UI-1 and issue 30. A failed job showed only while the person looked at
+  it. `margin.log` holds paths, and a path holds a title. It grew to 5.3 MB in three weeks,
+  with the default mode of the umask.
+- Pick for the job: `JobView.dismissed` is true when core's job has `notice_dismissed_at`.
+  The command `dismiss_job(id)` calls core's `dismiss_job_notice`. The job stays, with its
+  audio, and a retry still works. The failure notification carries the job id, and a click
+  on it brings the window and sends `open-job` with the id.
+- Pick for the logs: at the start of the app (not the worker, not `--dev`), `margin.log` is
+  renamed to `margin.log.1` when it is larger than 5 MB. The older files move up, and 3 old
+  files stay. Nothing rotates the log while the app runs, so it can grow past 5 MB in a long
+  run. The file has mode 0600, an older file is changed to 0600, every rotated file is
+  changed to 0600 (a rename keeps the old mode), and so is `margin-worker.log`.
+- Log lines name a job by its id. They do not log a meeting path, because the path holds the
+  title. A worker that started before the rename keeps its handle and writes
+  to `margin.log.1` until it ends.
+- `margin-worker.log` is empty because the worker's tracing goes to `margin.log`, and the
+  worker prints nothing else. It stays for native crash output, which only stderr gets. The
+  worker now logs one line when it ends, with its exit code and the number of jobs it ran. A
+  worker with no such line was killed or crashed. A panic hook logs the panic through
+  tracing, then runs the default hook.
+- Not done: the two INFO lines for each Whisper chunk come from core
+  (`minutes_core::transcribe`, "starting whisper transcription" and "transcription
+  complete"). A directive for that target would also hide the model load, the chunk plan and
+  the decode lines of the same module, and a filter cannot choose by message text. Margin
+  leaves them.
+
+### D101. Margin says when the meetings folder is in iCloud Drive
+- New fact: finding FIELD-1. On the owner's Mac, "Desktop & Documents Folders" is on, so
+  the default folder `~/Documents/Meetings` syncs to iCloud. The README and PRIVACY.md said
+  that audio stays on the Mac. Windows already shows a note for OneDrive (D61, D62). macOS
+  showed nothing.
+- Pick: **say it, and do not move anything.** One backend command, `folder_sync_service`,
+  replaces `folder_in_onedrive`. It returns `onedrive`, `icloud` or nothing. One component,
+  `SyncNote`, shows the note in Setup and in Settings. The default folder stays in
+  Documents, for the reason in D62.
+- How macOS finds iCloud:
+  - By path: a folder in `~/Library/Mobile Documents` (iCloud Drive and the app
+    containers) or in an `iCloud` folder of `~/Library/CloudStorage`. Links are resolved
+    first, and a folder that does not exist yet uses its nearest parent.
+  - By Foundation: `NSURLIsUbiquitousItemKey` on the folder, which finds "Desktop &
+    Documents Folders" because the path of Documents does not change. The call is made
+    with `msg_send!` on classes found by name, so `Cargo.toml` does not change. It reads
+    metadata only and no file in the folder.
+- What it misses: another cloud service on macOS, such as Dropbox, Google Drive or OneDrive
+  in `~/Library/CloudStorage`. A folder that holds a link into iCloud, below the folder
+  itself. A folder that iCloud excludes inside a synced parent.
+- The note says what leaves the Mac (meetings, audio, summaries), the size (about 350 MB for
+  each hour of a call, in three 16 kHz files of 115 MB), the cost (iCloud storage), and the
+  risk (two Macs that edit one meeting can make a conflict copy). It offers another folder.
+- Not done: file coordination for iCloud (DATA-6), and a limit or a view of the space that
+  audio uses (DATA-5).
+
+### D102. minutes-core v0.34.2: pieces end at decode-group cuts, and one transcriber serves the meeting
+- New fact against D49: from v0.34, core accepts a rolling piece only when its decode groups
+  are exactly the groups of the whole stem (`DecodePlan::matches_span`). The rejection
+  reason is "span edges are not decode-group boundaries". D49 cut a piece where core's VAD
+  chunker resets. Many of those points are inside a group. With the D49 cutter on v0.34,
+  core would reject most pieces and transcribe the whole meeting after Stop. Two tests that
+  copy core's code also went red. The real break was larger than the tests.
+- New fact against D95: D95 keeps each source's window at 1.5 pieces (180 s). A group
+  closes only when the next chunk cannot join it. Kept pauses count as at most 1 s. On a
+  call stem where one side speaks little, one 30 s group can span minutes. A window of 180 s
+  can hold no cut at all.
+- New fact: core v0.34 has public `DecodePlan::for_growing_source`, `cuts` and `matches_span`
+  (UPSTREAM-PATCHES.md #16, in part), and `SpanTranscriber`, which keeps a loaded model
+  across spans. At 209265f core loaded the model for every piece.
+- Options:
+  - (a) Stay at 209265f. Upstream is 84 commits ahead. Fixes in v0.34.1 and v0.34.2 stay
+    out, among them the queued audio after a capture restart.
+  - (b) Move the pin and make the two red tests green by copying core's moved constants.
+    This leaves the real break. Core rejects the pieces, and no test says so.
+  - (c) Move the pin. Cut at the cuts of core's decode plan. Use one `SpanTranscriber`.
+    Add a test that runs core's own check on Margin's pieces.
+- Pick: **(c)**. `scripts/bump-upstream.sh v0.34.2` moves minutes-core from `209265f`
+  (v0.32.1 plus 6 commits, 2026-11-06) to the tag `v0.34.2` (commit `1eeef6d`).
+- The cut: `piece_cut::cut` asks `DecodePlan::for_growing_source` for the cuts. It uses the
+  policy of core's own recording-time cutter (`capture_checkpoint::span_cut`):
+  1. Wait for a piece length (2 minutes).
+  2. Prefer the cut at or after the piece length minus 15 s with the longest pause.
+  3. At 1.5 pieces, take the latest cut.
+  4. With no speech, cut at the piece length.
+- Where Margin differs from core's policy: on speech with no cut in 1.5 pieces, Margin
+  plans the whole window and takes the first cut. It uses the quiet-window cut only when
+  the window is full. Core rejects a quiet-window cut, so a piece that ends there is a
+  last resort. The reason is the sparse stem above: a piece that core rejects is worse
+  than a long one.
+- The window per source is now at most 600 s (`piece_cut::MAX_WINDOW`, about 38 MB as
+  f32), not 1.5 pieces. This changes D95. A piece on a sparse stem can be up to 600 s long.
+  Margin no longer copies core's chunker. The test `margin_chunker_is_cores_chunker` of
+  D49 is gone.
+- The group target is a copy of core's `meeting_group_target`, which is `pub(crate)`. For
+  the engine whisper it is `WHISPER_GROUP_TARGET_SAMPLES`. A test reads core's source and
+  fails when that function changes.
+- The transcriber: `SpanTranscriber` is one for each meeting. The rolling worker thread
+  owns it. It loads on the first piece and serves both stems. Margin drops it and makes a
+  new one when the settings or the hints change, for example a new model in Settings. It
+  is also dropped when the thread ends, at Stop or when the thread gives up. The log line
+  is "rolling transcription released the model". In the e2e log it comes before the job's
+  own transcription starts. If a piece is still running when `STOP_WAIT` (20 s) ends, the
+  model stays until that piece ends, as before.
+- Other changes in this round:
+  - `build.rs` reads the minutes-core entry of `Cargo.lock`. The core commit in the job
+    facts, the core label in Settings and the first log line ("Margin started ...
+    core=v0.34.2") come from it. The bump script no longer edits `commands.rs`.
+  - The job facts count core's rejection reasons under fixed names: `settings_or_hints`,
+    `not_group_boundary`, `audio_differs`, `overlap`, `range` and `other`. The UI shows a
+    short label for each. Core reworded the settings reason (see D60).
+  - The rolling settings key now also has core's effective engine.
+- Checked:
+  - `cargo test`. Tests read core's pinned source and fail when core changes the group
+    target, the inputs of the checkpoint fingerprint, the log lines and reasons that the job
+    facts count, or the error texts of `ERROR_KINDS`. One test runs core's `matches_span` on
+    pieces that Margin cut from synthetic dense speech and from a sparse stem. One test
+    shows that a cut at a chunker reset inside a group fails the check.
+  - The e2e pass with `--simulate call.wav`: 89 of 89. Core was offered 2 pieces and
+    accepted 2, one for each stem (0 to 34 s of the mic stem, 0 to 50.2 s of the system
+    stem). The e2e call now repeats its four turns 4 times (139 s). The e2e waits for a
+    piece of each stem before Stop, because no piece is possible before a 30 s group
+    closes.
+  - `margin --dev rolling-job call.wav 4` (4 times real time): 4 pieces offered, 4
+    accepted.
+  - `margin --dev process` on the 139 s call with the small model, on synthetic speech.
+    At aea3257: 16 Whisper calls, 20 transcript lines, 272 words. At v0.34.2: 5 Whisper
+    calls (decode groups), 18 lines, 270 words. The words are the same. Punctuation and two
+    line breaks differ. This is a sanity check, not a speed measurement.
+- What changes for the user, verified in Margin: rolling transcription works with the new
+  core, and core takes the pieces (e2e). The model loads once for each meeting, not for each
+  piece. Settings shows the core version from the build. The job facts say why core did not
+  take a piece.
+- What changes for the user, from upstream and not tested in Margin (release notes and a
+  source diff of `209265f` to `v0.34.2`):
+  - v0.33.0: transcript checkpoints from upstream (UPSTREAM-PATCHES.md #11).
+  - v0.33.2: echo suppression is on by default (`transcription.cross_source_echo_suppression
+    = true`). In the final merge, mic lines of 4 or more words that almost match the system
+    line at the same time are dropped. It affects calls without headphones. Margin does not
+    set it.
+  - v0.33.2: summaries use the configured name.
+  - v0.34.0: Whisper decode groups (upstream #1345). One call decodes up to 30 s of audio,
+    with a loop guard and a lost-speech guard. Final transcripts can differ in punctuation
+    and line breaks.
+  - v0.34.0: a retry continues where the final pass stopped (upstream #1346). The job's
+    checkpoint file (`<jobs>/<id>.checkpoint.json`, transcript lines, mode 0600) stays after
+    a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that
+    removes it.
+  - v0.34.1: a restart of a dual-source capture keeps the queued audio (upstream #1376). A
+    device switch in a call no longer leaves one side silent or out of step.
+  - v0.34.1: a sensitive meeting started from the minutes CLI stays on until
+    `minutes sensitive stop`. Margin's Start is refused while it is on.
+  - No change: `markdown.rs` (no new headings or frontmatter keys), `remote_silence.rs`,
+    `health.rs` and `diarize.rs`. Margin's hints for rolling are still the hints of the
+    final pass (calendar off, no pre-context). Nothing that Margin calls is renamed,
+    removed or gated to macOS.
+- Measured on 2026-11-30, on a synthetic call. The call is 8 minutes of macOS voices in
+  Hindi and English. One side speaks 65% of the time and the other side 9%. It has room
+  noise, and a little of the call is in the microphone. `margin --dev rolling-job call.wav 1`
+  with large-v3-turbo on a MacBook Air M4, a release build of this branch against the 0.0.11
+  binary, in the order new, old, old, new, with rests of 150 s:
+  - Core was offered 6 pieces (3 for each stem) and accepted 6, in both runs of the new
+    build. The pieces of the sparse stem were 136 to 154 s long.
+  - Whisper calls for the whole job: 31 with the new build, 67 with 0.0.11. The lost-speech
+    guard decoded chunks again in 4 groups.
+  - Compute of rolling transcription during the 8 minutes: 89 s and 81 s with the new build,
+    150 s and 147 s with 0.0.11.
+  - From Stop to the transcript: 25 s and 25 s with the new build, 61 s and 59 s with 0.0.11.
+  - Transcript: 80 lines and 1,393 words with the new build, 92 lines and 1,443 words with
+    0.0.11. The new build has fewer microphone lines that repeat the call (27 microphone
+    lines against 41). Echo suppression dropped 3 lines.
+  - Language: 19 lines have Devanagari text with the new build, 37 with 0.0.11. Whisper
+    detects one language for each decode call. A group that holds Hindi sentences and
+    English sentences gets one language. So more Hindi sentences come out as English text,
+    and some come out in Latin letters. 0.0.11 did this too, for fewer lines.
+  - The e2e pass compares the meeting that used rolling pieces with a normal run of the same
+    call: 185 of 188 words are the same (a word error rate of 1.6%). At 209265f, on the
+    shorter call, 69 of 69 words were the same. So "the same words" of D49 is now "almost the
+    same words".
+  - Synthetic voices are clean speech. These numbers do not say what a real call does. On
+    8 minutes of a real call, v0.34.1 had the same timing as the pin (see below).
+- Not measured:
+  - Speed on the owner's Hindi and English audio. A reviewer measured v0.34.1 on 8 minutes
+    of a real call: 91 chunks became 75 calls, and in 19 of 25 groups core decoded chunks a
+    second time (the lost-speech guard). The timing was the same as the pin, not faster.
+    Margin makes no claim of a speed gain.
+  - The wait after Stop in a real call.
+  - The memory of the loaded model, and the effect of echo suppression on a real call.
+- Costs:
+  - The model stays in memory for the whole meeting once the first piece starts, about 1.6 GB
+    for large-v3-turbo. Before, it was in memory only while a piece ran. Not measured.
+  - A piece on a sparse stem can be up to 600 s. A full window with no cut gives a piece
+    that core rejects, and core transcribes that range after Stop.
+  - Margin copies the group target, because core keeps it `pub(crate)`.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type Job, type LiveLine } from "../api";
+import { api, type Job, type JobFacts, type LiveLine } from "../api";
+import { awakeLine, waitLines } from "../facts";
 import { LiveTranscript, Rule } from "./LiveView";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { readyText, stoppedText } from "../times";
@@ -20,13 +21,17 @@ interface Props {
   title: string | null;
   onOpen: (path: string) => void;
   onRetry: (id: string) => void;
+  onDismiss: (id: string) => void;
 }
 
-export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry }: Props) {
+export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDismiss }: Props) {
   const current = job ? STEPS.findIndex((s) => s.state.includes(job.state)) : 0;
   const done = job && ["complete", "needs-review"].includes(job.state);
   const failed = job?.state === "failed";
   const lines = useLiveDraft(jobId);
+  const working = !failed && !done;
+  const facts = useJobFacts(jobId, job?.state);
+  const why = working ? waitLines(facts, DEVICE) : [];
   const oneColumn = useOneColumn();
   const [side, setSide] = useState<Side>("notes");
   const split = oneColumn && lines.length > 0;
@@ -40,7 +45,10 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry }: Pr
         {failed ? (
           <div className="callout callout-error">
             <p><strong>Processing failed.</strong> {job?.error ?? "The recording is kept, so nothing is lost."}</p>
-            <button className="btn btn-primary" onClick={() => job && onRetry(job.id)}>Try again</button>
+            <div className="callout-actions">
+              <button className="btn btn-primary" onClick={() => job && onRetry(job.id)}>Try again</button>
+              <button className="btn btn-quiet" onClick={() => job && onDismiss(job.id)}>Dismiss</button>
+            </div>
           </div>
         ) : done && job?.output_path ? (
           <div className="callout">
@@ -56,6 +64,12 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry }: Pr
               </li>
             ))}
           </ol>
+        )}
+        {working && (
+          <div className="job-notes quiet-note">
+            <p>{awakeLine(DEVICE)}</p>
+            {why.map((l) => <p key={l}>{l}</p>)}
+          </div>
         )}
         <p className="quiet-note">
           Everything runs on this {DEVICE}. The meeting opens here when its transcript is ready. You can close the window.
@@ -96,6 +110,17 @@ function SinceStop({ job }: { job: Job }) {
       </p>
     </div>
   );
+}
+
+/** The facts of the job. They are read again when the state changes, not on a timer. */
+function useJobFacts(jobId: string, state: Job["state"] | undefined) {
+  const [facts, setFacts] = useState<JobFacts | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.jobFacts(jobId).then((f) => live && setFacts(f)).catch(() => {});
+    return () => { live = false; };
+  }, [jobId, state]);
+  return facts;
 }
 
 /** The live lines kept with the job. They are on disk, so they survive a restart. */

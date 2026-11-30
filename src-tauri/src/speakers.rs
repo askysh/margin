@@ -6,7 +6,7 @@
 
 use crate::{corecfg, library};
 use minutes_core::diarize::{AttributionSource, Confidence, SpeakerAttribution};
-use minutes_core::markdown::{split_frontmatter, update_frontmatter};
+use minutes_core::markdown::split_frontmatter;
 use minutes_core::voice::{self, TrustClass, VoiceSampleInput};
 use regex::Regex;
 use serde::Serialize;
@@ -46,14 +46,11 @@ fn rename_locked(path: &Path, label: &str, new_name: &str, remember_voice: bool)
         .unwrap_or_else(|| label.to_string());
     let (speech_seconds, segments) = speech_stats(&content, label);
 
-    // 1. The body: transcript labels, plus whole-word mentions outside the user's notes.
-    let updated = rename_in_body(&content, label, new_name);
-    if updated != content {
-        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
-    }
-
-    // 2. Frontmatter: speaker_map and attendees.
-    update_frontmatter(path, |fm| {
+    // 1. The body (transcript labels, plus whole-word mentions outside the user's notes)
+    // and the frontmatter (speaker_map and attendees), both built in memory. One write, so
+    // a failure in the header cannot leave a half-done rename.
+    let renamed_body = rename_in_body(&content, label, new_name);
+    let updated = crate::frontmatter::edit(&renamed_body, |fm| {
         match fm
             .speaker_map
             .iter_mut()
@@ -93,6 +90,9 @@ fn rename_locked(path: &Path, label: &str, new_name: &str, remember_voice: bool)
         }
     })
     .map_err(|e| format!("Could not update the meeting header: {e}"))?;
+    if updated != content {
+        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
+    }
 
     // 3. The upstream overlay row, so the CLI and MCP see the confirmation too.
     if let Err(error) = minutes_core::overlays::write_speaker_confirmation(path, &raw_label, new_name, Some(label), None) {
@@ -141,30 +141,43 @@ fn rename_in_body(content: &str, label: &str, new_name: &str) -> String {
     let head = &content[..content.len() - body.len()];
     let tag = format!("[{label} ");
     let word = Regex::new(&format!(r"\b{}\b", regex::escape(label))).unwrap();
+    // The same sections as the meeting view and the notes save see (`library::section_spans`).
+    let spans = library::section_spans(body);
     let mut out = String::from(head);
-    let mut section = String::new();
-    for line in body.split_inclusive('\n') {
-        if let Some(h) = line.strip_prefix("## ") {
-            section = h.trim().to_string();
-            out.push_str(line);
-            continue;
-        }
-        match section.as_str() {
-            "Transcript" => match line.strip_prefix(&tag) {
-                Some(rest) => {
-                    out.push('[');
-                    out.push_str(new_name);
-                    out.push(' ');
-                    out.push_str(rest);
+    let mut at = 0;
+    for span in &spans {
+        // Text before the first heading is not in a section: word-replace it as before.
+        replace_words(&body[at..span.start], &word, new_name, &mut out);
+        out.push_str(&body[span.start..span.content_start]);
+        let text = &body[span.content_start..span.end];
+        match span.heading.as_str() {
+            "Transcript" => {
+                for line in text.split_inclusive('\n') {
+                    match line.strip_prefix(&tag) {
+                        Some(rest) => {
+                            out.push('[');
+                            out.push_str(new_name);
+                            out.push(' ');
+                            out.push_str(rest);
+                        }
+                        None => out.push_str(line),
+                    }
                 }
-                None => out.push_str(line),
-            },
+            }
             // The user's own words stay as typed.
-            "Notes" => out.push_str(line),
-            _ => out.push_str(&word.replace_all(line, regex::NoExpand(new_name))),
+            "Notes" => out.push_str(text),
+            _ => replace_words(text, &word, new_name, &mut out),
         }
+        at = span.end;
     }
+    replace_words(&body[at..], &word, new_name, &mut out);
     out
+}
+
+fn replace_words(text: &str, word: &Regex, new_name: &str, out: &mut String) {
+    for line in text.split_inclusive('\n') {
+        out.push_str(&word.replace_all(line, regex::NoExpand(new_name)));
+    }
 }
 
 /// Rough seconds of speech for a label: time from each of its turns to the next turn.
@@ -226,6 +239,31 @@ mod tests {
         assert!(out.contains("- ask SPEAKER_1"));
         assert!(out.contains("[Priya 0:00] hi"));
         assert!(out.contains("[SPEAKER_10 0:05] no"));
+    }
+
+    #[test]
+    fn an_open_fence_in_an_ai_section_does_not_hide_the_other_sections() {
+        let file = "---\ntitle: T\n---\n\n## Summary\n\n```\nSPEAKER_1 cut off\n\n## Notes\n\n- ask SPEAKER_1\n\n## Transcript\n\n[SPEAKER_1 0:00] hi\n";
+        let out = rename_in_body(file, "SPEAKER_1", "Priya");
+        assert!(out.contains("Priya cut off"));
+        assert!(out.contains("- ask SPEAKER_1"));
+        assert!(out.contains("[Priya 0:00] hi"));
+        // The same sections as the library sees: nothing but the label changes.
+        assert_eq!(out.replace("Priya", "SPEAKER_1"), file);
+    }
+
+    #[test]
+    fn a_rename_and_the_header_edit_keep_unknown_keys_and_crlf() {
+        let lf = "---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\naliases: [x]\nspeaker_map:\n- speaker_label: SPEAKER_1\n  name: SPEAKER_1\n  confidence: low\n  source: llm\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] hi\n";
+        for eol in ["\n", "\r\n"] {
+            let file = lf.replace('\n', eol);
+            let body = rename_in_body(&file, "SPEAKER_1", "Priya");
+            let out = crate::frontmatter::edit(&body, |fm| fm.speaker_map[0].name = "Priya".into()).unwrap();
+            assert!(out.contains(&format!("aliases: [x]{eol}")));
+            assert!(out.contains(&format!("name: Priya{eol}")));
+            assert!(out.contains(&format!("[Priya 0:00] hi{eol}")));
+            assert_eq!(out.replace("Priya", "SPEAKER_1").replace(&format!("source: manual{eol}"), &format!("source: llm{eol}")).replace("confidence: high", "confidence: low"), file);
+        }
     }
 
     #[test]

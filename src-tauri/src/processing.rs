@@ -22,6 +22,9 @@ pub struct JobView {
     pub output_path: Option<String>,
     pub created_at: String,
     pub error: Option<String>,
+    /// True when the user dismissed the notice of this failed job (core's
+    /// `notice_dismissed_at`). The job stays in the list and can still be retried.
+    pub dismissed: bool,
     /// Notes typed during the recording, until they're added to the meeting file.
     pub draft: Option<String>,
     /// When the recording started and stopped, and when processing ended (D58).
@@ -51,14 +54,33 @@ impl JobTimes {
     }
 }
 
+/// Log a panic through tracing, then run the hook that was there. Without it, a panic in the
+/// worker goes only to stderr, and the worker's log of tracing has no sign of it.
+pub fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, "processing worker panicked");
+        default(info);
+    }));
+}
+
 pub fn run_worker_mode() -> i32 {
+    install_panic_hook();
     let mut cfg = corecfg::load();
     // The meeting opens as soon as the transcript and speakers are done; Margin writes the
     // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
     // minutes for its summary before you can read it.
     cfg.summarization.engine = "none".into();
+    // Held until the queue is empty and the worker returns. A refused request does not stop
+    // the transcript (D97).
+    let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
+    let facts = crate::jobfacts::Worker::start(Some(cfg.transcription.model.clone()), Some(cfg.transcription.engine.clone()));
+    // The jobs this worker ran: the ids that core reported, each one once.
+    let mut ran: std::collections::HashSet<String> = std::collections::HashSet::new();
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
+        ran.insert(job.id.clone());
+        facts.update(job);
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -69,7 +91,11 @@ pub fn run_worker_mode() -> i32 {
             1
         }
     };
+    facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
+    // The one line that says the worker ended on its own. A worker that has no such line
+    // was killed, or crashed.
+    tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
 }
 
@@ -82,10 +108,11 @@ pub fn spawn_worker() {
     };
     let log_dir = paths::state_dir().join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_dir.join("margin-worker.log"));
+    // The worker's tracing goes to `margin.log`. This file gets only what the worker writes to
+    // stdout and stderr, which is nothing on a good run. A native crash prints here, and so
+    // does the default panic message when the log is not open. It is empty most of the time
+    // on purpose.
+    let log = crate::logs::open_private(&log_dir.join("margin-worker.log"));
     let mut cmd = std::process::Command::new(exe);
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
@@ -140,6 +167,79 @@ pub fn mark_untitled(job_id: &str) {
     let _ = std::fs::write(untitled_marker(job_id), b"");
 }
 
+/// Holds the title that the user typed or changed after the first rolling piece started,
+/// until the meeting is ready (D96). The job is queued with the title from that moment,
+/// because that title makes the decode hints of the final pass, and the pieces of rolling
+/// transcription match those.
+fn title_marker(dir: &Path, job_id: &str) -> PathBuf {
+    dir.join(format!("{job_id}.title"))
+}
+
+/// Keep the title the user typed after the first piece started. The job views show it,
+/// and `finish` puts it in the meeting file. It wins over the summary's title (D59), so the meeting is not
+/// marked untitled.
+pub fn save_title(job_id: &str, title: &str) {
+    if let Err(error) = save_title_in(&paths::drafts_dir(), job_id, title) {
+        tracing::warn!(%error, "could not keep the title that was typed during the meeting");
+    }
+}
+
+fn save_title_in(dir: &Path, job_id: &str, title: &str) -> std::io::Result<()> {
+    crate::fsutil::write_atomic(&title_marker(dir, job_id), title.trim().as_bytes(), Some(0o600))
+}
+
+fn saved_title_in(dir: &Path, job_id: &str) -> Option<String> {
+    let title = std::fs::read_to_string(title_marker(dir, job_id)).ok()?;
+    Some(title.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// The title to show for a job: the one the user typed after Start, while the marker
+/// exists, else the job's own.
+fn shown_title(dir: &Path, job_id: &str, job_title: Option<String>) -> Option<String> {
+    saved_title_in(dir, job_id).or(job_title)
+}
+
+/// Put the saved title into the frontmatter of a meeting that is ready, and drop the
+/// marker. The file name stays, as D59 does, so Obsidian links, the job times (D58) and
+/// Ask's chat key keep working. A failed job keeps the marker, because a retry writes the
+/// file again. If `set` fails, the marker stays and the next poll tries again.
+fn settle_title(dir: &Path, job_id: &str, state: JobState, out: &Path, set: impl Fn(&Path, &str) -> Result<(), String>) {
+    if !matches!(state, JobState::Complete | JobState::NeedsReview) {
+        return;
+    }
+    let Some(title) = saved_title_in(dir, job_id) else { return };
+    match set(out, &title) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(title_marker(dir, job_id));
+        }
+        Err(error) => tracing::warn!(%error, job = %job_id, "could not put the typed title into the meeting"),
+    }
+}
+
+/// The meetings that wait for a typed title, as (meeting file, title). Until `finish` puts
+/// the title in the frontmatter, the file has core's fallback title, so the views of the
+/// meeting must use this one (D96), the same way a notes draft stands in for the notes.
+fn typed_titles_in(dir: &Path, output_of: impl Fn(&str) -> Option<String>) -> Vec<(PathBuf, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".title")?;
+            Some((PathBuf::from(output_of(id)?), saved_title_in(dir, id)?))
+        })
+        .collect()
+}
+
+pub fn typed_titles() -> Vec<(PathBuf, String)> {
+    typed_titles_in(&paths::drafts_dir(), |id| jobs::load_job(id)?.output_path)
+}
+
+/// The title to show for `path` while a typed title waits for the meeting to be ready.
+pub fn typed_title_for(path: &Path) -> Option<String> {
+    typed_titles().into_iter().find(|(out, _)| same_file(out, path)).map(|(_, title)| title)
+}
+
 /// Held while a notes draft is written, and while `finish` moves it into the meeting file,
 /// so an edit can never land in a draft that was already moved.
 static DRAFTS: Mutex<()> = Mutex::new(());
@@ -170,7 +270,7 @@ pub fn live_draft(job_id: &str) -> Vec<LiveLine> {
         .unwrap_or_default()
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
@@ -276,13 +376,14 @@ pub fn job_views() -> Vec<JobView> {
         .map(|j| JobView {
             times: JobTimes::of(&j),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
+            title: shown_title(&paths::drafts_dir(), &j.id, j.title),
             id: j.id,
-            title: j.title,
             state: j.state,
             stage: j.stage,
             output_path: j.output_path,
             created_at: j.created_at.to_rfc3339(),
             error: j.error,
+            dismissed: j.notice_dismissed_at.is_some(),
         })
         .collect()
 }
@@ -291,9 +392,14 @@ pub fn job_views() -> Vec<JobView> {
 /// no job record names (an older meeting, a file renamed since, a meeting from the minutes
 /// CLI). Core keeps every finished job in its archive and never prunes it (D58).
 pub fn times_for(path: &Path) -> Option<JobTimes> {
+    job_for(path).as_ref().map(JobTimes::of)
+}
+
+/// The newest job that wrote the meeting file at `path`, active or archived.
+pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     let key = path_key(&path.to_string_lossy());
-    if let Some(found) = newest_for(&jobs::list_jobs(), &key) {
-        return Some(found);
+    if let Some(found) = newest_job(&jobs::list_jobs(), &key) {
+        return Some(found.clone());
     }
     // The archive listing reads one file per finished job. Keep it until the archive
     // folder changes, as the jobs watcher does (D32).
@@ -304,16 +410,18 @@ pub fn times_for(path: &Path) -> Option<JobTimes> {
         let finished = jobs::display_jobs(None, true).into_iter().filter(|j| j.state.is_terminal()).collect();
         *cache = Some((stamp, finished));
     }
-    cache.as_ref().and_then(|(_, all)| newest_for(all, &key))
+    cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
 /// processed again.
+fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
+    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key)).max_by_key(|j| j.created_at)
+}
+
+#[cfg(test)]
 fn newest_for(all: &[jobs::ProcessingJob], key: &str) -> Option<JobTimes> {
-    all.iter()
-        .filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key))
-        .max_by_key(|j| j.created_at)
-        .map(JobTimes::of)
+    newest_job(all, key).map(JobTimes::of)
 }
 
 /// One spelling per file: /tmp and /private/tmp, or a symlinked folder, name the same file.
@@ -348,10 +456,15 @@ pub fn spawn_watcher() {
                     let views = job_views();
                     let mut changed = false;
                     for view in &views {
-                        if last.get(&view.id) != Some(view) {
+                        let before = last.get(&view.id);
+                        if before != Some(view) {
                             changed = true;
                             if view.state.is_terminal() {
-                                finish(view, !first);
+                                // Announce a job once, when it ends. A later change of its view
+                                // (a draft or a title marker that `finish` removed) runs
+                                // `finish` again, with no second notice.
+                                let ended = before.map_or(true, |old| old.state != view.state);
+                                finish(view, !first && ended);
                             }
                         }
                     }
@@ -387,20 +500,27 @@ fn change_key(active: &[jobs::ProcessingJob]) -> String {
     )
 }
 
+/// The notification for a failed job. A click opens the job in the window (`open-job`).
+fn failure_notice(job_id: &str) -> events::Notice {
+    events::Notice {
+        title: "A meeting couldn't be processed".into(),
+        body: "Open Margin to see why and try again.".into(),
+        meeting: None,
+        call_app: None,
+        job: Some(job_id.to_string()),
+    }
+}
+
 /// `announce` is false on the first poll, so old jobs from the archive don't each fire
 /// "meeting-ready". Their leftover drafts are still restored.
 fn finish(job: &JobView, announce: bool) {
     if announce && job.state == JobState::Failed {
-        events::notify(events::Notice {
-            title: "A meeting couldn't be processed".into(),
-            body: "Open Margin to see why and try again.".into(),
-            meeting: None,
-            call_app: None,
-        });
+        events::notify(failure_notice(&job.id));
     }
     let Some(output) = job.output_path.as_deref() else {
         return;
     };
+    settle_title(&paths::drafts_dir(), &job.id, job.state, Path::new(output), library::set_title);
     // A failed job may be retried, and a retry rewrites the file. Keep the drafts until a
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
@@ -423,6 +543,7 @@ fn finish(job: &JobView, announce: bool) {
             body: format!("“{}” is transcribed and saved.", job.title.as_deref().unwrap_or("Your meeting")),
             meeting: Some(output.to_string()),
             call_app: None,
+            job: None,
         });
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
@@ -441,7 +562,7 @@ fn restore_notes(job: &JobView, out: &Path) {
     // that, someone (Obsidian, say, while Margin was closed) edited it since: theirs wins.
     let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
     if !core_wrote_these_notes(&library::notes_section(out).unwrap_or_default(), queued.as_deref()) {
-        tracing::info!(output = %out.display(), "notes changed since processing; keeping them");
+        tracing::info!(job = %job.id, "notes changed since processing; keeping them");
         let _ = std::fs::remove_file(&draft);
         return;
     }
@@ -449,7 +570,7 @@ fn restore_notes(job: &JobView, out: &Path) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
         }
-        Err(error) => tracing::warn!(%error, output = %out.display(), "could not restore notes"),
+        Err(error) => tracing::warn!(%error, job = %job.id, "could not restore notes"),
     }
 }
 
@@ -465,7 +586,7 @@ fn copy_notes_to_failed(job: &JobView, out: &Path) {
         return;
     }
     if let Err(error) = library::replace_notes(out, &notes) {
-        tracing::warn!(%error, output = %out.display(), "could not copy notes into the file of a failed job");
+        tracing::warn!(%error, job = %job.id, "could not copy notes into the file of a failed job");
     }
 }
 
@@ -492,6 +613,68 @@ mod tests {
     }
 
     use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("margin-processing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_typed_title_stands_in_for_the_title_of_its_meeting_file() {
+        let dir = temp_dir("typed-titles");
+        save_title_in(&dir, "j1", " Typed ").unwrap();
+        save_title_in(&dir, "j2", "Other").unwrap();
+        save_title_in(&dir, "j3", "No output").unwrap();
+        let output_of = |id: &str| match id {
+            "j1" => Some("/m/a.md".to_string()),
+            "j2" => Some("/m/b.md".to_string()),
+            _ => None,
+        };
+        let mut found = typed_titles_in(&dir, output_of);
+        found.sort();
+        assert_eq!(found, vec![(PathBuf::from("/m/a.md"), "Typed".to_string()), (PathBuf::from("/m/b.md"), "Other".to_string())]);
+        // Once the marker is gone, the file's own title shows.
+        std::fs::remove_file(title_marker(&dir, "j1")).unwrap();
+        assert_eq!(typed_titles_in(&dir, output_of).len(), 1);
+    }
+
+    #[test]
+    fn a_title_typed_after_start_shows_in_the_job_and_is_put_in_the_file_when_it_is_ready() {
+        let dir = temp_dir("title");
+        let out = dir.join("m.md");
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("From Start".into()));
+        assert_eq!(shown_title(&dir, "j1", None), None);
+        save_title_in(&dir, "j1", "  Typed later \n").unwrap();
+        // The job views, and so the sidebar and "Meeting ready", show the typed title.
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("Typed later".into()));
+        assert_eq!(shown_title(&dir, "j1", None), Some("Typed later".into()));
+        assert_eq!(shown_title(&dir, "other", Some("Own".into())), Some("Own".into()));
+        // A job that is still running keeps the marker.
+        let set_seen = std::cell::RefCell::new(Vec::new());
+        let set = |path: &Path, title: &str| {
+            set_seen.borrow_mut().push((path.to_path_buf(), title.to_string()));
+            Ok(())
+        };
+        settle_title(&dir, "j1", JobState::Diarizing, &out, set);
+        assert!(set_seen.borrow().is_empty() && title_marker(&dir, "j1").exists());
+        // A failed job keeps it too: a retry writes the file again.
+        settle_title(&dir, "j1", JobState::Failed, &out, set);
+        assert!(set_seen.borrow().is_empty() && title_marker(&dir, "j1").exists());
+        // A title that could not be saved in the file stays for the next try.
+        settle_title(&dir, "j1", JobState::Complete, &out, |_, _| Err("locked".into()));
+        assert!(title_marker(&dir, "j1").exists());
+        // A ready meeting gets the title, and the marker goes.
+        settle_title(&dir, "j1", JobState::NeedsReview, &out, set);
+        assert_eq!(*set_seen.borrow(), vec![(out.clone(), "Typed later".to_string())]);
+        assert!(!title_marker(&dir, "j1").exists());
+        assert_eq!(shown_title(&dir, "j1", Some("From Start".into())), Some("From Start".into()));
+        // A job with no marker calls nothing.
+        settle_title(&dir, "j2", JobState::Complete, &out, set);
+        assert_eq!(set_seen.borrow().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     fn job(json: serde_json::Value) -> jobs::ProcessingJob {
         let mut base = serde_json::json!({
@@ -539,6 +722,48 @@ mod tests {
         assert!(at(&JobTimes::of(&failed).recording_finished_at, "2026-11-10T12:24:03+05:30"));
         let active = job(serde_json::json!({ "state": "transcribing", "started_at": "2026-11-10T12:24:10+05:30" }));
         assert_eq!(JobTimes::of(&active), JobTimes::default());
+    }
+
+    #[test]
+    fn a_panic_is_logged_through_tracing_before_the_default_hook_runs() {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Buf(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buf {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf(Arc::new(Mutex::new(Vec::new())));
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
+        let original = std::panic::take_hook();
+        let ran_default = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran_default.clone();
+        std::panic::set_hook(Box::new(move |_| flag.store(true, std::sync::atomic::Ordering::SeqCst)));
+        install_panic_hook();
+        tracing::subscriber::with_default(subscriber, || {
+            let _ = std::panic::catch_unwind(|| panic!("a test panic"));
+        });
+        std::panic::set_hook(original);
+        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("processing worker panicked") && text.contains("a test panic"), "{text}");
+        assert!(ran_default.load(std::sync::atomic::Ordering::SeqCst), "the earlier hook ran");
+    }
+
+    #[test]
+    fn the_notice_of_a_failed_job_names_the_job() {
+        let notice = failure_notice("j7");
+        assert_eq!(notice.job.as_deref(), Some("j7"));
+        assert!(notice.meeting.is_none() && notice.call_app.is_none());
+        // The QA bridge and the host pass the notice as JSON.
+        let back: events::Notice = serde_json::from_value(serde_json::to_value(&notice).unwrap()).unwrap();
+        assert_eq!(back.job.as_deref(), Some("j7"));
     }
 
     #[test]

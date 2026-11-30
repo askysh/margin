@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
-import { clock, groupLabel, meetingFileReady, shortTime } from "../util";
+import { clock, groupLabel, shortTime } from "../util";
+import { jobSelection } from "../jobs";
 import { Logo } from "./Logo";
 
 interface Props {
@@ -90,10 +91,14 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
           <button
             key={j.id}
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
-            onClick={() => onSelect(meetingFileReady(j) ? { type: "meeting", path: j.output_path, jobId: j.id } : { type: "processing", jobId: j.id, notes: "", title: j.title })}
+            onClick={() => onSelect(jobSelection(j))}
           >
             <span className="row-title">{j.title || "New meeting"}</span>
-            <span className="row-meta"><span className="spinner" aria-hidden />{j.stage ?? "Processing"}</span>
+            {j.state === "failed" ? (
+              <span className="row-meta">Couldn't process</span>
+            ) : (
+              <span className="row-meta"><span className="spinner" aria-hidden />{j.stage ?? "Processing"}</span>
+            )}
           </button>
         ))}
 

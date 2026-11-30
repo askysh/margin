@@ -28,7 +28,8 @@
 - **The notepad comes first.** You type notes in your own words while Margin records the
   call. The live transcript stays beside your notes, not in their place.
 - **Everything runs on your Mac.** Transcription, speaker separation and voice recognition
-  are local. Summaries and Ask are optional, and off until you choose an engine.
+  are local. Summaries and Ask are optional, and off until you choose an engine. A synced
+  meetings folder, such as iCloud Drive, uploads the files that Margin saves in it.
 - **Your meetings are plain Markdown.** Each meeting is a `.md` file with YAML frontmatter
   in a folder you choose. Obsidian, iCloud Drive and any text editor can read it.
 - **It is built on [minutes-core](https://github.com/silverstein/minutes)** (MIT).
@@ -71,16 +72,23 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     becomes a drawer (⌘\ hides it in a wide window), and a switch picks Notes or
     Transcript.
   - Margin transcribes the meeting in 2-minute pieces while it records, with every model.
-    After *Stop*, only the last piece or two is left. Settings → Transcription →
-    "Transcribe during the meeting" turns this off.
+    This leaves less to do after *Stop*. In a long call the work can fall behind, mostly
+    with Best. Margin then keeps making pieces, oldest first, until *Stop*, and transcribes
+    the rest after *Stop*. How much shorter the wait becomes is not measured on a real call
+    yet. In nine calls of 30 minutes or more on a MacBook Air M4 with Margin 0.0.11, the
+    pieces stopped in seven, and the wait after *Stop* was 13 to 104 minutes in those seven.
+    Settings → Transcription → "Transcribe during the meeting" turns this off.
   - A meeting shows when it started and stopped, and when it was ready after *Stop*.
   - After *Stop*, the meeting opens as soon as its transcript is ready. Speaker names and
     the summary fill in when they are done. Your notes stay editable the whole time.
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
 - **The meeting.** Edit your notes and the title. Margin saves the notes into the file's
-  `## Notes` section and keeps the frontmatter and other sections byte for byte. The file
-  name does not change, so Obsidian links keep working.
+  `## Notes` section and keeps the frontmatter and other sections byte for byte. A title
+  edit, a speaker rename or an action-item tick changes only the frontmatter keys it needs.
+  Properties that Margin does not use, such as `aliases`, stay. *Summarize again* keeps
+  them too, but can change the order of the keys that minutes-core writes. The file name
+  does not change, so Obsidian links keep working.
   - **Copy** puts the summary, your notes, the transcript or the whole meeting on the
     clipboard as Markdown.
   - **Action items** show as a checklist with owner and due date.
@@ -141,7 +149,8 @@ Margin does not read or write the upstream Minutes app's `~/.config/minutes` or
 
 ## Privacy
 
-Audio, transcripts and notes stay on your Mac unless you turn on one of these:
+Audio, transcripts and notes stay on your Mac unless you turn on one of these, or unless
+the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
@@ -192,8 +201,14 @@ Product and technical decisions are in [DECISIONS.md](DECISIONS.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. For a
-bug, attach `margin.log` from `~/Library/Application Support/Margin/state/logs/`.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+For a bug, open the meeting in Margin, choose *More* → *Copy diagnostics*, and paste the text
+into the issue. The text has no titles, no names and no file names.
+
+The log file `margin.log`, in `~/Library/Application Support/Margin/state/logs/`, can help
+too. It holds file names, and a file name holds the meeting title. Read it before you attach
+it.
 
 ## Security
 

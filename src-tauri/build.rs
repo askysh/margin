@@ -1,4 +1,5 @@
 fn main() {
+    core_version();
     // minutes-core links a static Swift bridge whose Swift Concurrency dylib lives only in the
     // dyld shared cache. Core's own rpath link-arg does not reach downstream binaries.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -25,4 +26,32 @@ fn build_speech_helper() {
         .status()
         .expect("run xcrun swiftc for margin-speech");
     assert!(status.success(), "swiftc failed for {source}");
+}
+
+/// Reads the minutes-core entry of `Cargo.lock` and gives two values to the compiler: the
+/// first 7 characters of its commit (`MARGIN_CORE_COMMIT`) and a label for Settings
+/// (`MARGIN_CORE_LABEL`, the tag, or the version and the commit for a rev pin). The lock is
+/// the one source of the pin, so no hand-kept copy can go stale (issue #26).
+fn core_version() {
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    let dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let lock = std::fs::read_to_string(std::path::Path::new(&dir).join("Cargo.lock")).expect("read Cargo.lock");
+    let entry = lock
+        .split("[[package]]")
+        .find(|block| block.lines().any(|l| l.trim() == "name = \"minutes-core\""))
+        .expect("Cargo.lock has no minutes-core package. Run scripts/bump-upstream.sh to seed the lock.");
+    let value = |key: &str| {
+        entry.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"')).unwrap_or_else(|| panic!("the minutes-core entry of Cargo.lock has no `{key}`"))
+    };
+    let (version, source) = (value("version"), value("source"));
+    // source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#<40-character sha>"
+    let (spec, sha) = source.rsplit_once('#').unwrap_or_else(|| panic!("minutes-core source in Cargo.lock has no commit: {source}"));
+    assert!(sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()), "minutes-core commit in Cargo.lock is not a sha: {sha}");
+    let sha7 = &sha[..7];
+    let label = match spec.split_once("?tag=") {
+        Some((_, tag)) => tag.to_string(),
+        None => format!("{version} + {sha7}"),
+    };
+    println!("cargo:rustc-env=MARGIN_CORE_COMMIT={sha7}");
+    println!("cargo:rustc-env=MARGIN_CORE_LABEL={label}");
 }

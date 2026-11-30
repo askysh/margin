@@ -5,6 +5,80 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
+## [0.0.12] - Unreleased
+
+### Added
+
+- During a call, the live view and the recording chip warn when Margin has not heard the
+  other side for a long time while you speak, and when no audio comes in at all. A
+  notification comes when no audio comes in, and when the other side was never heard. It
+  does not come when the other side was heard and then falls silent (D99).
+- A meeting says so when the other side of the call was not recorded, or was silent for a
+  part of it.
+- The processing view says that Margin keeps the Mac awake until the transcript is done,
+  and that closing the lid pauses it. When the wait is long, it says why: how much audio
+  was left to transcribe at *Stop*, and how long the Mac was asleep (D97, D98).
+- A finished meeting has *Details*: the model, the audio, what rolling transcription did,
+  and the time of each step. *More* → *Copy diagnostics* copies these facts as text, with
+  no title, names or file names (D98, #30).
+- The live view says when transcribing during the meeting is more than 4 minutes behind,
+  or has stopped.
+- Setup and Settings say when the meetings folder is in iCloud Drive, also through the
+  "Desktop & Documents Folders" setting of iCloud. The meetings and their audio then leave
+  the Mac. The README and the privacy notice now say so (D101, FIELD-1).
+
+### Changed
+
+- Margin now uses minutes-core v0.34.2. These changes come from upstream and are not tested
+  in Margin. Echo suppression is on by default: in a call without headphones, a microphone
+  line that almost repeats the other side's line at the same time is dropped from the
+  transcript. A device switch in a call keeps the audio of both sides. A retry after a
+  failure continues where the transcript stopped. Transcripts can differ from earlier
+  versions in punctuation and line breaks. On audio that mixes Hindi and English, more of
+  the Hindi can come out as English text (D102).
+- Transcribe during the meeting works with the new core: core takes each piece, and
+  transcribes only the audio after the last piece. A piece now ends where core's own plan
+  cuts the audio, and it can be longer than 2 minutes when one side of a call speaks
+  little. On a synthetic call of 8 minutes in Hindi and English, core took 6 of 6 pieces,
+  and the transcript was ready 25 s after *Stop*. The speed on a real call is not measured
+  (D102).
+- Margin loads the transcription model once for a meeting, not for each piece. The model
+  stays in memory from the first piece until *Stop*. The memory use is not measured (D102).
+- Settings shows the minutes-core version that Margin was built with.
+- When core did not take a piece, a meeting's *Details* give the reason as one of a few
+  fixed labels, not as core's own text (D98, D102).
+
+### Fixed
+
+- A code fence typed in your notes no longer deletes the transcript from the meeting file.
+  Before, the second autosave after an unclosed fence removed everything after the notes.
+  Margin now refuses a notes save that would change any other part of the file, and says
+  so.
+- A title edit, a speaker rename and an action-item tick keep the frontmatter properties
+  that Margin does not use, such as `aliases`, `cssclasses` or `audio_retention: pinned`,
+  with their order and comments. *Summarize again* puts those properties back too.
+- Transcribe during the meeting no longer stops for the rest of a meeting when it falls
+  behind. It keeps making pieces, oldest first, from the audio on disk, until you press
+  *Stop*. It stops early only when something fails, and it records why. How much this
+  shortens the wait after *Stop* in a real call is not measured yet (D95, #27).
+- A title that you type or change during a meeting no longer makes Margin transcribe the
+  earlier part of the meeting again after *Stop*. A title that you type in about the first
+  two minutes names the meeting file, as before. A title that you type or change later
+  still becomes the title of the meeting. The file keeps the name from the title at that
+  moment, or from the first words of the transcript when there was no title then (D96,
+  #29).
+- The Mac no longer goes to idle sleep while Margin transcribes a meeting after *Stop*.
+  The display can still sleep. A closed lid still sleeps the Mac and pauses the work (D97,
+  #28).
+- A meeting that fails to process stays in the sidebar until you choose *Try again* or
+  *Dismiss*. The failure notification opens it (D100).
+- A recording that stops on its own, for example when a device fails, now sends a
+  notification with the reason and shows the window. Before, the news showed only in the
+  window, which is hidden during a recording.
+- `margin.log` no longer grows without end. When Margin starts, it moves a log larger than
+  5 MB aside and keeps three older files. The log can grow past 5 MB while Margin runs.
+  Only your account can read these files (D100).
+
 ## [0.0.11] - 2026-11-17
 
 ### Added
@@ -110,6 +184,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - "Transcribe during the meeting" works with the Best model too. An 80-minute meeting with
   Best is ready about 3 minutes after Stop, not about an hour. On a MacBook Air M4 it uses
   about the same battery as Balanced (D52).
+  [Corrected in 0.0.12: the 3 minutes were measured on a replay of one call, with a debug
+  build. In nine real calls of 30 minutes or more, rolling transcription stopped itself in
+  seven, and the wait after Stop was 13 to 104 minutes. See docs/open-risks.md.]
 - With Best, the live transcript uses Balanced in place of Fast, which is more accurate.
   Margin downloads Balanced (488 MB) in the background after the update. Until it is
   there, the live transcript uses Fast, and recording does not wait for it (D52).
@@ -224,6 +301,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   of about 2 minutes while it records. After Stop, only the last piece or two is left.
   On a 60-minute test call, the transcript was ready 6.5 s after Stop, against 236 s
   before (D47).
+  [Corrected in 0.0.12: this was one test call, played at 3 times real time. Rolling
+  transcription can fall behind in a real call and stop for that meeting. Then the rest is
+  transcribed after Stop. See docs/open-risks.md.]
 - Settings → Recording → "Transcribe during the meeting", on by default. With Best it is
   off.
 

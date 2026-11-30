@@ -5,7 +5,7 @@
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
 use crate::{chat, corecfg, extras, library, models, paths, permissions, prefs, processing, reset, speakers, summaries};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub type Res<T> = Result<T, String>;
 
@@ -32,7 +32,7 @@ pub mod ops {
             prefs: prefs::load().app(),
             recorder: recorder().view(),
             orphaned_draft: crate::recorder::orphaned_draft(),
-            upstream_tag: "v0.32.1 + 209265f",
+            upstream_tag: env!("MARGIN_CORE_LABEL"),
             version: env!("CARGO_PKG_VERSION"),
         })
     }
@@ -183,17 +183,10 @@ pub mod ops {
         Ok(FolderChoices { default_dir: paths::default_output_dir().display().to_string(), obsidian_vaults: vaults })
     }
 
-    /// Windows: the folder is inside OneDrive, so OneDrive can upload what Margin saves
-    /// there. The UI then shows a note. Always false on macOS.
-    pub fn folder_in_onedrive(path: String) -> Res<bool> {
-        #[cfg(windows)]
-        let inside = crate::win::in_onedrive(std::path::Path::new(&path));
-        #[cfg(not(windows))]
-        let inside = {
-            let _ = path;
-            false
-        };
-        Ok(inside)
+    /// The sync service that holds this folder, so the UI can say that Margin's files
+    /// leave this computer (D101). None when the folder is not synced.
+    pub fn folder_sync_service(path: String) -> Res<Option<crate::syncfolder::SyncService>> {
+        Ok(crate::syncfolder::detect(std::path::Path::new(&path)))
     }
 
     pub fn complete_onboarding() -> Res<()> {
@@ -279,6 +272,7 @@ pub mod ops {
                     body: e.clone(),
                     meeting: None,
                     call_app: None,
+                    job: None,
                 });
                 Err(e)
             }
@@ -322,8 +316,40 @@ pub mod ops {
         Ok(())
     }
 
+    /// Hide the notice of a failed job. Core keeps the job and its audio, and a retry still
+    /// works. The job watcher sees the changed record and pushes the `jobs` event.
+    pub fn dismiss_job(id: String) -> Res<()> {
+        minutes_core::jobs::dismiss_job_notice(&id).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The facts of a job (jobfacts.rs), or `None` when it has none.
+    pub fn job_facts(job_id: String) -> Res<Option<crate::jobfacts::FactsView>> {
+        Ok(crate::jobfacts::view(&job_id))
+    }
+
+    /// The facts of the newest job that wrote the meeting file at `path`.
+    pub fn meeting_facts(path: String) -> Res<Option<crate::jobfacts::FactsView>> {
+        Ok(crate::jobfacts::view_for_meeting(&PathBuf::from(path)))
+    }
+
+    /// The facts as plain text lines, with no title, name or file name, for "Copy diagnostics".
+    pub fn diagnostics_text(job_id: String) -> Res<Option<String>> {
+        Ok(crate::jobfacts::diagnostics_text(&job_id))
+    }
+
     pub fn list_meetings() -> Res<Vec<library::MeetingSummary>> {
-        Ok(library::list())
+        let mut meetings = library::list();
+        // A meeting that is still finishing shows the title that was typed after the first piece started (D96).
+        let typed = processing::typed_titles();
+        if !typed.is_empty() {
+            for m in meetings.iter_mut() {
+                if let Some((_, title)) = typed.iter().find(|(out, _)| processing::same_file(out, Path::new(&m.path))) {
+                    m.title = title.clone();
+                }
+            }
+        }
+        Ok(meetings)
     }
 
     pub fn read_meeting(path: String) -> Res<library::MeetingDetail> {
@@ -331,6 +357,9 @@ pub mod ops {
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
+        if let Some(title) = processing::typed_title_for(&p) {
+            detail.summary.title = title;
+        }
         // Until the job is done, the file has core's copy of the notes; the draft has yours.
         if let Some(notes) = processing::notes_draft_for(&p).or_else(|| summaries::notes_draft(&path)) {
             detail.notes = notes;
@@ -418,15 +447,28 @@ pub mod ops {
         };
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
-        let report = crate::fsutil::with_file_lock(&p, || minutes_core::resummarize::resummarize_meeting(
-            &p,
-            &cfg,
-            &minutes_core::resummarize::ResummarizeOptions {
-                apply: true,
-                template_override: extras::summary_template_slug(),
-                refresh: Default::default(),
-            },
-        ))
+        let report = crate::fsutil::with_file_lock(&p, || {
+            // Core writes the whole file, and drops the frontmatter keys it does not know.
+            // Read the file first, then put those keys back before the lock is released.
+            let before = std::fs::read_to_string(&p).ok();
+            let report = minutes_core::resummarize::resummarize_meeting(
+                &p,
+                &cfg,
+                &minutes_core::resummarize::ResummarizeOptions {
+                    apply: true,
+                    template_override: extras::summary_template_slug(),
+                    refresh: Default::default(),
+                },
+            );
+            if let (Ok(r), Some(before)) = (&report, &before) {
+                if r.applied {
+                    if let Err(error) = crate::frontmatter::restore_unknown_keys(&p, before) {
+                        tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
+                    }
+                }
+            }
+            report
+        })
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
                 format!(
@@ -531,7 +573,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "update_status" | "check_updates" => out(Ok::<_, String>(crate::updater::unsupported())),
         "install_update" => Err("Updates work only in the app.".into()),
         "folder_choices" => out(ops::folder_choices()),
-        "folder_in_onedrive" => out(ops::folder_in_onedrive(arg(a, "path")?)),
+        "folder_sync_service" => out(ops::folder_sync_service(arg(a, "path")?)),
         "complete_onboarding" => out(ops::complete_onboarding()),
         "models_status" => out(ops::models_status()),
         "download_models" => out(ops::download_models()),
@@ -557,6 +599,10 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "list_jobs" => out(ops::list_jobs()),
         "live_draft" => out(ops::live_draft(arg(a, "jobId")?)),
         "retry_job" => out(ops::retry_job(arg(a, "id")?)),
+        "dismiss_job" => out(ops::dismiss_job(arg(a, "id")?)),
+        "job_facts" => out(ops::job_facts(arg(a, "jobId")?)),
+        "meeting_facts" => out(ops::meeting_facts(arg(a, "path")?)),
+        "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
@@ -605,7 +651,7 @@ pub mod tauri_cmds {
     cmd!(settings_options() -> ops::SettingsOptions);
     cmd!(save_app_prefs(prefs: prefs::AppPrefs) -> prefs::AppPrefs);
     cmd!(folder_choices() -> ops::FolderChoices);
-    cmd!(folder_in_onedrive(path: String) -> bool);
+    cmd!(folder_sync_service(path: String) -> Option<crate::syncfolder::SyncService>);
     cmd!(complete_onboarding() -> ());
     cmd!(models_status() -> Vec<models::ModelFile>);
     cmd!(download_models() -> ());
@@ -626,6 +672,10 @@ pub mod tauri_cmds {
     cmd!(list_jobs() -> Vec<processing::JobView>);
     cmd!(live_draft(job_id: String) -> Vec<crate::recorder::LiveLine>);
     cmd!(retry_job(id: String) -> ());
+    cmd!(dismiss_job(id: String) -> ());
+    cmd!(job_facts(job_id: String) -> Option<crate::jobfacts::FactsView>);
+    cmd!(meeting_facts(path: String) -> Option<crate::jobfacts::FactsView>);
+    cmd!(diagnostics_text(job_id: String) -> Option<String>);
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(save_notes(path: String, notes: String) -> ());

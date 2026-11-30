@@ -9,6 +9,7 @@ import { AskPanel, type AskScope } from "./components/AskPanel";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
 import { clock, meetingFileReady } from "./util";
+import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
 import { canRecordCalls, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
@@ -24,8 +25,6 @@ export type Selection =
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
   | { type: "meeting"; path: string; jobId?: string };
-
-const DONE: Job["state"][] = ["complete", "failed", "needs-review"];
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -62,6 +61,8 @@ export default function App() {
   useEffect(() => { if (!compact) setDrawer(false); }, [compact]);
   const oneColumn = useMediaQuery(oneColumnQuery(!compact && sidebarShown));
   useCues(boot?.prefs.sound_cues ?? false);
+  const jobsRef = useRef<Job[]>([]);
+  jobsRef.current = jobs;
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const recorderRef = useRef<RecorderView | null>(null);
@@ -145,6 +146,23 @@ export default function App() {
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
         setSelection({ type: "meeting", path });
+        blurSettingsField();
+        setSettings(null);
+      }),
+      // A click on a "couldn't process" notification: the failed job, with its reason. The job
+      // can be missing from the list at a cold start, so the list is read again first.
+      on<string>("open-job", async (id) => {
+        if (resettingRef.current) return;
+        let job = jobsRef.current.find((j) => j.id === id);
+        if (!job) {
+          const list = await api.listJobs().catch(() => null);
+          if (list) {
+            setJobs(list);
+            job = list.find((j) => j.id === id);
+          }
+        }
+        if (!job) return;
+        setSelection(jobSelection(job));
         blurSettingsField();
         setSettings(null);
       }),
@@ -258,7 +276,8 @@ export default function App() {
 
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
-  const active = jobs.filter((j) => !DONE.includes(j.state));
+  const active = jobs.filter(isActiveJob);
+  const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
   // Settings brings its own nav, so the sidebar state applies only outside it.
   const sidebarHidden = !settings && (compact || !sidebarShown);
@@ -310,7 +329,7 @@ export default function App() {
       {/* Kept mounted under Settings, so search, scroll and an open meeting are as you left them. */}
       <Sidebar
         meetings={meetings}
-        jobs={active}
+        jobs={listed}
         selection={selection}
         recording={recording}
         recordingTitle={recorder?.title ?? null}
@@ -382,6 +401,13 @@ export default function App() {
               title={selection.title}
               onOpen={(path) => setSelection({ type: "meeting", path })}
               onRetry={(id) => api.retryJob(id).catch((e) => notify(errorText(e), "error"))}
+              onDismiss={(id) =>
+                api
+                  .dismissJob(id)
+                  .then(() => api.listJobs().then(setJobs))
+                  .then(goHome)
+                  .catch((e) => notify(errorText(e), "error"))
+              }
             />
           )}
           {selection.type === "meeting" && (
