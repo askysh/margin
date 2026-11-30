@@ -34,11 +34,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
   line that almost repeats the other side's line at the same time is dropped from the
   transcript. A device switch in a call keeps the audio of both sides. A retry after a
   failure continues where the transcript stopped. Transcripts can differ from earlier
-  versions in punctuation and line breaks (D102).
+  versions in punctuation and line breaks. On audio that mixes Hindi and English, more of
+  the Hindi can come out as English text (D102).
 - Transcribe during the meeting works with the new core: core takes each piece, and
   transcribes only the audio after the last piece. A piece now ends where core's own plan
   cuts the audio, and it can be longer than 2 minutes when one side of a call speaks
-  little. Margin did not measure the speed of this on a real call (D102).
+  little. On a synthetic call of 8 minutes in Hindi and English, core took 6 of 6 pieces,
+  and the transcript was ready 25 s after *Stop*. The speed on a real call is not measured
+  (D102).
 - Margin loads the transcription model once for a meeting, not for each piece. The model
   stays in memory from the first piece until *Stop*. The memory use is not measured (D102).
 - Settings shows the minutes-core version that Margin was built with.

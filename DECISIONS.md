@@ -1651,6 +1651,31 @@ yet.
     `health.rs` and `diarize.rs`. Margin's hints for rolling are still the hints of the
     final pass (calendar off, no pre-context). Nothing that Margin calls is renamed,
     removed or gated to macOS.
+- Measured on 2026-11-30, on a synthetic call. The call is 8 minutes of macOS voices in
+  Hindi and English. One side speaks 65% of the time and the other side 9%. It has room
+  noise, and a little of the call is in the microphone. `margin --dev rolling-job call.wav 1`
+  with large-v3-turbo on a MacBook Air M4, a release build of this branch against the 0.0.11
+  binary, in the order new, old, old, new, with rests of 150 s:
+  - Core was offered 6 pieces (3 for each stem) and accepted 6, in both runs of the new
+    build. The pieces of the sparse stem were 136 to 154 s long.
+  - Whisper calls for the whole job: 31 with the new build, 67 with 0.0.11. The lost-speech
+    guard decoded chunks again in 4 groups.
+  - Compute of rolling transcription during the 8 minutes: 89 s and 81 s with the new build,
+    150 s and 147 s with 0.0.11.
+  - From Stop to the transcript: 25 s and 25 s with the new build, 61 s and 59 s with 0.0.11.
+  - Transcript: 80 lines and 1,393 words with the new build, 92 lines and 1,443 words with
+    0.0.11. The new build has fewer microphone lines that repeat the call (27 microphone
+    lines against 41). Echo suppression dropped 3 lines.
+  - Language: 19 lines have Devanagari text with the new build, 37 with 0.0.11. Whisper
+    detects one language for each decode call. A group that holds Hindi sentences and
+    English sentences gets one language. So more Hindi sentences come out as English text,
+    and some come out in Latin letters. 0.0.11 did this too, for fewer lines.
+  - The e2e pass compares the meeting that used rolling pieces with a normal run of the same
+    call: 185 of 188 words are the same (a word error rate of 1.6%). At 209265f, on the
+    shorter call, 69 of 69 words were the same. So "the same words" of D49 is now "almost the
+    same words".
+  - Synthetic voices are clean speech. These numbers do not say what a real call does. On
+    8 minutes of a real call, v0.34.1 had the same timing as the pin (see below).
 - Not measured:
   - Speed on the owner's Hindi and English audio. A reviewer measured v0.34.1 on 8 minutes
     of a real call: 91 chunks became 75 calls, and in 19 of 25 groups core decoded chunks a
