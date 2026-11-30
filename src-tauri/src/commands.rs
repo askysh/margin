@@ -381,7 +381,7 @@ pub mod ops {
         Ok(())
     }
 
-    pub fn search_meetings(query: String) -> Res<Vec<library::SearchHit>> {
+    pub fn search_meetings(query: String) -> Res<library::SearchResults> {
         Ok(library::search(&query))
     }
 
@@ -685,7 +685,7 @@ pub mod tauri_cmds {
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(save_notes(path: String, notes: String) -> ());
-    cmd!(search_meetings(query: String) -> Vec<library::SearchHit>);
+    cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());

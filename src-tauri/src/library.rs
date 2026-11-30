@@ -730,24 +730,133 @@ pub struct SearchHit {
     pub excerpt: String,
 }
 
-/// Case-insensitive search over whole files. Fine for thousands of meetings, and it takes
-/// no lock, unlike core's per-query FTS index. Files are read on a few threads.
-pub fn search(query: &str) -> Vec<SearchHit> {
+/// What a search answers: the hits, and when the query found nothing and a near-miss
+/// spelling did, the query that was used instead (D93). The window shows "Showing results
+/// for ...". Serialized as `{ "hits": [...], "corrected": "warranty" | null }`.
+#[derive(Debug, Serialize)]
+pub struct SearchResults {
+    pub hits: Vec<SearchHit>,
+    pub corrected: Option<String>,
+}
+
+/// Case-insensitive search over whole files, with a typo fallback when nothing matches.
+pub fn search(query: &str) -> SearchResults {
+    search_in(&list(), query)
+}
+
+/// `search` over a given list of meetings. The extra pass for a typo reads every file once
+/// more, and runs only when the first pass found nothing.
+fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
+    let hits = search_exact(meetings, query);
+    if !hits.is_empty() {
+        return SearchResults { hits, corrected: None };
+    }
+    let corrected = corrected_query_in(query, &corpus_words(meetings));
+    let hits = corrected.as_deref().map(|c| search_exact(meetings, c)).unwrap_or_default();
+    // A correction that finds nothing is not shown: the person sees "no results" for the
+    // query as typed.
+    SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits }
+}
+
+/// Runs `f` over the meetings on a few threads. Results keep the library's order.
+fn par_filter_map<T: Send>(meetings: &[MeetingSummary], f: impl Fn(&MeetingSummary) -> Option<T> + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let chunk = meetings.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = meetings.chunks(chunk).map(|part| scope.spawn(|| part.iter().filter_map(&f).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+/// Substring search over whole files. Fine for thousands of meetings, and it takes no lock,
+/// unlike core's per-query FTS index. Files are read on a few threads.
+fn search_exact(meetings: &[MeetingSummary], query: &str) -> Vec<SearchHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
     }
-    let meetings = list();
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    let chunk = meetings.len().div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = meetings
-            .chunks(chunk)
-            .map(|part| scope.spawn(|| part.iter().filter_map(|m| search_file(m, &q)).collect::<Vec<_>>()))
-            .collect();
-        // Chunks are joined in order, so hits keep the library's order.
-        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    par_filter_map(meetings, |m| search_file(m, &q))
+}
+
+/// Every word of 3 to 24 letters in the library with the number of times it occurs, in
+/// titles and bodies.
+fn corpus_words(meetings: &[MeetingSummary]) -> HashMap<String, usize> {
+    let per_meeting = par_filter_map(meetings, |m| {
+        let content = std::fs::read_to_string(&m.path).ok()?;
+        let (_, body) = split_frontmatter(&content);
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for word in format!("{} {body}", m.title).to_lowercase().split(|c: char| !c.is_alphabetic()) {
+            if (3..=24).contains(&word.chars().count()) {
+                *counts.entry(word.to_string()).or_default() += 1;
+            }
+        }
+        Some(counts)
+    });
+    per_meeting.into_iter().fold(HashMap::new(), |mut all, counts| {
+        for (word, n) in counts {
+            *all.entry(word).or_default() += n;
+        }
+        all
     })
+}
+
+/// The query with each unknown word swapped for the closest word in the library. `None`
+/// when no word changed.
+fn corrected_query_in(query: &str, corpus: &HashMap<String, usize>) -> Option<String> {
+    let lowered = query.trim().to_lowercase();
+    let mut changed = false;
+    let fixed: Vec<String> = lowered
+        .split_whitespace()
+        .map(|w| match closest_word(w, corpus) {
+            Some(c) => {
+                changed = true;
+                c.to_string()
+            }
+            None => w.to_string(),
+        })
+        .collect();
+    changed.then(|| fixed.join(" "))
+}
+
+/// The corpus word nearest to an unknown `word`, within 2 edits (1 for a word of 3 or 4
+/// letters). `None` for a known word, a word of fewer than 3 letters, or one with a digit
+/// or a sign. Ties go to the word that occurs more, then to alphabetical order, so the
+/// answer is the same on every run.
+fn closest_word<'a>(word: &str, corpus: &'a HashMap<String, usize>) -> Option<&'a str> {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.len() < 3 || !chars.iter().all(|c| c.is_alphabetic()) || corpus.contains_key(word) {
+        return None;
+    }
+    let limit = if chars.len() <= 4 { 1 } else { 2 };
+    corpus
+        .iter()
+        .filter(|(c, _)| c.chars().count().abs_diff(chars.len()) <= limit)
+        .filter_map(|(c, n)| edit_distance(&chars, &c.chars().collect::<Vec<_>>(), limit).map(|d| (d, std::cmp::Reverse(*n), c.as_str())))
+        .min()
+        .map(|(_, _, c)| c)
+}
+
+/// Optimal string alignment distance: a swap of two neighbor letters is one edit, as in
+/// "warrnty" and "warranty" (an insert) or "waranty" and "warrnaty". `None` above `limit`.
+fn edit_distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
+    let mut prev2: Vec<usize> = vec![0; b.len() + 1];
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                cur[j] = cur[j].min(prev2[j - 2] + 1);
+            }
+        }
+        if cur.iter().min().is_some_and(|m| *m > limit) {
+            return None;
+        }
+        prev2 = prev;
+        prev = cur;
+    }
+    Some(prev[b.len()]).filter(|d| *d <= limit)
 }
 
 fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
@@ -982,6 +1091,193 @@ mod tests {
         assert!(only_notes_changed(FILE, swapped).is_err());
         // A section that is new.
         assert!(only_notes_changed(FILE, &format!("{good}\n## Extra\n\nx\n")).is_err());
+    }
+
+    fn corpus(words: &[(&str, usize)]) -> HashMap<String, usize> {
+        words.iter().map(|(w, n)| (w.to_string(), *n)).collect()
+    }
+
+    fn chars(s: &str) -> Vec<char> {
+        s.chars().collect()
+    }
+
+    #[test]
+    fn edit_distance_counts_a_swap_as_one_edit_and_stops_at_the_limit() {
+        let d = |a: &str, b: &str, limit| edit_distance(&chars(a), &chars(b), limit);
+        assert_eq!(d("warranty", "warranty", 2), Some(0));
+        assert_eq!(d("warrnaty", "warranty", 2), Some(1), "swap");
+        assert_eq!(d("warrnty", "warranty", 2), Some(1), "one letter missing");
+        assert_eq!(d("waranty", "warranty", 2), Some(1));
+        assert_eq!(d("pricnig", "pricing", 1), Some(1), "swap within the limit of 1");
+        assert_eq!(d("warrxxty", "warranty", 2), Some(2));
+        assert_eq!(d("warrxxty", "warranty", 1), None);
+        assert_eq!(d("abc", "xyz", 2), None);
+    }
+
+    #[test]
+    fn a_word_is_corrected_to_the_closest_library_word_within_the_limit() {
+        let c = corpus(&[("warranty", 5), ("pricing", 9), ("the", 100), ("cat", 3)]);
+        assert_eq!(corrected_query_in("warrnty", &c).as_deref(), Some("warranty"));
+        assert_eq!(corrected_query_in("  WARRNTY  ", &c).as_deref(), Some("warranty"));
+        assert_eq!(corrected_query_in("waranty pricing", &c).as_deref(), Some("warranty pricing"), "known words stay");
+        // Two edits for a word of 5 letters or more.
+        assert_eq!(corrected_query_in("prcng", &c).as_deref(), Some("pricing"));
+        // Three edits are too many.
+        assert_eq!(corrected_query_in("prcg", &c), None);
+        assert_eq!(corrected_query_in("zebra", &c), None);
+    }
+
+    #[test]
+    fn the_length_rules_hold() {
+        let c = corpus(&[("the", 100), ("cats", 4), ("warranty", 5)]);
+        // 3 and 4 letters: one edit.
+        assert_eq!(corrected_query_in("tha", &c).as_deref(), Some("the"));
+        assert_eq!(corrected_query_in("cts", &c).as_deref(), Some("cats"));
+        assert_eq!(corrected_query_in("cxt", &c), None, "two edits from cats");
+        assert_eq!(corrected_query_in("tqq", &c), None);
+        // Fewer than 3 letters, and words with a digit or a sign, are left alone.
+        assert_eq!(corrected_query_in("th", &c), None);
+        assert_eq!(corrected_query_in("q3", &c), None);
+        assert_eq!(corrected_query_in("tha3", &c), None);
+        assert_eq!(corrected_query_in("tha?", &c), None);
+    }
+
+    #[test]
+    fn a_word_in_the_library_is_not_replaced_and_ties_go_to_the_more_frequent_word() {
+        // "tan" is a word of the library, and "can" is as close to it as "tan" is to "man".
+        let c = corpus(&[("tan", 1), ("can", 50), ("man", 2), ("fan", 50)]);
+        assert_eq!(corrected_query_in("tan", &c), None);
+        // "wan" is one edit from all four. The tie goes to the more frequent word, then to the
+        // alphabetical one.
+        assert_eq!(corrected_query_in("wan", &c).as_deref(), Some("can"));
+        let c = corpus(&[("tan", 1), ("man", 2)]);
+        assert_eq!(corrected_query_in("wan", &c).as_deref(), Some("man"));
+        // A nearer word beats a more frequent one.
+        let c = corpus(&[("warranty", 1), ("warrants", 9)]);
+        assert_eq!(corrected_query_in("warrnty", &c).as_deref(), Some("warranty"));
+    }
+
+    /// A library in a temp folder, as the list that `search_in` takes.
+    fn library_of(name: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut out = Vec::new();
+        for (file, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {file}\ntype: meeting\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_file(&path));
+        }
+        (dir, out)
+    }
+
+    #[test]
+    fn search_answers_with_no_correction_when_the_query_has_hits() {
+        let (dir, meetings) = library_of("hits", &[("a.md", "the warranty runs two years"), ("b.md", "pricing was agreed")]);
+        let r = search_in(&meetings, "warranty");
+        assert_eq!(r.hits.len(), 1);
+        assert_eq!(r.corrected, None);
+        // A word that has hits is not corrected even when a near word exists.
+        let r = search_in(&meetings, "warrant");
+        assert_eq!((r.hits.len(), r.corrected), (1, None), "a substring is a hit");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_corrects_a_typo_only_when_nothing_matches() {
+        let (dir, meetings) = library_of("typo", &[("a.md", "the warranty runs two years"), ("b.md", "pricing was agreed")]);
+        let r = search_in(&meetings, "warrnty");
+        assert_eq!(r.corrected.as_deref(), Some("warranty"));
+        assert_eq!(r.hits.len(), 1);
+        assert!(r.hits[0].excerpt.contains("warranty"));
+        // No word is near: no correction, no hits.
+        let r = search_in(&meetings, "zebrafish");
+        assert_eq!((r.hits.len(), r.corrected), (0, None));
+        // A word that is in the library but does not match as a phrase: no word changes.
+        let r = search_in(&meetings, "pricing warranty");
+        assert_eq!((r.hits.len(), r.corrected), (0, None));
+        // The empty query finds nothing and corrects nothing.
+        let r = search_in(&meetings, "  ");
+        assert_eq!((r.hits.len(), r.corrected), (0, None));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_correction_that_finds_nothing_is_not_shown() {
+        // "warrnty" becomes "warranty", but no file holds "warranty zzz".
+        let (dir, meetings) = library_of("nohit", &[("a.md", "the warranty runs two years"), ("b.md", "zzz")]);
+        let r = search_in(&meetings, "warrnty zzz");
+        assert_eq!((r.hits.len(), r.corrected), (0, None));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_results_serialize_with_a_corrected_field() {
+        let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None }).unwrap();
+        assert_eq!(none, serde_json::json!({ "hits": [], "corrected": null }));
+        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into() }], corrected: Some("warranty".into()) };
+        let some = serde_json::to_value(some).unwrap();
+        assert_eq!(some["corrected"], "warranty");
+        assert_eq!(some["hits"][0]["path"], "/a.md");
+    }
+
+    /// Cost of D93 on a library of 300 files of 8 to 15 KB of generated text. Run with
+    /// `cargo test search_cost -- --ignored --nocapture`. The numbers depend on the build.
+    #[test]
+    #[ignore]
+    fn search_cost_on_300_files() {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let syl = ["ba", "ke", "lo", "mi", "ra", "su", "ti", "vo", "nu", "de", "fa", "gi", "ho", "ju", "ka", "ne", "pa", "qui", "ro", "sa"];
+        // 20,000 words of 2 to 4 syllables, with a skewed pick so some words are common.
+        let vocab: Vec<String> = (0..20_000).map(|_| (0..2 + next(3)).map(|_| syl[next(syl.len())]).collect::<String>()).collect();
+        let dir = std::env::temp_dir().join(format!("margin-search-cost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut meetings = Vec::new();
+        let mut bytes = 0;
+        for i in 0..300 {
+            let target = 8_000 + next(7_000);
+            let mut body = String::new();
+            let mut line = String::new();
+            while body.len() < target {
+                // Squaring a uniform pick favors the low indexes, so some words are common.
+                let pick = next(vocab.len());
+                line.push_str(&vocab[pick * pick / vocab.len()]);
+                line.push(' ');
+                if line.len() > 90 {
+                    body.push_str(&format!("[SPEAKER_0 0:{:02}] {}\n", next(60), line.trim_end()));
+                    line.clear();
+                }
+            }
+            let path = dir.join(format!("m{i:03}.md"));
+            std::fs::write(&path, format!("---\ntitle: Meeting {i}\ntype: meeting\n---\n\n## Transcript\n\n{body}")).unwrap();
+            bytes += body.len();
+            meetings.extend(summarize_file(&path));
+        }
+        // A word that is in the library, one with a letter dropped, and one that is far from all.
+        let known = vocab.iter().skip(400).find(|w| w.len() >= 8).unwrap().clone();
+        let typo = format!("{}{}", &known[..known.len() - 3], &known[known.len() - 2..]);
+        let time = |query: &str| {
+            let mut runs = Vec::new();
+            let mut last = None;
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                last = Some(search_in(&meetings, query));
+                runs.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            runs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let r = last.unwrap();
+            println!("{query:>14}: median {:7.1} ms, min {:7.1} ms, hits {}, corrected {:?}", runs[2], runs[0], r.hits.len(), r.corrected);
+        };
+        println!("{} files, {} KB of text, {} distinct words in the files", meetings.len(), bytes / 1024, corpus_words(&meetings).len());
+        time(&known);
+        time(&typo);
+        time("qqqqzzzzxxxx");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
