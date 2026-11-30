@@ -1,6 +1,6 @@
 // Run with `bun test`. The zone is fixed, so the results do not depend on the Mac.
 import { describe, expect, test } from "bun:test";
-import { readyText, span, stoppedText, whenParts } from "./times";
+import { eventTime, readyText, span, stoppedText, whenParts } from "./times";
 
 const zone = { locale: "en-GB", timeZone: "Asia/Kolkata" };
 const times = (started: string | null, stopped: string | null, ready: string | null) => ({
@@ -75,5 +75,17 @@ describe("stoppedText", () => {
     expect(stoppedText(stop, now, zone)).toBe("Stopped at 12:24 · 4m 12s ago");
     expect(stoppedText(stop, now + 86_400_000, zone)).toBe("Stopped at Tue 10 Nov, 12:24 · 24h 4m ago");
     expect(stoppedText(null, now, zone)).toBeNull();
+  });
+});
+
+describe("eventTime", () => {
+  test("takes the clock time of a calendar event", () => {
+    expect(eventTime("2026-11-27 10:30")).toBe("10:30");
+    expect(eventTime("2026-11-27 09:05")).toBe("09:05");
+  });
+  test("is empty when the text has no time", () => {
+    expect(eventTime("")).toBe("");
+    expect(eventTime("tomorrow")).toBe("");
+    expect(eventTime("2026-11-27")).toBe("");
   });
 });

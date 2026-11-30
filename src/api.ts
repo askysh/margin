@@ -27,6 +27,16 @@ export interface Settings {
   open_at_login?: boolean;
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
+  /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
+  calendar?: boolean;
+}
+
+/** A calendar event that Margin offers to take notes for. `start` reads "YYYY-MM-DD HH:MM". */
+export interface CalendarOffer {
+  title: string;
+  start: string;
+  url: string | null;
+  attendees: string[];
 }
 
 export interface SettingsOptions {
@@ -366,6 +376,8 @@ export const api = {
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
+  /** Record a call under the event's title. The backend opens its call link only when it is https. */
+  startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),
   recorderView: () => invoke<RecorderView>("recorder_view"),

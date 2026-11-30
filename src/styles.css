@@ -272,6 +272,8 @@ button { cursor: default; }
 /* The OneDrive note (Windows). A span, so that it can sit in the help text of a row. */
 .onedrive-note { display: block; }
 .onedrive-note.set-help { margin-top: 4px; }
+.ob-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 14px 0 4px; padding: 12px 16px; border: 1px solid var(--hair); border-radius: 11px; background: var(--sheet); font-size: 13.5px; line-height: 1.45; color: var(--ink-2); cursor: pointer; }
+.ob-toggle .switch { margin-top: 2px; }
 .ob-actions { margin-top: 28px; display: flex; align-items: center; gap: 14px; }
 .ob-key { font-size: 12px; color: var(--pencil); }
 .ob-foot { margin-top: 30px; width: 100%; }
