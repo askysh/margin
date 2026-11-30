@@ -81,6 +81,29 @@ fn wait_for_answer(
     }
 }
 
+/// What a save that turns the switch on gets from the QA bridge and the developer CLI.
+/// They never raise a macOS prompt (D11), so they never call `request`.
+pub const REFUSED_IN_BRIDGE: &str = "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app.";
+
+/// The asker for a caller that has no app: it refuses.
+pub fn refuse_in_bridge() -> Result<Access, String> {
+    Err(REFUSED_IN_BRIDGE.into())
+}
+
+/// Decides whether a save may go on. `want` is the switch in the save, `is_on` the stored
+/// value. Only a change from off to on asks. Only `Granted` lets the save go on. Any other
+/// answer returns its message, and the caller saves nothing. `ask` is `request` in the
+/// app. A test passes a fake, because the real one raises a macOS prompt.
+pub fn gate(want: Option<bool>, is_on: bool, ask: impl FnOnce() -> Result<Access, String>) -> Result<(), String> {
+    if want != Some(true) || is_on {
+        return Ok(());
+    }
+    match ask()? {
+        Access::Granted => Ok(()),
+        other => Err(other.message().unwrap_or("Margin cannot read the calendar on this computer.").to_string()),
+    }
+}
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     /// `calendar/calendar-access.swift`. Main thread only. False when no prompt will show.
@@ -155,6 +178,34 @@ mod tests {
         assert_eq!(answer, Access::NoAnswer);
         // One read at 0 s, then one after each of the 120 one-second sleeps.
         assert_eq!(reads, 121);
+    }
+
+    fn never() -> Result<Access, String> {
+        panic!("the save must not ask");
+    }
+
+    #[test]
+    fn only_a_change_to_on_asks() {
+        assert_eq!(gate(None, false, never), Ok(()));
+        assert_eq!(gate(Some(false), false, never), Ok(()));
+        assert_eq!(gate(Some(false), true, never), Ok(()), "turning off never asks");
+        assert_eq!(gate(Some(true), true, never), Ok(()), "a save that repeats the stored on asks nothing");
+    }
+
+    #[test]
+    fn only_granted_access_lets_the_save_go_on() {
+        assert_eq!(gate(Some(true), false, || Ok(Access::Granted)), Ok(()));
+        for access in [Access::Denied, Access::Restricted, Access::WriteOnly, Access::NoAnswer, Access::Unavailable] {
+            assert_eq!(gate(Some(true), false, || Ok(access)), Err(access.message().unwrap().to_string()), "{access:?}");
+        }
+    }
+
+    #[test]
+    fn the_bridge_refuses_and_never_asks() {
+        assert_eq!(gate(Some(true), false, refuse_in_bridge), Err(REFUSED_IN_BRIDGE.to_string()));
+        // Off, or already on, the bridge saves as before.
+        assert_eq!(gate(Some(false), true, refuse_in_bridge), Ok(()));
+        assert_eq!(gate(Some(true), true, refuse_in_bridge), Ok(()));
     }
 
     #[test]

@@ -134,6 +134,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if let Some(engine) = args.get(2) {
                 let mut s = corecfg::settings(&cfg);
                 s.summary_engine = engine.clone();
+                // The CLI never asks for Calendars access, so it leaves the calendar alone.
+                s.calendar = None;
                 corecfg::apply(&mut cfg, &s)?;
                 corecfg::save(&mut cfg)?;
             }
