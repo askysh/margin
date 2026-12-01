@@ -49,6 +49,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   models Margin is still getting (D72).
 - A text in Settings that Margin refuses stays in its box, marked invalid, with the reason
   under it, instead of being cleared (D75).
+- Margin builds a patched copy of minutes-core v0.34.2, kept in `vendor/minutes-core`. The
+  patches add the settings that the Hindi + English model and the meeting chunk settings
+  need, each off unless Margin turns it on. Settings → About says "v0.34.2 + Margin
+  patches" (D80).
 
 ### Fixed
 

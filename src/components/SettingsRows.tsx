@@ -98,7 +98,7 @@ export function TextRow({ id, label, help, value, placeholder, onSave }: {
 }) {
   const [draft, setDraft] = useState(value);
   const [refused, setRefused] = useState<string | null>(null);
-  // A refused save sets the value to the draft and then back; the box must not follow it back.
+  // A refused save sets the value to the draft and then back. The box must not follow it back.
   const attempt = useRef<{ text: string; base: string } | null>(null);
   useEffect(() => {
     const own = attempt.current;
