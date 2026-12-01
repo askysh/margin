@@ -1195,7 +1195,7 @@ mod tests {
     fn the_core_pin_in_cargo_toml_matches_the_lock() {
         let refs: Vec<String> = include_str!("../Cargo.toml")
             .lines()
-            .filter(|l| l.starts_with("minutes-core = "))
+            .filter(|l| l.starts_with("minutes-core = ") && !l.contains("path = "))
             .map(|l| {
                 let at = l.find("tag = \"").map(|i| i + 7).or_else(|| l.find("rev = \"").map(|i| i + 7)).expect("tag or rev on a minutes-core line");
                 l[at..].split('"').next().unwrap().to_string()
@@ -1205,10 +1205,20 @@ mod tests {
         assert!(refs.iter().all(|r| r == &refs[0]), "the minutes-core lines of Cargo.toml disagree: {refs:?}");
         let lock = include_str!("../Cargo.lock");
         let entry = lock.split("[[package]]").find(|b| b.lines().any(|l| l == "name = \"minutes-core\"")).expect("minutes-core in Cargo.lock");
-        let source = entry.lines().find_map(|l| l.strip_prefix("source = \"")?.strip_suffix('"')).expect("source of minutes-core in Cargo.lock");
-        let (spec, sha) = source.rsplit_once('#').expect("a commit in the lock's source");
-        let pinned = spec.rsplit_once(['=']).expect("a tag or rev in the lock's source").1;
-        assert_eq!(refs[0], pinned, "Cargo.toml and Cargo.lock pin different minutes-core refs");
+        let (pinned, sha) = match entry.lines().find_map(|l| l.strip_prefix("source = \"")?.strip_suffix('"')) {
+            Some(source) => {
+                let (spec, sha) = source.rsplit_once('#').expect("a commit in the lock's source");
+                (spec.rsplit_once(['=']).expect("a tag or rev in the lock's source").1.to_string(), sha.to_string())
+            }
+            // The vendored core (DECISIONS.md D80) has no source. Its manifest names the ref.
+            None => {
+                let manifest = include_str!("../../vendor/minutes-core/Cargo.toml");
+                let table = manifest.split_once("[workspace.metadata.upstream]").expect("the vendored ref").1;
+                let value = |key: &str| table.lines().find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix("= \"")?.strip_suffix('"')).expect(key).to_string();
+                (value("tag"), value("commit"))
+            }
+        };
+        assert_eq!(refs[0], pinned, "Cargo.toml and Cargo.lock (or the vendored core) pin different minutes-core refs");
         assert_eq!(CORE_COMMIT, &sha[..7]);
         assert_eq!(CORE_COMMIT.len(), 7);
     }

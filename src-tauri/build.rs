@@ -136,15 +136,42 @@ fn core_version() {
     let value = |key: &str| {
         entry.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"')).unwrap_or_else(|| panic!("the minutes-core entry of Cargo.lock has no `{key}`"))
     };
-    let (version, source) = (value("version"), value("source"));
-    // source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#<40-character sha>"
-    let (spec, sha) = source.rsplit_once('#').unwrap_or_else(|| panic!("minutes-core source in Cargo.lock has no commit: {source}"));
-    assert!(sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()), "minutes-core commit in Cargo.lock is not a sha: {sha}");
-    let sha7 = &sha[..7];
-    let label = match spec.split_once("?tag=") {
-        Some((_, tag)) => tag.to_string(),
-        None => format!("{version} + {sha7}"),
+    let version = value("version");
+    let has_source = entry.lines().any(|l| l.starts_with("source = "));
+    let (label, sha) = if has_source {
+        let source = value("source");
+        // source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#<40-character sha>"
+        let (spec, sha) = source.rsplit_once('#').unwrap_or_else(|| panic!("minutes-core source in Cargo.lock has no commit: {source}"));
+        let label = spec.split_once("?tag=").map(|(_, tag)| tag.to_string());
+        (label, sha.to_string())
+    } else {
+        // The vendored, patched core (DECISIONS.md D80): a path package with no source.
+        let (tag, commit) = vendored_upstream_ref(&dir);
+        (Some(format!("{tag} + Margin patches")), commit)
     };
+    assert!(sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()), "minutes-core commit is not a sha: {sha}");
+    let sha7 = &sha[..7];
+    let label = label.unwrap_or_else(|| format!("{version} + {sha7}"));
     println!("cargo:rustc-env=MARGIN_CORE_COMMIT={sha7}");
     println!("cargo:rustc-env=MARGIN_CORE_LABEL={label}");
+}
+
+/// The upstream tag and commit of the vendored minutes-core, from
+/// `[workspace.metadata.upstream]` of `vendor/minutes-core/Cargo.toml`.
+fn vendored_upstream_ref(manifest_dir: &str) -> (String, String) {
+    let path = std::path::Path::new(manifest_dir).join("../vendor/minutes-core/Cargo.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let manifest = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("minutes-core is a path package, but {} cannot be read: {e}", path.display()));
+    let table = manifest
+        .split_once("[workspace.metadata.upstream]")
+        .map(|(_, rest)| rest.split("\n[").next().unwrap_or(rest))
+        .unwrap_or_else(|| panic!("{} has no [workspace.metadata.upstream]", path.display()));
+    let value = |key: &str| {
+        table
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix("= \"")?.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("[workspace.metadata.upstream] of {} has no `{key}`", path.display()))
+            .to_string()
+    };
+    (value("tag"), value("commit"))
 }

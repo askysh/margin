@@ -3020,7 +3020,6 @@ dependencies = [
 [[package]]
 name = "minutes-core"
 version = "0.34.2"
-source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#1eeef6d0c98c20edb9e11188bf039bc6a0f14e54"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -6699,7 +6698,6 @@ dependencies = [
 [[package]]
 name = "whisper-guard"
 version = "0.3.3"
-source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#1eeef6d0c98c20edb9e11188bf039bc6a0f14e54"
 dependencies = [
  "tracing",
  "whisper-rs",
