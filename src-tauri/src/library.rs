@@ -221,7 +221,7 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         .unwrap_or_default();
     Some(MeetingSummary {
         path: path.display().to_string(),
-        title: str_field(&fm, "title").unwrap_or_else(|| file_title(path)),
+        title: str_field(&fm, "title").map_or_else(|| file_title(path), |t| if is_core_cut_title(&t) { tidy_title(&t) } else { t }),
         date: str_field(&fm, "date"),
         duration: str_field(&fm, "duration"),
         kind: str_field(&fm, "type").unwrap_or_else(|| "meeting".into()),
@@ -903,6 +903,59 @@ pub fn obsidian_vault_for(path: &Path) -> Option<PathBuf> {
     path.ancestors().skip(1).find(|dir| dir.join(".obsidian").is_dir()).map(Path::to_path_buf)
 }
 
+/// Core cuts a title at 57 characters and adds "..." (60 in all), in the middle of a word.
+const CORE_CUT_TITLE_CHARS: usize = 60;
+
+const TITLE_TAIL_WORDS: &[&str] = &["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with", "i", "you", "is", "am", "but", "so"];
+
+pub fn is_core_cut_title(title: &str) -> bool {
+    title.chars().count() == CORE_CUT_TITLE_CHARS && title.ends_with("...")
+}
+
+/// A machine title never ends with "..." (D92). Core's own cut (exactly 60 characters ending
+/// in "...") leaves half a word, so that word goes, and then dangling "in", "a", "the", so
+/// "...Giving You a Split in Ca..." reads "...Giving You a Split". Any other ellipsis is only
+/// removed.
+pub fn tidy_title(title: &str) -> String {
+    let title = title.trim();
+    let Some(body) = title.strip_suffix("...").or_else(|| title.strip_suffix('…')) else { return title.to_string() };
+    if !is_core_cut_title(title) {
+        return body.trim().trim_end_matches([',', ';', ':', '-', '.']).to_string();
+    }
+    let mut words: Vec<&str> = body.split_whitespace().collect();
+    if !body.ends_with(char::is_whitespace) {
+        words.pop();
+    }
+    let dangling = |w: &&str| {
+        let bare = w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        bare.is_empty() || TITLE_TAIL_WORDS.contains(&bare.as_str())
+    };
+    while words.last().is_some_and(dangling) {
+        words.pop();
+    }
+    let tidy = words.join(" ");
+    match tidy.trim_end_matches([',', ';', ':', '-', ' ']) {
+        "" => body.trim().to_string(),
+        cut => cut.to_string(),
+    }
+}
+
+/// The title of a new meeting, cut at a word when it ends with "..." (D92). Only the
+/// frontmatter title changes. Returns true when the title changed.
+pub fn tidy_title_in_file(path: &Path) -> Result<bool, String> {
+    crate::fsutil::with_file_lock(path, || {
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let title = str_field(&frontmatter(&content).0, "title").unwrap_or_default();
+        let tidy = tidy_title(&title);
+        if tidy == title || tidy.is_empty() {
+            return Ok(false);
+        }
+        let updated = crate::frontmatter::edit(&content, |fm| fm.title = tidy)?;
+        write_if_changed(path, &content, &updated)?;
+        Ok(true)
+    })
+}
+
 /// Move a meeting and its audio and sidecars to the Trash.
 pub fn trash(path: &Path) -> Result<(), String> {
     ensure_inside_output(path)?;
@@ -1186,6 +1239,33 @@ mod tests {
         let r = search_in(&meetings, "warrant");
         assert_eq!((r.hits.len(), r.corrected), (1, None), "a substring is a hit");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn titles_never_end_with_dots() {
+        let cut = "I Have Kept People in Love, I Am Giving You a Split in Ca...";
+        assert!(is_core_cut_title(cut));
+        assert_eq!(tidy_title(cut), "I Have Kept People in Love, I Am Giving You a Split");
+        assert_eq!(tidy_title("Wait for it..."), "Wait for it");
+        assert_eq!(tidy_title("Warranty flow…"), "Warranty flow");
+        assert_eq!(tidy_title("Q3 Pricing Review"), "Q3 Pricing Review");
+        assert_eq!(tidy_title("..."), "");
+        assert!(!tidy_title(cut).ends_with('.'));
+    }
+
+    #[test]
+    fn a_core_cut_title_reads_whole_in_the_library_and_in_the_file() {
+        let cut = "I Have Kept People in Love, I Am Giving You a Split in Ca...";
+        let dir = std::env::temp_dir().join(format!("margin-cut-title-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("m.md");
+        std::fs::write(&file, format!("---\ntitle: {cut}\ntype: meeting\ndate: 2026-11-26\nduration: 1m\naliases:\n- kept\n---\n\n## Transcript\n\n[A 0:00] hello there\n")).unwrap();
+        assert_eq!(summarize_file(&file).unwrap().title, "I Have Kept People in Love, I Am Giving You a Split");
+        assert!(tidy_title_in_file(&file).unwrap());
+        let content = std::fs::read_to_string(&file).unwrap();
+        assert!(content.contains("Giving You a Split\n") && content.contains("aliases:\n- kept\n"), "{content}");
+        assert!(!tidy_title_in_file(&file).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

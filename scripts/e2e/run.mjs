@@ -877,6 +877,23 @@ if (summaries !== "none") {
     assert(fs.existsSync(path.join(meetingsDir, file)), "the file was renamed");
     await page.locator(".row").filter({ hasText: "The team reviewed the onboarding launch plan" }).first().waitFor({ timeout: 10000 });
   });
+  await check("Summarize again never renames a meeting, even one named from its opening words (D92)", async () => {
+    const file = meetingFiles().find((x) => fs.readFileSync(path.join(meetingsDir, x), "utf8").includes("title: The team reviewed the onboarding launch plan"));
+    assert(file, "no meeting named from its summary");
+    const md = path.join(meetingsDir, file);
+    // A title that reads like core's: the opening words of the transcript.
+    const opening = (fs.readFileSync(md, "utf8").match(/^\[[^\]]+\] (.+)$/m) || [])[1]?.split(/\s+/).slice(0, 4).join(" ");
+    assert(opening && opening.split(" ").length >= 2, `no opening words: ${opening}`);
+    await page.locator(".row").filter({ hasText: "The team reviewed the onboarding launch plan" }).first().click();
+    const titleBox = page.getByLabel("Meeting title");
+    await titleBox.fill(opening);
+    await titleBox.press("Enter");
+    await page.locator(".row-title", { hasText: opening }).first().waitFor({ timeout: 5000 });
+    await button("Summarize again").click();
+    await page.locator(".toast").filter({ hasText: /Summary updated|failed|nothing/ }).waitFor({ timeout: 120000 });
+    const now = (fs.readFileSync(md, "utf8").match(/^title: (.*)$/m) || [])[1];
+    assert(now?.replace(/^"|"$/g, "") === opening, `Summarize again renamed "${opening}" to "${now}"`);
+  });
 }
 
 // ---------------------------------------------------------------- settings parity

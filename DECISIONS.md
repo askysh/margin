@@ -1983,7 +1983,9 @@ decision says what differs from the pull request.
   D92) are not ported.
 - Revised (1 Dec 2026): the silence scrub, the no-speech rule and the title rules are now
   ported (D71, D90, D91, D92). The scrub runs before the summary, and the chatter rule here
-  runs after it.
+  runs after it. The vendored core's prompt rule (UPSTREAM-PATCHES #31,
+  `summarization.no_lead_in`) is now on as well, so the model is asked not to write the
+  lines that this rule removes.
 - New fact: a summary began "Based on the transcript provided, here is a structured summary
   of ...". The model answered in free text, and core stores that as `## Summary`. The prompt
   is core's, so Margin does not edit it.
@@ -2010,8 +2012,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   With thinking on, Margin's summaries failed on both test meetings.
 - Options: tell people to pick another model (the old message), an Ollama Modelfile (it
   cannot set `think`), a core patch, or a forwarder.
-- Pick: **a forwarder** (`ollama_proxy.rs`). For one summary call, Margin starts it on a
-  free local port and points an in-memory copy of the config at it. It adds
+- Pick: **a forwarder** (`ollama_proxy.rs`). For one summary or title call, Margin starts
+  it on a free local port and points an in-memory copy of the config at it. It adds
   `"think": false` to `/api/generate` and `/api/chat` and passes everything else through.
   It gives up after 115 s, before core's 2 minutes, so a timed-out summary does not leave
   the model busy for the next try. The config file does not change.
@@ -2166,3 +2168,24 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   cleaning (D70).
 - Cost: Margin Desk can make tasks from a made-up line, and with summaries off the wiki can
   get its people. Fix this before the hook is on by default.
+
+### D92. A title is the event's, the user's, or the summary's, and a machine title never ends in "..."
+- From pull request 25, with its final review (28 Nov 2026). Differs: a title the user types
+  is kept as typed, also with "..." at its end. The pull request also cut it in `set_title`.
+  The cut title is written through `frontmatter.rs`, so keys that core does not know stay.
+- Verified by reading: Start notes (D67) records under the calendar event's title, so the
+  job has a title at Stop and keeps it. Core titles an untitled meeting with the first words
+  spoken and cuts it at 57 characters plus "..." (`finalize_title`).
+- Renames are not tracked anywhere: `set_title` writes the frontmatter. D59's guard was "the
+  title still equals what Stop left".
+- Pick: only the automatic first summary of a newly finished meeting replaces a title, and
+  only when it is the Stop fallback, core's 60-character cut, or two or more words that are
+  the opening words of the transcript. A meeting with a calendar event keeps the event's
+  title. *Summarize* and *Summarize again* never rename, since the user may have typed a
+  title that matches the opening words. The title is checked again after the model runs,
+  and the title call goes through the forwarder of D69.
+- Margin cuts a title that core ended with "..." at a word boundary when the meeting is
+  ready (also with summaries off), and the library shows it cut. A title from the summary
+  loses a trailing "..." or "…".
+- Cost: a title typed as the opening words of the speech before the first summary is taken
+  for the machine's.

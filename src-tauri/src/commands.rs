@@ -464,8 +464,10 @@ pub mod ops {
 
     /// `after_processing`: the automatic first summary of a newly finished meeting. Only it
     /// updates the knowledge wiki, because core appends a log entry on every update, so
-    /// Summarize again would add a duplicate line (D70). `fallback_title`: the title Stop left
-    /// on a meeting that had none (D59).
+    /// Summarize again would add a duplicate line (D70). Only it may replace a machine title
+    /// (D92): a title the user typed can match the opening words, and a Summarize they click
+    /// must not rename it. `fallback_title`: the title Stop left on a meeting that had none
+    /// (D59).
     pub fn summarize_meeting_with(path: String, after_processing: bool, fallback_title: Option<String>) -> Res<()> {
         let p = PathBuf::from(path);
         library::ensure_inside_output(&p)?;
@@ -538,9 +540,7 @@ pub mod ops {
             return Err("The summary engine returned nothing. Check that it's running, then try again.".into());
         }
         // While the summary still counts as running, so the view reads the file once.
-        if let Some(fallback) = &fallback_title {
-            summaries::title_from_summary(&p, fallback);
-        }
+        summaries::title_from_summary(&p, after_processing, fallback_title.as_deref());
         // After the title, because core's wiki log is append-only and keeps the title it saw.
         if after_processing && cfg.knowledge.enabled {
             let refresh = minutes_core::derived::refresh_derived_views(&p, &cfg, &minutes_core::derived::RefreshOptions { ingest_knowledge: true });

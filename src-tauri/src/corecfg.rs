@@ -183,6 +183,9 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // Summaries run after the meeting is shown (D40), so a long one can take its time:
     // core's 5-minute default cut off Claude on an 80-minute meeting.
     cfg.summarization.agent_timeout_secs = cfg.summarization.agent_timeout_secs.max(900);
+    // The vendored core's prompt rule (UPSTREAM-PATCHES #31): no "Here is a summary" lead-in
+    // and no closing offer. Margin still strips such lines afterwards (D94).
+    cfg.summarization.no_lead_in = true;
     if cfg.summarization.engine.trim().is_empty() {
         cfg.summarization.engine = "none".into();
     }

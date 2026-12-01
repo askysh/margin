@@ -286,17 +286,55 @@ fn file_title(path: &std::path::Path) -> Option<String> {
     serde_yaml::from_str::<minutes_core::markdown::Frontmatter>(fm).ok().map(|f| f.title)
 }
 
-/// Names an untitled meeting from its new summary, with core's title prompt (D59). The
-/// worker runs with summaries off (D40), so core's own title step had no summary and kept
-/// its fallback, such as the first words of the transcript. Only the frontmatter title
-/// changes. The file keeps its name, so links and the job record still find it, as with a
-/// title typed in the meeting view. A title changed since Stop is kept.
-pub fn title_from_summary(path: &std::path::Path, fallback: &str) {
-    let refined = (|| -> Result<Option<String>, String> {
+/// The words of a text, lowercase, without punctuation.
+fn title_words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// Only the automatic first summary of a newly finished meeting renames it, and only when
+/// its title is the machine's (D92). A Summarize click never renames.
+fn wants_new_title(after_processing: bool, fm: &minutes_core::markdown::Frontmatter, body: &str, fallback: Option<&str>) -> bool {
+    after_processing && is_auto_title(fm, body, fallback)
+}
+
+/// The title came from the machine and nobody has changed it (D92). Margin does not record
+/// renames, so this reads the file:
+/// - the title is the fallback that Stop left (`fallback`, set for a meeting started with no
+///   title).
+/// - it is core's cut title that ends with "...", which no one types.
+/// - it is two or more words that are the opening words of the transcript, as core titles an
+///   untitled meeting.
+/// A calendar meeting keeps its event title, and a one-word title is never taken for the
+/// machine's, since "Standup" can be what the user typed.
+fn is_auto_title(fm: &minutes_core::markdown::Frontmatter, body: &str, fallback: Option<&str>) -> bool {
+    if fallback == Some(fm.title.as_str()) {
+        return true;
+    }
+    if fm.calendar_event.is_some() {
+        return false;
+    }
+    if crate::library::is_core_cut_title(&fm.title) {
+        return true;
+    }
+    let title = title_words(&fm.title);
+    if title.len() < 2 {
+        return false;
+    }
+    let opening: Vec<String> = crate::library::parse_transcript(body).iter().take(3).flat_map(|t| title_words(&t.text)).take(40).collect();
+    (0..=3).any(|skip| opening.get(skip..).is_some_and(|rest| rest.starts_with(&title)))
+}
+
+/// Names a meeting whose title is the machine's from its new summary, with core's title
+/// prompt (D59, D92). The worker runs with summaries off (D40), so core's own title step had
+/// no summary and kept its fallback, such as the first words of the transcript. Only the
+/// frontmatter title changes. The file keeps its name, so links and the job record still find
+/// it, as with a title typed in the meeting view. A title changed while the model ran is kept.
+pub fn title_from_summary(path: &std::path::Path, after_processing: bool, fallback: Option<&str>) {
+    let refined = (|| -> Result<Option<(String, String)>, String> {
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
         let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
-        if fm.title != fallback {
+        if !wants_new_title(after_processing, &fm, body, fallback) {
             return Ok(None);
         }
         let Some(text) = crate::library::sections(body).into_iter().find(|s| s.heading == "Summary").map(|s| s.body) else {
@@ -312,23 +350,24 @@ pub fn title_from_summary(path: &std::path::Path, fallback: &str) {
             key_points: vec![],
             participants: fm.attendees.clone(),
         };
-        let cfg = crate::corecfg::load();
+        let mut cfg = crate::corecfg::load();
+        let _forwarder = crate::ollama_proxy::fast_ollama(&mut cfg);
         let answer = minutes_core::summarize::refine_title(&text, &summary, &fm.entities, &cfg).map_err(|e| e.to_string())?;
-        Ok(clean_title(&answer.title))
+        Ok(clean_title(&answer.title).map(|title| (fm.title, title)))
     })();
     match refined {
-        Ok(Some(title)) => {
-            // The user may have renamed it while the model ran: check again under the lock.
-            if file_title(path).as_deref() != Some(fallback) {
+        Ok(Some((before, title))) => {
+            // The user may have renamed it while the model ran.
+            if file_title(path).as_deref() != Some(before.as_str()) {
                 return;
             }
             match crate::library::set_title(path, &title) {
                 // The run's last summary-status event, after this, makes the view read it.
-                Ok(()) => tracing::info!("named an untitled meeting from its summary"),
+                Ok(()) => tracing::info!("named a meeting from its summary"),
                 Err(error) => tracing::warn!(%error, "could not set the title from the summary"),
             }
         }
-        Ok(None) => tracing::info!("no title from the summary; the meeting keeps its title"),
+        Ok(None) => tracing::info!("no new title from the summary; the meeting keeps its title"),
         Err(error) => tracing::warn!(%error, "title from the summary failed"),
     }
 }
@@ -433,7 +472,7 @@ fn clean_title(answer: &str) -> Option<String> {
     let line = answer.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = ["Title:", "title:", "Meeting title:"].iter().fold(line, |l, p| l.strip_prefix(p).unwrap_or(l)).trim();
     let wrap = |c: char| matches!(c, '"' | '\'' | '`' | '*' | '#' | '-') || c.is_whitespace();
-    let title = line.trim_start_matches(wrap).trim_end_matches(|c: char| wrap(c) || matches!(c, '.' | ':' | ';'));
+    let title = line.trim_start_matches(wrap).trim_end_matches(|c: char| wrap(c) || matches!(c, '.' | '…' | ':' | ';'));
     let words = title.split_whitespace().count();
     let lower = title.to_lowercase();
     let chatty = ["here", "i ", "i'", "sure", "certainly", "based on", "the title"].iter().any(|p| lower.starts_with(p));
@@ -483,6 +522,43 @@ mod tests {
         assert_eq!(super::node_version(std::path::Path::new("/opt/homebrew/opt/node@22")), 22);
         assert_eq!(super::node_version(std::path::Path::new("/x/.nvm/versions/node/v20.11.0")), 20);
         assert_eq!(super::node_version(std::path::Path::new("/opt/homebrew/opt/node")), 0);
+    }
+
+    fn fm(title: &str, calendar: bool) -> minutes_core::markdown::Frontmatter {
+        let cal = if calendar { "calendar_event: Standup 10:00\n" } else { "" };
+        serde_yaml::from_str(&format!("title: \"{title}\"\ntype: meeting\ndate: 2026-11-26\nduration: 1m\n{cal}")).unwrap()
+    }
+
+    const BODY: &str = "\n## Transcript\n\n[SPEAKER_1 0:00] I have kept people in love, I am giving you a split in cash.\n[SPEAKER_1 0:09] And then we go.\n";
+
+    #[test]
+    fn a_title_made_from_the_opening_words_is_the_machines() {
+        assert!(super::is_auto_title(&fm("I Have Kept People in Love", false), BODY, None));
+        assert!(super::is_auto_title(&fm("Have Kept People", false), BODY, None));
+        assert!(super::is_auto_title(&fm("Stop Here", false), BODY, Some("Stop Here")));
+        assert!(super::is_auto_title(&fm("I Have Kept People in Love, I Am Giving You a Split in Ca...", false), "", None));
+    }
+
+    #[test]
+    fn a_title_the_user_may_have_typed_or_the_calendar_gave_is_not_replaced() {
+        assert!(!super::is_auto_title(&fm("Q3 Pricing Review", false), BODY, None));
+        assert!(!super::is_auto_title(&fm("I", false), BODY, None));
+        assert!(!super::is_auto_title(&fm("I Have Kept People in Love", true), BODY, None), "the calendar event's title wins");
+        assert!(!super::is_auto_title(&fm("Wait for it...", false), BODY, None));
+    }
+
+    #[test]
+    fn a_summarize_click_never_renames_the_meeting() {
+        let typed = fm("I Have Kept People in Love", false);
+        assert!(!super::wants_new_title(false, &typed, BODY, None), "a title typed as the opening words stays");
+        assert!(!super::wants_new_title(false, &fm("Stop Here", false), BODY, Some("Stop Here")));
+        assert!(super::wants_new_title(true, &typed, BODY, None), "the first summary after processing names it");
+    }
+
+    #[test]
+    fn a_title_answer_never_ends_in_dots() {
+        assert_eq!(clean_title("Warranty Flow for Pump Returns...").as_deref(), Some("Warranty Flow for Pump Returns"));
+        assert_eq!(clean_title("Warranty Flow for Pump Returns…").as_deref(), Some("Warranty Flow for Pump Returns"));
     }
 
     #[test]

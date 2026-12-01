@@ -597,9 +597,10 @@ fn summarize_or_ingest(output: &str, untitled: bool, no_speech: bool) {
     }
 }
 
-/// Before the summary reads the transcript: remove what Whisper made up (D71, D90), and say
-/// so when nothing real is left (D91). Returns true for a meeting with no speech. The worker
-/// synced the derived views (the vault copy) before these edits, so they sync again.
+/// Before the summary reads the transcript: remove what Whisper made up (D71, D90), say so
+/// when nothing real is left (D91), and cut a title that core ended with "..." (D92). Returns
+/// true for a meeting with no speech. The worker synced the derived views (the vault copy)
+/// before these edits, so they sync again.
 fn clean_transcript(path: &Path, untitled: bool) -> bool {
     let removed = crate::scrub::clean_file(path).unwrap_or_else(|error| {
         tracing::warn!(%error, "could not check the transcript for lines Whisper made up");
@@ -612,7 +613,11 @@ fn clean_transcript(path: &Path, untitled: bool) -> bool {
         tracing::warn!(%error, "could not check the meeting for speech");
         false
     });
-    if removed > 0 {
+    let retitled = library::tidy_title_in_file(path).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not cut the title at a word");
+        false
+    });
+    if removed > 0 || retitled {
         let _ = minutes_core::derived::refresh_derived_views(path, &corecfg::load(), &Default::default());
     }
     no_speech

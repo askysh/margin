@@ -59,6 +59,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   "No speech recorded", instead of getting an invented title and summary (D91).
 - A meeting that finished while Margin was closed is cleaned and summarized at the next
   launch. Meetings that were already done are never rewritten (D90).
+- Meeting titles no longer end with "...": a title that core cut is cut at a word. A
+  meeting named from the first words spoken is renamed by its first summary, unless it came
+  from your calendar. *Summarize* and *Summarize again* never rename a meeting (D92).
+- The summary prompt now asks the model not to open with "Here is a summary" or close with
+  an offer (D94).
 
 ## [0.0.12] - 2026-11-30
 
