@@ -796,7 +796,7 @@ mod tests {
         cfg.transcription.model_path = dir.clone();
         s.model = "hinglish".into();
         assert!(apply(&mut cfg, &s).is_err(), "an empty file is not installed, as in models.rs");
-        std::fs::write(dir.join("ggml-hinglish.bin"), b"ggml").unwrap();
+        std::fs::write(dir.join("ggml-hinglish.bin"), crate::models::GGML_MAGIC).unwrap();
         assert!(apply(&mut cfg, &s).is_err(), "a half-copied file is not installed");
         // Sparse: the size rule reads the length, not the blocks.
         std::fs::File::options().write(true).open(dir.join("ggml-hinglish.bin")).unwrap().set_len(MIN_LOCAL_MODEL_BYTES).unwrap();

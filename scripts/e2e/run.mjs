@@ -1187,6 +1187,29 @@ await check("settings: the Hindi + English model is refused without its file, an
   assert(cfgText() === before, "a refused model changed config.toml");
   assert(!fs.existsSync(path.join(marginHome, "language-before-hinglish")), "a refused model left a language behind");
 });
+await check("settings: the Hindi + English file is checked, copied into the models folder, and shown as ready (D104)", async () => {
+  const invoke = async (cmd, args) => (await fetch(`http://127.0.0.1:${port.bridge}/invoke`, { method: "POST", body: JSON.stringify({ cmd, args }) })).json();
+  await openSettings("Transcription");
+  await page.getByText("Not added.").waitFor({ timeout: 5000 });
+  const sparse = (name, head, len) => {
+    const file = path.join(base, name);
+    fs.writeFileSync(file, head);
+    fs.truncateSync(file, len);
+    return file;
+  };
+  const wrong = await invoke("add_local_model", { id: "hinglish", path: sparse("wrong.bin", "GGUF", 500_000_000) });
+  assert(!wrong.ok && /not a whole whisper model/.test(wrong.error), `answer: ${JSON.stringify(wrong)}`);
+  // whisper.cpp's GGML_FILE_MAGIC, little-endian.
+  const added = await invoke("add_local_model", { id: "hinglish", path: sparse("hinglish-source.bin", "lmgg", 500_000_000) });
+  assert(added.ok && added.value.state === "ready" && fs.existsSync(added.value.dest), `answer: ${JSON.stringify(added)}`);
+  await closeSettings();
+  await openSettings("Transcription");
+  await page.getByText("Ready.", { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Use it" }).waitFor({ timeout: 5000 });
+  await closeSettings();
+  // Later checks expect no Hindi + English file.
+  fs.rmSync(added.value.dest);
+});
 await check("settings: Knowledge saves the command to run after each meeting (D70)", async () => {
   await openSettings("Knowledge");
   const box = page.getByLabel("Run this command");

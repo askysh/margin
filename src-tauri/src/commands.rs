@@ -219,6 +219,15 @@ pub mod ops {
         models::download_missing()
     }
 
+    pub fn local_model_status(id: String) -> Res<models::LocalModelStatus> {
+        models::local_model_status(&id)
+    }
+
+    pub fn add_local_model(id: String, path: String) -> Res<models::LocalModelStatus> {
+        tracing::info!("add_local_model {id}");
+        models::add_local_model(&id, Path::new(&path))
+    }
+
     pub fn permissions_state() -> Res<permissions::PermissionState> {
         Ok(permissions::state())
     }
@@ -657,6 +666,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "complete_onboarding" => out(ops::complete_onboarding()),
         "models_status" => out(ops::models_status()),
         "download_models" => out(ops::download_models()),
+        "local_model_status" => out(ops::local_model_status(arg(a, "id")?)),
+        "add_local_model" => out(ops::add_local_model(arg(a, "id")?, arg(a, "path")?)),
         "permissions_state" => out(ops::permissions_state()),
         // The QA bridge must never raise a macOS permission prompt.
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
@@ -749,6 +760,8 @@ pub mod tauri_cmds {
     cmd!(complete_onboarding() -> ());
     cmd!(models_status() -> Vec<models::ModelFile>);
     cmd!(download_models() -> ());
+    cmd!(local_model_status(id: String) -> models::LocalModelStatus);
+    cmd!(add_local_model(id: String, path: String) -> models::LocalModelStatus);
     cmd!(permissions_state() -> permissions::PermissionState);
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());

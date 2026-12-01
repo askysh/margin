@@ -2219,7 +2219,7 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
     come from the final pass's model, and this one cannot keep up live.
   - The live transcript uses Balanced (`small`), as with Best.
 - The model is not on the speech model buttons in Settings or setup, as in the pull
-  request. It is chosen by its id through the settings, for example in `config.toml`.
+  request. Settings and setup add it with a file chooser beside them (D104).
 - Not measured on v0.34.2.
 
 ### D83. Hinglish: which language each model runs with, and what the notices say
@@ -2274,3 +2274,25 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - To do: measure on AMI with v0.34.2, set the pair and the switch from the result, and add
   the line under *Names and words to spell right* that the word list turns conditioning
   back on.
+
+### D104. The Hindi + English model gets a file chooser in Settings and setup
+- New fact (owner, 1 Dec 2026, #35): with D81 the model worked only from a file copied by
+  hand into the models folder, and was chosen by editing `config.toml`. Nobody finds that.
+- Options: a fourth speech model button (it would need a download that does not exist, and
+  the setup control has room for three), a hidden setting, or a row with a file chooser
+  beside the speech model buttons.
+- Pick: a row under the speech model buttons in Settings → Transcription, and a line under
+  *Transcript quality* in setup. Both use the dialog plugin Margin already has.
+  - The row shows the file's state: *Not added*, *Ready* (or *Ready. In use.*), or that the
+    file is not a whole model. *Choose file…* opens the chooser, and *Use it* selects a
+    ready model. Choosing a good file also selects the model.
+  - `add_local_model` checks the chosen file before it writes anything: a regular file, at
+    least 500 MB (D81), and starting with ggml's magic number, which whisper.cpp checks
+    first when it loads a model. It copies the file to `ggml-hinglish.bin.part` in the
+    models folder and renames it at the end, so a refused or broken copy never replaces a
+    working file and never counts as installed. The original stays where it was.
+  - The installed check of D81 now asks for the magic number too, so a large file that is
+    not a model is not taken as ready and the D83 fallback runs at Start instead.
+- Cost: a 1 GB copy uses that much disk again when the source is on another volume. APFS
+  clones it on the same volume. A file with the right header but a broken body still
+  passes, and core's fallback (D83) catches it at load.

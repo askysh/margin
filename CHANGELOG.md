@@ -26,6 +26,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   selected, meetings are transcribed as Hindi, and transcribing during the meeting is off.
   When the file goes missing or breaks, core uses another installed model with your earlier
   language, and Margin says so at Start and when the meeting is ready (D81, D83).
+- Settings → Transcription and setup add the Hindi + English model with a file chooser.
+  Margin checks the file, copies it into the models folder, and shows whether it is added,
+  ready or not a whole model (D104).
 
 ### Changed
 

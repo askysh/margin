@@ -217,6 +217,16 @@ export interface ModelFile {
   local_only: boolean;
 }
 
+/** A model with no download (D81): no file, a file Margin can use, or one it cannot. */
+export type LocalModelState = "missing" | "ready" | "invalid";
+
+export interface LocalModelStatus {
+  id: string;
+  state: LocalModelState;
+  /** Where Margin keeps the file: `ggml-<id>.bin` in the models folder. */
+  dest: string;
+}
+
 export interface ModelProgress {
   id: string;
   downloaded: number;
@@ -387,6 +397,9 @@ export const api = {
   completeOnboarding: () => invoke<void>("complete_onboarding"),
   modelsStatus: () => invoke<ModelFile[]>("models_status"),
   downloadModels: () => invoke<void>("download_models"),
+  localModelStatus: (id: string) => invoke<LocalModelStatus>("local_model_status", { id }),
+  /** Checks the chosen file and copies it into the models folder (D104). */
+  addLocalModel: (id: string, path: string) => invoke<LocalModelStatus>("add_local_model", { id, path }),
   permissions: () => invoke<Permissions>("permissions_state"),
   requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),

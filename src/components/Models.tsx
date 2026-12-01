@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, on, type ModelFile, type ModelProgress } from "../api";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, errorText, on, type LocalModelStatus, type ModelFile, type ModelProgress } from "../api";
+import { HINGLISH } from "../localModel";
 import { bytes } from "../util";
 import { DEVICE } from "../platform";
 
@@ -67,4 +69,29 @@ export function DownloadProgress({ compact, hideWhenReady, pendingNote }: Props)
       )}
     </div>
   );
+}
+
+/** The Hindi + English model file: its state, and a file chooser that checks and copies the
+ * file into the models folder (D104). `onReady` runs once a chosen file is in place. */
+export function useLocalModel(onReady: () => void) {
+  const [status, setStatus] = useState<LocalModelStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.localModelStatus(HINGLISH.id).then(setStatus).catch(() => {}); }, []);
+  const choose = async () => {
+    const chosen = await open({ multiple: false, directory: false, title: "Choose the Hindi + English model file", filters: [{ name: "Whisper model", extensions: ["bin"] }] });
+    if (typeof chosen !== "string") return;
+    setBusy(true);
+    setError(null);
+    try {
+      const placed = await api.addLocalModel(HINGLISH.id, chosen);
+      setStatus(placed);
+      if (placed.state === "ready") onReady();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { status, busy, error, choose };
 }

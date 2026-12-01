@@ -2,7 +2,8 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type Settings, type SettingsOptions } from "../api";
 import { tildify } from "../util";
-import { DownloadProgress, MODEL_CHOICES } from "./Models";
+import { DownloadProgress, MODEL_CHOICES, useLocalModel } from "./Models";
+import { HINGLISH, localModelLine } from "../localModel";
 import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
@@ -161,7 +162,29 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
   );
 }
 
+/** The Hindi + English model has no download, so it gets its own row with a file chooser
+ * beside the speech model buttons (D104). */
+function HinglishRow({ s, save, onAdded }: { s: Settings; save: Save; onAdded: () => void }) {
+  const inUse = s.model === HINGLISH.id;
+  const local = useLocalModel(() => {
+    onAdded();
+    save({ model: HINGLISH.id });
+  });
+  const line = localModelLine(local.status?.state, inUse);
+  return (
+    <Row
+      title={<>{HINGLISH.title} <span className="mono option-size">{HINGLISH.size}</span></>}
+      help={<>{HINGLISH.body} <span className={local.error ? "download-error" : undefined}>{local.error ?? line.status}</span></>}
+    >
+      {line.canUse && <button className="btn btn-quiet" onClick={() => save({ model: HINGLISH.id })}>Use it</button>}
+      <button className="btn btn-quiet" disabled={local.busy} onClick={local.choose}>{local.busy ? "Adding…" : line.action}</button>
+    </Row>
+  );
+}
+
 export function TranscriptionSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+  // A file added while its model is already chosen changes what the download shows.
+  const [filesAdded, setFilesAdded] = useState(0);
   return (
     <>
       <SectionHead title="Transcription" about={`Speech becomes text on this ${DEVICE}. Nothing is uploaded.`} />
@@ -175,8 +198,9 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
               </button>
             ))}
           </div>
-          <DownloadProgress compact key={`${s.model}-${s.speaker_model ?? "legacy"}`} />
+          <DownloadProgress compact key={`${s.model}-${s.speaker_model ?? "legacy"}-${filesAdded}`} />
         </div>
+        <HinglishRow s={s} save={save} onAdded={() => setFilesAdded((n) => n + 1)} />
         <RollingToggle s={s} save={save} />
         {hasGpuSwitch && (
           <ToggleRow

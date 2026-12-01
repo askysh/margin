@@ -177,6 +177,8 @@ fn main() {
             commands::tauri_cmds::complete_onboarding,
             commands::tauri_cmds::models_status,
             commands::tauri_cmds::download_models,
+            commands::tauri_cmds::local_model_status,
+            commands::tauri_cmds::add_local_model,
             commands::tauri_cmds::permissions_state,
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,

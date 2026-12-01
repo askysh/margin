@@ -3,7 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type Backends, type Permissions, type Settings } from "../api";
 import { tildify } from "../util";
 import { Logo } from "./Logo";
-import { DownloadProgress, MODEL_CHOICES } from "./Models";
+import { DownloadProgress, MODEL_CHOICES, useLocalModel } from "./Models";
+import { HINGLISH, localModelLine } from "../localModel";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { SummaryChoice } from "./SummaryChoice";
 import { APP_NAME, CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, ENTER_KEY, hasCalendar, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";
@@ -157,6 +158,8 @@ function StepSetup({ s, onNext, saving }: { s: Settings; onNext: (patch: Partial
 
   const custom = choices !== null && !options.some((o) => o.path === dir);
   const chosenModel = MODEL_CHOICES.find((m) => m.id === model) ?? MODEL_CHOICES[1];
+  const local = useLocalModel(() => setModel(HINGLISH.id));
+  const hinglish = localModelLine(local.status?.state, model === HINGLISH.id);
   return (
     <>
       <h1 className="ob-title">Where should meetings go?</h1>
@@ -183,7 +186,12 @@ function StepSetup({ s, onNext, saving }: { s: Settings; onNext: (patch: Partial
           </button>
         ))}
       </div>
-      <p className="ob-hint">{chosenModel.body} It downloads once, in the background, then works offline.</p>
+      <p className="ob-hint">{model === HINGLISH.id ? HINGLISH.body : `${chosenModel.body} It downloads once, in the background, then works offline.`}</p>
+      <p className="ob-hint">
+        {HINGLISH.title}, for calls mostly in Hindi: {local.error ?? hinglish.status}{" "}
+        {hinglish.canUse && <><button type="button" className="link-btn" onClick={() => setModel(HINGLISH.id)}>Use it</button>{" "}</>}
+        <button type="button" className="link-btn" disabled={local.busy} onClick={local.choose}>{local.busy ? "Adding…" : hinglish.action}</button>
+      </p>
       <Continue disabled={saving} onClick={() => onNext({ output_dir: dir, model })} />
     </>
   );
