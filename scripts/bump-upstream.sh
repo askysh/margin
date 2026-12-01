@@ -82,6 +82,11 @@ if ! grep -q "^ort = { version = \"=${ort}\"" "$manifest"; then
   exit 1
 fi
 
+# Cargo's [patch] builds core from vendor/minutes-core, so the new pin alone changes no code.
+if [[ -d "$root/vendor/minutes-core" ]]; then
+  echo "warning: vendor/minutes-core exists. The build still uses the vendored core. Rebase it onto ${label} with the steps in DECISIONS.md D80." >&2
+fi
+
 if (( ! build )); then
   echo "Files now on minutes-core ${label}. Not built (--no-build)."
   exit 0
