@@ -1129,6 +1129,28 @@ if (summaries === "fake-ollama") {
     assert(text.includes("Always respond in French"), "summary language not sent");
     const md = fs.readFileSync(path.join(meetingsDir, meetingFiles().find((x) => x.includes("qa-follow-up"))), "utf8");
     assert(/^template: meeting$/m.test(md), "meeting not tagged with the template");
+    assert(sent.length > 0 && sent.every((r) => r.think === false), "summary requests did not ask Ollama not to think (D69)");
+  });
+  await check("settings: Answer without thinking first can be turned off (D69)", async () => {
+    await openSettings("Summaries");
+    await toggle(/Answer without thinking first/).uncheck();
+    await settled();
+    await closeSettings();
+    const log = path.join(out, "ollama-requests.log");
+    const lines = () => fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+    const seen = lines().length;
+    await page.locator(".row").filter({ hasText: "QA follow-up" }).first().click();
+    await button("Summarize").click();
+    // The previous check's toast can still be up, so wait for this summary's own requests.
+    for (let i = 0; i < 240 && lines().length <= seen; i += 1) await page.waitForTimeout(500);
+    await page.locator(".toast").filter({ hasText: /Summary added|Summary updated|failed|returned nothing/ }).waitFor({ timeout: 120000 });
+    const sent = lines().slice(seen).map((l) => JSON.parse(l));
+    assert(sent.length > 0, "no summary request after the switch was turned off");
+    assert(sent.every((r) => r.think == null), "think was still sent with the switch off");
+    await openSettings("Summaries");
+    await toggle(/Answer without thinking first/).check();
+    await settled();
+    await closeSettings();
   });
 }
 await check("settings: with speaker separation off, a meeting has no speaker labels", async () => {

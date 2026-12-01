@@ -1992,3 +1992,28 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+## The rest of pull request 25 (0.0.13)
+
+Each decision in this section comes from pull request #25 (author Sumanth Udupi), ported by
+hand onto 0.0.13 with the vendored core of D80. The first line says what differs from the
+pull request, which also drew on its last unmerged session (`wip/ship-session-2026-11-28`).
+
+### D69. Ollama summaries ask the model not to think first, through a local forwarder
+- From pull request 25. Differs: the timeout message suggests the switch only while it is
+  off, from the unmerged session.
+- New fact: core's Ollama request has no `think` field and a fixed 2-minute limit, also at
+  v0.34.2. qwen3.5:4b with thinking off extracts a 13-minute meeting in 42 to 50 seconds.
+  With thinking on, Margin's summaries failed on both test meetings.
+- Options: tell people to pick another model (the old message), an Ollama Modelfile (it
+  cannot set `think`), a core patch, or a forwarder.
+- Pick: **a forwarder** (`ollama_proxy.rs`). For one summary call, Margin starts it on a
+  free local port and points an in-memory copy of the config at it. It adds
+  `"think": false` to `/api/generate` and `/api/chat` and passes everything else through.
+  It gives up after 115 s, before core's 2 minutes, so a timed-out summary does not leave
+  the model busy for the next try. The config file does not change.
+- Settings → Summaries → *Answer without thinking first*, on by default, kept in prefs.json.
+  When a summary times out with the switch off, the message suggests it. With the switch
+  on, it suggests another model or Claude.
+- Why not a core patch: the vendored core could take one, but the forwarder already works
+  and needs no change to the patch set. Remove the forwarder when core sends `think`.

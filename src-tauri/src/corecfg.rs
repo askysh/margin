@@ -59,6 +59,9 @@ pub struct AppSettings {
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
+    /// Ollama summaries answer without thinking first (ollama_proxy.rs). Kept in prefs.json.
+    #[serde(default)]
+    pub ollama_fast: Option<bool>,
     /// Start notes from my calendar (calendar_watch.rs). Core's `[calendar]` section holds
     /// it. Turning it on needs Calendars access, so `commands.rs` asks first (D67).
     #[serde(default)]
@@ -198,6 +201,7 @@ pub fn settings(cfg: &Config) -> AppSettings {
         summary_instructions: None,
         open_at_login: None,
         rolling_transcription: None,
+        ollama_fast: None,
         calendar: Some(cfg.calendar.enabled),
     }
 }

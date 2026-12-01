@@ -27,6 +27,8 @@ export interface Settings {
   open_at_login?: boolean;
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
+  /** Ollama summaries answer without thinking first. On by default (D69). */
+  ollama_fast?: boolean;
   /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
   calendar?: boolean;
 }

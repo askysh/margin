@@ -35,6 +35,7 @@ mod notepad;
 #[path = "notepad_plain.rs"]
 mod notepad;
 mod notify;
+mod ollama_proxy;
 mod paths;
 mod permissions;
 mod piece_cut;

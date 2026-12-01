@@ -242,6 +242,14 @@ export function SummariesSection({ s, save, options, backends }: SettingsView) {
 function SummaryOptions({ s, options, save }: { s: Settings; options: SettingsOptions | null; save: Save }) {
   return (
     <Card>
+      {s.summary_engine === "ollama" && (
+        <ToggleRow
+          title="Answer without thinking first"
+          help="Models such as qwen3 think before they answer, and often run past the 2-minute limit for a summary. With this on, they answer at once."
+          checked={s.ollama_fast ?? true}
+          onChange={(on) => save({ ollama_fast: on })}
+        />
+      )}
       <SelectRow
         id="set-summary-language"
         label="Summary language"

@@ -464,6 +464,8 @@ pub mod ops {
         let Some(_running) = summaries::start(&p.display().to_string()) else {
             return Err("Margin is already writing this meeting's summary.".into());
         };
+        let mut cfg = cfg;
+        let _forwarder = crate::ollama_proxy::fast_ollama(&mut cfg);
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
         let report = crate::fsutil::with_file_lock(&p, || {
@@ -496,8 +498,14 @@ pub mod ops {
         })
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
+                // With the switch on, the model already answers without thinking first.
+                let next = if crate::prefs::load().ollama_thinking {
+                    "Turn on \u{201c}Answer without thinking first\u{201d} in Settings \u{2192} Summaries, or try"
+                } else {
+                    "Try"
+                };
                 format!(
-                    "Ollama didn't finish the summary. Summaries must finish within 2 minutes, and local models that think before answering (such as qwen3) are often slower than that. Try llama3.2 or gemma3, or Claude. ({e})"
+                    "Ollama didn't finish the summary. Summaries must finish within 2 minutes, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({e})"
                 )
             } else {
                 format!("Summary failed: {e}")

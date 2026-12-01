@@ -7,6 +7,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Added
+
+- *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
+  qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
+
 ### Changed
 
 - The live view's warning about a silent microphone offers *Change microphone*, which opens
