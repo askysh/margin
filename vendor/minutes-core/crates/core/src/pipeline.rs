@@ -5628,6 +5628,7 @@ where
         String,
         Vec<diarize::SpeakerEmbeddingSegment>,
     > = std::collections::HashMap::new();
+    let mut rttm_segments: Vec<diarize::SpeakerSegment> = Vec::new();
     let mut recording_health: Option<markdown::RecordingHealth> = None;
     if config.diarization.engine != "none" && artifact.frontmatter.r#type == ContentType::Meeting {
         on_progress(PipelineStage::Diarizing);
@@ -5666,6 +5667,9 @@ where
                 }
                 diarization_embeddings = result.speaker_embeddings.clone();
                 speaker_embedding_segments = result.speaker_embedding_segments.clone();
+                if config.diarization.write_rttm {
+                    rttm_segments = result.segments.clone();
+                }
                 logging::log_step(
                     "diarize",
                     &diagnostic_audio_target,
@@ -6113,6 +6117,9 @@ where
     if !diarization_embeddings.is_empty() {
         crate::voice::save_meeting_embeddings(&result.path, &diarization_embeddings);
     }
+    if !rttm_segments.is_empty() {
+        diarize::write_meeting_rttm(&result.path, &rttm_segments);
+    }
 
     // Emit structured insight events for agent subscription
     if let Some(ref summary_data) = raw_summary {
@@ -6365,6 +6372,7 @@ where
         String,
         Vec<diarize::SpeakerEmbeddingSegment>,
     > = std::collections::HashMap::new();
+    let mut rttm_segments: Vec<diarize::SpeakerSegment> = Vec::new();
     let mut recording_health = prepared_recording_health;
     let diarization_audio_path = diarization_audio_path.as_deref().unwrap_or(audio_path);
     let transcript = if config.diarization.engine != "none" && content_type == ContentType::Meeting
@@ -6407,6 +6415,9 @@ where
                 }
                 diarization_embeddings = result.speaker_embeddings.clone();
                 speaker_embedding_segments = result.speaker_embedding_segments.clone();
+                if config.diarization.write_rttm {
+                    rttm_segments = result.segments.clone();
+                }
                 let transcript = match &source_transcript {
                     Some(sources) => sources.apply_speakers(&transcript, &result),
                     None => diarize::apply_speakers(&transcript, &result),
@@ -6927,6 +6938,9 @@ where
     // Save per-speaker embeddings as sidecar (for Level 3 confirmed learning)
     if !diarization_embeddings.is_empty() {
         crate::voice::save_meeting_embeddings(&result.path, &diarization_embeddings);
+    }
+    if !rttm_segments.is_empty() {
+        diarize::write_meeting_rttm(&result.path, &rttm_segments);
     }
 
     if let Err(error) = crate::daily_notes::append_backlink(

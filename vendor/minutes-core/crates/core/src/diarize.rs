@@ -3082,6 +3082,37 @@ pub fn diarize(audio_path: &Path, config: &Config) -> Option<DiarizationResult> 
     }
 }
 
+/// The segments in RTTM, one `SPEAKER` line each, in seconds with millisecond
+/// precision (NIST RT-09 format, as pyannote and dscore read it). `file_id`
+/// must not contain whitespace; empty segments are left out.
+pub fn segments_to_rttm(file_id: &str, segments: &[SpeakerSegment]) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        let duration = segment.end - segment.start;
+        if !(duration > 0.0) {
+            continue;
+        }
+        out.push_str(&format!(
+            "SPEAKER {file_id} 1 {:.3} {:.3} <NA> <NA> {} <NA> <NA>\n",
+            segment.start, duration, segment.speaker
+        ));
+    }
+    out
+}
+
+/// `diarization.write_rttm`: `<meeting>.rttm` beside the meeting's Markdown.
+/// A failure is logged and never fails the meeting.
+pub(crate) fn write_meeting_rttm(meeting_path: &Path, segments: &[SpeakerSegment]) {
+    let Some(stem) = meeting_path.file_stem().and_then(|stem| stem.to_str()) else {
+        return;
+    };
+    let file_id: String = stem.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
+    let path = meeting_path.with_extension("rttm");
+    if let Err(error) = std::fs::write(&path, segments_to_rttm(&file_id, segments)) {
+        tracing::warn!(path = %path.display(), %error, "failed to write diarization RTTM");
+    }
+}
+
 /// Apply diarization results to a transcript.
 /// Replaces timestamp-only lines with speaker-labeled lines.
 /// Segments are sorted by start time before matching.
@@ -4977,6 +5008,20 @@ mod tests {
 
         assert_eq!(find_speaker(7.0, &segments, false), "UNKNOWN");
         assert_eq!(find_speaker(7.0, &segments, true), "SPEAKER_1");
+    }
+
+    #[test]
+    fn rttm_has_one_speaker_line_per_segment_and_skips_empty_ones() {
+        let segments = vec![
+            SpeakerSegment { speaker: "SPEAKER_1".into(), start: 0.5, end: 2.25 },
+            SpeakerSegment { speaker: "SPEAKER_2".into(), start: 3.0, end: 3.0 },
+            SpeakerSegment { speaker: "UNKNOWN".into(), start: 61.0, end: 61.4 },
+        ];
+        assert_eq!(
+            segments_to_rttm("m", &segments),
+            "SPEAKER m 1 0.500 1.750 <NA> <NA> SPEAKER_1 <NA> <NA>\n\
+             SPEAKER m 1 61.000 0.400 <NA> <NA> UNKNOWN <NA> <NA>\n"
+        );
     }
 
     #[test]

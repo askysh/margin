@@ -453,6 +453,10 @@ pub struct DiarizationConfig {
     /// both sides when the same one, else the nearest cluster by an embedding
     /// of the short audio. Default false.
     pub attach_unknown: bool,
+    /// Write the diarization segments, before they are mapped onto transcript
+    /// lines, as RTTM to `<meeting>.rttm` next to the meeting's Markdown, for
+    /// scoring against a reference. Default false.
+    pub write_rttm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1870,6 +1874,7 @@ impl Default for DiarizationConfig {
             min_speakers: None,
             max_speakers_from_attendees: false,
             attach_unknown: false,
+            write_rttm: false,
         }
     }
 }
