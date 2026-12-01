@@ -1881,6 +1881,11 @@ decision says what differs from the pull request.
   for a check. A microphone that stops after the first check is not found by this rule.
 - Not tested on a real device. The tests drive `Watch` with a fake clock and given peaks,
   and read the peak of a small WAV file.
+- Revised (pull request 25's banner parts, 1 Dec 2026): the live view's alert has *Change
+  microphone* when the alert is this one (`capture_alert_mic`), and it opens Settings →
+  Recording. While a recording runs, Settings opens on Recording, not on the section shown
+  last, and the toolbar says *Recording* beside the timer. No separate banner and no
+  `MicWatch`: `Watch` already reads the peak again and takes the warning back.
 
 ### D73. The notes get the keyboard back after Settings, and a stray key goes to them
 - Ported from pull request 25. Differs: there is no microphone banner in this code, so only
@@ -1901,6 +1906,10 @@ decision says what differs from the pull request.
 ### D74. Setup offers the calendar switch
 - Ported from pull request 25, the calendar part only. The Margin Desk and Knowledge lines
   and the new shortcut wording are not ported.
+- Revised (1 Dec 2026): the shortcut wording is ported. The last step says "In Margin. ⌘⇧R
+  records a call, ⌘⇧I a meeting in the room. To start from any app, turn on a shortcut in
+  Settings." The shortcut switch in Settings says that ⌘⇧R and ⌘⇧I work inside Margin
+  without it.
 - New fact: the calendar switch (D67) is off on a new install, so nobody would find it.
 - Pick: the last setup step has the switch *Start notes from my calendar*, off, with the
   line that macOS asks to read the calendar when it is switched on. It saves at once

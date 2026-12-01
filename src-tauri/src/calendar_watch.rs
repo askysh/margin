@@ -41,7 +41,13 @@ pub fn new_offers(events: &[CalendarEvent], offered: &mut HashSet<String>) -> Ve
         .iter()
         .filter(|e| qualifies(e))
         .filter(|e| offered.insert(key(e)))
-        .map(|e| CalendarOffer { title: e.title.clone(), start: e.start.clone(), url: e.url.clone(), attendees: e.attendees.clone() })
+        .map(|e| CalendarOffer {
+            title: e.title.clone(),
+            start: e.start.clone(),
+            url: e.url.clone(),
+            attendees: e.attendees.clone(),
+            open_minutes: e.minutes_until + LATE_MINUTES,
+        })
         .collect()
 }
 
@@ -154,7 +160,7 @@ mod tests {
     }
 
     fn offer(url: Option<&str>) -> CalendarOffer {
-        CalendarOffer { title: "Event title".into(), start: "2026-11-27 10:00".into(), url: url.map(String::from), attendees: vec![] }
+        CalendarOffer { title: "Event title".into(), start: "2026-11-27 10:00".into(), url: url.map(String::from), attendees: vec![], open_minutes: 5 }
     }
 
     #[test]
@@ -176,6 +182,7 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].title, "a");
         assert_eq!(first[0].url.as_deref(), Some("https://meet.example.com/abc"));
+        assert_eq!(first[0].open_minutes, 6, "the banner closes when the event is 5 minutes old");
         assert!(new_offers(&events, &mut offered).is_empty(), "the next check offers nothing new");
     }
 

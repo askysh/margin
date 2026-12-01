@@ -37,6 +37,8 @@ export interface CalendarOffer {
   start: string;
   url: string | null;
   attendees: string[];
+  /** Minutes from when it arrives until the event is 5 minutes old. The banner closes then. */
+  open_minutes: number;
 }
 
 export interface SettingsOptions {
@@ -67,6 +69,8 @@ export interface RecorderView {
   rolling: RollingProgress | null;
   /** A sentence to show as it is while the call audio has a problem now. Null when all is well. */
   capture_alert: string | null;
+  /** The alert is about a silent microphone: the live view offers Change microphone. */
+  capture_alert_mic?: boolean;
 }
 
 /** Transcribing during the meeting, as rolling.rs reports it. */

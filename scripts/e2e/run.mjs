@@ -208,8 +208,12 @@ const closeSettings = async () => {
 };
 
 // ---------------------------------------------------------------- onboarding
+// Where the setup header sits on each step: it must not move as the content changes height.
+const setupHeaderTops = [];
+const noteSetupHeader = async () => setupHeaderTops.push(Math.round((await page.locator(".ob-head").boundingBox()).y));
 await check("onboarding shows on first run", async () => {
   await page.getByText("Notes in your words.").waitFor({ timeout: 8000 });
+  await noteSetupHeader();
 });
 await check("name step saves your name (Return continues)", async () => {
   await page.getByLabel("Your name, so transcripts can label you").fill("Akash QA");
@@ -223,6 +227,7 @@ await check("name step saves your name (Return continues)", async () => {
 });
 await check("setup step: Documents and Balanced preselected, saved, download starts", async () => {
   await page.getByRole("radio", { name: /Documents/ }).waitFor();
+  await noteSetupHeader();
   assert((await page.getByRole("radio", { name: /Documents/ }).getAttribute("aria-checked")) === "true", "Documents not preselected");
   assert((await page.getByRole("radio", { name: /Balanced/ }).getAttribute("aria-checked")) === "true", "Balanced not preselected");
   assert(!fs.existsSync(meetingsDir), "default folder created before Continue");
@@ -239,11 +244,15 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
 await check("permissions step explains and never prompts", async () => {
   await page.getByText("System audio", { exact: true }).waitFor();
   await page.getByText(/Margin never records your screen/).waitFor();
+  await noteSetupHeader();
   await page.keyboard.press("Enter");
   await page.getByText("Want summaries too?").waitFor();
 });
 await check("summaries step: none preselected and saved", async () => {
   assert((await page.getByRole("radio", { name: /No summaries/ }).getAttribute("aria-checked")) === "true", "No summaries not preselected");
+  await noteSetupHeader();
+  const claudeChoice = await page.getByRole("radio", { name: /Claude, through/ }).innerText();
+  assert(!/[\\/]claude/.test(claudeChoice), `the Claude choice shows a path: ${claudeChoice}`);
   await button("Continue").click();
   await page.getByText("You're ready.").waitFor();
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
@@ -252,6 +261,8 @@ await check("summaries step: none preselected and saved", async () => {
 await check("ready step: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
   const calendar = page.getByRole("switch", { name: "Start notes from my calendar" });
   await calendar.waitFor();
+  await noteSetupHeader();
+  assert(setupHeaderTops.length === 5 && new Set(setupHeaderTops).size === 1, `the setup header moved between steps: ${setupHeaderTops}`);
   assert(!(await calendar.isChecked()), "the calendar switch is on by default");
   await page.getByText(/asks to read your calendar when you switch this on/).waitFor();
   // The bridge never asks for Calendars access. The save is refused and the switch stays off.
@@ -264,6 +275,8 @@ await check("ready step: the calendar switch is off, says macOS asks, and the QA
 await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText("From the menu bar.").waitFor();
   await page.getByText(/⌘⇧R/).first().waitFor();
+  const keysRow = await page.locator(".ways li").nth(2).innerText();
+  assert(/In Margin\./.test(keysRow) && /any app/.test(keysRow), `shortcut row does not say where ⌘⇧R works: ${keysRow}`);
   await page.getByText("Speech models ready").waitFor({ timeout: seed ? 15000 : 600000 });
   await button("Start using Margin").click();
   await page.getByText(/Your first meeting starts here/).waitFor({ timeout: 8000 });
@@ -298,7 +311,13 @@ if (simulate) {
   await check("notes keep the keyboard after Settings, and a key on the bare page goes to them (D73)", async () => {
     const notes = page.locator('.page-live [aria-label="Your notes"]');
     const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
-    await openSettings("General");
+    // During a recording, Settings opens on Recording and the toolbar says it records.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settingsPage().waitFor();
+    const openedOn = (await settingsNav().locator('[aria-current="page"]').textContent()).trim();
+    assert(openedOn === "Recording", `Settings opened on ${openedOn} during a recording`);
+    assert(await page.locator(".rec-control .rec-label").isVisible(), "Settings does not say it is recording");
+    await goSection("General");
     await closeSettings();
     await page.locator(".page-live").waitFor();
     assert((await focused()) === "Your notes", `focus after Back: ${await focused()}`);
@@ -312,6 +331,24 @@ if (simulate) {
     // Leave the notes as they were, with the caret at the end, for the check that follows.
     await page.keyboard.press("Backspace");
     assert((await notes.inputValue()) === before, "the test key was not removed");
+  });
+  await check("a silent microphone alert offers Change microphone, which opens Settings on Recording", async () => {
+    const view = async () => (await (await fetch(`http://127.0.0.1:${port.bridge}/invoke`, { method: "POST", body: JSON.stringify({ cmd: "recorder_view", args: {} }) })).json()).value;
+    const emit = (payload) => page.evaluate((p) => window.__E2E__.emit("recorder", p), payload);
+    const live = await view();
+    await emit({ ...live, capture_alert: "QA: the microphone is silent", capture_alert_mic: true });
+    try {
+      await page.locator(".page-live .callout-error").getByRole("button", { name: "Change microphone" }).click();
+      await settingsPage().waitFor();
+      assert((await settingsNav().locator('[aria-current="page"]').textContent()).trim() === "Recording", "Change microphone did not open Recording");
+      await closeSettings();
+      await emit({ ...live, capture_alert: "QA: the other side is silent", capture_alert_mic: false });
+      await page.locator(".page-live .callout-error", { hasText: "QA: the other side is silent" }).waitFor();
+      assert((await page.getByRole("button", { name: "Change microphone" }).count()) === 0, "Change microphone shows for an alert that is not about the microphone");
+    } finally {
+      await emit(await view());
+    }
+    await page.locator(".page-live .callout-error").waitFor({ state: "detached", timeout: 5000 });
   });
   await check("rolling makes a piece of each stem before Stop", async () => {
     // A piece ends only where core closes a decode group (D102). Wait until both stems have one.
@@ -574,6 +611,8 @@ await check("copy the transcript and the whole meeting as Markdown", async () =>
 // ---------------------------------------------------------------- rename
 await check("rename a speaker everywhere and remember the voice", async () => {
   await page.locator(".chip.unnamed").first().click();
+  assert((await page.locator(".popover input:not([type])").getAttribute("placeholder")) === "Type the person's name", "the rename field has no hint");
+  assert(await button("Rename everywhere").isDisabled(), "Rename everywhere is enabled with no name");
   await page.locator(".popover input:not([type])").fill("Priya");
   await button("Rename everywhere").click();
   await page.locator(".toast").filter({ hasText: /Renamed to Priya/ }).waitFor({ timeout: 8000 });
@@ -586,7 +625,7 @@ await check("rename a speaker everywhere and remember the voice", async () => {
 });
 await check("the saved voice shows in Settings", async () => {
   await openSettings("Voices");
-  await page.getByRole("list", { name: "Voices Margin recognises" }).getByText("Priya", { exact: true }).waitFor();
+  await page.getByRole("list", { name: "Voices Margin recognizes" }).getByText("Priya", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Forget Priya" }).waitFor();
   await closeSettings();
 });
@@ -1276,6 +1315,29 @@ await check("a narrow window shows one column and the sidebar as a drawer", asyn
   await page.locator(".sidebar").first().waitFor({ state: "hidden" });
   await page.keyboard.press("Meta+\\");
   await page.locator(".sidebar").first().waitFor();
+});
+await check("settings in a narrow window: labelled navigation while it fits, named icons below that", async () => {
+  await page.setViewportSize({ width: 700, height: 760 });
+  try {
+    await openSettings("General");
+    assert(await settingsNav().getByText("Recording", { exact: true }).isVisible(), "no section labels at 700 px");
+    await page.setViewportSize({ width: 520, height: 760 });
+    assert(!(await settingsNav().getByText("Recording", { exact: true }).isVisible()), "labels crowd a 520 px window");
+    const icon = settingsNav().getByRole("button", { name: "Recording", exact: true });
+    assert((await icon.getAttribute("title")) === "Recording", "the icon has no tooltip");
+    assert(await settingsPage().getByRole("heading", { level: 1, name: "General" }).isVisible(), "the section's name is not shown");
+  } finally {
+    await page.setViewportSize({ width: 1180, height: 760 });
+  }
+  await closeSettings();
+});
+await check("the calendar banner closes when the event is 5 minutes old", async () => {
+  if (windows) return;
+  const offer = { title: "QA standup", start: new Date().toISOString(), url: null, attendees: ["a@example.com"], open_minutes: 0.03 };
+  await page.evaluate((o) => window.__E2E__.emit("calendar-upcoming", o), offer);
+  const banner = page.locator(".call-banner", { hasText: "QA standup" });
+  await banner.waitFor({ timeout: 3000 });
+  await banner.waitFor({ state: "detached", timeout: 6000 });
 });
 
 await check("the notepad button narrows the window and brings it back (D57)", async () => {

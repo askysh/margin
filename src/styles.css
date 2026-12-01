@@ -28,8 +28,8 @@ button { cursor: default; }
 .shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
 .sidebar { background: var(--sidebar); border-right: 1px solid var(--hair); display: flex; flex-direction: column; min-height: 0; }
 .sidebar-top { height: 52px; flex: none; }
-.pane { background: var(--paper); display: grid; grid-template-rows: 52px minmax(0, 1fr); min-width: 0; min-height: 0; }
-.toolbar { display: flex; align-items: center; gap: 10px; padding: 0 16px 0 24px; min-width: 0; }
+.pane { background: var(--paper); display: grid; grid-template-rows: minmax(52px, auto) minmax(0, 1fr); min-width: 0; min-height: 0; }
+.toolbar { display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 24px; min-width: 0; }
 .toolbar-spacer { flex: 1; align-self: stretch; }
 .content { min-height: 0; position: relative; }
 /* Each view fills the content area exactly. A percentage height here resolved against the
@@ -62,6 +62,7 @@ button { cursor: default; }
 .menu span { color: var(--pencil); font-size: 12px; }
 
 .rec-control { display: flex; align-items: center; gap: 10px; }
+.rec-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .rec-time { font-size: 13px; min-width: 52px; margin-left: -4px; text-align: left; color: var(--ink); }
 .rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tally); display: inline-block; animation: breathe 1.8s ease-in-out infinite; flex: none; }
 .rec-dot.small { width: 7px; height: 7px; margin-right: 7px; }
@@ -129,17 +130,11 @@ button { cursor: default; }
   font-family: var(--f-note); font-variation-settings: "CASL" 0.65, "MONO" 0; font-weight: 390;
   font-size: 15.5px; line-height: var(--line); color: var(--ink); caret-color: var(--rule);
   background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--line) - 1px), var(--hair) calc(var(--line) - 1px), var(--hair) var(--line));
-  background-attachment: local; background-position: 0 6px; overflow: hidden; white-space: pre-wrap;
+  /* Each rule sits under its line of text, the placeholder's lines included. */
+  background-attachment: local; overflow: hidden; white-space: pre-wrap;
 }
 .notes::placeholder { color: var(--placeholder); opacity: 1; }
-.notes-static {
-  min-height: 0; padding-bottom: 6px;
-  /* The ruling tiles upward too, so a pre showed a rule above its first line. A band of
-     paper covers it, and the padding gives the last line its rule. */
-  background:
-    linear-gradient(var(--paper), var(--paper)) 0 0 / 100% 6px no-repeat,
-    repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--line) - 1px), var(--hair) calc(var(--line) - 1px), var(--hair) var(--line)) 0 6px;
-}
+.notes-static { min-height: 0; }
 .your-notes { margin-top: 26px; }
 
 .summary-block { margin-bottom: 24px; }
@@ -241,7 +236,8 @@ button { cursor: default; }
 /* ---------------------------------------------------------------- onboarding */
 /* A page of the pad: faint ruling, and the green margin rule down the left of the card. */
 .onboarding {
-  height: 100%; display: grid; place-items: center; padding: 40px 24px; overflow-y: auto;
+  /* The card starts near the top, so its header stays put while the steps change height. */
+  height: 100%; display: grid; place-items: start center; align-content: start; padding: max(32px, 12vh) 24px 40px; overflow-y: auto;
   background: var(--paper); position: relative; isolation: isolate;
 }
 /* Ruling fades out towards the window edges, so it reads as paper, not as a grid. */
@@ -357,6 +353,9 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 /* ---------------------------------------------------------------- toast */
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 9px 16px; border-radius: 9px; box-shadow: var(--shadow); max-width: min(560px, calc(100% - 32px)); z-index: 60; font-size: 13px; animation: fadein 200ms ease-out; }
 .toast-error { background: color-mix(in srgb, var(--danger) 88%, black); color: #fff; }
+/* Settings controls sit low on a long page, where the toast would cover the control that
+   raised it. At the top it covers only the heading. */
+.shell.is-settings .toast { bottom: auto; top: 60px; }
 
 @media (max-width: 900px) {
   .page { grid-template-columns: minmax(0, 1fr) 20px minmax(220px, 300px); }
@@ -477,14 +476,20 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 }
 .drawer-scrim { position: fixed; inset: 0; z-index: 39; background: rgba(20, 26, 32, 0.18); animation: fadein 160ms ease-out; }
 @keyframes drawer-in { from { transform: translateX(-24px); opacity: 0; } }
-/* Settings in a narrow window: its nav shows icons only. The nav is as wide as the space
-   left of the sidebar button, so the traffic lights sit inside it and do not cross its
-   border. */
-.shell.is-compact.is-settings { grid-template-columns: 84px minmax(0, 1fr); }
-.is-compact .set-nav .set-nav-label, .is-compact .set-nav .row-kbd { display: none; }
-.is-compact .set-nav-back, .is-compact .set-nav-item { justify-content: center; padding: 6px 0; }
-.is-compact .set-nav-back { width: calc(100% - 12px); margin: 0 6px 10px; }
-.is-compact .set-nav-list { padding: 0 6px 14px; }
+/* Settings in a narrow window: the nav keeps its labels while there is room, and is as wide
+   as the space left of the sidebar button, so the traffic lights sit inside it and do not
+   cross its border. */
+.shell.is-compact.is-settings { grid-template-columns: 168px minmax(0, 1fr); }
+.is-compact .set-nav .row-kbd { display: none; }
+/* In the narrowest window only the icons fit. Each button keeps its name as a tooltip and an
+   accessible name, and the page heading names the section. */
+@media (max-width: 559px) {
+  .shell.is-compact.is-settings { grid-template-columns: 84px minmax(0, 1fr); }
+  .is-compact .set-nav .set-nav-label { display: none; }
+  .is-compact .set-nav-back, .is-compact .set-nav-item { justify-content: center; padding: 6px 0; }
+  .is-compact .set-nav-back { width: calc(100% - 12px); margin: 0 6px 10px; }
+  .is-compact .set-nav-list { padding: 0 6px 14px; }
+}
 
 /* ---------------------------------------------------------------- Ask: a bar that opens upward (D50) */
 /* With a transcript column, the bar and the sheet sit over the notes, so the transcript stays

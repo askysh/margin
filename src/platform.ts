@@ -22,6 +22,8 @@ export const GLOBAL_SHORTCUT = isWindows ? "Ctrl+Alt+Shift+R" : "⌃⌥⌘R";
 /** Start notes from my calendar reads the macOS calendar. Windows has no such switch yet. */
 export const hasCalendar = !isWindows;
 export const CALENDAR_TITLE = "Start notes from my calendar";
+/** Margin reads the calendars that macOS Calendar shows. */
+export const CALENDAR_GOOGLE = "Google calendars work once added in System Settings → Internet Accounts.";
 export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
 
 /** Windows cannot record the other people on a call yet. */

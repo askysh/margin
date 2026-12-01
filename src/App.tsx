@@ -55,6 +55,12 @@ export default function App() {
   // A recording that started another way (the menu bar, the notification) ends the offer.
   const isRecording = !!recorder?.recording;
   useEffect(() => { if (isRecording) setCalendarOffer(null); }, [isRecording]);
+  // After the event is 5 minutes old, the banner would offer notes for a meeting long under way.
+  useEffect(() => {
+    if (!calendarOffer) return;
+    const timer = window.setTimeout(() => setCalendarOffer(null), Math.max(0, calendarOffer.open_minutes) * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [calendarOffer]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -75,8 +81,14 @@ export default function App() {
 
   const notify = useCallback((text: string, tone: "info" | "error" = "info") => {
     setToast({ text, tone });
-    window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), tone === "error" ? 9000 : 4000);
+    window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), tone === "error" ? 6000 : 4000);
   }, []);
+  const dismissToast = useCallback((text: string) => setToast((t) => (t?.text === text ? null : t)), []);
+  // An error belongs to the screen it came from: moving to another view or Settings section
+  // closes it, so it never shows up next to something unrelated.
+  useEffect(() => {
+    setToast((t) => (t?.tone === "error" ? null : t));
+  }, [selection, settings]);
 
   // Focus, saves and finished jobs all refresh the list. Most refreshes change nothing, and
   // then the sidebar is left alone.
@@ -178,7 +190,7 @@ export default function App() {
       }),
       // The menu bar's "Settings…": the same as ⌘,.
       // Setup has no Settings yet, so the item waits until it is done.
-      on<null>("open-settings", () => onboardedRef.current && setSettings((now) => now ?? lastSection.current)),
+      on<null>("open-settings", () => onboardedRef.current && setSettings((now) => now ?? sectionToOpen())),
       on<AppPrefs>("app-prefs", (prefs) => setBoot((b) => b && { ...b, prefs })),
       // A click on the recording chip: back to the live notes, with the caret in them.
       on<null>("open-live", () => {
@@ -228,11 +240,13 @@ export default function App() {
   const showSidebar = useCallback(() => (narrowNow() ? setDrawer(true) : setSidebarShown(true)), []);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const closeAsk = useCallback(() => setAskOpen(false), []);
-  // ⌘, opens the section you were on last, as System Settings does; a deep link (a
-  // permission error, say) picks one.
+  // ⌘, opens the section you were on last, as System Settings does. A deep link (a
+  // permission error, say) picks one. While you record, Settings opens on Recording: the
+  // microphone and the call are what you came to look at.
+  const sectionToOpen = (): SectionId => (recorderRef.current?.recording ? "recording" : lastSection.current);
   const openSettings = useCallback((section?: SectionId) => {
     setDrawer(false);
-    setSettings((now) => section ?? now ?? lastSection.current);
+    setSettings((now) => section ?? now ?? sectionToOpen());
   }, []);
   const closeSettings = useCallback(() => {
     if (resettingRef.current) return;
@@ -370,6 +384,7 @@ export default function App() {
           {recording ? (
             <div className="rec-control">
               <span className="rec-dot" aria-hidden />
+              {settings && <span className="rec-label">Recording</span>}
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
               {hasRecordingChip && boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
@@ -404,11 +419,12 @@ export default function App() {
                 onResetBusy={setResetting}
                 onReset={() => { setResetting(false); lastSection.current = "general"; setSettings(null); setAskOpen(false); setSelection({ type: "home" }); lastList.current = ""; setMeetings([]); reboot(); }}
                 notify={notify}
+                dismissToast={dismissToast}
               />
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
+            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} onChangeMic={() => openSettings("recording")} />
           )}
           {selection.type === "processing" && (
             <ProcessingView

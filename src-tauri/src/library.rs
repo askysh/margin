@@ -249,7 +249,7 @@ fn plain_snippet(md: &str) -> String {
         .filter(|l| !l.is_empty())
         .take(3)
         .collect();
-    let joined = text.join(" ");
+    let joined = strip_inline_marks(&text.join(" "));
     match joined.char_indices().nth(160) {
         Some((i, _)) => format!("{}…", &joined[..i]),
         None => joined,
@@ -882,12 +882,17 @@ fn find_line<'a>(body: &'a str, q: &str) -> Option<&'a str> {
     Some(body[start..end].trim_end_matches('\r'))
 }
 
+/// Bold, italic and code marks read as noise in a one-line excerpt ("Price Target:** €25").
+fn strip_inline_marks(text: &str) -> String {
+    text.replace("**", "").replace("__", "").replace('`', "")
+}
+
 fn plain_line(line: &str) -> String {
     let l = line.trim();
-    let text = match turn_re().captures(l) {
+    let text = strip_inline_marks(&match turn_re().captures(l) {
         Some(c) => c[3].to_string(),
         None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
-    };
+    });
     match text.char_indices().nth(140) {
         Some((i, _)) => format!("{}…", &text[..i]),
         None => text,
@@ -1180,6 +1185,13 @@ mod tests {
         let r = search_in(&meetings, "warrant");
         assert_eq!((r.hits.len(), r.corrected), (1, None), "a substring is a hit");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_excerpt_drops_bold_italic_and_code_marks() {
+        assert_eq!(plain_line("- **Price Target:** €25 for `v2`"), "Price Target: €25 for v2");
+        assert_eq!(plain_line("[Speaker 1 0:05] the __launch__ is on"), "the launch is on");
+        assert_eq!(plain_snippet("## Summary\n- **Decided:** ship"), "Summary Decided: ship");
     }
 
     #[test]

@@ -12,6 +12,8 @@ interface Props {
   level: number;
   /** False while Settings covers the notes. App keeps this view mounted underneath it. */
   active: boolean;
+  /** Opens Settings on Recording, where the microphone is chosen. */
+  onChangeMic: () => void;
 }
 
 /** The latest notes and title typed, newer than the last debounced save. Stop sends them,
@@ -21,7 +23,7 @@ export const liveDraft: { session: string | null; notes: string | null; title: s
 /** The notepad during a meeting: your notes on the left and the live transcript on the
  * right. The rule between them is the recording light and level meter. A narrow window
  * shows one of the two, picked with a switch. */
-export function LiveView({ recorder, lines, level, active }: Props) {
+export function LiveView({ recorder, lines, level, active, onChangeMic }: Props) {
   // Coming back to the live view mid-recording: what you typed lives in liveDraft, which is
   // newer than the recorder snapshot App holds.
   const same = liveDraft.session === recorder.started_at;
@@ -86,6 +88,7 @@ export function LiveView({ recorder, lines, level, active }: Props) {
         {recorder.capture_alert && (
           <div className="callout callout-error" role="alert">
             <p>{recorder.capture_alert}</p>
+            {recorder.capture_alert_mic && <button className="link-btn" onClick={onChangeMic}>Change microphone</button>}
           </div>
         )}
         {notice && <p className="quiet-note rolling-note" role="status">{notice}</p>}

@@ -43,6 +43,9 @@ pub struct CalendarOffer {
     pub start: String,
     pub url: Option<String>,
     pub attendees: Vec<String>,
+    /// Minutes from now until the event is 5 minutes old. The banner closes then.
+    #[serde(default)]
+    pub open_minutes: i64,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]

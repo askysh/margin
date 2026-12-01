@@ -65,6 +65,8 @@ pub struct RecorderView {
     /// A sentence about a problem with the audio now, for the chip and the live view to
     /// show as it is, or `None` (capturewatch.rs, D99).
     pub capture_alert: Option<String>,
+    /// The alert is the dead microphone one, so the live view offers Change microphone.
+    pub capture_alert_mic: bool,
 }
 
 struct Active {
@@ -161,6 +163,7 @@ impl Recorder {
                 notes: String::new(),
                 rolling: None,
                 capture_alert: None,
+                capture_alert_mic: false,
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -174,6 +177,7 @@ impl Recorder {
                 notes: a.notes.clone(),
                 rolling: a.rolling.as_ref().map(|r| r.progress()),
                 capture_alert: a.capture_alert.clone().filter(|_| !a.stopping),
+                capture_alert_mic: !a.stopping && a.capture_alert.as_deref() == Some(capturewatch::MIC_TEXT),
             },
         }
     }

@@ -7,6 +7,30 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Changed
+
+- The live view's warning about a silent microphone offers *Change microphone*, which opens
+  Settings → Recording. During a recording, Settings opens on Recording, and the toolbar
+  says *Recording* beside the timer while Settings is open (D68).
+- The calendar banner closes when the event is 5 minutes old.
+- Setup and Settings say that ⌘⇧R works in Margin, and that a shortcut in Settings starts
+  a recording from any app (D74). Settings → Recording says that Google calendars work once
+  they are added in System Settings → Internet Accounts.
+- In a narrow window, Settings keeps the section names while they fit. Below 560 px it
+  shows the icons, each with its name as a tooltip.
+- In Settings, an error shows at the top, away from the control that caused it. It goes
+  away when that setting saves, or when you move to another view or section, and after 6 s
+  in place of 9 s.
+- Setup keeps its header in the same place on each step.
+- The Claude choice for summaries says *Claude Code (found)* and shows the path as a tooltip.
+- The speaker rename field says "Type the person's name", and the app writes "recognize"
+  and "labeling".
+
+### Fixed
+
+- Search excerpts no longer show `**`, `__` and backticks.
+- The ruling of the notes now sits under each line of text, also under the placeholder.
+
 ## [0.0.12] - 2026-11-30
 
 ### Added
