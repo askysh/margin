@@ -432,6 +432,17 @@ pub(super) fn decode_window_slots(
         .collect())
 }
 
+/// `ranges` widened to whole frames of `aggregate_windows`' global grid
+/// (multiples of `FRAME_HOP`). Track regions start at `window + FRAME_START +
+/// k·FRAME_HOP`, off that grid, so without this the first samples of almost
+/// every aggregated range would look uncovered.
+pub(super) fn snap_to_frame_grid(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    ranges
+        .iter()
+        .map(|range| (range.start / FRAME_HOP) * FRAME_HOP..range.end.div_ceil(FRAME_HOP) * FRAME_HOP)
+        .collect()
+}
+
 /// Samples of `speech` that no range in `covered` overlaps. Sorts `covered`.
 pub(super) fn uncovered_samples(speech: &[Range<usize>], covered: &mut [Range<usize>]) -> usize {
     covered.sort_by_key(|range| range.start);
@@ -722,6 +733,20 @@ mod tests {
         assert_eq!(uncovered_samples(&[0..100], &mut covers), 50);
         assert_eq!(uncovered_samples(&[10..25], &mut covers), 0);
         assert_eq!(uncovered_samples(&[200..210], &mut covers), 10);
+    }
+
+    #[test]
+    fn a_fully_embedded_speaker_in_an_off_grid_window_is_fully_covered() {
+        // A window starting off the global grid, one speaker active throughout.
+        let start = 40_000;
+        let total = start + 160_000;
+        let classes = vec![1; 589];
+        let tracks = decode_window_slots(start, total, &classes, 100).unwrap();
+        let regions = tracks[0].1.regions.clone();
+        let windows = [ClusteredWindow { start, classes, speakers: [Some(0), None, None] }];
+        let ranges = aggregate_windows(&windows, total, 1);
+        assert!(uncovered_samples(&ranges[0], &mut regions.clone()) > 0, "the grids differ");
+        assert_eq!(uncovered_samples(&ranges[0], &mut snap_to_frame_grid(&regions)), 0);
     }
 
     #[test]

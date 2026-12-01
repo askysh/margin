@@ -3148,10 +3148,29 @@ pub fn resolve_model_path_by_name(
     })
 }
 
-/// Resolve the whisper model file path.
+/// Resolve the whisper model file path. When `model`'s file is missing, the
+/// first installed `missing_model_fallbacks` entry is used, with a warning.
 #[cfg(feature = "whisper")]
 fn resolve_model_path(config: &Config) -> Result<PathBuf, TranscribeError> {
-    let model_name = &config.transcription.model;
+    let missing = match resolve_named_model_path(&config.transcription.model, config) {
+        Ok(path) => return Ok(path),
+        Err(error) => error,
+    };
+    for fallback in &config.transcription.missing_model_fallbacks {
+        if let Ok(path) = resolve_named_model_path(fallback, config) {
+            tracing::warn!(
+                model = %config.transcription.model,
+                fallback = %fallback,
+                "whisper model file missing; transcribing with the fallback model"
+            );
+            return Ok(path);
+        }
+    }
+    Err(missing)
+}
+
+#[cfg(feature = "whisper")]
+fn resolve_named_model_path(model_name: &str, config: &Config) -> Result<PathBuf, TranscribeError> {
     let model_dir = &config.transcription.model_path;
 
     // Try common naming patterns
@@ -5133,6 +5152,19 @@ mod tests {
             let stderr = "Error: transcription produced no text (below 3 word minimum)";
             assert!(!helper_failure_is_argv_mismatch(&exit(1), stderr));
         }
+    }
+
+    #[test]
+    #[cfg(feature = "whisper")]
+    fn a_missing_model_uses_the_first_installed_fallback() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("ggml-custom-b.bin"), b"model").unwrap();
+        let mut config = Config::default();
+        config.transcription.model = "custom-a".into();
+        config.transcription.model_path = dir.path().to_path_buf();
+        assert!(resolve_model_path(&config).is_err(), "no fallbacks: an error, as upstream");
+        config.transcription.missing_model_fallbacks = vec!["custom-x".into(), "custom-b".into()];
+        assert_eq!(resolve_model_path(&config).unwrap(), dir.path().join("ggml-custom-b.bin"));
     }
 
     #[test]

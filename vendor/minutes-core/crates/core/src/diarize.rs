@@ -3121,21 +3121,49 @@ pub(crate) fn write_meeting_rttm(meeting_path: &Path, segments: &[SpeakerSegment
         return;
     };
     let file_id: String = stem.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.file_type().is_file() || !starts_with_rttm_marker(&path) => {
+            tracing::warn!(path = %path.display(), "not replacing an RTTM that core did not write");
+            return;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "cannot check the diarization RTTM path");
+            return;
+        }
+    }
+    let temp = path.with_extension(format!("rttm.{}.tmp", std::process::id()));
     let write = || -> std::io::Result<()> {
         use std::io::Write;
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(&path)?;
-        file.write_all(segments_to_rttm(&file_id, segments).as_bytes())
+        let mut file = options.open(&temp)?;
+        file.write_all(format!("{RTTM_MARKER}\n{}", segments_to_rttm(&file_id, segments)).as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temp, &path)
     };
     if let Err(error) = write() {
+        let _ = std::fs::remove_file(&temp);
         tracing::warn!(path = %path.display(), %error, "failed to write diarization RTTM");
     }
+}
+
+/// First line of every RTTM core writes. RTTM readers skip `;;` comment lines.
+const RTTM_MARKER: &str = ";; written by Margin";
+
+fn starts_with_rttm_marker(path: &Path) -> bool {
+    use std::io::BufRead;
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|file| std::io::BufReader::new(file).lines().next())
+        .and_then(Result::ok)
+        .is_some_and(|line| line == RTTM_MARKER)
 }
 
 /// Where `write_meeting_rttm` puts a meeting's RTTM.
@@ -3750,6 +3778,8 @@ fn diarize_with_pyannote_rs(
     let mut labels = std::collections::HashMap::new();
     let mut segments = Vec::new();
     let mut speaker_embeddings = std::collections::HashMap::new();
+    let mut attached_speech: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+    let mut label_speech: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
     let mut speaker_embedding_segments: std::collections::HashMap<
         String,
         Vec<SpeakerEmbeddingSegment>,
@@ -3784,13 +3814,21 @@ fn diarize_with_pyannote_rs(
                     speech_seconds,
                 });
         } else if let (None, Some(root)) = (clustered[index], assignments[index]) {
-            // An attached track is speech of this label with no identity evidence
-            // of its own. Recording it as uncovered speech keeps voice matching's
-            // coverage guard (every represented second embedded) in force.
+            *attached_speech.entry(root).or_insert(0.0) += speech_seconds;
+        }
+        if let Some(root) = assignments[index] {
+            *label_speech.entry(root).or_insert(0.0) += speech_seconds;
+        }
+    }
+    // An attached track is speech of its label with no identity evidence of its
+    // own. Past a small share, it stands for the label as uncovered speech, so
+    // voice matching's coverage guard keeps the label unnamed.
+    for (root, attached) in attached_speech {
+        if attached_speech_blocks_naming(attached, label_speech[&root]) {
             speaker_embedding_segments
-                .entry(label)
+                .entry(labels[&root].clone())
                 .or_default()
-                .push(uncovered_speech_evidence(&clusters.embeddings[root], speech_seconds));
+                .push(uncovered_speech_evidence(&clusters.embeddings[root], attached));
         }
     }
     for (root, label) in &labels {
@@ -3992,7 +4030,10 @@ fn diarize_community_full(
         covered[speaker].extend(regions);
     }
     for &speaker in &speaking {
-        let uncovered = speaker_tracks::uncovered_samples(&ranges[speaker], &mut covered[speaker]);
+        let uncovered = speaker_tracks::uncovered_samples(
+            &ranges[speaker],
+            &mut speaker_tracks::snap_to_frame_grid(&covered[speaker]),
+        );
         if uncovered > 0 {
             speaker_embedding_segments
                 .entry(label(speaker))
@@ -4038,6 +4079,18 @@ fn uncovered_speech_evidence(centroid: &[f32], speech_seconds: f64) -> SpeakerEm
         embedding_seconds: 0.0,
         speech_seconds,
     }
+}
+
+/// `attach_unknown`: attached speech up to this share of a label's speech still
+/// lets voice matching name the label.
+#[cfg(any(feature = "diarize", test))]
+const ATTACHED_SPEECH_NAMING_SHARE: f64 = 0.10;
+
+/// Whether a label's attached speech is too large a share of its speech for
+/// voice matching to name it.
+#[cfg(any(feature = "diarize", test))]
+fn attached_speech_blocks_naming(attached_seconds: f64, label_seconds: f64) -> bool {
+    attached_seconds > ATTACHED_SPEECH_NAMING_SHARE * label_seconds
 }
 
 /// Voice matching's coverage rule for one segment of evidence: finite, and its
@@ -5347,6 +5400,13 @@ mod tests {
     }
 
     #[test]
+    fn attached_speech_blocks_naming_only_above_a_tenth_of_the_label() {
+        assert!(!attached_speech_blocks_naming(0.0, 60.0));
+        assert!(!attached_speech_blocks_naming(6.0, 60.0));
+        assert!(attached_speech_blocks_naming(6.1, 60.0));
+    }
+
+    #[test]
     fn coverage_needs_embedded_audio_for_every_second_of_speech() {
         let covered = SpeakerEmbeddingSegment { embedding: vec![1.0], embedding_seconds: 3.0, speech_seconds: 3.0 };
         assert!(segment_covers_its_speech(&covered));
@@ -5366,12 +5426,30 @@ mod tests {
         write_meeting_rttm(&meeting, &segments);
         let written = meeting_rttm_path(&meeting);
         assert!(written.ends_with("2026-11-27 standup.diarization.rttm"));
-        assert!(std::fs::read_to_string(&written).unwrap().starts_with("SPEAKER 2026-11-27_standup 1 0.000 1.000"));
+        assert!(std::fs::read_to_string(&written)
+            .unwrap()
+            .starts_with(";; written by Margin\nSPEAKER 2026-11-27_standup 1 0.000 1.000"));
         assert_eq!(std::fs::read_to_string(&user_rttm).unwrap(), "mine");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&written).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // Core's own file is replaced; a foreign one, or a symlink, never is.
+        write_meeting_rttm(&meeting, &segments);
+        assert!(std::fs::read_to_string(&written).unwrap().starts_with(";; written by Margin"));
+        std::fs::write(&written, "foreign").unwrap();
+        write_meeting_rttm(&meeting, &segments);
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), "foreign");
+        #[cfg(unix)]
+        {
+            let target = directory.path().join("target.txt");
+            std::fs::write(&target, ";; written by Margin\nkeep").unwrap();
+            std::fs::remove_file(&written).unwrap();
+            std::os::unix::fs::symlink(&target, &written).unwrap();
+            write_meeting_rttm(&meeting, &segments);
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), ";; written by Margin\nkeep");
+            std::fs::remove_file(&written).unwrap();
         }
     }
 

@@ -407,6 +407,10 @@ pub struct TranscriptionConfig {
     /// sentence "Names and terms that may appear in this audio: ... Preserve
     /// spelling exactly when heard." Default false.
     pub prompt_terms_only: bool,
+    /// Models to transcribe with, in order, when `model`'s file is missing (for
+    /// a model the host cannot download). Empty, the default: a missing model
+    /// is an error, as before.
+    pub missing_model_fallbacks: Vec<String>,
 }
 
 pub const VALID_PARAKEET_MODELS: &[&str] = &["tdt-ctc-110m", "tdt-600m"];
@@ -1868,6 +1872,7 @@ impl Default for TranscriptionConfig {
             n_max_text_ctx: None,
             suppress_nst: false,
             prompt_terms_only: false,
+            missing_model_fallbacks: Vec::new(),
         }
     }
 }

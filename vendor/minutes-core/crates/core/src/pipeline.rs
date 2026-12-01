@@ -5638,8 +5638,10 @@ where
             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
             transcript_windows: Some(&transcript_windows),
         };
-        let attendee_capped =
-            config_with_attendee_speaker_cap(config, attendee_headcount(&artifact.frontmatter.attendees));
+        let attendee_capped = config_with_attendee_speaker_cap(
+            config,
+            enrichment_attendee_count(context.calendar_event.as_ref(), &artifact.frontmatter.attendees),
+        );
         let config = attendee_capped.as_ref();
         let outcome = if descriptor_authorized {
             diarize::diarize_proof_bound_audio(
@@ -7670,6 +7672,18 @@ fn attendee_headcount(attendees: &[String]) -> usize {
                 .collect::<Vec<_>>()
         })
         .count()
+}
+
+/// Attendees for the enrichment pass's speaker cap: the job's calendar event when
+/// it has one, else the attendee list saved with the transcript.
+fn enrichment_attendee_count(
+    event: Option<&crate::calendar::CalendarEvent>,
+    saved: &[String],
+) -> usize {
+    match event {
+        Some(event) if !event.attendees.is_empty() => attendee_headcount(&event.attendees),
+        _ => attendee_headcount(saved),
+    }
 }
 
 /// `diarization.max_speakers_from_attendees`: at most the calendar attendees
@@ -12243,6 +12257,18 @@ mod tests {
             decode_title(shown, &BackgroundPipelineContext::default()),
             shown
         );
+    }
+
+    #[test]
+    fn enrichment_counts_the_calendar_events_attendees_before_the_saved_list() {
+        let event: crate::calendar::CalendarEvent = serde_json::from_value(serde_json::json!({
+            "title": "Sync", "start": "2026-11-27T10:00:00", "minutes_until": 0,
+            "attendees": ["a@x.com", "b@x.com", "c@x.com"]
+        }))
+        .unwrap();
+        let saved = vec!["Gert and Liam".to_string()];
+        assert_eq!(enrichment_attendee_count(Some(&event), &saved), 3);
+        assert_eq!(enrichment_attendee_count(None, &saved), 2);
     }
 
     #[test]
