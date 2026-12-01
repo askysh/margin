@@ -116,6 +116,18 @@ pub fn update_model_path(path: &Path) {
     });
 }
 
+/// A fallback model runs with its own language, not the configured one.
+pub fn update_language(language: Option<&str>) {
+    if !enabled() {
+        return;
+    }
+    PROCESS_TRACE_CONTEXT.with(|current| {
+        if let Some(context) = current.borrow_mut().as_mut() {
+            context.language = language.map(str::to_owned);
+        }
+    });
+}
+
 pub fn update_vad_enabled(is_enabled: bool) {
     if !enabled() {
         return;
@@ -215,6 +227,11 @@ fn configured_model_path(config: &Config) -> Option<PathBuf> {
 
 fn content_type_label(content_type: ContentType) -> &'static str {
     content_type.as_str()
+}
+
+#[cfg(test)]
+pub fn language_for_tests() -> Option<String> {
+    PROCESS_TRACE_CONTEXT.with(|current| current.borrow().as_ref()?.language.clone())
 }
 
 #[cfg(test)]

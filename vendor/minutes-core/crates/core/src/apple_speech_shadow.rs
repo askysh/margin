@@ -468,7 +468,7 @@ impl Drop for ShadowRunner {
 /// thread cannot be spawned, disabling shadow rather than affecting capture.
 #[cfg(target_os = "macos")]
 pub fn spawn_live_shadow_runner(config: &Config, source: &'static str) -> Option<ShadowRunner> {
-    let language = config.transcription.language.clone();
+    let language = config.live_language();
     ShadowRunner::spawn(source, move |samples| {
         let locale = crate::apple_speech::live_locale_hint(language.as_deref());
         match crate::apple_speech_worker::transcribe_samples(

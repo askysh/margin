@@ -5415,6 +5415,12 @@ fn write_transcript_artifact_with_authority(
             filter_stats.sherpa_fell_back_to_whisper,
         )
         .into_iter()
+        .chain(
+            filter_stats
+                .model_fallback
+                .iter()
+                .map(crate::transcribe::ModelFallback::warning),
+        )
         .collect(),
         template: context.template.as_ref().map(|t| t.slug().to_string()),
         filter_diagnosis: if status == Some(OutputStatus::NoSpeech) {
@@ -6823,6 +6829,9 @@ where
         detect_engine_fallback_warning(config, filter_stats.sherpa_fell_back_to_whisper)
     {
         summarization_warnings.push(warning);
+    }
+    if let Some(fallback) = &filter_stats.model_fallback {
+        summarization_warnings.push(fallback.warning());
     }
     if let Some(warning) = detect_silent_remote_stem_warning(
         content_type,
@@ -13408,6 +13417,53 @@ mod tests {
         assert!(written.contains("call/remote audio only"), "{written}");
         assert!(
             written.contains("reason: microphone_audio_not_captured"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn the_meeting_file_records_which_fallback_model_transcribed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let audio_path = dir.path().join("meeting.wav");
+        std::fs::write(&audio_path, vec![0u8; 64_044]).unwrap();
+        let mut config = Config {
+            output_dir: dir.path().join("meetings"),
+            ..Config::default()
+        };
+        config.transcription.min_words = 1;
+        config.summarization.engine = "none".into();
+        config.diarization.engine = "none".into();
+        let context = BackgroundPipelineContext::default();
+        let stats = crate::transcribe::FilterStats {
+            model_fallback: Some(crate::transcribe::ModelFallback {
+                requested: "hinglish".into(),
+                used: "small".into(),
+                cause: crate::transcribe::ModelUnavailable::FailedToLoad,
+            }),
+            ..Default::default()
+        };
+        let artifact = write_transcript_artifact(
+            &audio_path,
+            ContentType::Meeting,
+            Some("Fallback"),
+            &config,
+            &context,
+            None,
+            "[0:00] We agreed on the launch date.\n".into(),
+            stats,
+            0,
+        )
+        .unwrap();
+        let initial = std::fs::read_to_string(&artifact.write_result.path).unwrap();
+        assert!(initial.contains("reason: model_fallback"), "{initial}");
+        let result =
+            enrich_transcript_artifact(&audio_path, &artifact, &config, &context, |_| {}).unwrap();
+        let written = std::fs::read_to_string(&result.path).unwrap();
+        assert!(written.contains("status: degraded"), "{written}");
+        assert!(written.contains("step: transcribe"), "{written}");
+        assert!(written.contains("reason: model_fallback"), "{written}");
+        assert!(
+            written.contains("message: used small because hinglish failed to load"),
             "{written}"
         );
     }

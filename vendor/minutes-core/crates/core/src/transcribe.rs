@@ -66,6 +66,79 @@ pub struct FilterStats {
     pub cross_source_echo_suppressed: usize,
     /// Whisper decoded audio after Sherpa could not complete dispatch.
     pub sherpa_fell_back_to_whisper: bool,
+    /// Set when a `missing_model_fallbacks` entry transcribed instead of
+    /// `transcription.model`.
+    pub model_fallback: Option<ModelFallback>,
+}
+
+/// Why `transcription.model` did not transcribe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelUnavailable {
+    Missing,
+    Empty,
+    FailedToLoad,
+}
+
+impl ModelUnavailable {
+    const ALL: [Self; 3] = [Self::Missing, Self::Empty, Self::FailedToLoad];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Empty => "empty",
+            Self::FailedToLoad => "failed to load",
+        }
+    }
+}
+
+/// A `missing_model_fallbacks` entry (`used`) transcribed instead of
+/// `transcription.model` (`requested`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFallback {
+    pub requested: String,
+    pub used: String,
+    pub cause: ModelUnavailable,
+}
+
+impl ModelFallback {
+    pub const WARNING_REASON: &'static str = "model_fallback";
+
+    /// The meeting file's record: `{step: transcribe, reason: model_fallback,
+    /// message: "used <used> because <requested> <missing|empty|failed to load>"}`.
+    pub fn warning(&self) -> crate::markdown::ProcessingWarning {
+        crate::markdown::ProcessingWarning {
+            step: "transcribe".into(),
+            reason: Self::WARNING_REASON.into(),
+            timeout_secs: None,
+            message: Some(format!(
+                "used {} because {} {}",
+                self.used,
+                self.requested,
+                self.cause.as_str()
+            )),
+        }
+    }
+
+    /// The fallback that [`Self::warning`] recorded, so hosts read it back
+    /// without knowing the message format. `None` for any other warning.
+    pub fn from_warning(warning: &crate::markdown::ProcessingWarning) -> Option<Self> {
+        if warning.step != "transcribe" || warning.reason != Self::WARNING_REASON {
+            return None;
+        }
+        let (used, rest) = warning
+            .message
+            .as_deref()?
+            .strip_prefix("used ")?
+            .split_once(" because ")?;
+        ModelUnavailable::ALL.into_iter().find_map(|cause| {
+            let requested = rest.strip_suffix(cause.as_str())?.strip_suffix(' ')?;
+            Some(Self {
+                requested: requested.into(),
+                used: used.into(),
+                cause,
+            })
+        })
+    }
 }
 
 impl FilterStats {
@@ -958,6 +1031,9 @@ impl ChunkLines {
         self.stats.after_no_speech_filter += other.after_no_speech_filter;
         self.stats.rescued_no_speech += other.rescued_no_speech;
         self.stats.sherpa_fell_back_to_whisper |= other.sherpa_fell_back_to_whisper;
+        if self.stats.model_fallback.is_none() {
+            self.stats.model_fallback = other.model_fallback.clone();
+        }
     }
 }
 
@@ -1203,9 +1279,10 @@ pub(crate) struct MeetingGroupDecoder {
     #[cfg(feature = "whisper")]
     whisper: Option<whisper_rs::WhisperContext>,
     /// Set when a `missing_model_fallbacks` entry loaded: the caller's config
-    /// naming that model, with its language. Every later group decodes with it.
+    /// naming that model, with its language, and the record of the fallback.
+    /// Every later group decodes with that config.
     #[cfg(feature = "whisper")]
-    fallback_config: Option<Config>,
+    fallback: Option<(Config, ModelFallback)>,
 }
 
 impl MeetingGroupDecoder {
@@ -1246,21 +1323,22 @@ impl MeetingGroupDecoder {
         if chunk_transcription_strategy(config) == ChunkTranscriptionStrategy::SharedWhisperContext
         {
             if self.whisper.is_none() {
-                let (ctx, used) = load_whisper_context(config)?;
-                self.fallback_config = match used {
-                    std::borrow::Cow::Owned(fallback) => Some(fallback),
-                    std::borrow::Cow::Borrowed(_) => None,
-                };
-                self.whisper = Some(ctx);
+                let loaded = load_whisper_context(config)?;
+                self.fallback = loaded
+                    .fallback
+                    .map(|record| (loaded.config.into_owned(), record));
+                self.whisper = Some(loaded.ctx);
             }
             let mut call = WhisperCall {
                 ctx: self.whisper.as_ref().expect("context loaded above"),
-                config: self.fallback_config.as_ref().unwrap_or(config),
+                config: self.fallback.as_ref().map_or(config, |(used, _)| used),
                 hints,
             };
-            return crate::decode_groups::decode_groups_reporting(
+            let mut out = crate::decode_groups::decode_groups_reporting(
                 &mut call, samples, groups, offset, finished,
-            );
+            )?;
+            out.stats.model_fallback = self.fallback.as_ref().map(|(_, record)| record.clone());
+            return Ok(out);
         }
         // One call per chunk, in one batch session. A group is finished
         // when its last chunk is.
@@ -1391,8 +1469,11 @@ fn transcribe_whisper_dispatch(
     // Step 3: Transcribe
     #[cfg(feature = "whisper")]
     {
-        let (ctx, config) = load_whisper_context(config)?;
-        transcribe_whisper_samples(&ctx, &samples, audio_path, config.as_ref(), hints)
+        let loaded = load_whisper_context(config)?;
+        let mut result =
+            transcribe_whisper_samples(&loaded.ctx, &samples, audio_path, &loaded.config, hints)?;
+        result.stats.model_fallback = loaded.fallback;
+        Ok(result)
     }
 
     #[cfg(not(feature = "whisper"))]
@@ -1772,41 +1853,88 @@ pub(crate) fn whisper_context_params() -> whisper_rs::WhisperContextParameters<'
 }
 
 #[cfg(feature = "whisper")]
+struct LoadedWhisper<'a> {
+    ctx: whisper_rs::WhisperContext,
+    /// The caller's config, or with a fallback, a copy that names it and
+    /// carries its language.
+    config: std::borrow::Cow<'a, Config>,
+    fallback: Option<ModelFallback>,
+}
+
+#[cfg(feature = "whisper")]
 /// The whisper context for `transcription.model`, or for the first entry of
 /// `missing_model_fallbacks` that loads when the model's file is missing,
-/// empty or unloadable. With a fallback, the returned config names it and
-/// carries `missing_model_fallback_language`.
-fn load_whisper_context(
-    config: &Config,
-) -> Result<(whisper_rs::WhisperContext, std::borrow::Cow<'_, Config>), TranscribeError> {
-    let mut first_error = None;
+/// empty or unloadable. A fallback runs with its own language
+/// (`TranscriptionConfig::language_for`), and the process trace says so.
+fn load_whisper_context(config: &Config) -> Result<LoadedWhisper<'_>, TranscribeError> {
+    let mut first_failure = None;
     let names = std::iter::once(&config.transcription.model)
         .chain(&config.transcription.missing_model_fallbacks);
     for (index, name) in names.enumerate() {
-        let loaded = resolve_named_model_path(name, config).and_then(|path| load_whisper_model(&path));
-        match loaded {
-            Ok(ctx) if index == 0 => return Ok((ctx, std::borrow::Cow::Borrowed(config))),
+        match load_named_whisper_model(name, config) {
+            Ok(ctx) if index == 0 => {
+                return Ok(LoadedWhisper {
+                    ctx,
+                    config: std::borrow::Cow::Borrowed(config),
+                    fallback: None,
+                })
+            }
             Ok(ctx) => {
                 tracing::warn!(
                     model = %config.transcription.model,
                     fallback = %name,
                     "whisper model unavailable; transcribing with the fallback model"
                 );
-                let mut fallback = config.clone();
-                fallback.transcription.model = name.clone();
-                fallback.transcription.language =
-                    config.transcription.missing_model_fallback_language.clone();
-                return Ok((ctx, std::borrow::Cow::Owned(fallback)));
+                let mut fallback_config = config.clone();
+                fallback_config.transcription.model = name.clone();
+                fallback_config.transcription.language = config.transcription.language_for(name);
+                crate::process_trace::update_language(
+                    fallback_config.transcription.language.as_deref(),
+                );
+                let (_, cause) = first_failure.expect("the configured model failed first");
+                return Ok(LoadedWhisper {
+                    ctx,
+                    config: std::borrow::Cow::Owned(fallback_config),
+                    fallback: Some(ModelFallback {
+                        requested: config.transcription.model.clone(),
+                        used: name.clone(),
+                        cause,
+                    }),
+                });
             }
-            Err(error) => {
+            Err((error, cause)) => {
                 if index == 0 && !config.transcription.missing_model_fallbacks.is_empty() {
                     tracing::warn!(model = %name, %error, "whisper model unavailable");
                 }
-                first_error.get_or_insert(error);
+                first_failure.get_or_insert((error, cause));
             }
         }
     }
-    Err(first_error.expect("the configured model is always tried"))
+    let (error, _) = first_failure.expect("the configured model is always tried");
+    Err(error)
+}
+
+#[cfg(feature = "whisper")]
+fn load_named_whisper_model(
+    name: &str,
+    config: &Config,
+) -> Result<whisper_rs::WhisperContext, (TranscribeError, ModelUnavailable)> {
+    let path = resolve_named_model_path(name, config).map_err(|error| {
+        let cause = match error {
+            TranscribeError::ModelNotFound(_) => ModelUnavailable::Missing,
+            _ => ModelUnavailable::FailedToLoad,
+        };
+        (error, cause)
+    })?;
+    load_whisper_model(&path).map_err(|error| {
+        let empty = std::fs::metadata(&path).is_ok_and(|meta| meta.len() == 0);
+        let cause = if empty {
+            ModelUnavailable::Empty
+        } else {
+            ModelUnavailable::FailedToLoad
+        };
+        (error, cause)
+    })
 }
 
 #[cfg(feature = "whisper")]
@@ -5216,16 +5344,71 @@ mod tests {
         }
         let Some(real) = test_whisper_model() else { return };
         std::os::unix::fs::symlink(&real, dir.path().join("ggml-good.bin")).unwrap();
-        for model in ["absent", "empty", "broken"] {
+        let causes = [
+            ("absent", ModelUnavailable::Missing),
+            ("empty", ModelUnavailable::Empty),
+            ("broken", ModelUnavailable::FailedToLoad),
+        ];
+        for (model, cause) in causes {
             config.transcription.model = model.into();
             config.transcription.missing_model_fallbacks = vec!["empty".into(), "good".into()];
-            let (_, used) = load_whisper_context(&config).unwrap();
-            assert_eq!(used.transcription.model, "good", "{model}");
-            assert_eq!(used.transcription.language, None, "{model}: the fallback detects the language");
+            let loaded = load_whisper_context(&config).unwrap();
+            assert_eq!(loaded.config.transcription.model, "good", "{model}");
+            assert_eq!(loaded.config.transcription.language, None, "{model}: the fallback detects the language");
+            let expected = ModelFallback { requested: model.into(), used: "good".into(), cause };
+            assert_eq!(loaded.fallback, Some(expected), "{model}: the record names the model that ran");
         }
         config.transcription.model = "good".into();
-        let (_, used) = load_whisper_context(&config).unwrap();
-        assert_eq!(used.transcription.language.as_deref(), Some("hi"), "the model itself keeps its language");
+        let loaded = load_whisper_context(&config).unwrap();
+        assert_eq!(loaded.config.transcription.language.as_deref(), Some("hi"), "the model itself keeps its language");
+        assert_eq!(loaded.fallback, None);
+    }
+
+    #[test]
+    #[cfg(all(feature = "whisper", unix))]
+    fn the_process_trace_records_the_fallback_language() {
+        let Some(real) = test_whisper_model() else { return };
+        let dir = tempfile::TempDir::new().unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("ggml-good.bin")).unwrap();
+        let mut config = Config::default();
+        config.transcription.model_path = dir.path().to_path_buf();
+        config.transcription.model = "absent".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallbacks = vec!["good".into()];
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        let Some(_trace) = crate::process_trace::start_process_trace(
+            Path::new("meeting.wav"),
+            crate::markdown::ContentType::Meeting,
+            &config,
+        ) else {
+            return;
+        };
+        assert_eq!(crate::process_trace::language_for_tests().as_deref(), Some("hi"));
+        load_whisper_context(&config).unwrap();
+        assert_eq!(crate::process_trace::language_for_tests().as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn a_model_fallback_warning_reads_back() {
+        for cause in ModelUnavailable::ALL {
+            let fallback = ModelFallback { requested: "hinglish".into(), used: "large-v3-turbo".into(), cause };
+            let warning = fallback.warning();
+            assert_eq!((warning.step.as_str(), warning.reason.as_str()), ("transcribe", "model_fallback"));
+            assert_eq!(ModelFallback::from_warning(&warning), Some(fallback));
+        }
+        let warning = ModelFallback { requested: "hinglish".into(), used: "small".into(), cause: ModelUnavailable::FailedToLoad }.warning();
+        assert_eq!(warning.message.as_deref(), Some("used small because hinglish failed to load"));
+        let other = crate::markdown::ProcessingWarning { reason: "engine_fallback".into(), ..warning };
+        assert_eq!(ModelFallback::from_warning(&other), None);
+    }
+
+    #[test]
+    fn chunk_stats_keep_the_model_fallback() {
+        let fallback = ModelFallback { requested: "hinglish".into(), used: "small".into(), cause: ModelUnavailable::Missing };
+        let mut out = ChunkLines { lines: Vec::new(), stats: FilterStats::default() };
+        out.add_stats(&FilterStats { model_fallback: Some(fallback.clone()), ..Default::default() });
+        out.add_stats(&FilterStats::default());
+        assert_eq!(out.stats.model_fallback, Some(fallback));
     }
 
     #[test]
@@ -6802,6 +6985,7 @@ Hello there.
             final_words: 5,
             cross_source_echo_suppressed: 0,
             sherpa_fell_back_to_whisper: false,
+            model_fallback: None,
         };
         let d = stats.diagnosis();
         assert!(
@@ -6838,6 +7022,7 @@ Hello there.
             final_words: 500,
             cross_source_echo_suppressed: 0,
             sherpa_fell_back_to_whisper: false,
+            model_fallback: None,
         };
         let d = stats.diagnosis();
         assert!(

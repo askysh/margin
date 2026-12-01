@@ -3176,6 +3176,21 @@ fn unique_rttm_temp(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
+/// Whether `file_name` is `<target>.<pid>-<n>.tmp`, as `unique_rttm_temp` names it.
+fn is_rttm_temp_of(file_name: &str, target: &str) -> bool {
+    let Some(middle) = file_name
+        .strip_prefix(target)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    middle
+        .split_once('-')
+        .is_some_and(|(pid, n)| digits(pid) && digits(n))
+}
+
 /// Temp files of an interrupted write, left beside `path` more than a minute
 /// ago. A live write finishes well within that.
 fn remove_stale_rttm_temps(path: &Path) {
@@ -3183,11 +3198,10 @@ fn remove_stale_rttm_temps(path: &Path) {
         return;
     };
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let prefix = format!("{name}.");
     for entry in entries.flatten() {
         let file_name = entry.file_name();
         let Some(file_name) = file_name.to_str() else { continue };
-        if !file_name.starts_with(&prefix) || !file_name.ends_with(".tmp") {
+        if !is_rttm_temp_of(file_name, name) {
             continue;
         }
         let stale = entry
@@ -5499,16 +5513,28 @@ mod tests {
         let stale = directory.path().join("m.diarization.rttm.1-0.tmp");
         let fresh = directory.path().join("m.diarization.rttm.2-0.tmp");
         let other = directory.path().join("other.rttm.1-0.tmp");
-        for file in [&stale, &fresh, &other] {
-            std::fs::write(file, "x").unwrap();
-        }
+        let foreign = [
+            "m.diarization.rttm.backup.tmp",
+            "m.diarization.rttm.1-x.tmp",
+            "m.diarization.rttm.-0.tmp",
+            "m.diarization.rttm.1-.tmp",
+            "m.diarization.rttm.1-0.2.tmp",
+        ]
+        .map(|name| directory.path().join(name));
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
-        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
-        std::fs::File::options().write(true).open(&other).unwrap().set_modified(old).unwrap();
+        for file in [&stale, &fresh, &other].into_iter().chain(&foreign) {
+            std::fs::write(file, "x").unwrap();
+            if file != &fresh {
+                std::fs::File::options().write(true).open(file).unwrap().set_modified(old).unwrap();
+            }
+        }
         remove_stale_rttm_temps(&target);
         assert!(!stale.exists());
         assert!(fresh.exists(), "another writer's live temp is left alone");
         assert!(other.exists(), "temps of other files are left alone");
+        for file in &foreign {
+            assert!(file.exists(), "not core's temp shape: {}", file.display());
+        }
     }
 
     #[test]

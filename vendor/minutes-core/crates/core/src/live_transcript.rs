@@ -1402,7 +1402,7 @@ fn run_inner(
 
     let mut vad = Vad::new();
     let mut streaming = StreamingWhisper::with_partial_max_secs(
-        config.transcription.language.clone(),
+        config.live_language(),
         config.transcription.partial_max_secs,
     );
     let requested_standalone_backend = config.effective_live_transcript_backend();
@@ -2764,7 +2764,7 @@ fn sidecar_provenance(config: &Config, parakeet: bool) -> RecognitionProvenance 
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| "unresolved".into())
         },
-        language: config.transcription.language.clone(),
+        language: config.live_language(),
     }
 }
 
@@ -2834,7 +2834,7 @@ fn transcribe_utterance_for_sidecar(
         transcribe_with_whisper_for_live_sidecar(
             samples,
             ctx,
-            config.transcription.language.clone(),
+            config.live_language(),
             Some(stop_flag),
         )
     })
@@ -3029,7 +3029,7 @@ where
         return Ok(None);
     }
 
-    let locale = crate::apple_speech::live_locale_hint(config.transcription.language.as_deref());
+    let locale = crate::apple_speech::live_locale_hint(config.live_language().as_deref());
     // Never wait for an asset download here: this runs on the capture
     // consumer thread, and the audio channel only buffers a few seconds. With
     // assets missing the worker fails fast and the session falls back.
@@ -3173,7 +3173,7 @@ fn finalize_live_utterance(
                         Ok(transcribe_with_whisper_for_live_sidecar(
                             apple_utterance_samples,
                             whisper_ctx,
-                            config.transcription.language.clone(),
+                            config.live_language(),
                             None,
                         ))
                     },
@@ -3221,7 +3221,7 @@ fn finalize_live_utterance(
                             transcribe_with_whisper_for_live_sidecar(
                                 parakeet_utterance_samples,
                                 whisper_ctx,
-                                config.transcription.language.clone(),
+                                config.live_language(),
                                 None,
                             )
                         {
@@ -3357,7 +3357,7 @@ fn finalize_live_utterance(
                             transcribe_with_whisper_for_live_sidecar(
                                 apple_utterance_samples,
                                 whisper_ctx,
-                                config.transcription.language.clone(),
+                                config.live_language(),
                                 None,
                             )
                         {
@@ -3699,7 +3699,7 @@ fn run_sidecar_inner_mpsc(
                                     transcribe_with_whisper_for_live_sidecar(
                                         &job.samples,
                                         ctx,
-                                        config.transcription.language.clone(),
+                                        config.live_language(),
                                         Some(&stop_flag),
                                     )
                                 })
@@ -4469,6 +4469,23 @@ mod tests {
     #[cfg(not(feature = "parakeet"))]
     use super::PARAKEET_LIVE_SCOPE_WARNING;
     use super::*;
+
+    #[test]
+    #[cfg(feature = "whisper")]
+    fn the_live_transcript_beside_a_hinglish_model_uses_the_fallback_language() {
+        let mut config = Config::default();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallback_language = Some("en".into());
+        config.live_transcript.model = "small".into();
+        assert_eq!(
+            sidecar_provenance(&config, false).language.as_deref(),
+            Some("hi"),
+            "without fallbacks, the language as configured (upstream)"
+        );
+        config.transcription.missing_model_fallbacks = vec!["large-v3-turbo".into(), "small".into()];
+        assert_eq!(sidecar_provenance(&config, false).language.as_deref(), Some("en"));
+    }
 
     fn test_chunk(index: u64) -> crate::streaming::AudioChunk {
         crate::streaming::AudioChunk {

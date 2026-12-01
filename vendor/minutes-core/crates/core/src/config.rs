@@ -407,13 +407,27 @@ pub struct TranscriptionConfig {
     /// sentence "Names and terms that may appear in this audio: ... Preserve
     /// spelling exactly when heard." Default false.
     pub prompt_terms_only: bool,
-    /// Models to transcribe with, in order, when `model`'s file is missing (for
-    /// a model the host cannot download). Empty, the default: a missing model
-    /// is an error, as before.
+    /// Models to transcribe with, in order, when `model`'s file is missing,
+    /// empty or fails to load (for a model the host cannot download). Empty,
+    /// the default: such a model is an error, as before.
     pub missing_model_fallbacks: Vec<String>,
-    /// Language for a fallback model from `missing_model_fallbacks`, instead
-    /// of `language`, which may suit only the missing model. `None`: detect.
+    /// With `missing_model_fallbacks` set, `language` belongs to `model` alone,
+    /// and every other whisper model (a fallback, the live model) runs with
+    /// this language instead. `None`: detect. See [`Self::language_for`].
     pub missing_model_fallback_language: Option<String>,
+}
+
+impl TranscriptionConfig {
+    /// The language whisper model `model_name` runs with: `language` for
+    /// `model`, and for every model while `missing_model_fallbacks` is empty
+    /// (upstream's behaviour); else `missing_model_fallback_language`.
+    pub fn language_for(&self, model_name: &str) -> Option<String> {
+        if self.missing_model_fallbacks.is_empty() || model_name == self.model {
+            self.language.clone()
+        } else {
+            self.missing_model_fallback_language.clone()
+        }
+    }
 }
 
 pub const VALID_PARAKEET_MODELS: &[&str] = &["tdt-ctc-110m", "tdt-600m"];
@@ -1991,6 +2005,18 @@ impl Default for WatchConfig {
 // ── Loading ──────────────────────────────────────────────────
 
 impl Config {
+    /// The language of the live transcript, whatever its backend. The live
+    /// whisper model is `live_transcript.model`, or `dictation.model` when
+    /// that is empty (see `LiveTranscriptConfig::model`).
+    pub fn live_language(&self) -> Option<String> {
+        let live_model = if self.live_transcript.model.is_empty() {
+            &self.dictation.model
+        } else {
+            &self.live_transcript.model
+        };
+        self.transcription.language_for(live_model)
+    }
+
     /// Effective backend for the standalone live transcript path.
     ///
     /// `live_transcript.backend = "inherit"` follows an explicit
@@ -4250,5 +4276,35 @@ mod sidecar_tristate_rejection_tests {
         let result =
             toml::from_str::<Config>("[transcription]\nparakeet_sidecar_enabled = \"sometimes\"\n");
         assert!(result.is_err(), "unknown strings must error, not default");
+    }
+
+    #[test]
+    fn without_fallbacks_every_model_and_the_live_transcript_keep_the_language() {
+        let mut config = Config::default();
+        config.transcription.model = "large-v3-turbo".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        config.live_transcript.model = "small".into();
+        assert_eq!(config.transcription.language_for("small").as_deref(), Some("hi"));
+        assert_eq!(config.live_language().as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn with_fallbacks_only_the_configured_model_gets_the_language() {
+        let mut config = Config::default();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallbacks = vec!["large-v3-turbo".into(), "small".into()];
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        assert_eq!(config.transcription.language_for("hinglish").as_deref(), Some("hi"));
+        assert_eq!(config.transcription.language_for("small").as_deref(), Some("de"));
+        config.live_transcript.model = "small".into();
+        assert_eq!(config.live_language().as_deref(), Some("de"), "the live model is not hinglish");
+        config.live_transcript.model = String::new();
+        config.dictation.model = "hinglish".into();
+        assert_eq!(config.live_language().as_deref(), Some("hi"), "empty live model means dictation.model");
+        config.transcription.missing_model_fallback_language = None;
+        config.dictation.model = "base".into();
+        assert_eq!(config.live_language(), None, "detect");
     }
 }
