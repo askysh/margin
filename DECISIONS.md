@@ -2099,8 +2099,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 
 ### D90. Lines Whisper makes up on silence are removed, once, and kept beside the meeting
 - From pull request 25, with its final review (28 Nov 2026). Differs, from the unmerged
-  session: silence phrases are taken out of a line one by one and a few words may remain,
-  subtitle credits go at any length, and a clean marker decides which meetings are new. The
+  session: silence phrases are taken out of a line one by one and the line goes only when
+  nothing is left (the owner's whole-line rule, below), subtitle credits go at any length, and a clean marker decides which meetings are new. The
   rule of that session for lines in another script (its D95, which clashes with D95 here) is
   not taken: the review's rule for a single short stray line stays.
 - New fact (Grug round H2): a 3-second near-silent recording came back as `[SPEAKER_1 0:00]
@@ -2112,11 +2112,16 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
   - it holds a subtitle credit ("Amara.org", "Субтитры сделал", "字幕由" and others), at any
     length. Nobody says these in a meeting.
-  - it is silence phrases ("Thanks for watching", "Продолжение следует", in 12 languages)
-    with at most 3 other words once every phrase is taken out. Each Chinese, Japanese or
-    Thai letter counts as a word, since those scripts have no spaces. So "Thank you for
-    watching. Please subscribe and like." goes, and "Thank you for listening, so the next
-    item is the Q3 budget." stays.
+  - the whole line is silence phrases ("Thanks for watching", "Продолжение следует", in 12
+    languages): case, punctuation and spacing are ignored, every phrase is taken out, and
+    not one word may be left. Each Chinese, Japanese or Thai letter counts as a word, since
+    those scripts have no spaces. So "Thank you for watching. Please subscribe." goes, and
+    "Thank you for listening, any questions?" stays.
+  - Owner's pick (1 Dec 2026, #36), over the first rule of this entry, which allowed up to 3
+    other words: a cleanup must never remove real speech, and a phrase with even one real
+    word around it can be someone talking. The cost is accepted: Whisper lines padded with
+    other words ("Thank you for watching. Please subscribe and like.") stay in the
+    transcript.
   - it is the meeting's single line in another script (not Indic, not Latin), has at most 6
     words, and the meeting has more than 10 other lines. Two or more such lines are someone
     speaking that language. Indic scripts are mixed into English speech by real speakers,
@@ -2138,8 +2143,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   meeting that finished while Margin was closed has one, so it is cleaned and summarized at
   the next launch, without a second "Meeting ready".
 - Cost: a real "Thank you" as the only thing said is dropped (kept in the sidecar). A real
-  line that is a silence phrase and up to 3 more words is dropped too ("Thank you for
-  listening, any questions?"), and kept in the sidecar. Whisper sentences that are plain
+  line that is only a silence phrase ("Thank you for listening.") is dropped too, and kept
+  in the sidecar. A Whisper line padded with other words stays. Whisper sentences that are plain
   English in a longer recording, and credits that are not on the list, are not seen. A job
   that never finishes leaves its marker behind.
 - Not measured on v0.34.2 output, which changed decoding (D102). The tests use the text

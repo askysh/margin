@@ -77,8 +77,8 @@ fn is_repeat_marker(line: &str) -> bool {
 
 /// Phrases Whisper writes on silence, hum and noise, because its training data held them as
 /// subtitles. Multilingual on purpose: the Russian "to be continued" came from a quiet
-/// microphone in an English meeting (26 Nov 2026). A line goes when, after every phrase in it
-/// is taken out, at most `SILENCE_PHRASE_EXTRA_WORDS` words are left.
+/// microphone in an English meeting (26 Nov 2026). A line goes only when nothing is left
+/// after every phrase in it is taken out.
 const SILENCE_PHRASES: &[&str] = &[
     "thanks for watching", "thank you for watching", "thank you so much for watching", "thanks for listening",
     "thank you for listening", "please subscribe", "like and subscribe", "please like and subscribe",
@@ -103,11 +103,6 @@ const SUBTITLE_CREDITS: &[&str] = &[
     "ondertitels ingediend door de amara", "字幕由", "ترجمة نانسي قنقر",
     "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
 ];
-
-/// People say "thank you for listening" inside real sentences, and such a line must stay.
-/// Whisper often strings phrases together ("Thank you for watching. Please subscribe and
-/// like."), so every phrase is taken out before the rest is counted.
-const SILENCE_PHRASE_EXTRA_WORDS: usize = 3;
 
 /// Short lines that Whisper also writes on silence but that a person can say. They go only
 /// when nothing else real is in the transcript.
@@ -170,7 +165,10 @@ fn is_silence_phrase(text: &str) -> bool {
             matched = true;
         }
     }
-    matched && spoken_words(&rest) <= SILENCE_PHRASE_EXTRA_WORDS
+    // People say "thank you for listening" inside real sentences ("Thank you for listening,
+    // any questions?"), so one word left over keeps the line (D90). Whisper strings phrases
+    // together ("Thank you for watching. Please subscribe."), so a line of phrases only goes.
+    matched && spoken_words(&rest) == 0
 }
 
 /// A letter of a script written without spaces between words (Chinese, Japanese, Thai).
@@ -283,7 +281,7 @@ const CORE_TRAILING_NOISE_MARKER: &str = "[Recording ended - ";
 /// Whisper writes lines nobody said when the microphone hears silence or noise (D90). A
 /// transcript line goes when:
 /// - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
-/// - it holds a subtitle credit, or it is silence phrases with at most 3 other words.
+/// - it holds a subtitle credit, or the whole line is silence phrases.
 /// - it is the one short stray line in a script the rest of the transcript does not use.
 /// - it is a dangling fragment that starts with "..." in a transcript of at most 12 words
 ///   in which something else was just removed (a silent recording yields a subtitle credit
@@ -657,13 +655,16 @@ mod tests {
     }
 
     #[test]
-    fn a_silence_phrase_inside_a_sentence_stays_and_strung_phrases_go() {
-        let md = "---\ntitle: T\n---\n\n## Transcript\n\n[A 40:00] That is the whole roadmap.\n[A 41:00] Thank you for listening, so the next item is the Q3 budget.\n[A 41:05] Thank you for listening.\n";
+    fn only_a_whole_line_of_silence_phrases_goes_and_a_phrase_with_real_words_stays() {
+        let md = "---\ntitle: T\n---\n\n## Transcript\n\n[A 40:00] That is the whole roadmap.\n[A 41:00] Thank you for listening, so the next item is the Q3 budget.\n[A 41:02] Thank you for listening, any questions?\n[A 41:05] Thank you for listening.\n";
         let (out, removed) = clean_text(md, "T");
         assert_eq!(removed, ["[A 41:05] Thank you for listening."]);
         assert!(out.contains("[A 41:00] Thank you for listening, so the next item is the Q3 budget.\n"));
-        let strung = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:00] Thank you for watching. Please subscribe and like.\n";
+        assert!(out.contains("[A 41:02] Thank you for listening, any questions?\n"), "one real word keeps the line");
+        let strung = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:00] Thank you for watching. Please subscribe.\n";
         assert_eq!(scrub(strung, "T").1, 1, "phrases strung together are one hallucination");
+        let padded = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:00] Thank you for watching. Please subscribe and like.\n";
+        assert_eq!(scrub(padded, "T").1, 0, "a phrase padded with other words stays, the accepted cost");
         let longer_first = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:00] Thank you so much for watching!\n[A 0:02] Thanks for watching thanks for watching\n";
         assert_eq!(scrub(longer_first, "T").1, 2);
     }
