@@ -1693,6 +1693,73 @@ come after D102, in their own section. The other numbers stay reserved for pull 
     that core rejects, and core transcribes that range after Stop.
   - Margin copies the group target, because core keeps it `pub(crate)`.
 
+### D80. A vendored minutes-core with patches, at v0.34.2
+- From pull request 25, where the copy was at `209265f`. Differs: the copy is v0.34.2, the
+  pin of 0.0.13, and #34 is rebuilt for v0.34's decode plan.
+- New fact: the next transcription and speaker gains need changes inside core: VAD and
+  decoding settings, the vocabulary prompt, the speaker count, short speaker tracks, RTTM
+  output, the speaker pipeline, model fallbacks, and the meeting chunker. Core has no
+  settings for any of them (UPSTREAM-PATCHES.md #25–#35). The owner chose to vendor again
+  on top of 0.0.13.
+- Options: (a) wait for upstream. (b) A fork repository, as in D46. (c) The pristine crates
+  at the pinned tag, vendored into this repository, with a Cargo `[patch]` pointing at them,
+  and one commit per patch.
+- Pick: **(c)**. It needs no second repository, every patch is reviewable in this
+  repository's history, and the pin stays the same.
+  - `vendor/minutes-core/` holds `crates/core` and `crates/whisper-guard` from
+    silverstein/minutes at tag `v0.34.2` (`1eeef6d`), unchanged in its first commit. It also
+    holds the files that core's build script and tests read from outside those crates: the
+    Calendar helper sources, two test fixtures, an integration test that the manifest
+    names, `assets/demo.wav`, `mcp/src/index.ts` and `tauri/src/audio/cue-start.wav`.
+  - Its root `Cargo.toml` is upstream's `[workspace.package]` and `[workspace.dependencies]`,
+    with only the two crates as members, and `[workspace.metadata.upstream]` with the tag
+    and the commit. Its `Cargo.lock` is upstream's lock, pruned to those crates, so core's
+    own tests build with upstream's versions.
+  - `src-tauri/Cargo.toml` keeps both `minutes-core` lines on the upstream tag and adds
+    `[patch."https://github.com/silverstein/minutes"] minutes-core = { path = ... }`.
+    `Cargo.lock` then lists minutes-core and whisper-guard without a source. `build.rs` and
+    the pin test read the tag and the commit from `[workspace.metadata.upstream]` instead.
+    Settings shows "v0.34.2 + Margin patches".
+  - Every patch defaults to upstream's behaviour. Margin turns patches on in `corecfg.rs`.
+    Each patch has an entry in UPSTREAM-PATCHES.md, written to be sent upstream as a pull
+    request.
+  - The core build script compiles the Calendar helper from the vendored `scripts/`, so D67's
+    helper now comes from the vendored copy.
+- The rebase onto v0.34.2 (2026-12-01):
+  - None of the 11 patches is in v0.34.2. #25 to #30, #32 and #35 applied without changes.
+  - #31: v0.34.2 builds every summary prompt in `build_system_prompt_for_config`, so the
+    switch goes through that function. The old branch first added the rule for everyone.
+    Here the switch comes with the rule.
+  - #33: the per-chunk whisper loop is gone. `MeetingGroupDecoder` loads the model once per
+    meeting, keeps the fallback's config and puts the fallback record on its lines. The
+    record joins v0.34.2's list of processing warnings. A meeting built only from accepted
+    rolling spans has no record (UPSTREAM-PATCHES.md #33, "Gap").
+  - #34: rebuilt. The chunker now feeds `DecodePlan`, so `MeetingChunking` goes into every
+    plan: the whole-file pass, checkpoint spans, the recording-time cutter and Margin's
+    `piece_cut`. A cut after a padded chunk is the pad closer to the chunk's end. A rolling
+    piece after a pause shorter than 0.8 s plus the pad does not match, and core decodes it
+    again after Stop.
+  - The old branch's two review-fix commits stay separate commits. Their summary part is
+    in #31.
+- How to rebase onto a new upstream ref:
+  1. List Margin's patch commits: `git log --oneline -- vendor/minutes-core`.
+  2. Run `scripts/bump-upstream.sh --no-build <ref>`. It moves the pin and re-seeds
+     `Cargo.lock`.
+  3. Replace `crates/core`, `crates/whisper-guard` and the extra files with the new ref's
+     copies (`git -C <checkout> archive <ref> <paths>`), copy upstream's root
+     `[workspace.package]` and `[workspace.dependencies]` and its `Cargo.lock`, set
+     `[workspace.metadata.upstream]`, and commit that alone ("vendor pristine minutes-core
+     <ref>"). `cargo metadata --offline` in `vendor/minutes-core` prunes the lock.
+  4. Cherry-pick each patch commit in order (`git diff A B | git apply --directory=...`
+     works across repositories), and fix any conflicts. Where the code moved, adapt the
+     patch, keep its default equal to upstream, and say so in its entry.
+  5. Run `cargo build` and `cargo test` in `src-tauri`, and core's lib tests for the touched
+     modules with their own `CARGO_TARGET_DIR`. Run any failing core test on the pristine
+     copy too. Cargo drops the source lines for the two patched crates from the lock again.
+  6. A patch that upstream has merged is dropped. When none are left, delete `vendor/`, the
+     `[patch]` table and `[workspace.metadata.upstream]`, and Margin is back on plain
+     upstream.
+
 ## Ported from pull request 25 (0.0.12)
 
 Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
