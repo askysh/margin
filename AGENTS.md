@@ -96,7 +96,10 @@ already there without a new fact. Say what the new fact is.
 
 - minutes-core comes from upstream `silverstein/minutes`, pinned by tag or commit in
   `src-tauri/Cargo.toml`. Margin keeps no fork, and minutes-core code is never copied into
-  this repository.
+  this repository, with one exception: the patched v0.34.2 copy in `vendor/minutes-core`,
+  which a `[patch]` entry in `src-tauri/Cargo.toml` points at (DECISIONS.md D80). It
+  changes only as the patches recorded in [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md), and
+  it goes once upstream carries them.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.
 - `.github/workflows/upstream-bump.yml` opens a pull request for each new upstream release
