@@ -265,6 +265,7 @@ await check("ready step: the calendar switch is off, says macOS asks, and the QA
   assert(setupHeaderTops.length === 5 && new Set(setupHeaderTops).size === 1, `the setup header moved between steps: ${setupHeaderTops}`);
   assert(!(await calendar.isChecked()), "the calendar switch is on by default");
   await page.getByText(/asks to read your calendar when you switch this on/).waitFor();
+  await page.getByText(/Margin Desk is in Settings → Knowledge/).waitFor();
   // The bridge never asks for Calendars access. The save is refused and the switch stays off.
   await calendar.click();
   const refusal = await page.locator(".ob-error").waitFor({ timeout: 15000 }).then(() => page.locator(".ob-error").innerText());
@@ -882,7 +883,7 @@ const inSection = (section, line) => new RegExp(`^\\[${section}\\]\\n(?:[^\\[].*
 const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.login.plist");
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
-const SECTIONS = ["General", "Recording", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"];
+const SECTIONS = ["General", "Recording", "Transcription", "Summaries", "Knowledge", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"];
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -1157,6 +1158,71 @@ if (summaries === "fake-ollama") {
     await closeSettings();
   });
 }
+await check("settings: Knowledge saves the command to run after each meeting (D70)", async () => {
+  await openSettings("Knowledge");
+  const box = page.getByLabel("Run this command");
+  await box.fill("/bin/echo desk-hook");
+  await box.blur();
+  await settled();
+  assert(inSection("hooks", 'post_record = "/bin/echo desk-hook"'), "post_record not written");
+  assert(await toggle(/Update the wiki after each meeting/).isDisabled(), "the wiki switch works with no folder");
+  await box.fill("");
+  await box.blur();
+  await settled();
+  assert(!/^post_record\s*=/m.test(cfgText()), "an empty command did not turn the hook off");
+  await closeSettings();
+});
+await check("settings: a refused command stays in the box, marked invalid, and is not saved (D75)", async () => {
+  await openSettings("Knowledge");
+  const box = page.getByLabel("Run this command");
+  await box.fill("/no/such/program --run");
+  await box.blur();
+  await page.locator("#set-post-record-error").waitFor({ timeout: 5000 });
+  await settled();
+  assert((await box.inputValue()) === "/no/such/program --run", `the box was cleared: "${await box.inputValue()}"`);
+  assert((await box.getAttribute("aria-invalid")) === "true", "the box is not marked invalid");
+  assert(!/^post_record\s*=/m.test(cfgText()), "a refused command was written");
+  await box.fill("/bin/echo desk-hook");
+  assert((await box.getAttribute("aria-invalid")) === null, "the mark stays while the text changes");
+  await box.blur();
+  await settled();
+  assert(inSection("hooks", 'post_record = "/bin/echo desk-hook"'), "the corrected command was not saved");
+  assert((await page.locator("#set-post-record-error").count()) === 0, "the error stays after a good save");
+  await box.fill("");
+  await box.blur();
+  await settled();
+  await closeSettings();
+});
+await check("settings: a toast shows ~ for the home folder, clears the control that raised it, and a good save removes it", async () => {
+  await openSettings("Knowledge");
+  const desk = button("Use Margin Desk");
+  await desk.click();
+  const toast = page.locator(".toast-error");
+  await toast.waitFor({ timeout: 5000 });
+  const text = await toast.innerText();
+  assert(text.includes("~/margin-desk") && !text.includes(home), `desk toast: ${text}`);
+  const [t, d] = await Promise.all([toast.boundingBox(), desk.boundingBox()]);
+  assert(t.y + t.height <= d.y || d.y + d.height <= t.y, `the toast covers Use Margin Desk: ${JSON.stringify([t, d])}`);
+  await page.screenshot({ path: path.join(out, "desk-toast.png") });
+  const box = page.getByLabel("Run this command");
+  await box.fill("/no/such/program --run");
+  await box.blur();
+  await page.locator(".toast-error", { hasText: /no\/such|can't find/ }).waitFor({ timeout: 5000 });
+  await box.fill("/bin/echo desk-hook");
+  await box.blur();
+  // An error toast otherwise stays six seconds.
+  await page.locator(".toast").waitFor({ state: "detached", timeout: 3500 });
+  await box.fill("");
+  await box.blur();
+  await settled();
+  await closeSettings();
+});
+await check("settings: the shortcut text tells in Margin from any app (D74)", async () => {
+  await openSettings("Recording");
+  const text = await settingsPage().getByText(/from any app/).innerText();
+  assert(/Inside Margin/.test(text) && /⌘⇧R/.test(text), `shortcut help: ${text}`);
+  await closeSettings();
+});
 await check("settings: with speaker separation off, a meeting has no speaker labels", async () => {
   await openSettings("Transcription");
   await toggle(/Tell speakers apart/).uncheck();

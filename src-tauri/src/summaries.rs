@@ -213,12 +213,13 @@ pub fn summarize_in_background(path: String, untitled: bool) {
         .name("margin-summary".into())
         .spawn(move || {
             let fallback = untitled.then(|| file_title(std::path::Path::new(&path))).flatten();
-            let result = crate::commands::ops::summarize_meeting(path.clone());
+            let result = summarize_or_ingest(
+                || crate::commands::ops::summarize_meeting_with(path.clone(), true, fallback),
+                || is_running(&path),
+                || ingest_without_summary(std::path::Path::new(&path)),
+            );
             if let Err(error) = &result {
                 tracing::warn!(%error, path, "summary after processing failed");
-            }
-            if let (Ok(()), Some(fallback)) = (&result, fallback) {
-                title_from_summary(std::path::Path::new(&path), &fallback);
             }
             crate::events::emit(
                 "summary-status",
@@ -227,6 +228,56 @@ pub fn summarize_in_background(path: String, untitled: bool) {
             crate::events::refresh_tray();
         })
         .expect("spawn summary");
+}
+
+pub const ALREADY_WRITING: &str = "Margin is already writing this meeting's summary.";
+
+/// The first summary of a new meeting also puts it in the knowledge wiki. When it fails, the
+/// meeting goes in without a summary: the worker left the wiki to this step (D70). When a
+/// Summarize click got there first, that run does not touch the wiki, so this waits for it
+/// and then puts the meeting in with whatever summary it wrote.
+fn summarize_or_ingest(
+    summarize: impl FnOnce() -> Result<(), String>,
+    still_writing: impl Fn() -> bool,
+    ingest: impl FnOnce(),
+) -> Result<(), String> {
+    let result = summarize();
+    match &result {
+        Err(error) if error == ALREADY_WRITING => {
+            let waited_until = std::time::Instant::now() + Duration::from_secs(30 * 60);
+            while still_writing() && std::time::Instant::now() < waited_until {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            ingest();
+            Ok(())
+        }
+        Err(_) => {
+            ingest();
+            result
+        }
+        Ok(()) => result,
+    }
+}
+
+/// With a summary engine set, the worker leaves the knowledge wiki to the app's summary step,
+/// so a meeting gets one wiki log entry, not two (D70).
+pub fn wiki_waits_for_summary(cfg: &minutes_core::config::Config) -> bool {
+    cfg.summarization.engine != "none"
+}
+
+/// Puts a meeting whose first summary was not written by this step (it failed, a Summarize
+/// click wrote it, or the meeting has no speech) in the knowledge wiki from the file as it is
+/// now, with or without a summary, as the worker does when summaries are off. Does nothing
+/// when the worker already did it.
+pub fn ingest_without_summary(path: &std::path::Path) {
+    let cfg = crate::corecfg::load();
+    if !wiki_waits_for_summary(&cfg) || !cfg.knowledge.enabled {
+        return;
+    }
+    let report = minutes_core::derived::refresh_derived_views(path, &cfg, &minutes_core::derived::RefreshOptions { ingest_knowledge: true });
+    for warning in report.warnings {
+        tracing::warn!(%warning, "knowledge wiki update without a summary");
+    }
 }
 
 fn file_title(path: &std::path::Path) -> Option<String> {
@@ -240,7 +291,7 @@ fn file_title(path: &std::path::Path) -> Option<String> {
 /// its fallback, such as the first words of the transcript. Only the frontmatter title
 /// changes. The file keeps its name, so links and the job record still find it, as with a
 /// title typed in the meeting view. A title changed since Stop is kept.
-fn title_from_summary(path: &std::path::Path, fallback: &str) {
+pub fn title_from_summary(path: &std::path::Path, fallback: &str) {
     let refined = (|| -> Result<Option<String>, String> {
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
@@ -389,9 +440,78 @@ fn clean_title(answer: &str) -> Option<String> {
     ((2..=12).contains(&words) && title.chars().count() <= 80 && !chatty).then(|| title.to_string())
 }
 
+/// Node.js for Margin Desk. An app opened from Finder gets a short PATH, and Homebrew's
+/// versioned `node@22` or nvm is often added only in `~/.zshrc`, which a login shell does
+/// not read. So look on PATH, then in the usual install places, newest version first, then
+/// ask an interactive login shell as the last resort.
+pub fn find_node(home: &std::path::Path) -> Option<PathBuf> {
+    if let Ok(found) = which::which("node") {
+        return Some(found);
+    }
+    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("/opt/homebrew/bin/node"), PathBuf::from("/usr/local/bin/node")];
+    for root in [PathBuf::from("/opt/homebrew/opt"), PathBuf::from("/usr/local/opt"), home.join(".nvm/versions/node")] {
+        let mut versions: Vec<PathBuf> = std::fs::read_dir(&root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("node") || n.starts_with('v')))
+            .collect();
+        versions.sort_by_key(|p| std::cmp::Reverse(node_version(p)));
+        candidates.extend(versions.into_iter().map(|p| p.join("bin/node")));
+    }
+    if let Some(found) = candidates.into_iter().find(|p| is_executable(p)) {
+        return Some(found);
+    }
+    let out = std::process::Command::new("/bin/zsh").args(["-lic", "command -v node"]).stdin(std::process::Stdio::null()).output().ok()?;
+    let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.lines().map(str::trim).rfind(|l| l.starts_with('/'))?);
+    is_executable(&path).then_some(path)
+}
+
+/// The major version in a folder name such as `node@22` or `v20.11.0`, or 0 when there is none.
+fn node_version(dir: &std::path::Path) -> u32 {
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    name.trim_start_matches("node").trim_start_matches(['@', 'v']).split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clean_title, strip_summary_chatter};
+
+    #[test]
+    fn node_versions_sort_newest_first() {
+        assert_eq!(super::node_version(std::path::Path::new("/opt/homebrew/opt/node@22")), 22);
+        assert_eq!(super::node_version(std::path::Path::new("/x/.nvm/versions/node/v20.11.0")), 20);
+        assert_eq!(super::node_version(std::path::Path::new("/opt/homebrew/opt/node")), 0);
+    }
+
+    #[test]
+    fn a_failed_first_summary_still_reaches_the_wiki() {
+        let ingested = std::cell::Cell::new(0);
+        let failed = super::summarize_or_ingest(|| Err("Ollama isn't running.".into()), || false, || ingested.set(ingested.get() + 1));
+        assert!(failed.is_err());
+        assert_eq!(ingested.get(), 1, "the meeting goes in without a summary");
+        assert!(super::summarize_or_ingest(|| Ok(()), || false, || ingested.set(ingested.get() + 1)).is_ok());
+        assert_eq!(ingested.get(), 1, "a summary that ran did the ingest itself");
+        let polls = std::cell::Cell::new(0);
+        let busy = super::summarize_or_ingest(
+            || Err(super::ALREADY_WRITING.into()),
+            || {
+                polls.set(polls.get() + 1);
+                polls.get() < 3
+            },
+            || ingested.set(ingested.get() + 1),
+        );
+        assert!(busy.is_ok(), "a Summarize click in progress is not a failure");
+        assert_eq!(polls.get(), 3, "waits for the click's summary to finish");
+        assert_eq!(ingested.get(), 2, "then ingests once, with that summary");
+
+        let mut cfg = minutes_core::config::Config::default();
+        cfg.summarization.engine = "ollama".into();
+        assert!(super::wiki_waits_for_summary(&cfg));
+        cfg.summarization.engine = "none".into();
+        assert!(!super::wiki_waits_for_summary(&cfg), "the worker ingests when summaries are off");
+    }
 
     #[test]
     fn a_title_answer_is_cleaned_or_refused() {

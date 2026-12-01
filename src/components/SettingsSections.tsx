@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Settings, type SettingsOptions } from "../api";
+import { api, errorText, type Settings, type SettingsOptions } from "../api";
 import { tildify } from "../util";
 import { DownloadProgress, MODEL_CHOICES } from "./Models";
 import { SummaryChoice } from "./SummaryChoice";
@@ -283,4 +283,63 @@ function minutesLabel(m: number): string {
   if (m === 0) return "Never";
   if (m % 60 === 0) return m === 60 ? "After 1 hour" : `After ${m / 60} hours`;
   return `After ${m} minutes`;
+}
+
+const KNOWLEDGE_FORMATS: Choice<"obsidian" | "wiki" | "para">[] = [
+  { value: "obsidian", label: "Obsidian, with [[links]]" },
+  { value: "wiki", label: "Plain Markdown pages" },
+  { value: "para", label: "PARA folders" },
+];
+
+export function KnowledgeSection({ s, save, notify }: SettingsView) {
+  const chooseFolder = async () => {
+    const chosen = await open({ directory: true, multiple: false, title: "Choose a folder for the knowledge wiki", defaultPath: s.knowledge_path || s.output_dir });
+    if (typeof chosen === "string") save({ knowledge_path: chosen });
+  };
+  const useDesk = async () => {
+    try {
+      const found = await api.deskCommand();
+      if (found) save({ post_record: found });
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
+  };
+  return (
+    <>
+      <SectionHead title="Knowledge" about="What Margin keeps from each meeting beyond the meeting itself." />
+      <Card title="Knowledge wiki" note="Facts come from each meeting's people and, when Margin writes a summary, its decisions and action items. No model writes the wiki itself, so it holds nothing that is not in a meeting.">
+        <Row title="Wiki folder" help={s.knowledge_path ? <span className="path">{tildify(s.knowledge_path)}</span> : "Not chosen"}>
+          {s.knowledge_path && <button className="btn btn-quiet" onClick={() => api.reveal(s.knowledge_path!)}>{SHOW_IN_FILES}</button>}
+          <button className="btn btn-quiet" onClick={chooseFolder}>Choose…</button>
+        </Row>
+        <SelectRow
+          id="set-knowledge-format"
+          label="Format"
+          value={s.knowledge_adapter ?? "wiki"}
+          choices={KNOWLEDGE_FORMATS}
+          onChange={(a) => save({ knowledge_adapter: a })}
+        />
+        <ToggleRow
+          title="Update the wiki after each meeting"
+          help={s.knowledge_path ? "Adds a page for each person and a dated log entry for each meeting." : "Choose a wiki folder first."}
+          checked={s.knowledge_enabled ?? false}
+          disabled={!s.knowledge_path}
+          onChange={(on) => save({ knowledge_enabled: on })}
+        />
+      </Card>
+      <Card title="After each meeting">
+        <TextRow
+          id="set-post-record"
+          label="Run this command"
+          help="Margin runs it when a meeting is ready, with the meeting file's path added at the end. Leave it empty to run nothing."
+          placeholder="/path/to/script.sh"
+          value={s.post_record ?? ""}
+          onSave={(text) => save({ post_record: text })}
+        />
+        <Row title="Margin Desk" help="Turns each meeting into tasks, notes pages and a searchable brain on this Mac.">
+          <button className="btn btn-quiet" onClick={useDesk}>Use Margin Desk</button>
+        </Row>
+      </Card>
+    </>
+  );
 }

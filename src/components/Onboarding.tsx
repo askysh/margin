@@ -286,6 +286,7 @@ function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boo
           <input type="checkbox" role="switch" className="switch" aria-label={CALENDAR_TITLE} checked={s.calendar ?? false} disabled={saving} onChange={(e) => onChange({ calendar: e.target.checked })} />
         </label>
       )}
+      <p className="ob-hint ob-desk">Want meetings turned into tasks and notes pages? Margin Desk is in Settings → Knowledge.</p>
       <DownloadProgress pendingNote="Recording works once this finishes. You can look around meanwhile." />
       <Continue label={`Start using ${APP_NAME}`} disabled={saving} onClick={onFinish} />
     </>

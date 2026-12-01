@@ -215,6 +215,7 @@ fn main() {
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,
             commands::tauri_cmds::summarize_meeting,
+            commands::tauri_cmds::desk_command,
             commands::tauri_cmds::set_action_item,
             audio::meeting_audio,
             commands::tauri_cmds::list_voices,

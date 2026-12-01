@@ -69,7 +69,22 @@ pub struct AppSettings {
     /// it. Turning it on needs Calendars access, so `commands.rs` asks first (D67).
     #[serde(default)]
     pub calendar: Option<bool>,
+    /// Core's knowledge wiki after each meeting, with engine "none": no model (D70).
+    #[serde(default)]
+    pub knowledge_enabled: Option<bool>,
+    /// "obsidian" | "wiki" | "para"
+    #[serde(default)]
+    pub knowledge_adapter: Option<String>,
+    #[serde(default)]
+    pub knowledge_path: Option<String>,
+    /// A shell command run after each processed meeting, with the meeting path appended
+    /// (core's `hooks.post_record`). "" turns it off.
+    #[serde(default)]
+    pub post_record: Option<String>,
 }
+
+/// Adapters core's knowledge wiki accepts.
+pub const KNOWLEDGE_ADAPTERS: &[&str] = &["obsidian", "wiki", "para"];
 
 /// Speaker model sets core supports: Standard and Better in Settings (D72).
 pub const SPEAKER_MODELS: &[&str] = &["legacy", "community-1"];
@@ -210,6 +225,10 @@ pub fn settings(cfg: &Config) -> AppSettings {
         ollama_fast: None,
         speaker_model: Some(cfg.diarization.model.clone()),
         calendar: Some(cfg.calendar.enabled),
+        knowledge_enabled: Some(cfg.knowledge.enabled),
+        knowledge_adapter: Some(cfg.knowledge.adapter.clone()),
+        knowledge_path: Some(cfg.knowledge.path.display().to_string()),
+        post_record: Some(cfg.hooks.post_record.clone().unwrap_or_default()),
     }
 }
 
@@ -266,7 +285,101 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     if let Some(on) = s.calendar {
         apply_calendar(cfg, on);
     }
+    apply_knowledge(cfg, s)?;
+    if let Some(command) = &s.post_record {
+        let command = command.trim();
+        if !command.is_empty() && !command_runs(command) {
+            let program = command_program(command).unwrap_or_else(|| command.to_string());
+            return Err(format!("Margin can't find the program “{program}”. Use its full path, or click Use Margin Desk."));
+        }
+        cfg.hooks.post_record = (!command.is_empty()).then(|| command.to_string());
+    }
     Ok(())
+}
+
+fn apply_knowledge(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
+    if let Some(adapter) = s.knowledge_adapter.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        if !KNOWLEDGE_ADAPTERS.contains(&adapter) {
+            return Err(format!("Unknown knowledge format {adapter}"));
+        }
+        cfg.knowledge.adapter = adapter.into();
+    }
+    if let Some(path) = s.knowledge_path.as_deref().map(str::trim) {
+        let path = PathBuf::from(expand_tilde(path));
+        if !path.as_os_str().is_empty() && !path.is_absolute() {
+            return Err("Choose a knowledge folder with a full path.".into());
+        }
+        cfg.knowledge.path = path;
+    }
+    if let Some(on) = s.knowledge_enabled {
+        if on && cfg.knowledge.path.as_os_str().is_empty() {
+            return Err("Choose a folder for the knowledge wiki first.".into());
+        }
+        cfg.knowledge.enabled = on;
+        // Facts from the meeting's frontmatter only. A model would write facts nobody can
+        // check against the transcript, so Margin never sets another engine here.
+        cfg.knowledge.engine = "none".into();
+    }
+    Ok(())
+}
+
+/// True when the command's program can run from Margin: a full path to an executable file,
+/// or a name on Margin's PATH. Core runs the hook with `sh -c` in the processing worker, so a
+/// name that only an interactive shell knows (an alias, a profile PATH) would fail there,
+/// silently, after every meeting.
+fn command_runs(command: &str) -> bool {
+    let Some(program) = command_program(command) else { return false };
+    if program.contains(['/', '\\']) {
+        let path = std::path::Path::new(&program);
+        return path.is_file() && crate::summaries::is_executable(path);
+    }
+    which::which(&program).is_ok()
+}
+
+/// The first word of a command line as the hook's shell reads it, quotes removed: `sh -c`
+/// (a backslash escapes the next character outside single quotes, and an unquoted `~/` is
+/// the home folder) or, on Windows, `cmd.exe` (a backslash is a path separator). None for an
+/// unclosed quote.
+fn command_program(command: &str) -> Option<String> {
+    let command = command.trim_start();
+    let mut program = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in command.chars() {
+        match (quote, c) {
+            _ if escaped => {
+                program.push(c);
+                escaped = false;
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') | (None, '\\') if !cfg!(windows) => escaped = true,
+            (Some(_), c) => program.push(c),
+            // cmd.exe quotes only with ", so O'Brien in a Windows path is a plain letter.
+            (None, '"') => quote = Some(c),
+            (None, '\'') if !cfg!(windows) => quote = Some(c),
+            (None, c) if c.is_whitespace() => break,
+            (None, c) => program.push(c),
+        }
+    }
+    if program.is_empty() || quote.is_some() {
+        return None;
+    }
+    // Only a tilde that the shell sees expands. A quoted '~/x' stays as typed.
+    Some(if !cfg!(windows) && command.starts_with("~/") { expand_tilde(&program) } else { program })
+}
+
+/// `path` as one word of a hook command line, which core runs with `sh -c`, or with
+/// `cmd.exe` on Windows, where "C:\Program Files\nodejs\node.exe" would split at the space.
+pub fn shell_word(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        // A Windows path cannot hold a double quote, so nothing inside needs escaping.
+        return format!("\"{text}\"");
+    }
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@:,=".contains(c)) {
+        return text;
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// One switch sets the three keys together: core reads the calendar, names a meeting
@@ -381,6 +494,102 @@ mod tests {
         cfg.summarization.engine = "none".into();
         let s = settings(&cfg);
         (cfg, s)
+    }
+
+    #[test]
+    fn knowledge_and_hook_settings_round_trip() {
+        let (mut cfg, mut s) = base();
+        s.knowledge_adapter = Some("obsidian".into());
+        s.knowledge_path = Some("/tmp/margin-test-wiki".into());
+        s.knowledge_enabled = Some(true);
+        s.post_record = Some("  /bin/echo /opt/desk.mjs run  ".into());
+        apply(&mut cfg, &s).unwrap();
+        assert!(cfg.knowledge.enabled);
+        assert_eq!(cfg.knowledge.engine, "none", "Margin never asks a model for wiki facts");
+        assert_eq!(cfg.knowledge.adapter, "obsidian");
+        assert_eq!(cfg.hooks.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
+        let back = settings(&cfg);
+        assert_eq!(back.knowledge_enabled, Some(true));
+        assert_eq!(back.knowledge_path.as_deref(), Some("/tmp/margin-test-wiki"));
+        assert_eq!(back.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
+        let mut off = back.clone();
+        off.post_record = Some("".into());
+        apply(&mut cfg, &off).unwrap();
+        assert_eq!(cfg.hooks.post_record, None, "an empty command turns the hook off");
+    }
+
+    #[test]
+    fn a_post_record_command_must_name_a_program_that_runs() {
+        let (mut cfg, mut s) = base();
+        s.post_record = Some("desk run".into());
+        let err = apply(&mut cfg, &s).unwrap_err();
+        assert!(err.contains("can't find the program “desk”"), "{err}");
+        s.post_record = Some("/no/such/node /x.mjs run".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        s.post_record = Some("sh -c true".into());
+        assert!(apply(&mut cfg, &s).is_ok(), "a name on PATH runs");
+        s.post_record = Some("".into());
+        assert!(apply(&mut cfg, &s).is_ok(), "empty turns the hook off");
+    }
+
+    #[test]
+    fn knowledge_settings_are_checked() {
+        let (mut cfg, mut s) = base();
+        s.knowledge_adapter = Some("notion".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        let (mut cfg, mut s) = base();
+        s.knowledge_path = Some("relative/wiki".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        let (mut cfg, mut s) = base();
+        s.knowledge_path = Some("".into());
+        s.knowledge_enabled = Some(true);
+        assert!(apply(&mut cfg, &s).unwrap_err().contains("folder"), "on with no folder is refused");
+    }
+
+    #[test]
+    fn a_hook_command_with_spaces_in_its_paths_runs() {
+        let dir = std::env::temp_dir().join(format!("margin-hook-{}", std::process::id())).join("Program Files");
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node js");
+        std::fs::write(&node, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let desk = dir.join("Akash's desk.mjs");
+        let command = format!("{} {} run", shell_word(&node), shell_word(&desk));
+        assert_eq!(command_program(&command).as_deref(), Some(node.to_str().unwrap()));
+        assert!(command_runs(&command), "{command}");
+        assert!(!command_runs(&format!("{} run", node.display())), "unquoted, the space splits the program");
+        assert_eq!(shell_word(std::path::Path::new("/opt/homebrew/bin/node")), "/opt/homebrew/bin/node");
+        assert_eq!(command_program("'/a b/c"), None, "an unclosed quote");
+        #[cfg(unix)]
+        {
+            // The words that sh itself reads.
+            let words = std::process::Command::new("sh").arg("-c").arg(format!("printf '%s|' {command}")).output().unwrap();
+            assert_eq!(String::from_utf8(words.stdout).unwrap(), format!("{}|{}|run|", node.display(), desk.display()));
+        }
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn an_unquoted_tilde_is_the_home_folder_as_sh_reads_it() {
+        let home = paths::home().join("bin/after.sh");
+        assert_eq!(command_program("~/bin/after.sh x").as_deref(), home.to_str());
+        assert_eq!(command_program("'~/bin/after.sh'").as_deref(), Some("~/bin/after.sh"), "a quoted ~ is not expanded");
+        assert_eq!(command_program(r"/a\ b/c run").as_deref(), Some("/a b/c"));
+        assert_eq!(command_program("  \"/a b/c\" run").as_deref(), Some("/a b/c"));
+        assert_eq!(command_program("   "), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_windows_command_reads_as_cmd_reads_it() {
+        let path = std::path::Path::new(r"C:\Program Files\nodejs\node.exe");
+        assert_eq!(command_program(&format!("{} run", shell_word(path))).as_deref(), Some(r"C:\Program Files\nodejs\node.exe"));
+        assert_eq!(command_program(r"C:\tools\after.bat x").as_deref(), Some(r"C:\tools\after.bat"));
     }
 
     #[test]

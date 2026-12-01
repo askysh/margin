@@ -15,6 +15,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
   test with four people it found all four and gave a third as many wrong speaker labels,
   and it takes about 7 minutes per hour of meeting instead of 2. Choosing it downloads its
   32 MB set at once (D72).
+- Settings → Knowledge: keep core's knowledge wiki after each meeting, with the meeting's
+  people and, when Margin writes a summary, its decisions and action items. No model
+  writes the wiki. A meeting whose summary fails still goes in, without the summary's
+  decisions and action items. Also a command to run after each meeting, with *Use Margin
+  Desk*, which quotes the paths of Node and Margin Desk (D70).
+- The last setup step says that Margin Desk is in Settings → Knowledge (D74).
 
 ### Changed
 
@@ -36,6 +42,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   and "labeling".
 - The download says *Models ready*, or which models it still downloads. Record says which
   models Margin is still getting (D72).
+- A text in Settings that Margin refuses stays in its box, marked invalid, with the reason
+  under it, instead of being cleared (D75).
 
 ### Fixed
 

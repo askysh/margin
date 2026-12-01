@@ -31,6 +31,12 @@ export interface Settings {
   ollama_fast?: boolean;
   /** Core's speaker model set: Standard or Better (D72). */
   speaker_model?: "legacy" | "community-1";
+  /** Core's knowledge wiki after each meeting, facts from the frontmatter only (D70). */
+  knowledge_enabled?: boolean;
+  knowledge_adapter?: "obsidian" | "wiki" | "para";
+  knowledge_path?: string;
+  /** A command run after each processed meeting, with the meeting path appended. "" is off. */
+  post_record?: string;
   /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
   calendar?: boolean;
 }
@@ -385,6 +391,7 @@ export const api = {
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
+  deskCommand: () => invoke<string | null>("desk_command"),
   startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),

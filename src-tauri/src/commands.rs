@@ -445,7 +445,26 @@ pub mod ops {
         speakers::rename(&p, &label, &name, remember_voice)
     }
 
+    /// The post-record command for Margin Desk when it is installed in the usual place, so
+    /// Settings → Knowledge can fill it in. Both paths are quoted for the hook's shell.
+    pub fn desk_command() -> Res<Option<String>> {
+        let desk = paths::home().join("margin-desk").join("bin").join("desk.mjs");
+        if !desk.is_file() {
+            return Err("Margin Desk is not in ~/margin-desk. Put it there (see its README), then click this again.".into());
+        }
+        let node = summaries::find_node(&paths::home()).ok_or("Margin can't find Node.js, which Margin Desk needs. Install it (brew install node), then click this again.")?;
+        Ok(Some(format!("{} {} run", corecfg::shell_word(&node), corecfg::shell_word(&desk))))
+    }
+
     pub fn summarize_meeting(path: String) -> Res<()> {
+        summarize_meeting_with(path, false, None)
+    }
+
+    /// `after_processing`: the automatic first summary of a newly finished meeting. Only it
+    /// updates the knowledge wiki, because core appends a log entry on every update, so
+    /// Summarize again would add a duplicate line (D70). `fallback_title`: the title Stop left
+    /// on a meeting that had none (D59).
+    pub fn summarize_meeting_with(path: String, after_processing: bool, fallback_title: Option<String>) -> Res<()> {
         let p = PathBuf::from(path);
         library::ensure_inside_output(&p)?;
         processing::ensure_not_processing(&p)?;
@@ -464,7 +483,7 @@ pub mod ops {
             }
         }
         let Some(_running) = summaries::start(&p.display().to_string()) else {
-            return Err("Margin is already writing this meeting's summary.".into());
+            return Err(summaries::ALREADY_WRITING.into());
         };
         let mut cfg = cfg;
         let _forwarder = crate::ollama_proxy::fast_ollama(&mut cfg);
@@ -515,6 +534,17 @@ pub mod ops {
         })?;
         if !report.applied {
             return Err("The summary engine returned nothing. Check that it's running, then try again.".into());
+        }
+        // While the summary still counts as running, so the view reads the file once.
+        if let Some(fallback) = &fallback_title {
+            summaries::title_from_summary(&p, fallback);
+        }
+        // After the title, because core's wiki log is append-only and keeps the title it saw.
+        if after_processing && cfg.knowledge.enabled {
+            let refresh = minutes_core::derived::refresh_derived_views(&p, &cfg, &minutes_core::derived::RefreshOptions { ingest_knowledge: true });
+            for warning in refresh.warnings {
+                tracing::warn!(%warning, "knowledge wiki update after the summary");
+            }
         }
         Ok(())
     }
@@ -649,6 +679,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
+        "desk_command" => out(ops::desk_command()),
         "set_action_item" => out(ops::set_action_item(arg(a, "path")?, arg(a, "index")?, arg(a, "done")?, arg(a, "task")?)),
         // The app adds the file to the asset scope; the bridge serves it at /asset.
         "meeting_audio" => out(library::audio_path(&PathBuf::from(arg::<String>(a, "path")?)).map(|p| p.display().to_string())),
@@ -735,6 +766,7 @@ pub mod tauri_cmds {
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());
+    cmd!(desk_command() -> Option<String>);
     cmd!(set_action_item(path: String, index: usize, done: bool, task: Option<String>) -> ());
     cmd!(list_voices() -> Vec<speakers::VoiceProfileView>);
     cmd!(forget_voice(slug: String) -> ());

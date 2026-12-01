@@ -70,6 +70,13 @@ pub fn run_worker_mode() -> i32 {
     // The meeting opens as soon as the transcript and speakers are done; Margin writes the
     // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
     // minutes for its summary before you can read it.
+    // The wiki takes decisions and action items from the summary. When Margin writes one
+    // later, it updates the wiki then (summaries.rs), so the worker leaves the wiki alone and
+    // the meeting gets one log entry, not two. A summary that fails, or a meeting with no
+    // speech, still reaches the wiki (summaries::ingest_without_summary, D70).
+    if crate::summaries::wiki_waits_for_summary(&cfg) {
+        cfg.knowledge.enabled = false;
+    }
     cfg.summarization.engine = "none".into();
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).

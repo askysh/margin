@@ -1909,7 +1909,7 @@ decision says what differs from the pull request.
 - Revised (1 Dec 2026): the shortcut wording is ported. The last step says "In Margin. ⌘⇧R
   records a call, ⌘⇧I a meeting in the room. To start from any app, turn on a shortcut in
   Settings." The shortcut switch in Settings says that ⌘⇧R and ⌘⇧I work inside Margin
-  without it.
+  without it. The last step also says that Margin Desk is in Settings → Knowledge (D70).
 - New fact: the calendar switch (D67) is off on a new install, so nobody would find it.
 - Pick: the last setup step has the switch *Start notes from my calendar*, off, with the
   line that macOS asks to read the calendar when it is switched on. It saves at once
@@ -2036,3 +2036,44 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Margin sets only `diarization.model`. The speaker patches of the vendored core (D80, #27 to
   #30) stay at upstream's defaults.
 - Not measured on v0.34.2.
+
+### D70. Settings → Knowledge: the wiki with no model, and a command after each meeting
+- From pull request 25, with its final review (28 Nov 2026). Differs: the wiki update after
+  the first summary runs after the title step, from the unmerged session, so the wiki log
+  names the meeting with its final title. The command parser also expands an unquoted `~/`,
+  as `sh` does.
+- Pick: core's knowledge wiki with `engine = "none"` only. Facts come from the meeting's
+  frontmatter. A model would write facts nobody can check against the transcript.
+- Core takes decisions and action items from the summary, and Margin's worker runs with
+  summaries off (D40). So with a summary engine on, the worker leaves the wiki alone and
+  the first summary after processing updates it, with one log entry per meeting. With
+  summaries off, the worker updates it with the people only. *Summarize again* does not
+  update the wiki, because core appends a log entry on every update.
+- When that first summary fails (Ollama not running, a timeout, an empty answer), or the
+  meeting has no speech so no summary runs, the app updates the wiki without a summary, as
+  the worker would with summaries off. When a *Summarize* click is already writing the
+  summary, the first-summary step waits for it (at most 30 minutes) and then updates the
+  wiki. Every meeting reaches the wiki once.
+- *After each meeting, run this command* sets core's `hooks.post_record`. Save refuses a
+  command whose program Margin cannot find: a full path must be an executable file, and a
+  bare name must be on Margin's PATH, since core runs the hook with `sh -c` in the worker,
+  where a name from an interactive shell fails without a word. The parser reads the first
+  word as `sh` does (quotes, backslashes, an unquoted `~/`), or as `cmd.exe` does on
+  Windows.
+- *Use Margin Desk* fills the command when `~/margin-desk/bin/desk.mjs` and Node are found.
+  Node comes from PATH, then Homebrew's `node` and `node@NN` (newest first), then nvm, then
+  a login shell, because an app opened from Finder has a short PATH. Both paths are quoted
+  for the shell (`shell_word`), so a folder with a space or an apostrophe works.
+- Semantic search stays out of Settings. Core's `embed-worker` is not in the app bundle,
+  so the switch would do nothing. Margin Desk has its own search.
+
+### D75. A command that Margin refuses stays in the box
+- From pull request 25. Differs: none.
+- New fact: a refused *Run this command* was cleared from the box. The toast said why, but
+  the text was gone. The refusal puts the old value back in the settings, and the box
+  followed.
+- Pick: `save` answers with the refusal text, or null when it saved. A text box that gets a
+  refusal keeps the text, is marked invalid (`aria-invalid`, a red border, the reason below
+  the box), and does not follow the settings back. Editing the text clears the mark. Nothing
+  is saved until the backend accepts the text. This holds for every text box in Settings.
+- The refusal's toast closes when the same setting saves.
