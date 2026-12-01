@@ -4,6 +4,9 @@ use std::ops::Range;
 
 pub(super) const FRAME_HOP: usize = 270;
 pub(super) const FRAME_START: usize = 721;
+/// Clustering's input budget: two hours of ten-second windows, three local
+/// speakers each.
+pub(super) const MAX_OBSERVATIONS: usize = 2160;
 
 #[derive(Debug)]
 pub(super) struct LocalSpeakerTrack {
@@ -131,7 +134,6 @@ pub(super) fn cluster_embeddings(
     bounds: SpeakerBounds,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Clustered, &'static str> {
-    const MAX_OBSERVATIONS: usize = 2160;
     const MAX_PAIRS: usize = MAX_OBSERVATIONS * MAX_OBSERVATIONS;
     let count = observations.len();
     if count > MAX_OBSERVATIONS {
@@ -351,6 +353,9 @@ fn append_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
     ranges.push(range);
 }
 
+/// Powerset class -> bit mask of the three local speakers active in a frame.
+const MASKS: [u8; 7] = [0, 1, 2, 4, 3, 5, 6];
+
 /// The seven classes encode silence, three singletons, then three pairs.
 /// Retain both speakers during overlap, but never feed mixed frames to an
 /// embedding. The clock resets to the real start of each model input window.
@@ -360,7 +365,19 @@ pub(super) fn decode_window(
     classes: &[usize],
     remaining_regions: usize,
 ) -> Result<Vec<LocalSpeakerTrack>, &'static str> {
-    const MASKS: [u8; 7] = [0, 1, 2, 4, 3, 5, 6];
+    Ok(decode_window_slots(window, total_samples, classes, remaining_regions)?
+        .into_iter()
+        .map(|(_, track)| track)
+        .collect())
+}
+
+/// `decode_window`, with each track's local slot (0..3) kept.
+pub(super) fn decode_window_slots(
+    window: usize,
+    total_samples: usize,
+    classes: &[usize],
+    remaining_regions: usize,
+) -> Result<Vec<(usize, LocalSpeakerTrack)>, &'static str> {
     let mut tracks: Vec<_> = (0..3)
         .map(|_| LocalSpeakerTrack {
             window,
@@ -393,8 +410,83 @@ pub(super) fn decode_window(
             }
         }
     }
-    tracks.retain(|track| !track.regions.is_empty());
-    Ok(tracks)
+    Ok(tracks
+        .into_iter()
+        .enumerate()
+        .filter(|(_, track)| !track.regions.is_empty())
+        .collect())
+}
+
+/// One model window of the full pipeline: its start sample, its frame
+/// classes, and the global speaker (if any) each local slot was clustered to.
+pub(super) struct ClusteredWindow {
+    pub start: usize,
+    pub classes: Vec<usize>,
+    pub speakers: [Option<usize>; 3],
+}
+
+/// pyannote's aggregation over overlapping windows, on a global grid of
+/// `FRAME_HOP` samples. For each grid frame:
+/// - the speaker count is the mean, over the windows covering it, of the
+///   number of active local speakers, rounded;
+/// - a global speaker's score is the share of covering windows in which a
+///   local slot clustered to it is active;
+/// - the frame goes to the `count` best-scoring speakers with a score above 0.
+///
+/// Returns, per global speaker in `speakers`, its active sample ranges.
+pub(super) fn aggregate_windows(
+    windows: &[ClusteredWindow],
+    total_samples: usize,
+    speakers: usize,
+) -> Vec<Vec<Range<usize>>> {
+    let frames = total_samples.div_ceil(FRAME_HOP);
+    let mut coverage = vec![0_u16; frames];
+    let mut count_sum = vec![0_u16; frames];
+    let mut scores = vec![vec![0_u16; frames]; speakers];
+    for window in windows {
+        for (index, &class) in window.classes.iter().enumerate() {
+            let sample = window.start + FRAME_START + index * FRAME_HOP;
+            if sample >= total_samples {
+                break;
+            }
+            let frame = sample / FRAME_HOP;
+            let mask = MASKS.get(class).copied().unwrap_or(0);
+            coverage[frame] = coverage[frame].saturating_add(1);
+            count_sum[frame] = count_sum[frame].saturating_add(mask.count_ones() as u16);
+            let mut seen = [false; 64];
+            for slot in 0..3 {
+                if mask & (1 << slot) == 0 {
+                    continue;
+                }
+                if let Some(speaker) = window.speakers[slot].filter(|&s| s < speakers) {
+                    // Two slots forced onto one speaker count once.
+                    if speaker < seen.len() && !std::mem::replace(&mut seen[speaker], true) {
+                        scores[speaker][frame] = scores[speaker][frame].saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+    let mut ranges = vec![Vec::new(); speakers];
+    let mut ranked: Vec<usize> = (0..speakers).collect();
+    for frame in 0..frames {
+        if coverage[frame] == 0 {
+            continue;
+        }
+        let count = (count_sum[frame] as f32 / coverage[frame] as f32).round() as usize;
+        if count == 0 {
+            continue;
+        }
+        ranked.sort_by(|&a, &b| scores[b][frame].cmp(&scores[a][frame]).then(a.cmp(&b)));
+        for &speaker in ranked.iter().take(count) {
+            if scores[speaker][frame] == 0 {
+                break;
+            }
+            let start = frame * FRAME_HOP;
+            append_range(&mut ranges[speaker], start..(start + FRAME_HOP).min(total_samples));
+        }
+    }
+    ranges
 }
 
 #[cfg(test)]
@@ -583,6 +675,44 @@ mod tests {
         attach_short_tracks(&tracks, &mut strict, &short, &centroids, 0.8, 100);
         assert_eq!(strict[2], Some(1));
         assert_eq!(strict[3], None, "0.71 is under the 0.8 floor");
+    }
+
+    #[test]
+    fn decoding_keeps_each_tracks_local_slot() {
+        let slots: Vec<usize> = decode_window_slots(0, 160_000, &[3, 0, 3], 100)
+            .unwrap()
+            .into_iter()
+            .map(|(slot, _)| slot)
+            .collect();
+        assert_eq!(slots, vec![2]);
+    }
+
+    #[test]
+    fn aggregation_votes_across_overlapping_windows_and_keeps_overlap() {
+        let frames = 4;
+        let total = FRAME_START + frames * FRAME_HOP;
+        // Window A says slot 0 for all frames; window B (same start, another
+        // clustering of the same audio) says slot 1 -> speaker 1 on the last
+        // two frames, overlapping speaker 0 there.
+        let windows = [
+            ClusteredWindow { start: 0, classes: vec![1, 1, 4, 4], speakers: [Some(0), Some(1), None] },
+            ClusteredWindow { start: 0, classes: vec![1, 1, 4, 4], speakers: [Some(0), Some(1), None] },
+        ];
+        let ranges = aggregate_windows(&windows, total, 2);
+        let first = FRAME_START / FRAME_HOP;
+        assert_eq!(ranges[0], vec![first * FRAME_HOP..(first + 4) * FRAME_HOP]);
+        assert_eq!(ranges[1], vec![(first + 2) * FRAME_HOP..(first + 4) * FRAME_HOP]);
+
+        // Disagreeing windows: the speaker count rounds to one, and the
+        // speaker more windows saw active takes the frame.
+        let windows = [
+            ClusteredWindow { start: 0, classes: vec![1], speakers: [Some(0), None, None] },
+            ClusteredWindow { start: 0, classes: vec![1], speakers: [Some(0), None, None] },
+            ClusteredWindow { start: 0, classes: vec![2], speakers: [None, Some(1), None] },
+        ];
+        let ranges = aggregate_windows(&windows, total, 2);
+        assert_eq!(ranges[0].len(), 1);
+        assert!(ranges[1].is_empty());
     }
 
     #[test]

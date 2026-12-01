@@ -457,6 +457,13 @@ pub struct DiarizationConfig {
     /// lines, as RTTM to `<meeting>.rttm` next to the meeting's Markdown, for
     /// scoring against a reference. Default false.
     pub write_rttm: bool,
+    /// community-1 pipeline: "simplified" (default) segments non-overlapping
+    /// 10 s windows and labels each local track by itself. "full" slides the
+    /// 10 s window in 2.5 s steps, clusters every window's local speakers, and
+    /// builds each frame's speakers from all windows covering it, with the
+    /// frame's speaker count from the segmentation (pyannote's aggregation).
+    /// About four times the segmentation and embedding work.
+    pub speaker_pipeline: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1875,6 +1882,7 @@ impl Default for DiarizationConfig {
             max_speakers_from_attendees: false,
             attach_unknown: false,
             write_rttm: false,
+            speaker_pipeline: "simplified".into(),
         }
     }
 }

@@ -19,6 +19,13 @@ const MIN_ATTACH_EMBED_SECONDS: f64 = 0.5;
 /// `diarization.attach_unknown`: how far the same speaker on both sides of a
 /// short track may be from it and still count as surrounding it.
 const ATTACH_MAX_GAP_SECONDS: f64 = 1.0;
+/// `speaker_pipeline = "full"`: window step (pyannote's default is 1 s; 2.5 s
+/// keeps each frame under four windows at a quarter of the cost).
+const FULL_PIPELINE_STEP_SECONDS: f64 = 2.5;
+/// `speaker_pipeline = "full"`: least clean audio for a local speaker's
+/// embedding. Lower than the simplified path's 1.5 s, because every frame is
+/// seen by several windows and one weak embedding is outvoted.
+const FULL_PIPELINE_MIN_EMBED_SECONDS: f64 = 1.0;
 #[cfg(feature = "diarize")]
 #[path = "diarize_legacy.rs"]
 mod legacy_regions;
@@ -3572,6 +3579,19 @@ fn diarize_with_pyannote_rs(
         sample_rate = sample_rate,
         "audio loaded for diarization"
     );
+    if config.diarization.speaker_pipeline == "full" {
+        return diarize_community_full(
+            &mut f32_samples,
+            sample_rate,
+            config,
+            &seg_model,
+            model_info,
+            &emb_model,
+            emb_info,
+            &inference_deadline,
+            cancellation,
+        );
+    }
 
     // Step 1: Segment speech using the ONNX model directly with properly
     // normalized f32 input. We bypass pyannote_rs::get_segments because it
@@ -3752,6 +3772,182 @@ fn diarize_with_pyannote_rs(
     })
 }
 
+/// `diarization.speaker_pipeline = "full"` for community-1: overlapping
+/// windows, one clustering of every window's local speakers, and pyannote's
+/// frame aggregation (`speaker_tracks::aggregate_windows`).
+#[cfg(feature = "diarize")]
+#[allow(clippy::too_many_arguments)]
+fn diarize_community_full(
+    f32_samples: &mut zeroize::Zeroizing<Vec<f32>>,
+    sample_rate: u32,
+    config: &Config,
+    seg_model: &Path,
+    model_info: &DiarizationModelInfo,
+    emb_model: &Path,
+    emb_info: &'static EmbeddingModelInfo,
+    inference_deadline: &OrtInferenceDeadline,
+    cancellation: &DiarizationCancellation,
+) -> Result<DiarizationResult, Box<dyn std::error::Error>> {
+    let total = f32_samples.len();
+    // Three local speakers per window must fit clustering's observation budget,
+    // so a long recording takes longer steps (two hours: the 10 s window).
+    let step = ((sample_rate as f64 * FULL_PIPELINE_STEP_SECONDS) as usize)
+        .max((3 * total).div_ceil(speaker_tracks::MAX_OBSERVATIONS));
+    let mut windows = segmentation_classes(
+        f32_samples,
+        sample_rate,
+        seg_model,
+        model_info,
+        inference_deadline.options(),
+        step,
+    )?;
+    if windows.iter().all(|(_, classes)| classes.iter().all(|&c| c == 0)) {
+        let peak = f32_samples.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        const TARGET_PEAK: f32 = 0.5;
+        if peak > 0.0 && peak < TARGET_PEAK {
+            let gain = TARGET_PEAK / peak;
+            for s in f32_samples.iter_mut() {
+                *s = (*s * gain).clamp(-1.0, 1.0);
+            }
+            cancellation.check()?;
+            windows = segmentation_classes(
+                f32_samples,
+                sample_rate,
+                seg_model,
+                model_info,
+                inference_deadline.options(),
+                step,
+            )?;
+        }
+    }
+
+    let mut extractor = BoundedEmbeddingExtractor::new(emb_model, emb_info)?;
+    let min_embed_samples = (sample_rate as f64 * FULL_PIPELINE_MIN_EMBED_SECONDS) as usize;
+    let mut observations = Vec::new();
+    let mut observation_slots = Vec::new();
+    let mut region_count = 0;
+    for (window_index, (window_start, classes)) in windows.iter().enumerate() {
+        cancellation.check()?;
+        let decoded = speaker_tracks::decode_window_slots(
+            *window_start,
+            total,
+            classes,
+            MAX_DIARIZATION_SEGMENTS.saturating_sub(region_count),
+        )?;
+        for (slot, track) in decoded {
+            region_count += track.regions.len() + track.clean_regions.len();
+            let clean_samples: usize = track.clean_regions.iter().map(|r| r.len()).sum();
+            if clean_samples < min_embed_samples {
+                continue;
+            }
+            let mut audio = zeroize::Zeroizing::new(Vec::with_capacity(clean_samples));
+            for region in &track.clean_regions {
+                audio.extend(
+                    f32_samples[region.clone()]
+                        .iter()
+                        .map(|&sample| (sample.clamp(-1.0, 1.0) * 32767.0) as i16),
+                );
+            }
+            let raw = extractor.compute(&audio, inference_deadline.options())?;
+            if raw.is_empty() || raw.iter().any(|v| !v.is_finite()) || raw.iter().all(|&v| v == 0.0)
+            {
+                return Err("invalid diarization embedding".into());
+            }
+            observations.push(speaker_tracks::Observation {
+                embedding: l2_normalize(&raw),
+                window: *window_start,
+                seconds: clean_samples as f64 / sample_rate as f64,
+            });
+            observation_slots.push((window_index, slot));
+        }
+    }
+    let clusters = speaker_tracks::cluster_embeddings(
+        &observations,
+        config.diarization.threshold,
+        MAX_SPEAKER_TEMPLATES,
+        speaker_tracks::SpeakerBounds {
+            min: config.diarization.min_speakers,
+            max: config.diarization.max_speakers,
+        },
+        || cancellation.is_cancelled(),
+    )?;
+
+    // Dense speaker indices in order of first appearance.
+    let mut dense: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut clustered: Vec<speaker_tracks::ClusteredWindow> = windows
+        .into_iter()
+        .map(|(start, classes)| speaker_tracks::ClusteredWindow {
+            start,
+            classes,
+            speakers: [None; 3],
+        })
+        .collect();
+    for (&(window_index, slot), &root) in observation_slots.iter().zip(&clusters.roots) {
+        let next = dense.len();
+        let speaker = *dense.entry(root).or_insert(next);
+        clustered[window_index].speakers[slot] = Some(speaker);
+    }
+    let ranges = speaker_tracks::aggregate_windows(&clustered, total, dense.len());
+
+    let mut roots_by_speaker = vec![0; dense.len()];
+    for (&root, &speaker) in &dense {
+        roots_by_speaker[speaker] = root;
+    }
+    let label = |speaker: usize| format!("SPEAKER_{}", speaker + 1);
+    let mut segments = Vec::new();
+    for (speaker, speaker_ranges) in ranges.iter().enumerate() {
+        for range in speaker_ranges {
+            segments.push(SpeakerSegment {
+                speaker: label(speaker),
+                start: range.start as f64 / sample_rate as f64,
+                end: range.end as f64 / sample_rate as f64,
+            });
+        }
+    }
+    if segments.len() > MAX_DIARIZATION_SEGMENTS {
+        return Err("diarization segment budget exceeded".into());
+    }
+    segments.sort_by(|a, b| {
+        a.start
+            .total_cmp(&b.start)
+            .then(a.end.total_cmp(&b.end))
+            .then(a.speaker.cmp(&b.speaker))
+    });
+    let speaking: Vec<usize> = (0..dense.len()).filter(|&s| !ranges[s].is_empty()).collect();
+    let mut speaker_embeddings = std::collections::HashMap::new();
+    for &speaker in &speaking {
+        speaker_embeddings.insert(
+            label(speaker),
+            l2_normalize(&clusters.embeddings[roots_by_speaker[speaker]]),
+        );
+    }
+    let mut speaker_embedding_segments: std::collections::HashMap<
+        String,
+        Vec<SpeakerEmbeddingSegment>,
+    > = std::collections::HashMap::new();
+    for (observation, root) in observations.into_iter().zip(&clusters.roots) {
+        let speaker = dense[root];
+        if ranges[speaker].is_empty() {
+            continue;
+        }
+        speaker_embedding_segments
+            .entry(label(speaker))
+            .or_default()
+            .push(SpeakerEmbeddingSegment {
+                embedding: observation.embedding,
+                embedding_seconds: observation.seconds,
+                speech_seconds: observation.seconds,
+            });
+    }
+    Ok(DiarizationResult {
+        segments,
+        num_speakers: speaking.len(),
+        speaker_embeddings,
+        speaker_embedding_segments,
+        ..DiarizationResult::default()
+    })
+}
+
 /// L2-normalize a vector to unit length. Returns the zero vector if the input
 /// has zero norm (avoids NaN propagation).
 #[cfg(feature = "diarize")]
@@ -3790,6 +3986,43 @@ fn segment_speech(
     model_info: &DiarizationModelInfo,
     run_options: &ort::session::run_options::RunOptions,
 ) -> Result<Vec<speaker_tracks::LocalSpeakerTrack>, Box<dyn std::error::Error>> {
+    let window_size = (sample_rate as usize) * 10;
+    let mut tracks = Vec::new();
+    let mut region_count = 0;
+    for (window_start, classes) in segmentation_classes(
+        samples,
+        sample_rate,
+        model_path,
+        model_info,
+        run_options,
+        window_size,
+    )? {
+        let decoded = speaker_tracks::decode_window(
+            window_start,
+            samples.len(),
+            &classes,
+            MAX_DIARIZATION_SEGMENTS.saturating_sub(region_count),
+        )?;
+        region_count += decoded
+            .iter()
+            .map(|t| t.regions.len() + t.clean_regions.len())
+            .sum::<usize>();
+        tracks.extend(decoded);
+    }
+    Ok(tracks)
+}
+
+/// The segmentation model's powerset class for each of the 589 frames of
+/// every ten-second window, the windows starting every `step` samples.
+#[cfg(feature = "diarize")]
+fn segmentation_classes(
+    samples: &[f32],
+    sample_rate: u32,
+    model_path: &Path,
+    model_info: &DiarizationModelInfo,
+    run_options: &ort::session::run_options::RunOptions,
+    step: usize,
+) -> Result<Vec<(usize, Vec<usize>)>, Box<dyn std::error::Error>> {
     use ndarray::{Array1, ArrayViewD, Axis, IxDyn};
     use ort::session::builder::GraphOptimizationLevel;
     use ort::session::Session;
@@ -3827,11 +4060,10 @@ fn segment_speech(
     // Both supported exports use a ten-second waveform and the frame geometry
     // encoded by speaker_tracks (16.875 ms hop, 45 ms initial offset).
     let window_size = (sample_rate as usize) * 10;
-    let mut tracks = Vec::new();
-    let mut region_count = 0;
+    let mut windows = Vec::new();
     let mut final_window = zeroize::Zeroizing::new(vec![0.0f32; window_size]);
 
-    for window_start in (0..samples.len()).step_by(window_size) {
+    for window_start in (0..samples.len()).step_by(step.max(1)) {
         let window_end = (window_start + window_size).min(samples.len());
         let window = if window_end - window_start == window_size {
             &samples[window_start..window_end]
@@ -3879,20 +4111,14 @@ fn segment_speech(
                 classes.push(max_index);
             }
         }
-        let decoded = speaker_tracks::decode_window(
-            window_start,
-            samples.len(),
-            &classes,
-            MAX_DIARIZATION_SEGMENTS.saturating_sub(region_count),
-        )?;
-        region_count += decoded
-            .iter()
-            .map(|t| t.regions.len() + t.clean_regions.len())
-            .sum::<usize>();
-        tracks.extend(decoded);
+        windows.push((window_start, classes));
+        if window_end == samples.len() {
+            // Later starts would only see padding past the end of the audio.
+            break;
+        }
     }
 
-    Ok(tracks)
+    Ok(windows)
 }
 
 #[cfg(feature = "diarize")]
