@@ -134,7 +134,6 @@ pub(super) fn cluster_embeddings(
     bounds: SpeakerBounds,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Clustered, &'static str> {
-    const MAX_PAIRS: usize = MAX_OBSERVATIONS * MAX_OBSERVATIONS;
     let count = observations.len();
     if count > MAX_OBSERVATIONS {
         return Err("diarization observation budget exceeded");
@@ -164,48 +163,99 @@ pub(super) fn cluster_embeddings(
     let min_clusters = bounds.min.unwrap_or(1).max(1);
     let max_wanted = bounds.max.map(|max| max.max(min_clusters));
     let mut pairs = std::collections::BinaryHeap::new();
-    let queue =
-        |pairs: &mut std::collections::BinaryHeap<Pair>, pair: Pair| -> Result<(), &'static str> {
-            // Pairs below the threshold only matter when a maximum may force them.
-            if pair.similarity <= threshold && max_wanted.is_none() {
-                return Ok(());
-            }
-            if pairs.len() >= MAX_PAIRS {
-                return Err("diarization pair budget exceeded");
-            }
-            if pairs.len() == pairs.capacity() {
-                pairs
-                    .try_reserve(1024.min(MAX_PAIRS - pairs.len()))
-                    .map_err(|_| "diarization pair allocation refused")?;
-            }
-            pairs.push(pair);
-            Ok(())
-        };
     for i in 0..count {
         if cancelled() {
             return Err("diarization cancelled");
         }
         for j in i + 1..count {
-            if observations[i].window == observations[j].window {
-                continue;
+            if observations[i].window != observations[j].window {
+                queue_pair(&mut pairs, &state, i, j, Some(threshold))?;
             }
-            queue(
-                &mut pairs,
-                Pair {
-                    similarity: crate::voice::cosine_similarity(
-                        &state.embeddings[i],
-                        &state.embeddings[j],
-                    ),
-                    left: i,
-                    right: j,
-                    left_revision: 0,
-                    right_revision: 0,
-                },
-            )?;
         }
     }
     let mut clusters = count;
-    while let Some(pair) = pairs.pop() {
+    merge_queued(&mut state, &mut pairs, &mut clusters, min_clusters, Some(threshold), &mut cancelled)?;
+    if let Some(max) = max_wanted.filter(|&max| clusters > max) {
+        // Below the threshold now: only the clusters left, so at most k^2/2
+        // pairs for k clusters, not one per observation pair.
+        let active: Vec<usize> = (0..count).filter(|&k| state.active[k]).collect();
+        for (position, &i) in active.iter().enumerate() {
+            for &j in &active[position + 1..] {
+                if state.windows[i].is_disjoint(&state.windows[j]) {
+                    queue_pair(&mut pairs, &state, i, j, None)?;
+                }
+            }
+        }
+        merge_queued(&mut state, &mut pairs, &mut clusters, max, None, &mut cancelled)?;
+        while clusters > max {
+            if cancelled() {
+                return Err("diarization cancelled");
+            }
+            let Some((i, j)) = state.closest_active_pair() else {
+                break;
+            };
+            state.merge(i, j);
+            clusters -= 1;
+        }
+    }
+    if state.active_count() > max_clusters {
+        return Err("diarization speaker-template budget exceeded");
+    }
+    Ok(Clustered {
+        roots: state.roots,
+        embeddings: state.embeddings,
+    })
+}
+
+/// Queue the pair `(i, j)` at the clusters' current revisions, unless its
+/// similarity is at or below `floor`. The queue is bounded and fallibly grown.
+fn queue_pair(
+    pairs: &mut std::collections::BinaryHeap<Pair>,
+    state: &Agglomeration,
+    i: usize,
+    j: usize,
+    floor: Option<f32>,
+) -> Result<(), &'static str> {
+    const MAX_PAIRS: usize = MAX_OBSERVATIONS * MAX_OBSERVATIONS;
+    let (left, right) = (i.min(j), i.max(j));
+    let similarity = crate::voice::cosine_similarity(&state.embeddings[left], &state.embeddings[right]);
+    if floor.is_some_and(|floor| similarity <= floor) {
+        return Ok(());
+    }
+    if pairs.len() >= MAX_PAIRS {
+        return Err("diarization pair budget exceeded");
+    }
+    if pairs.len() == pairs.capacity() {
+        pairs
+            .try_reserve(1024.min(MAX_PAIRS - pairs.len()))
+            .map_err(|_| "diarization pair allocation refused")?;
+    }
+    pairs.push(Pair {
+        similarity,
+        left,
+        right,
+        left_revision: state.revisions[left],
+        right_revision: state.revisions[right],
+    });
+    Ok(())
+}
+
+/// Merge the most similar compatible pairs from the queue while more than
+/// `stop_at` clusters remain. Pairs created by a merge are queued under the
+/// same `floor`. The heap pops in falling similarity, so the queue running dry
+/// is the only other stop.
+fn merge_queued(
+    state: &mut Agglomeration,
+    pairs: &mut std::collections::BinaryHeap<Pair>,
+    clusters: &mut usize,
+    stop_at: usize,
+    floor: Option<f32>,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), &'static str> {
+    while *clusters > stop_at {
+        let Some(pair) = pairs.pop() else {
+            break;
+        };
         if cancelled() {
             return Err("diarization cancelled");
         }
@@ -218,51 +268,16 @@ pub(super) fn cluster_embeddings(
         {
             continue;
         }
-        // The heap pops in falling similarity, so the first stop is final.
-        let above_max = max_wanted.is_some_and(|max| clusters > max);
-        if clusters <= min_clusters || (pair.similarity <= threshold && !above_max) {
-            break;
-        }
         state.merge(i, j);
-        clusters -= 1;
-        for k in 0..count {
-            if k == i || !state.active[k] || !state.windows[i].is_disjoint(&state.windows[k]) {
-                continue;
+        *clusters -= 1;
+        for k in 0..state.active.len() {
+            if k != i && state.active[k] && state.windows[i].is_disjoint(&state.windows[k]) {
+                queue_pair(pairs, state, i, k, floor)?;
             }
-            let (left, right) = (i.min(k), i.max(k));
-            queue(
-                &mut pairs,
-                Pair {
-                    similarity: crate::voice::cosine_similarity(
-                        &state.embeddings[left],
-                        &state.embeddings[right],
-                    ),
-                    left,
-                    right,
-                    left_revision: state.revisions[left],
-                    right_revision: state.revisions[right],
-                },
-            )?;
         }
     }
-    if let Some(max) = max_wanted {
-        while state.active_count() > max {
-            if cancelled() {
-                return Err("diarization cancelled");
-            }
-            let Some((i, j)) = state.closest_active_pair() else {
-                break;
-            };
-            state.merge(i, j);
-        }
-    }
-    if state.active_count() > max_clusters {
-        return Err("diarization speaker-template budget exceeded");
-    }
-    Ok(Clustered {
-        roots: state.roots,
-        embeddings: state.embeddings,
-    })
+    pairs.clear();
+    Ok(())
 }
 
 /// Speakers for tracks that clustering left out (`assignments[i] == None`).
@@ -415,6 +430,30 @@ pub(super) fn decode_window_slots(
         .enumerate()
         .filter(|(_, track)| !track.regions.is_empty())
         .collect())
+}
+
+/// Samples of `speech` that no range in `covered` overlaps. Sorts `covered`.
+pub(super) fn uncovered_samples(speech: &[Range<usize>], covered: &mut [Range<usize>]) -> usize {
+    covered.sort_by_key(|range| range.start);
+    let mut uncovered = 0;
+    for range in speech {
+        let mut cursor = range.start;
+        for cover in covered.iter() {
+            if cover.end <= cursor {
+                continue;
+            }
+            if cover.start >= range.end {
+                break;
+            }
+            uncovered += cover.start.saturating_sub(cursor);
+            cursor = cursor.max(cover.end);
+            if cursor >= range.end {
+                break;
+            }
+        }
+        uncovered += range.end.saturating_sub(cursor);
+    }
+    uncovered
 }
 
 /// One model window of the full pipeline: its start sample, its frame
@@ -675,6 +714,14 @@ mod tests {
         attach_short_tracks(&tracks, &mut strict, &short, &centroids, 0.8, 100);
         assert_eq!(strict[2], Some(1));
         assert_eq!(strict[3], None, "0.71 is under the 0.8 floor");
+    }
+
+    #[test]
+    fn uncovered_samples_counts_speech_outside_every_cover() {
+        let mut covers = vec![50..70, 0..20, 15..30];
+        assert_eq!(uncovered_samples(&[0..100], &mut covers), 50);
+        assert_eq!(uncovered_samples(&[10..25], &mut covers), 0);
+        assert_eq!(uncovered_samples(&[200..210], &mut covers), 10);
     }
 
     #[test]

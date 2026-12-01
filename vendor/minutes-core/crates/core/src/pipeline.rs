@@ -867,12 +867,7 @@ fn evaluate_speaker_voice_matches(
         }
 
         for segment in segment_evidence {
-            if !segment.embedding_seconds.is_finite()
-                || !segment.speech_seconds.is_finite()
-                || segment.embedding_seconds <= 0.0
-                || segment.speech_seconds <= 0.0
-                || segment.embedding_seconds < segment.speech_seconds
-            {
+            if !diarize::segment_covers_its_speech(segment) {
                 diagnostic.segment_rejected_count += 1;
                 diagnostic.segment_uncovered_count += 1;
                 continue;
@@ -5643,7 +5638,8 @@ where
             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
             transcript_windows: Some(&transcript_windows),
         };
-        let attendee_capped = config_with_attendee_speaker_cap(config, artifact.frontmatter.attendees.len());
+        let attendee_capped =
+            config_with_attendee_speaker_cap(config, attendee_headcount(&artifact.frontmatter.attendees));
         let config = attendee_capped.as_ref();
         let outcome = if descriptor_authorized {
             diarize::diarize_proof_bound_audio(
@@ -6389,7 +6385,8 @@ where
             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
             transcript_windows: Some(&transcript_windows),
         };
-        let attendee_capped = config_with_attendee_speaker_cap(config, calendar_attendees.len());
+        let attendee_capped =
+            config_with_attendee_speaker_cap(config, attendee_headcount(&calendar_attendees));
         let config = attendee_capped.as_ref();
         let outcome = if descriptor_bound {
             diarize::diarize_proof_bound_audio(
@@ -7657,6 +7654,22 @@ fn title_overlap(a: &str, b: &str) -> usize {
     let a_tokens = title_tokens(a);
     let b_tokens = title_tokens(b);
     a_tokens.intersection(&b_tokens).count()
+}
+
+/// People in an attendee list. A saved list can hold "Gert and Liam" or
+/// "Ana, Bo" as one entry, so entries are split on "and", "&", "," and ";".
+fn attendee_headcount(attendees: &[String]) -> usize {
+    attendees
+        .iter()
+        .flat_map(|entry| {
+            entry
+                .split([',', ';', '&'])
+                .flat_map(|part| part.split(" and "))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .count()
 }
 
 /// `diarization.max_speakers_from_attendees`: at most the calendar attendees
@@ -12230,6 +12243,15 @@ mod tests {
             decode_title(shown, &BackgroundPipelineContext::default()),
             shown
         );
+    }
+
+    #[test]
+    fn the_attendee_headcount_splits_combined_entries() {
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(attendee_headcount(&list(&["Gert and Liam", "Ana"])), 3);
+        assert_eq!(attendee_headcount(&list(&["a@x.com", "Bo & Cy; Di"])), 4);
+        assert_eq!(attendee_headcount(&list(&["Alexander Anderson"])), 1);
+        assert_eq!(attendee_headcount(&[]), 0);
     }
 
     #[test]

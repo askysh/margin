@@ -15,16 +15,20 @@ const MAX_DIARIZATION_SEGMENTS: usize = 100_000;
 const MAX_SPEAKER_TEMPLATES: usize = 64;
 /// `diarization.attach_unknown`: the least clean audio worth an embedding.
 /// Below it an embedding is noise, and only the neighbours can decide.
+#[cfg(feature = "diarize")]
 const MIN_ATTACH_EMBED_SECONDS: f64 = 0.5;
 /// `diarization.attach_unknown`: how far the same speaker on both sides of a
 /// short track may be from it and still count as surrounding it.
+#[cfg(feature = "diarize")]
 const ATTACH_MAX_GAP_SECONDS: f64 = 1.0;
 /// `speaker_pipeline = "full"`: window step (pyannote's default is 1 s; 2.5 s
 /// keeps each frame under four windows at a quarter of the cost).
+#[cfg(feature = "diarize")]
 const FULL_PIPELINE_STEP_SECONDS: f64 = 2.5;
 /// `speaker_pipeline = "full"`: least clean audio for a local speaker's
 /// embedding. Lower than the simplified path's 1.5 s, because every frame is
 /// seen by several windows and one weak embedding is outvoted.
+#[cfg(feature = "diarize")]
 const FULL_PIPELINE_MIN_EMBED_SECONDS: f64 = 1.0;
 #[cfg(feature = "diarize")]
 #[path = "diarize_legacy.rs"]
@@ -3107,17 +3111,36 @@ pub fn segments_to_rttm(file_id: &str, segments: &[SpeakerSegment]) -> String {
     out
 }
 
-/// `diarization.write_rttm`: `<meeting>.rttm` beside the meeting's Markdown.
+/// `diarization.write_rttm`: `<meeting>.diarization.rttm` beside the meeting's
+/// Markdown. The name is core's own, so a user's `<meeting>.rttm` is never
+/// overwritten, and the file is private (0600 on Unix), as the meeting is.
 /// A failure is logged and never fails the meeting.
 pub(crate) fn write_meeting_rttm(meeting_path: &Path, segments: &[SpeakerSegment]) {
+    let path = meeting_rttm_path(meeting_path);
     let Some(stem) = meeting_path.file_stem().and_then(|stem| stem.to_str()) else {
         return;
     };
     let file_id: String = stem.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
-    let path = meeting_path.with_extension("rttm");
-    if let Err(error) = std::fs::write(&path, segments_to_rttm(&file_id, segments)) {
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        file.write_all(segments_to_rttm(&file_id, segments).as_bytes())
+    };
+    if let Err(error) = write() {
         tracing::warn!(path = %path.display(), %error, "failed to write diarization RTTM");
     }
+}
+
+/// Where `write_meeting_rttm` puts a meeting's RTTM.
+pub fn meeting_rttm_path(meeting_path: &Path) -> std::path::PathBuf {
+    meeting_path.with_extension("diarization.rttm")
 }
 
 /// Apply diarization results to a transcript.
@@ -3579,7 +3602,7 @@ fn diarize_with_pyannote_rs(
         sample_rate = sample_rate,
         "audio loaded for diarization"
     );
-    if config.diarization.speaker_pipeline == "full" {
+    if full_speaker_pipeline(&config.diarization.speaker_pipeline) {
         return diarize_community_full(
             &mut f32_samples,
             sample_rate,
@@ -3669,6 +3692,12 @@ fn diarize_with_pyannote_rs(
         }
         let raw = extractor.compute(&audio, inference_deadline.options())?;
         if raw.is_empty() || raw.iter().any(|v| !v.is_finite()) || raw.iter().all(|&v| v == 0.0) {
+            if !clusterable {
+                // A short track's embedding only helps attach it; a bad one is
+                // no reason to fail the meeting's diarization.
+                evidence.push(None);
+                continue;
+            }
             return Err("invalid diarization embedding".into());
         }
         let embedding = l2_normalize(&raw);
@@ -3706,6 +3735,7 @@ fn diarize_with_pyannote_rs(
     for (index, root) in indices.into_iter().zip(&clusters.roots) {
         assignments[index] = Some(*root);
     }
+    let clustered = assignments.clone();
     if attach_unknown {
         speaker_tracks::attach_short_tracks(
             &speech_segments,
@@ -3742,6 +3772,8 @@ fn diarize_with_pyannote_rs(
                 end: region.end as f64 / sample_rate as f64,
             });
         }
+        let speech_seconds =
+            track.regions.iter().map(|r| r.len()).sum::<usize>() as f64 / sample_rate as f64;
         if let Some((embedding, seconds)) = evidence[index].take() {
             speaker_embedding_segments
                 .entry(label)
@@ -3749,9 +3781,16 @@ fn diarize_with_pyannote_rs(
                 .push(SpeakerEmbeddingSegment {
                     embedding,
                     embedding_seconds: seconds,
-                    speech_seconds: track.regions.iter().map(|r| r.len()).sum::<usize>() as f64
-                        / sample_rate as f64,
+                    speech_seconds,
                 });
+        } else if let (None, Some(root)) = (clustered[index], assignments[index]) {
+            // An attached track is speech of this label with no identity evidence
+            // of its own. Recording it as uncovered speech keeps voice matching's
+            // coverage guard (every represented second embedded) in force.
+            speaker_embedding_segments
+                .entry(label)
+                .or_default()
+                .push(uncovered_speech_evidence(&clusters.embeddings[root], speech_seconds));
         }
     }
     for (root, label) in &labels {
@@ -3825,6 +3864,7 @@ fn diarize_community_full(
     let min_embed_samples = (sample_rate as f64 * FULL_PIPELINE_MIN_EMBED_SECONDS) as usize;
     let mut observations = Vec::new();
     let mut observation_slots = Vec::new();
+    let mut observed_regions: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
     let mut region_count = 0;
     for (window_index, (window_start, classes)) in windows.iter().enumerate() {
         cancellation.check()?;
@@ -3859,6 +3899,7 @@ fn diarize_community_full(
                 seconds: clean_samples as f64 / sample_rate as f64,
             });
             observation_slots.push((window_index, slot));
+            observed_regions.push(track.regions);
         }
     }
     let clusters = speaker_tracks::cluster_embeddings(
@@ -3925,19 +3966,42 @@ fn diarize_community_full(
         String,
         Vec<SpeakerEmbeddingSegment>,
     > = std::collections::HashMap::new();
-    for (observation, root) in observations.into_iter().zip(&clusters.roots) {
+    // Voice matching needs every second a label speaks to be embedded. Each
+    // observation covers its own track (clean audio against all its speech, as
+    // the simplified path reports), and aggregated speech that no observed
+    // track of the label covers is reported as one uncovered entry.
+    let mut covered: Vec<Vec<std::ops::Range<usize>>> = vec![Vec::new(); dense.len()];
+    for ((observation, root), regions) in observations
+        .into_iter()
+        .zip(&clusters.roots)
+        .zip(observed_regions)
+    {
         let speaker = dense[root];
         if ranges[speaker].is_empty() {
             continue;
         }
+        let speech_samples: usize = regions.iter().map(|r| r.len()).sum();
         speaker_embedding_segments
             .entry(label(speaker))
             .or_default()
             .push(SpeakerEmbeddingSegment {
                 embedding: observation.embedding,
                 embedding_seconds: observation.seconds,
-                speech_seconds: observation.seconds,
+                speech_seconds: speech_samples as f64 / sample_rate as f64,
             });
+        covered[speaker].extend(regions);
+    }
+    for &speaker in &speaking {
+        let uncovered = speaker_tracks::uncovered_samples(&ranges[speaker], &mut covered[speaker]);
+        if uncovered > 0 {
+            speaker_embedding_segments
+                .entry(label(speaker))
+                .or_default()
+                .push(uncovered_speech_evidence(
+                    &clusters.embeddings[roots_by_speaker[speaker]],
+                    uncovered as f64 / sample_rate as f64,
+                ));
+        }
     }
     Ok(DiarizationResult {
         segments,
@@ -3946,6 +4010,44 @@ fn diarize_community_full(
         speaker_embedding_segments,
         ..DiarizationResult::default()
     })
+}
+
+/// `diarization.speaker_pipeline`, read without regard to case or spaces. An
+/// unknown value is logged and means the default, "simplified".
+#[cfg(any(feature = "diarize", test))]
+fn full_speaker_pipeline(value: &str) -> bool {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "full" => true,
+        "simplified" | "" => false,
+        other => {
+            tracing::warn!(
+                speaker_pipeline = other,
+                "unknown diarization.speaker_pipeline; using \"simplified\""
+            );
+            false
+        }
+    }
+}
+
+/// Evidence for speech a label has but no embedding covers. It never passes
+/// `segment_covers_its_speech`, so voice matching will not name the label.
+#[cfg(feature = "diarize")]
+fn uncovered_speech_evidence(centroid: &[f32], speech_seconds: f64) -> SpeakerEmbeddingSegment {
+    SpeakerEmbeddingSegment {
+        embedding: l2_normalize(centroid),
+        embedding_seconds: 0.0,
+        speech_seconds,
+    }
+}
+
+/// Voice matching's coverage rule for one segment of evidence: finite, and its
+/// embedded audio at least as long as the speech it stands for.
+pub(crate) fn segment_covers_its_speech(segment: &SpeakerEmbeddingSegment) -> bool {
+    segment.embedding_seconds.is_finite()
+        && segment.speech_seconds.is_finite()
+        && segment.embedding_seconds > 0.0
+        && segment.speech_seconds > 0.0
+        && segment.embedding_seconds >= segment.speech_seconds
 }
 
 /// L2-normalize a vector to unit length. Returns the zero vector if the input
@@ -5234,6 +5336,43 @@ mod tests {
 
         assert_eq!(find_speaker(7.0, &segments, false), "UNKNOWN");
         assert_eq!(find_speaker(7.0, &segments, true), "SPEAKER_1");
+    }
+
+    #[test]
+    fn the_speaker_pipeline_ignores_case_and_falls_back_on_unknown_values() {
+        assert!(full_speaker_pipeline("full"));
+        assert!(full_speaker_pipeline(" Full "));
+        assert!(!full_speaker_pipeline("simplified"));
+        assert!(!full_speaker_pipeline("vbx"));
+    }
+
+    #[test]
+    fn coverage_needs_embedded_audio_for_every_second_of_speech() {
+        let covered = SpeakerEmbeddingSegment { embedding: vec![1.0], embedding_seconds: 3.0, speech_seconds: 3.0 };
+        assert!(segment_covers_its_speech(&covered));
+        let overlapped = SpeakerEmbeddingSegment { embedding_seconds: 2.0, ..covered.clone() };
+        assert!(!segment_covers_its_speech(&overlapped));
+        #[cfg(feature = "diarize")]
+        assert!(!segment_covers_its_speech(&uncovered_speech_evidence(&[1.0, 0.0], 1.2)));
+    }
+
+    #[test]
+    fn the_rttm_has_its_own_private_name_beside_the_meeting() {
+        let directory = tempfile::tempdir().unwrap();
+        let meeting = directory.path().join("2026-11-27 standup.md");
+        let user_rttm = directory.path().join("2026-11-27 standup.rttm");
+        std::fs::write(&user_rttm, "mine").unwrap();
+        let segments = vec![SpeakerSegment { speaker: "SPEAKER_1".into(), start: 0.0, end: 1.0 }];
+        write_meeting_rttm(&meeting, &segments);
+        let written = meeting_rttm_path(&meeting);
+        assert!(written.ends_with("2026-11-27 standup.diarization.rttm"));
+        assert!(std::fs::read_to_string(&written).unwrap().starts_with("SPEAKER 2026-11-27_standup 1 0.000 1.000"));
+        assert_eq!(std::fs::read_to_string(&user_rttm).unwrap(), "mine");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&written).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

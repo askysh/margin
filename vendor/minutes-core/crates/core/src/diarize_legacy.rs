@@ -717,7 +717,6 @@ mod tests {
 
     // ── merge_short_segments tests ──────────────────────────────
 
-    #[cfg(feature = "diarize")]
     #[test]
     fn template_clusters_merge_closest_first_down_to_the_cap() {
         let templates = vec![
@@ -735,6 +734,7 @@ mod tests {
         assert_eq!(merge_map.iter().collect::<std::collections::BTreeSet<_>>().len(), 1);
     }
 
+    #[cfg(feature = "diarize")]
     fn make_seg(start_s: f64, end_s: f64, sr: u32) -> SpeechSegment {
         SpeechSegment {
             start: start_s,
