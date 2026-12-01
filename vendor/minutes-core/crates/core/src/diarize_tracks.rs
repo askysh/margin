@@ -263,6 +263,81 @@ pub(super) fn cluster_embeddings(
     })
 }
 
+/// Speakers for tracks that clustering left out (`assignments[i] == None`).
+///
+/// A track never takes a speaker that another clustered track of its own
+/// window has: the segmentation model already said they are different people.
+/// Among the other speakers, a track takes:
+/// 1. the speaker of the nearest clustered speech before and after it, when
+///    both are the same speaker and each is within `max_gap` samples;
+/// 2. else the cluster nearest to its own embedding, when it has one and the
+///    similarity is above `min_similarity`;
+/// 3. else nothing, and stays unknown.
+///
+/// Only the clustering's own assignments are evidence, so the result does not
+/// depend on the order in which tracks are attached.
+pub(super) fn attach_short_tracks(
+    tracks: &[LocalSpeakerTrack],
+    assignments: &mut [Option<usize>],
+    short_embeddings: &[Option<Vec<f32>>],
+    centroids: &[Vec<f32>],
+    min_similarity: f32,
+    max_gap: usize,
+) {
+    let clustered = assignments.to_vec();
+    let mut speakers: Vec<usize> = clustered.iter().flatten().copied().collect();
+    speakers.sort_unstable();
+    speakers.dedup();
+    for index in 0..tracks.len() {
+        if clustered[index].is_some() {
+            continue;
+        }
+        let track = &tracks[index];
+        let (Some(first), Some(last)) = (track.regions.first(), track.regions.last()) else {
+            continue;
+        };
+        let (start, end) = (first.start, last.end);
+        let excluded: BTreeSet<usize> = tracks
+            .iter()
+            .zip(&clustered)
+            .filter(|(other, _)| other.window == track.window)
+            .filter_map(|(_, root)| *root)
+            .collect();
+        let mut before: Option<(usize, usize)> = None;
+        let mut after: Option<(usize, usize)> = None;
+        for (other, root) in tracks.iter().zip(&clustered) {
+            let Some(root) = *root else { continue };
+            if excluded.contains(&root) {
+                continue;
+            }
+            for region in &other.regions {
+                if region.end <= start && before.is_none_or(|(at, _)| region.end > at) {
+                    before = Some((region.end, root));
+                }
+                if region.start >= end && after.is_none_or(|(at, _)| region.start < at) {
+                    after = Some((region.start, root));
+                }
+            }
+        }
+        if let (Some((before_end, left)), Some((after_start, right))) = (before, after) {
+            if left == right && start - before_end <= max_gap && after_start - end <= max_gap {
+                assignments[index] = Some(left);
+                continue;
+            }
+        }
+        let Some(embedding) = &short_embeddings[index] else {
+            continue;
+        };
+        assignments[index] = speakers
+            .iter()
+            .filter(|root| !excluded.contains(root))
+            .map(|&root| (crate::voice::cosine_similarity(embedding, &centroids[root]), root))
+            .filter(|(similarity, _)| *similarity > min_similarity)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, root)| root);
+    }
+}
+
 fn append_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
     if range.is_empty() {
         return;
@@ -453,6 +528,61 @@ mod tests {
         let bounds = SpeakerBounds { min: Some(2), max: None };
         let result = cluster_embeddings(&input, 0.4, 64, bounds, || false).unwrap();
         assert_eq!(distinct_roots(&result), 2);
+    }
+
+    fn track(window: usize, regions: &[Range<usize>]) -> LocalSpeakerTrack {
+        LocalSpeakerTrack {
+            window,
+            regions: regions.to_vec(),
+            clean_regions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_short_track_between_one_speaker_in_other_windows_takes_that_speaker() {
+        let tracks = [
+            track(0, &[100..900]),
+            track(1, &[1000..1100]),
+            track(2, &[1200..2000]),
+        ];
+        let mut assignments = [Some(0), None, Some(0)];
+        attach_short_tracks(&tracks, &mut assignments, &[None, None, None], &[vec![1.0]], 0.4, 200);
+        assert_eq!(assignments, [Some(0), Some(0), Some(0)]);
+
+        let mut far = [Some(0), None, Some(0)];
+        attach_short_tracks(&tracks, &mut far, &[None, None, None], &[vec![1.0]], 0.4, 50);
+        assert_eq!(far[1], None, "neighbours beyond the gap are not evidence");
+    }
+
+    #[test]
+    fn a_short_track_never_takes_a_speaker_of_its_own_window() {
+        // A backchannel inside one speaker's window: a different local speaker.
+        let tracks = [track(0, &[0..400, 600..1000]), track(0, &[450..550])];
+        let mut assignments = [Some(0), None];
+        let centroids = [vec![1.0, 0.0]];
+        let short = [None, Some(vec![1.0, 0.0])];
+        attach_short_tracks(&tracks, &mut assignments, &short, &centroids, 0.4, 1000);
+        assert_eq!(assignments[1], None);
+    }
+
+    #[test]
+    fn a_short_track_falls_back_to_the_nearest_cluster_above_the_threshold() {
+        let tracks = [
+            track(0, &[0..400]),
+            track(1, &[1000..1400]),
+            track(2, &[5000..5100]),
+            track(3, &[9000..9100]),
+        ];
+        let centroids = [vec![1.0, 0.0], vec![0.0, 1.0]];
+        let short = [None, None, Some(vec![0.2, 0.9]), Some(vec![0.7, -0.7])];
+        let mut assignments = [Some(0), Some(1), None, None];
+        attach_short_tracks(&tracks, &mut assignments, &short, &centroids, 0.4, 100);
+        assert_eq!(assignments[2], Some(1));
+        assert_eq!(assignments[3], Some(0));
+        let mut strict = [Some(0), Some(1), None, None];
+        attach_short_tracks(&tracks, &mut strict, &short, &centroids, 0.8, 100);
+        assert_eq!(strict[2], Some(1));
+        assert_eq!(strict[3], None, "0.71 is under the 0.8 floor");
     }
 
     #[test]

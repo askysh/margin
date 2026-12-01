@@ -448,6 +448,11 @@ pub struct DiarizationConfig {
     /// the matched calendar event lists attendees. The smaller of this and
     /// `max_speakers` wins. Default false.
     pub max_speakers_from_attendees: bool,
+    /// Give a speaker to community-1 tracks with too little clean audio to
+    /// cluster (under 1.5 s), which otherwise stay `UNKNOWN`: the speaker on
+    /// both sides when the same one, else the nearest cluster by an embedding
+    /// of the short audio. Default false.
+    pub attach_unknown: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1864,6 +1869,7 @@ impl Default for DiarizationConfig {
             max_speakers: None,
             min_speakers: None,
             max_speakers_from_attendees: false,
+            attach_unknown: false,
         }
     }
 }

@@ -13,6 +13,12 @@ const MAX_DIARIZATION_SAMPLES: usize = 16_000 * MAX_DIARIZATION_SECONDS as usize
 const MAX_DIARIZATION_SEGMENTS: usize = 100_000;
 #[cfg(feature = "diarize")]
 const MAX_SPEAKER_TEMPLATES: usize = 64;
+/// `diarization.attach_unknown`: the least clean audio worth an embedding.
+/// Below it an embedding is noise, and only the neighbours can decide.
+const MIN_ATTACH_EMBED_SECONDS: f64 = 0.5;
+/// `diarization.attach_unknown`: how far the same speaker on both sides of a
+/// short track may be from it and still count as surrounding it.
+const ATTACH_MAX_GAP_SECONDS: f64 = 1.0;
 #[cfg(feature = "diarize")]
 #[path = "diarize_legacy.rs"]
 mod legacy_regions;
@@ -3586,13 +3592,17 @@ fn diarize_with_pyannote_rs(
     let mut extractor = BoundedEmbeddingExtractor::new(&emb_model, emb_info)?;
     let threshold = config.diarization.threshold;
     let min_embed_samples = (sample_rate as f64 * 1.5) as usize;
+    let attach_unknown = config.diarization.attach_unknown;
+    let min_attach_samples = (sample_rate as f64 * MIN_ATTACH_EMBED_SECONDS) as usize;
     let mut assignments = vec![None; speech_segments.len()];
     let mut evidence = Vec::with_capacity(speech_segments.len());
+    let mut short_embeddings = vec![None; speech_segments.len()];
 
-    for track in &speech_segments {
+    for (index, track) in speech_segments.iter().enumerate() {
         cancellation.check()?;
         let clean_samples: usize = track.clean_regions.iter().map(|r| r.len()).sum();
-        if clean_samples < min_embed_samples {
+        let clusterable = clean_samples >= min_embed_samples;
+        if !clusterable && !(attach_unknown && clean_samples >= min_attach_samples) {
             // No cross-speaker temporal inheritance. A brief interjection or
             // overlap-only speaker cannot supply reliable identity evidence.
             evidence.push(None);
@@ -3611,7 +3621,13 @@ fn diarize_with_pyannote_rs(
             return Err("invalid diarization embedding".into());
         }
         let embedding = l2_normalize(&raw);
-        evidence.push(Some((embedding, clean_samples as f64 / sample_rate as f64)));
+        if clusterable {
+            evidence.push(Some((embedding, clean_samples as f64 / sample_rate as f64)));
+        } else {
+            // Too short to shape a cluster; only used to attach this track.
+            short_embeddings[index] = Some(embedding);
+            evidence.push(None);
+        }
     }
 
     let mut indices = Vec::new();
@@ -3638,6 +3654,16 @@ fn diarize_with_pyannote_rs(
     )?;
     for (index, root) in indices.into_iter().zip(&clusters.roots) {
         assignments[index] = Some(*root);
+    }
+    if attach_unknown {
+        speaker_tracks::attach_short_tracks(
+            &speech_segments,
+            &mut assignments,
+            &short_embeddings,
+            &clusters.embeddings,
+            threshold,
+            (sample_rate as f64 * ATTACH_MAX_GAP_SECONDS) as usize,
+        );
     }
 
     let mut labels = std::collections::HashMap::new();
