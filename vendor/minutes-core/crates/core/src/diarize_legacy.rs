@@ -226,6 +226,9 @@ pub(super) fn diarize_legacy_speech_regions(
         }
         merge_map[i] = root;
     }
+    if let Some(max) = config.diarization.max_speakers {
+        cap_template_clusters(&speaker_templates, &mut merge_map, max);
+    }
 
     // Assign compact labels (SPEAKER_1, SPEAKER_2, ...) to canonical IDs
     let mut canonical_to_label: std::collections::HashMap<usize, String> =
@@ -358,6 +361,52 @@ pub(super) fn diarize_legacy_speech_regions(
         speaker_embeddings,
         speaker_embedding_segments,
     })
+}
+
+/// Merge the closest template clusters until at most `max` remain. A cluster's
+/// centroid is its templates' mean weighted by segment count, as the final
+/// speaker embeddings are built below. `merge_map` must already be resolved
+/// to roots.
+#[cfg(any(feature = "diarize", test))]
+fn cap_template_clusters(templates: &[(Vec<f32>, usize)], merge_map: &mut [usize], max: usize) {
+    let max = max.max(1);
+    loop {
+        let mut roots: Vec<usize> = merge_map.to_vec();
+        roots.sort_unstable();
+        roots.dedup();
+        if roots.len() <= max {
+            return;
+        }
+        let centroids: Vec<Vec<f32>> = roots
+            .iter()
+            .map(|&root| {
+                let mut sum = vec![0.0f32; templates[root].0.len()];
+                for (index, (template, count)) in templates.iter().enumerate() {
+                    if merge_map[index] == root {
+                        for (total, value) in sum.iter_mut().zip(template) {
+                            *total += value * *count as f32;
+                        }
+                    }
+                }
+                sum
+            })
+            .collect();
+        let mut best = (f32::NEG_INFINITY, 0, 1);
+        for a in 0..roots.len() {
+            for b in a + 1..roots.len() {
+                let similarity = crate::voice::cosine_similarity(&centroids[a], &centroids[b]);
+                if similarity > best.0 {
+                    best = (similarity, a, b);
+                }
+            }
+        }
+        let (keep, fold) = (roots[best.1], roots[best.2]);
+        for root in merge_map.iter_mut() {
+            if *root == fold {
+                *root = keep;
+            }
+        }
+    }
 }
 
 /// A detected speech region with sample-level boundaries for embedding extraction.
@@ -669,6 +718,23 @@ mod tests {
     // ── merge_short_segments tests ──────────────────────────────
 
     #[cfg(feature = "diarize")]
+    #[test]
+    fn template_clusters_merge_closest_first_down_to_the_cap() {
+        let templates = vec![
+            (vec![1.0, 0.0, 0.0], 3),
+            (vec![0.9, 0.44, 0.0], 1),
+            (vec![0.0, 1.0, 0.0], 2),
+            (vec![0.0, 0.0, 1.0], 2),
+        ];
+        let mut merge_map = vec![0, 1, 2, 3];
+        cap_template_clusters(&templates, &mut merge_map, 3);
+        assert_eq!(merge_map, vec![0, 0, 2, 3]);
+        cap_template_clusters(&templates, &mut merge_map, 5);
+        assert_eq!(merge_map, vec![0, 0, 2, 3], "under the cap nothing changes");
+        cap_template_clusters(&templates, &mut merge_map, 0);
+        assert_eq!(merge_map.iter().collect::<std::collections::BTreeSet<_>>().len(), 1);
+    }
+
     fn make_seg(start_s: f64, end_s: f64, sr: u32) -> SpeechSegment {
         SpeechSegment {
             start: start_s,

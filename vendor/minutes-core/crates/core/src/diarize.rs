@@ -3630,6 +3630,10 @@ fn diarize_with_pyannote_rs(
         &observations,
         threshold,
         MAX_SPEAKER_TEMPLATES,
+        speaker_tracks::SpeakerBounds {
+            min: config.diarization.min_speakers,
+            max: config.diarization.max_speakers,
+        },
         || cancellation.is_cancelled(),
     )?;
     for (index, root) in indices.into_iter().zip(&clusters.roots) {

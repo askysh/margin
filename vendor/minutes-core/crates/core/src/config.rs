@@ -438,6 +438,16 @@ pub struct DiarizationConfig {
     /// to disable the collapse and rely on per-window energy attribution.
     /// Default 0.85 preserves historical behavior.
     pub stem_correlation_threshold: f32,
+    /// Most speakers to keep. After clustering, the closest clusters merge
+    /// until at most this many remain. `None`: the threshold alone decides.
+    pub max_speakers: Option<usize>,
+    /// Fewest speakers: clustering stops merging at this count even when
+    /// clusters are still above the threshold. community-1 only; `None`: no floor.
+    pub min_speakers: Option<usize>,
+    /// Cap the speaker count at the meeting's calendar attendees plus one, when
+    /// the matched calendar event lists attendees. The smaller of this and
+    /// `max_speakers` wins. Default false.
+    pub max_speakers_from_attendees: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1851,6 +1861,9 @@ impl Default for DiarizationConfig {
             threshold: 0.4,
             embedding_model: "cam++".into(),
             stem_correlation_threshold: 0.85,
+            max_speakers: None,
+            min_speakers: None,
+            max_speakers_from_attendees: false,
         }
     }
 }

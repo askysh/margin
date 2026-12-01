@@ -5642,6 +5642,8 @@ where
             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
             transcript_windows: Some(&transcript_windows),
         };
+        let attendee_capped = config_with_attendee_speaker_cap(config, artifact.frontmatter.attendees.len());
+        let config = attendee_capped.as_ref();
         let outcome = if descriptor_authorized {
             diarize::diarize_proof_bound_audio(
                 input_authority.expect("authorized enrichment checked its live capability"),
@@ -6379,6 +6381,8 @@ where
             purpose: diarize::DiarizationPurpose::PrimaryMeeting,
             transcript_windows: Some(&transcript_windows),
         };
+        let attendee_capped = config_with_attendee_speaker_cap(config, calendar_attendees.len());
+        let config = attendee_capped.as_ref();
         let outcome = if descriptor_bound {
             diarize::diarize_proof_bound_audio(
                 input_authority.expect("descriptor-bound pipeline retained its capability"),
@@ -7639,6 +7643,27 @@ fn title_overlap(a: &str, b: &str) -> usize {
     let a_tokens = title_tokens(a);
     let b_tokens = title_tokens(b);
     a_tokens.intersection(&b_tokens).count()
+}
+
+/// `diarization.max_speakers_from_attendees`: at most the calendar attendees
+/// plus one speaker (a guest or a room speaker the invite does not list).
+/// Borrowed unchanged when the switch is off or the event lists nobody.
+fn config_with_attendee_speaker_cap(
+    config: &Config,
+    attendees: usize,
+) -> std::borrow::Cow<'_, Config> {
+    if !config.diarization.max_speakers_from_attendees || attendees == 0 {
+        return std::borrow::Cow::Borrowed(config);
+    }
+    let cap = attendees + 1;
+    let mut capped = config.clone();
+    capped.diarization.max_speakers = Some(
+        config
+            .diarization
+            .max_speakers
+            .map_or(cap, |max| max.min(cap)),
+    );
+    std::borrow::Cow::Owned(capped)
 }
 
 fn select_calendar_event(
@@ -12191,6 +12216,20 @@ mod tests {
             decode_title(shown, &BackgroundPipelineContext::default()),
             shown
         );
+    }
+
+    #[test]
+    fn the_attendee_cap_is_attendees_plus_one_and_never_raises_max_speakers() {
+        let mut config = Config::default();
+        assert!(matches!(
+            config_with_attendee_speaker_cap(&config, 3),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        config.diarization.max_speakers_from_attendees = true;
+        assert_eq!(config_with_attendee_speaker_cap(&config, 0).diarization.max_speakers, None);
+        assert_eq!(config_with_attendee_speaker_cap(&config, 3).diarization.max_speakers, Some(4));
+        config.diarization.max_speakers = Some(2);
+        assert_eq!(config_with_attendee_speaker_cap(&config, 3).diarization.max_speakers, Some(2));
     }
 
     #[test]
