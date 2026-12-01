@@ -28,6 +28,7 @@
 
 use crate::config::Config;
 use crate::decode_groups::{DecodeGroup, DecodePlan};
+use crate::transcribe::MeetingChunking;
 use crate::error::TranscribeError;
 use crate::transcribe::{self, DecodeHints, TranscribeResult};
 use serde::{Deserialize, Serialize};
@@ -309,7 +310,11 @@ impl SpanTranscriber {
                     .into(),
             ));
         }
-        let plan = DecodePlan::for_source(samples, transcribe::meeting_group_target(&config));
+        let plan = DecodePlan::for_source(
+            samples,
+            transcribe::meeting_group_target(&config),
+            MeetingChunking::from_config(&config),
+        );
         let clock_offset = usize::try_from(start_sample).map_err(|_| {
             TranscribeError::UnsupportedFormat("span starts past the audio budget".into())
         })?;
@@ -394,6 +399,7 @@ pub(crate) fn transcribe_meeting_with_spans(
         source,
         settings_fingerprint(config, hints),
         transcribe::meeting_group_target(config),
+        MeetingChunking::from_config(config),
     );
     let accepted = if bypass {
         Vec::new()
@@ -465,9 +471,10 @@ impl<'a> SourcePass<'a> {
         source: CheckpointSource,
         settings: String,
         group_target: usize,
+        chunking: MeetingChunking,
     ) -> Self {
         Self {
-            plan: DecodePlan::for_source(samples, group_target),
+            plan: DecodePlan::for_source(samples, group_target, chunking),
             samples,
             source,
             settings,
@@ -777,7 +784,7 @@ mod tests {
 
     /// The whole-source plan and its cuts, with 0 first.
     fn plan_and_cuts(samples: &[f32], target: usize) -> (DecodePlan, Vec<usize>) {
-        let plan = DecodePlan::for_source(samples, target);
+        let plan = DecodePlan::for_source(samples, target, MeetingChunking::default());
         let cuts = std::iter::once(0)
             .chain(plan.cuts().iter().copied())
             .collect();
@@ -841,7 +848,7 @@ mod tests {
         );
         assert_eq!(accepted, vec![&good]);
         // The same span is accepted when another plan has a group edge there.
-        let per_chunk = DecodePlan::for_source(&audio, 0);
+        let per_chunk = DecodePlan::for_source(&audio, 0, MeetingChunking::default());
         let edge = per_chunk.cuts()[0];
         let one_chunk = voice(&audio, 0, edge, "s");
         assert_eq!(
@@ -1089,7 +1096,7 @@ mod tests {
         let initial = hints_for(title, context, None);
         let (source_config, initial) = source_inputs(CheckpointSource::Voice, &config, &initial);
         let audio = ramp(16_000);
-        let plan = DecodePlan::for_source(&audio, GROUP);
+        let plan = DecodePlan::for_source(&audio, GROUP, MeetingChunking::default());
         let old = span(
             CheckpointSource::Voice,
             0,
@@ -1130,7 +1137,7 @@ mod tests {
         decoder: &mut crate::decode_groups::fake::FakeWhisper,
     ) -> CheckpointSpan {
         let samples = &audio[from..to];
-        let plan = DecodePlan::for_source(samples, GROUP);
+        let plan = DecodePlan::for_source(samples, GROUP, MeetingChunking::default());
         let lines = crate::decode_groups::decode_groups(decoder, samples, plan.groups(), from)
             .unwrap()
             .lines;
@@ -1147,7 +1154,7 @@ mod tests {
         spans: &[&CheckpointSpan],
         decoder: &mut crate::decode_groups::fake::FakeWhisper,
     ) -> (String, usize) {
-        let accepted = SourcePass::new(audio, CheckpointSource::System, "s".into(), GROUP)
+        let accepted = SourcePass::new(audio, CheckpointSource::System, "s".into(), GROUP, MeetingChunking::default())
             .accept(spans)
             .len();
         assert_eq!(accepted, spans.len(), "a span was rejected");
@@ -1166,7 +1173,7 @@ mod tests {
         progress: Option<&mut CheckpointFile>,
         decoder: &mut impl crate::decode_groups::AudioDecoder,
     ) -> Result<String, TranscribeError> {
-        let pass = SourcePass::new(audio, source, "s".into(), GROUP);
+        let pass = SourcePass::new(audio, source, "s".into(), GROUP, MeetingChunking::default());
         let accepted = pass.accept(spans);
         let lines = pass.assemble(&accepted, progress, |groups, finished| {
             crate::decode_groups::decode_groups_reporting(decoder, audio, groups, 0, finished)
@@ -1177,7 +1184,7 @@ mod tests {
     fn assert_checkpoints_do_not_change_the_transcript(loop_ids: &[u32]) {
         use crate::decode_groups::fake::FakeWhisper;
         let audio = bursts(420.0);
-        let plan = DecodePlan::for_source(&audio, GROUP);
+        let plan = DecodePlan::for_source(&audio, GROUP, MeetingChunking::default());
         let mut decoder = FakeWhisper::looping(loop_ids);
         let (whole, calls) = fake_final_pass(&audio, &[], &mut decoder);
         if loop_ids.is_empty() {
@@ -1192,7 +1199,7 @@ mod tests {
 
         // The recording-time producer's spans. The audio after the last cut
         // was not finished at Stop and is left to the final pass.
-        let cuts = crate::capture_checkpoint::cut_like_feed(&audio, 120 * RATE, GROUP);
+        let cuts = crate::capture_checkpoint::cut_like_feed(&audio, 120 * RATE, GROUP, MeetingChunking::default());
         assert!(cuts.len() >= 2, "{cuts:?}");
         let mut producer = FakeWhisper::looping(loop_ids);
         let spans: Vec<CheckpointSpan> = cuts
@@ -1432,7 +1439,7 @@ mod tests {
         let offered = file.checkpoint().clone();
         let mut texts = Vec::new();
         for &(source, audio) in sources {
-            let pass = SourcePass::new(audio, source, settings.into(), GROUP);
+            let pass = SourcePass::new(audio, source, settings.into(), GROUP, MeetingChunking::default());
             let spans = offered.spans_for(source);
             let accepted = pass.accept(&spans);
             let lines = pass.assemble(&accepted, Some(&mut file), |groups, finished| {
@@ -1471,8 +1478,8 @@ mod tests {
         let voice = bursts(420.0);
         let system = bursts_from(420.0, 150);
         let sources: [(CheckpointSource, &[f32]); 2] = [(Voice, &voice), (System, &system)];
-        let voice_groups = DecodePlan::for_source(&voice, GROUP).groups().len();
-        let system_plan = DecodePlan::for_source(&system, GROUP);
+        let voice_groups = DecodePlan::for_source(&voice, GROUP, MeetingChunking::default()).groups().len();
+        let system_plan = DecodePlan::for_source(&system, GROUP, MeetingChunking::default());
         let system_groups = system_plan.groups().len();
 
         // An uninterrupted run, without a checkpoint file.
@@ -1540,11 +1547,11 @@ mod tests {
         let path = dir.path().join("job-1.checkpoint.json");
         let voice = bursts(600.0);
         let sources: [(CheckpointSource, &[f32]); 1] = [(Voice, &voice)];
-        let groups = DecodePlan::for_source(&voice, GROUP).groups().len();
+        let groups = DecodePlan::for_source(&voice, GROUP, MeetingChunking::default()).groups().len();
         let expected = vec![run_pass(&voice, Voice, &[], None, &mut FakeWhisper::new()).unwrap()];
 
         // The host saved recording-time spans for the first part of the call.
-        let cuts = crate::capture_checkpoint::cut_like_feed(&voice, 120 * RATE, GROUP);
+        let cuts = crate::capture_checkpoint::cut_like_feed(&voice, 120 * RATE, GROUP, MeetingChunking::default());
         let mut producer = FakeWhisper::new();
         let mut host = TranscriptCheckpoint::default();
         for &cut in &cuts[..2] {
@@ -1587,7 +1594,7 @@ mod tests {
         assert_eq!(words(&texts[0]), unique, "a word appears twice");
         // No attempt decodes the host's spans. Work lost to an interruption
         // is the groups since the last save, a few at most, never the call.
-        let after_host = DecodePlan::for_source(&voice, GROUP)
+        let after_host = DecodePlan::for_source(&voice, GROUP, MeetingChunking::default())
             .groups()
             .iter()
             .filter(|g| g.start() >= host_end)
@@ -1607,7 +1614,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("job-1.checkpoint.json");
         let voice = bursts(420.0);
-        let plan = DecodePlan::for_source(&voice, GROUP);
+        let plan = DecodePlan::for_source(&voice, GROUP, MeetingChunking::default());
         let groups = plan.groups().len();
         let sources: [(CheckpointSource, &[f32]); 1] = [(Voice, &voice)];
         let mut first = FakeWhisper::new();

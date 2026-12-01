@@ -43,7 +43,7 @@
 //! Other engines keep one call per chunk: their plan has one chunk per group.
 
 use crate::error::TranscribeError;
-use crate::transcribe::{ChunkLines, FilterStats};
+use crate::transcribe::{ChunkLines, FilterStats, MeetingChunking};
 use whisper_guard::segments::{find_repetition_loop, LOOP_MIN_REPEATS, LOOP_MIN_WORDS};
 
 const RATE: usize = 16_000;
@@ -163,6 +163,7 @@ pub fn pack_groups(chunks: &[(usize, usize)], target: usize) -> Vec<DecodeGroup>
 /// a span may start or end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodePlan {
+    chunking: MeetingChunking,
     chunk_count: usize,
     groups: Vec<DecodeGroup>,
     /// Groups whose end is known. All of them for complete audio.
@@ -174,20 +175,30 @@ pub struct DecodePlan {
 impl DecodePlan {
     /// The plan for complete audio: a whole source in the final pass, or one
     /// checkpoint span. Its last group ends at the end of `samples`.
-    pub fn for_source(samples: &[f32], group_target: usize) -> Self {
-        let chunks = crate::transcribe::detect_meeting_vad_chunks(samples);
-        Self::from_chunks(&chunks, samples.len(), group_target, true)
+    pub fn for_source(samples: &[f32], group_target: usize, chunking: MeetingChunking) -> Self {
+        let chunks = crate::transcribe::detect_meeting_vad_chunks(samples, chunking);
+        Self::from_chunks(&chunks, samples.len(), group_target, true, chunking)
     }
 
     /// The plan for the audio received so far of a source that is still
     /// recording. `samples` must start at the source start or at a cut of an
     /// earlier plan. Only groups whose end is known get a cut.
-    pub fn for_growing_source(samples: &[f32], group_target: usize) -> Self {
-        let chunks = crate::transcribe::detect_meeting_vad_chunks(samples);
-        Self::from_chunks(&chunks, samples.len(), group_target, false)
+    pub fn for_growing_source(
+        samples: &[f32],
+        group_target: usize,
+        chunking: MeetingChunking,
+    ) -> Self {
+        let chunks = crate::transcribe::detect_meeting_vad_chunks(samples, chunking);
+        Self::from_chunks(&chunks, samples.len(), group_target, false, chunking)
     }
 
-    fn from_chunks(chunks: &[(usize, usize)], len: usize, target: usize, complete: bool) -> Self {
+    fn from_chunks(
+        chunks: &[(usize, usize)],
+        len: usize,
+        target: usize,
+        complete: bool,
+        chunking: MeetingChunking,
+    ) -> Self {
         let groups = pack_groups(chunks, target);
         let mut cuts = Vec::with_capacity(groups.len());
         if complete && groups.is_empty() {
@@ -207,9 +218,13 @@ impl DecodePlan {
             if next_is_open && group.audio_samples_with(next.chunks[0]) <= target {
                 break;
             }
-            cuts.push(chunker_reset_after(group.chunks[group.chunks.len() - 1]));
+            cuts.push(chunker_reset_after(
+                group.chunks[group.chunks.len() - 1],
+                chunking.pad_samples(),
+            ));
         }
         Self {
+            chunking,
             chunk_count: chunks.len(),
             finished: cuts.len().min(groups.len()),
             groups,
@@ -252,7 +267,7 @@ impl DecodePlan {
             .iter()
             .filter(|group| group.end() > start && group.start() < end)
             .collect();
-        let span = Self::for_source(span_samples, group_target);
+        let span = Self::for_source(span_samples, group_target, self.chunking);
         span.groups.len() == inside.len()
             && span
                 .groups
@@ -265,11 +280,18 @@ impl DecodePlan {
 /// The sample where the VAD chunker is back in its start state after it
 /// closes `chunk`. It closes a chunk at a pause after 800 ms of silence, or
 /// splits speech without a pause at 45 s.
-fn chunker_reset_after((start, end): (usize, usize)) -> usize {
+///
+/// A chunk padded by `pad` (`transcription.meeting_chunk_pad_ms`) ends `pad`
+/// after the chunk that the chunker closed, so the reset is `pad` closer to
+/// its end, and never before it. A span can then start at the cut only when
+/// the next chunk's padding does not reach back past it, that is after a pause
+/// of at least 800 ms plus `pad`. After a shorter pause the final pass finds
+/// other groups at that edge and decodes the span again.
+fn chunker_reset_after((start, end): (usize, usize), pad: usize) -> usize {
     if end - start >= crate::transcribe::VAD_MAX_CHUNK_SAMPLES {
         end
     } else {
-        end + crate::transcribe::VAD_CLOSE_PAUSE_SAMPLES
+        end + crate::transcribe::VAD_CLOSE_PAUSE_SAMPLES.saturating_sub(pad)
     }
 }
 
@@ -1033,7 +1055,7 @@ mod tests {
     #[test]
     fn grouped_lines_keep_source_timestamps_across_pauses() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let mut fake = FakeWhisper::new();
         let out = decode_groups(&mut fake, &samples, plan.groups(), 0).unwrap();
         assert_eq!(fake.calls, plan.groups().len());
@@ -1046,7 +1068,7 @@ mod tests {
         expected.insert(split + 1, rest);
         assert_eq!(out.lines, expected);
         // The per-chunk plan gives the same lines with more calls.
-        let per_chunk = DecodePlan::for_source(&samples, 0);
+        let per_chunk = DecodePlan::for_source(&samples, 0, MeetingChunking::default());
         let mut fake = FakeWhisper::new();
         let lines = decode_groups(&mut fake, &samples, per_chunk.groups(), 0).unwrap();
         assert_eq!(lines.lines, out.lines);
@@ -1056,7 +1078,7 @@ mod tests {
     #[test]
     fn clock_offset_moves_lines_to_the_source_clock() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let out = decode_groups(
             &mut FakeWhisper::new(),
             &samples,
@@ -1191,7 +1213,7 @@ mod tests {
     #[test]
     fn a_looping_group_is_decoded_again_chunk_by_chunk() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let looped = plan
             .groups()
             .iter()
@@ -1216,7 +1238,7 @@ mod tests {
     #[test]
     fn each_group_is_reported_once_in_order_with_its_final_lines() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let looped = plan
             .groups()
             .iter()
@@ -1255,7 +1277,7 @@ mod tests {
     #[test]
     fn a_retry_that_loops_again_is_kept_and_not_retried_further() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let group = plan
             .groups()
             .iter()
@@ -1341,7 +1363,7 @@ mod tests {
     #[test]
     fn a_reply_lost_in_a_group_is_found_by_decoding_its_chunk_alone() {
         let (samples, bursts) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let (id, _, _) = lone_burst_in_a_group(&plan, &bursts);
         let mut fake = FakeWhisper::dropping(&[id]);
         let out = decode_groups(&mut fake, &samples, plan.groups(), 0).unwrap();
@@ -1361,7 +1383,7 @@ mod tests {
         // and last chunk, and drops the reply of the middle one. Alone, it
         // gives each chunk a line marked as its own call.
         let samples = burst_audio(20.0, &[(1.0, 3.0, 1), (6.0, 0.6, 2), (9.0, 4.0, 3)]);
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         assert_eq!(plan.groups().len(), 1);
         assert_eq!(plan.groups()[0].chunks.len(), 3);
         let mut calls = 0;
@@ -1425,7 +1447,7 @@ mod tests {
     #[test]
     fn a_group_without_lost_speech_is_not_decoded_again() {
         let (samples, _) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let mut fake = FakeWhisper::new();
         decode_groups(&mut fake, &samples, plan.groups(), 0).unwrap();
         assert_eq!(fake.calls, plan.groups().len());
@@ -1448,14 +1470,14 @@ mod tests {
         // 10 s, pause, 5 s, pause, then speech still going at the end. All
         // three fit in one group so far.
         let samples = burst_audio(30.0, &[(0.0, 10.0, 1), (12.0, 5.0, 2), (20.0, 10.0, 3)]);
-        let growing = DecodePlan::for_growing_source(&samples, 30 * S);
+        let growing = DecodePlan::for_growing_source(&samples, 30 * S, MeetingChunking::default());
         // The open chunk may still grow past the target: no cut yet.
         assert_eq!(growing.groups().len(), 1);
         assert!(growing.finished_groups().is_empty());
         assert!(growing.cuts().is_empty());
         // Once the open chunk is too long to fit, the group before it ends.
         let samples = burst_audio(50.0, &[(0.0, 10.0, 1), (12.0, 5.0, 2), (20.0, 30.0, 3)]);
-        let growing = DecodePlan::for_growing_source(&samples, 30 * S);
+        let growing = DecodePlan::for_growing_source(&samples, 30 * S, MeetingChunking::default());
         assert_eq!(growing.finished_groups().len(), 1);
         let closed = growing.groups()[0].end();
         assert_eq!(
@@ -1463,7 +1485,7 @@ mod tests {
             &[closed + crate::transcribe::VAD_CLOSE_PAUSE_SAMPLES]
         );
         // The complete plan of the same audio has a cut at its end.
-        let complete = DecodePlan::for_source(&samples, 30 * S);
+        let complete = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         assert_eq!(complete.cuts().last(), Some(&samples.len()));
         assert_eq!(complete.finished_groups().len(), complete.groups().len());
     }
@@ -1471,7 +1493,7 @@ mod tests {
     #[test]
     fn a_span_between_cuts_matches_the_whole_source_plan() {
         let (samples, _) = fixture();
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         let cuts: Vec<usize> = std::iter::once(0)
             .chain(plan.cuts().iter().copied())
             .collect();
@@ -1496,9 +1518,39 @@ mod tests {
     }
 
     #[test]
+    fn with_padded_chunks_a_span_between_cuts_still_matches() {
+        // Every pause is longer than the 0.5 s hangover, the 0.8 s close and
+        // the 0.3 s padding together. One 50 s monologue is split at 45 s.
+        let mut bursts = Vec::new();
+        let mut t = 0.7;
+        for id in 0..40u32 {
+            let len = [1.2, 4.0, 9.0, 2.5, 6.3][id as usize % 5];
+            let len = if id == 17 { 50.0 } else { len };
+            bursts.push((t, len, id));
+            t += len + [1.7, 2.2, 7.0, 3.1][id as usize % 4];
+        }
+        let samples = burst_audio(t + 0.5, &bursts);
+        let mut config = crate::config::Config::default();
+        config.transcription.meeting_chunk_pad_ms = 300;
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::from_config(&config));
+        let unpadded = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
+        assert_ne!(plan.groups(), unpadded.groups());
+        let cuts: Vec<usize> = std::iter::once(0)
+            .chain(plan.cuts().iter().copied())
+            .collect();
+        assert!(cuts.len() > 4);
+        for pair in cuts.windows(2) {
+            assert!(
+                plan.matches_span(&samples[pair[0]..pair[1]], pair[0], 30 * S),
+                "span {pair:?}"
+            );
+        }
+    }
+
+    #[test]
     fn silence_has_no_groups_and_matches_any_silent_span() {
         let samples = vec![0.0; 90 * S];
-        let plan = DecodePlan::for_source(&samples, 30 * S);
+        let plan = DecodePlan::for_source(&samples, 30 * S, MeetingChunking::default());
         assert!(plan.groups().is_empty());
         assert_eq!(plan.cuts(), &[samples.len()]);
         assert!(plan.matches_span(&samples[S..40 * S], S, 30 * S));

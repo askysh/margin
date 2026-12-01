@@ -15,6 +15,7 @@
 //! core would reject is worse than a long one.
 
 use minutes_core::decode_groups::{DecodePlan, WHISPER_GROUP_TARGET_SAMPLES};
+use minutes_core::transcribe::MeetingChunking;
 
 /// Samples per second of the canonical audio.
 const RATE: usize = 16_000;
@@ -35,6 +36,14 @@ const QUIET_LOOK_BACK: usize = 15 * RATE;
 /// changes.
 pub fn group_target() -> usize {
     WHISPER_GROUP_TARGET_SAMPLES
+}
+
+/// The chunking of core's meeting path. It must be core's `MeetingChunking::from_config`
+/// of the config the job runs with, or core rejects every piece. corecfg.rs leaves
+/// `meeting_chunk_noise_multiplier` and `meeting_chunk_pad_ms` at core's defaults, so this
+/// is the default.
+pub fn chunking() -> MeetingChunking {
+    MeetingChunking::default()
 }
 
 /// The (cut, pause after its group) pairs of a plan, as `span_cut` makes them. Every
@@ -66,7 +75,7 @@ pub fn cut(window: &[f32], piece: usize, max_window: usize) -> Option<usize> {
     }
     let look = (piece + piece / 2) / WINDOW * WINDOW;
     let view = &window[..window.len().min(look)];
-    let plan = DecodePlan::for_growing_source(view, group_target());
+    let plan = DecodePlan::for_growing_source(view, group_target(), chunking());
     if plan.groups().is_empty() {
         // No speech at all: any point on the grid is a pause.
         return Some(piece / WINDOW * WINDOW);
@@ -84,7 +93,7 @@ pub fn cut(window: &[f32], piece: usize, max_window: usize) -> Option<usize> {
         return Some(latest);
     }
     if window.len() > view.len() {
-        let plan = DecodePlan::for_growing_source(window, group_target());
+        let plan = DecodePlan::for_growing_source(window, group_target(), chunking());
         if let Some(first) = cuts_with_pauses(&plan, window.len()).iter().map(|c| c.0).min() {
             return Some(first);
         }
@@ -257,7 +266,7 @@ mod tests {
     /// piece (`accepted_spans` calls this). The last piece is the final pass's, not a span.
     fn assert_core_accepts(whole: &[f32], pieces: &[(usize, usize)]) {
         let target = group_target();
-        let plan = DecodePlan::for_source(whole, target);
+        let plan = DecodePlan::for_source(whole, target, chunking());
         let mut at = 0;
         for &(start, end) in pieces {
             assert_eq!(start, at, "a gap or an overlap");
@@ -285,7 +294,7 @@ mod tests {
         // test above can fail.
         let whole = talk(420);
         let target = group_target();
-        let plan = DecodePlan::for_source(&whole, target);
+        let plan = DecodePlan::for_source(&whole, target, chunking());
         let group = plan.groups().iter().find(|g| g.chunks.len() >= 2).expect("the test audio has no group of 2 chunks or more");
         let inside = group.chunks[0].1 + ms(800);
         assert!(inside <= group.chunks[1].0, "the reset is inside the pause");
