@@ -1982,6 +1982,62 @@ impl WhisperWatchdog {
     }
 }
 
+/// The VAD values the config sets, over whisper.cpp's defaults. `None` when the
+/// config sets none, so `default_whisper_params`' VAD settings stay untouched.
+#[cfg(feature = "whisper")]
+fn configured_vad_params(
+    transcription: &crate::config::TranscriptionConfig,
+) -> Option<whisper_rs::WhisperVadParams> {
+    let threshold = transcription.vad_threshold.filter(|t| {
+        let valid = t.is_finite() && *t > 0.0 && *t < 1.0;
+        if !valid {
+            tracing::warn!(vad_threshold = t, "ignoring vad_threshold outside (0, 1)");
+        }
+        valid
+    });
+    let ms = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    if threshold.is_none()
+        && transcription.vad_min_speech_ms.is_none()
+        && transcription.vad_min_silence_ms.is_none()
+        && transcription.vad_speech_pad_ms.is_none()
+    {
+        return None;
+    }
+    let mut vad = whisper_rs::WhisperVadParams::default();
+    if let Some(threshold) = threshold {
+        vad.set_threshold(threshold);
+    }
+    if let Some(value) = transcription.vad_min_speech_ms {
+        vad.set_min_speech_duration(ms(value));
+    }
+    if let Some(value) = transcription.vad_min_silence_ms {
+        vad.set_min_silence_duration(ms(value));
+    }
+    if let Some(value) = transcription.vad_speech_pad_ms {
+        vad.set_speech_pad(ms(value));
+    }
+    Some(vad)
+}
+
+/// The batch pass's VAD and decoding knobs from `TranscriptionConfig`. With
+/// none of them set, the parameters are exactly `default_whisper_params`'.
+#[cfg(feature = "whisper")]
+fn apply_whisper_tuning(
+    params: &mut whisper_rs::FullParams<'_, '_>,
+    transcription: &crate::config::TranscriptionConfig,
+    vad_enabled: bool,
+) {
+    if vad_enabled {
+        if let Some(vad) = configured_vad_params(transcription) {
+            params.set_vad_params(vad);
+        }
+    }
+    if let Some(tokens) = transcription.n_max_text_ctx {
+        params.set_n_max_text_ctx(i32::try_from(tokens).unwrap_or(i32::MAX));
+    }
+    params.set_suppress_nst(transcription.suppress_nst);
+}
+
 /// Pure decision so the stall policy is testable without a model.
 #[cfg(feature = "whisper")]
 fn whisper_pass_stalled(since_progress: std::time::Duration, limit: std::time::Duration) -> bool {
@@ -2021,6 +2077,7 @@ fn transcribe_with_whisper(
     crate::process_trace::stage("whisper.vad_setup.done");
     let vad_path_str = vad_path.as_ref().and_then(|p| p.to_str());
     let mut params = default_whisper_params(vad_path_str);
+    apply_whisper_tuning(&mut params, &config.transcription, vad_path_str.is_some());
     params.set_n_threads(num_cpus());
     params.set_language(config.transcription.language.as_deref());
     params.set_token_timestamps(true);
@@ -4677,6 +4734,26 @@ pub fn warmup_parakeet(config: &Config) -> Result<ParakeetWarmupStats, Transcrib
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "whisper")]
+    #[test]
+    fn vad_tuning_is_absent_by_default_and_follows_the_config() {
+        let mut transcription = Config::default().transcription;
+        assert!(configured_vad_params(&transcription).is_none());
+
+        transcription.vad_threshold = Some(0.35);
+        transcription.vad_min_speech_ms = Some(100);
+        transcription.vad_speech_pad_ms = Some(200);
+        let vad = format!("{:?}", configured_vad_params(&transcription).unwrap());
+        assert!(vad.contains("threshold: 0.35"), "{vad}");
+        assert!(vad.contains("min_speech_duration_ms: 100"), "{vad}");
+        assert!(vad.contains("speech_pad_ms: 200"), "{vad}");
+        assert!(vad.contains("min_silence_duration_ms: 100"), "unset keeps whisper.cpp's value: {vad}");
+
+        transcription.vad_threshold = Some(1.5);
+        let vad = format!("{:?}", configured_vad_params(&transcription).unwrap());
+        assert!(vad.contains("threshold: 0.5"), "an out-of-range threshold is ignored: {vad}");
+    }
 
     #[test]
     fn parakeet_install_is_offered_only_when_the_model_is_all_that_is_missing() {

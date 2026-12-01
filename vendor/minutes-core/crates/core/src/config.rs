@@ -381,6 +381,28 @@ pub struct TranscriptionConfig {
     /// available; everywhere else it is a no-op.
     #[serde(default)]
     pub apple_speech_shadow: bool,
+    /// Silero VAD speech-probability threshold for the batch whisper pass.
+    /// `None` keeps whisper.cpp's default, 0.5. A lower value keeps quieter and
+    /// shorter speech (backchannels such as "yeah") at the cost of passing more
+    /// non-speech to whisper. Values outside (0, 1) are ignored.
+    pub vad_threshold: Option<f32>,
+    /// Shortest speech run the VAD keeps, in ms. `None`: whisper.cpp's 250.
+    pub vad_min_speech_ms: Option<u32>,
+    /// Silence that must pass before the VAD ends a speech run, in ms.
+    /// `None`: whisper.cpp's 100.
+    pub vad_min_silence_ms: Option<u32>,
+    /// Audio kept on each side of a speech run, in ms. `None`: whisper.cpp's 30.
+    pub vad_speech_pad_ms: Option<u32>,
+    /// Tokens of earlier text that whisper conditions each 30 s window on.
+    /// `None` keeps whisper.cpp's default (16384, capped at half the model's
+    /// text context). `0` turns the conditioning off, so an error or a
+    /// repetition loop in one window cannot carry into the next. whisper.cpp
+    /// feeds the initial prompt through the same buffer, so `0` also drops
+    /// the vocabulary prompt (`DecodeHints::whisper_initial_prompt`).
+    pub n_max_text_ctx: Option<u32>,
+    /// Suppress whisper's non-speech tokens (bracketed sound events, music
+    /// symbols): whisper.cpp's `suppress_nst`. Default false, as whisper.cpp.
+    pub suppress_nst: bool,
 }
 
 pub const VALID_PARAKEET_MODELS: &[&str] = &["tdt-ctc-110m", "tdt-600m"];
@@ -1805,6 +1827,12 @@ impl Default for TranscriptionConfig {
             partial_max_secs: 30,
             name_correction: NameCorrectionMode::Off,
             apple_speech_shadow: false,
+            vad_threshold: None,
+            vad_min_speech_ms: None,
+            vad_min_silence_ms: None,
+            vad_speech_pad_ms: None,
+            n_max_text_ctx: None,
+            suppress_nst: false,
         }
     }
 }
