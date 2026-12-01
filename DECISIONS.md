@@ -2241,3 +2241,31 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   from the meeting's `model_fallback` record (core's resummarize, and Margin's title step).
 - Gap (UPSTREAM-PATCHES #33): a meeting built only from accepted rolling spans has no
   record. With Hinglish, rolling is off, so this gap does not apply to it.
+
+### D82. Meeting chunks and text conditioning: the settings exist, the values are pending measurement
+- From pull request 25. Differs: the values stay at core's defaults (4.0, 0 ms, conditioning
+  on) until they are measured again, and the rolling cutter asks core's plan for its cuts
+  (D102) instead of a copy of the chunker.
+- Why not the pull request's values: it measured 2.5 / 300 ms and `n_max_text_ctx = 0` on
+  core `209265f` (AMI ES2004a and TS3003a: WER 26.6% / 26.2% down to 21.8% / 20.5%).
+  v0.34 changed what the chunker feeds Whisper (decode groups, the lost-speech guard, echo
+  suppression, D102), so those numbers do not hold for v0.34.2.
+- Pick for now:
+  - `corecfg::MEETING_CHUNKING` holds the noise multiplier and the pad, one pair, at core's
+    defaults (4.0, 0 ms). `NO_TEXT_CONTEXT` is off. `pin_transcription_defaults` writes
+    them only over core's own defaults, so a value set in config.toml stays.
+  - `n_max_text_ctx = 0` applies only while the vocabulary store is empty, when it is on.
+    whisper.cpp feeds the initial prompt through the same buffer as the earlier text, so a
+    0 also drops the vocabulary and the name and title hints (UPSTREAM-PATCHES #25). The
+    pull request saved its 0 into config.toml, so a 0 counts as Margin's value and follows
+    the setting. Any other number is the user's.
+  - `piece_cut::chunking` is `MeetingChunking::from_config` of the job's config, so rolling
+    pieces are cut with the chunking that the final pass uses.
+- New fact (synthetic speech in the piece_cut tests, 1 Dec 2026): with a 300 ms pad, every
+  piece still ends at a cut of the whole stem's padded plan, but core accepted only 2 of 7
+  pieces. With core's defaults it accepts all of them. Before padding goes on, the span
+  check of UPSTREAM-PATCHES #34 must be measured on real recordings, or rolling work is
+  thrown away at Stop.
+- To do: measure on AMI with v0.34.2, set the pair and the switch from the result, and add
+  the line under *Names and words to spell right* that the word list turns conditioning
+  back on.

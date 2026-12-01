@@ -253,6 +253,7 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
         Vec::new()
     };
     cfg.diarization.model_path = paths::diarization_models_dir();
+    pin_transcription_defaults(&mut cfg.transcription, crate::extras::has_any_vocabulary());
     cfg.vault.enabled = false;
     cfg.live_transcript.recording_sidecar = true;
     cfg.live_transcript.model = live_model(&cfg.transcription.model);
@@ -264,6 +265,36 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     cfg.summarization.no_lead_in = true;
     if cfg.summarization.engine.trim().is_empty() {
         cfg.summarization.engine = "none".into();
+    }
+}
+
+/// Margin's meeting chunk settings (UPSTREAM-PATCHES #34): the noise multiplier above which
+/// a 100 ms window is speech, and the padding on each side of a chunk. They stay at core's
+/// defaults until they are measured again on v0.34.2 (D82). `piece_cut::chunking` reads
+/// them back from the config, so rolling pieces and the final pass use the same values.
+const MEETING_CHUNKING: (f32, u32) = (4.0, 0);
+
+/// `n_max_text_ctx = 0`: Whisper decodes each window without the text before it. Off until
+/// it is measured again (D82).
+const NO_TEXT_CONTEXT: bool = false;
+
+/// Margin's transcription settings replace only core's own defaults, so a value someone set
+/// in config.toml stays. `has_vocabulary`: the vocabulary store has any entry (typed in
+/// Settings or added by core). whisper.cpp passes the initial prompt through the
+/// conditioning buffer, so `n_max_text_ctx = 0` would drop the words and the name and title
+/// hints (UPSTREAM-PATCHES #25), and then the context stays upstream's. A 0 in config.toml
+/// counts as Margin's own value, since the pull request saved it there. Any other number is
+/// the user's and stays.
+fn pin_transcription_defaults(t: &mut minutes_core::config::TranscriptionConfig, has_vocabulary: bool) {
+    let core = minutes_core::config::TranscriptionConfig::default();
+    if t.meeting_chunk_noise_multiplier == core.meeting_chunk_noise_multiplier {
+        t.meeting_chunk_noise_multiplier = MEETING_CHUNKING.0;
+    }
+    if t.meeting_chunk_pad_ms == core.meeting_chunk_pad_ms {
+        t.meeting_chunk_pad_ms = MEETING_CHUNKING.1;
+    }
+    if matches!(t.n_max_text_ctx, None | Some(0)) {
+        t.n_max_text_ctx = (NO_TEXT_CONTEXT && !has_vocabulary).then_some(0);
     }
 }
 
@@ -784,6 +815,43 @@ mod tests {
         assert_eq!(fallback_language("hinglish", || Some(None)), None, "auto-detect");
         assert_eq!(fallback_language("hinglish", || None), None);
         assert_eq!(fallback_language("small", || Some(Some("de".into()))), None);
+    }
+
+    #[test]
+    fn transcription_defaults_replace_only_cores_defaults() {
+        let mut t = minutes_core::config::TranscriptionConfig::default();
+        pin_transcription_defaults(&mut t, false);
+        assert_eq!((t.meeting_chunk_noise_multiplier, t.meeting_chunk_pad_ms), MEETING_CHUNKING);
+        assert_eq!(t.n_max_text_ctx, NO_TEXT_CONTEXT.then_some(0));
+        for has_vocabulary in [false, true] {
+            let mut chosen = minutes_core::config::TranscriptionConfig { meeting_chunk_noise_multiplier: 3.0, meeting_chunk_pad_ms: 150, n_max_text_ctx: Some(64), ..Default::default() };
+            pin_transcription_defaults(&mut chosen, has_vocabulary);
+            assert_eq!((chosen.meeting_chunk_noise_multiplier, chosen.meeting_chunk_pad_ms, chosen.n_max_text_ctx), (3.0, 150, Some(64)));
+        }
+    }
+
+    #[test]
+    fn vocabulary_words_keep_whispers_text_context() {
+        let mut t = minutes_core::config::TranscriptionConfig::default();
+        pin_transcription_defaults(&mut t, true);
+        assert_eq!(t.n_max_text_ctx, None, "a 0 would drop the words from Whisper's prompt");
+        // A config.toml that the pull request saved with its 0.
+        let mut saved = minutes_core::config::TranscriptionConfig { n_max_text_ctx: Some(0), ..Default::default() };
+        pin_transcription_defaults(&mut saved, true);
+        assert_eq!(saved.n_max_text_ctx, None);
+        pin_transcription_defaults(&mut saved, false);
+        assert_eq!(saved.n_max_text_ctx, NO_TEXT_CONTEXT.then_some(0), "an empty word list follows the setting");
+    }
+
+    #[test]
+    fn the_rolling_chunking_reads_the_pinned_values() {
+        let mut cfg = Config::default();
+        pin_with(&mut cfg, &crate::prefs::Prefs::default());
+        let (multiplier, pad) = MEETING_CHUNKING;
+        let mut expected = Config::default();
+        expected.transcription.meeting_chunk_noise_multiplier = multiplier;
+        expected.transcription.meeting_chunk_pad_ms = pad;
+        assert_eq!(crate::piece_cut::chunking(&cfg), minutes_core::transcribe::MeetingChunking::from_config(&expected));
     }
 
     #[test]
