@@ -29,6 +29,8 @@ export interface Settings {
   rolling_transcription?: boolean;
   /** Ollama summaries answer without thinking first. On by default (D69). */
   ollama_fast?: boolean;
+  /** Core's speaker model set: Standard or Better (D72). */
+  speaker_model?: "legacy" | "community-1";
   /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
   calendar?: boolean;
 }

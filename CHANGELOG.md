@@ -11,6 +11,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
   qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
+- *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a
+  test with four people it found all four and gave a third as many wrong speaker labels,
+  and it takes about 7 minutes per hour of meeting instead of 2. Choosing it downloads its
+  32 MB set at once (D72).
 
 ### Changed
 
@@ -30,6 +34,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - The Claude choice for summaries says *Claude Code (found)* and shows the path as a tooltip.
 - The speaker rename field says "Type the person's name", and the app writes "recognize"
   and "labeling".
+- The download says *Models ready*, or which models it still downloads. Record says which
+  models Margin is still getting (D72).
 
 ### Fixed
 

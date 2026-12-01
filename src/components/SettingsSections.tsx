@@ -175,7 +175,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
               </button>
             ))}
           </div>
-          <DownloadProgress compact key={s.model} />
+          <DownloadProgress compact key={`${s.model}-${s.speaker_model ?? "legacy"}`} />
         </div>
         <RollingToggle s={s} save={save} />
         {hasGpuSwitch && (
@@ -202,6 +202,16 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           checked={s.speaker_separation ?? true}
           onChange={(on) => save({ speaker_separation: on })}
         />
+        {(s.speaker_separation ?? true) && (
+          <SelectRow
+            id="set-speaker-model"
+            label="Speaker model"
+            help="Better tells similar voices apart, about 3 times fewer mix-ups. Slower: 7 min per hour of meeting. 32 MB download."
+            value={s.speaker_model ?? "legacy"}
+            choices={[{ value: "legacy", label: "Standard (faster)" }, { value: "community-1", label: "Better (slower)" }]}
+            onChange={(m) => save({ speaker_model: m })}
+          />
+        )}
         <TextRow
           id="set-vocabulary"
           label="Names and words to spell right"

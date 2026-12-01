@@ -238,7 +238,7 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
   // TOML writes a path with backslashes in single quotes.
   assert(cfg.includes(`output_dir = "${meetingsDir}"`) || cfg.includes(`output_dir = '${meetingsDir}'`), "output_dir not saved");
   assert(/\[transcription\][^[]*model = "small"/s.test(cfg), "model not saved as small");
-  await page.getByText(/Speech models ready|Downloading speech models/).waitFor({ timeout: 10000 });
+  await page.getByText(/Models ready|Downloading /).waitFor({ timeout: 10000 });
   assert((await page.evaluate(() => window.__E2E__.calls)).includes("download_models"), "download not started on setup");
 });
 await check("permissions step explains and never prompts", async () => {
@@ -277,7 +277,7 @@ await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText(/⌘⇧R/).first().waitFor();
   const keysRow = await page.locator(".ways li").nth(2).innerText();
   assert(/In Margin\./.test(keysRow) && /any app/.test(keysRow), `shortcut row does not say where ⌘⇧R works: ${keysRow}`);
-  await page.getByText("Speech models ready").waitFor({ timeout: seed ? 15000 : 600000 });
+  await page.getByText("Models ready").waitFor({ timeout: seed ? 15000 : 600000 });
   await button("Start using Margin").click();
   await page.getByText(/Your first meeting starts here/).waitFor({ timeout: 8000 });
   assert(JSON.parse(fs.readFileSync(path.join(marginHome, "prefs.json"), "utf8")).onboarding_complete, "prefs not saved");
@@ -983,6 +983,10 @@ await check("settings: new choices start at calm defaults", async () => {
   await goSection("Transcription");
   assert((await value("Language spoken in meetings")) === "auto", "language is not auto-detect");
   assert(await toggle(/Tell speakers apart/).isChecked(), "speaker separation off");
+  // Better needs a 32 MB download, so the e2e pass only reads the choice (D72).
+  assert((await value("Speaker model")) === "legacy", "the speaker model is not Standard");
+  const speakerChoices = await page.getByLabel("Speaker model", { exact: true }).locator("option").allInnerTexts();
+  assert(speakerChoices.join("|") === "Standard (faster)|Better (slower)", `speaker model choices: ${speakerChoices}`);
   assert(await toggle(/Transcribe during the meeting/).isChecked(), "rolling transcription off for Balanced");
   await shootSections("settings");
   await goSection("Transcription");
@@ -1383,9 +1387,9 @@ if (flag("--download")) {
   await check("switching to Fast downloads it with progress", async () => {
     await openSettings("Transcription");
     await page.getByRole("radio", { name: /Fast/ }).click();
-    await page.getByText(/Downloading speech models/).waitFor({ timeout: 15000 });
+    await page.getByText(/Downloading transcription model/).waitFor({ timeout: 15000 });
     await page.screenshot({ path: path.join(out, "download-progress.png") });
-    await page.getByText("Speech models ready").waitFor({ timeout: 600000 });
+    await page.getByText("Models ready").waitFor({ timeout: 600000 });
     assert(fs.existsSync(path.join(marginHome, "state/models/ggml-base.bin")), "base model missing");
     await closeSettings();
   });

@@ -2017,3 +2017,22 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   on, it suggests another model or Claude.
 - Why not a core patch: the vendored core could take one, but the forwarder already works
   and needs no change to the patch set. Remove the forwarder when core sends `think`.
+
+### D72. A choice of speaker model in Settings → Transcription
+- From pull request 25. Differs: none in the choice. Start names the models it still waits
+  for, and the download header names the files.
+- New fact (benchmark on the core of pull request 25, `209265f`, AMI ES2004a, four
+  speakers): the legacy model found 2 speakers and gave the wrong speaker for 37.9% of
+  speech. Raising the threshold split voices into 8. Core's `community-1` set found 4 and
+  gave the wrong speaker for 14.0%. It took 118 seconds for 17.5 minutes of audio, against
+  26.
+- Pick: *Speaker model*, Standard (legacy) or Better (community-1). The default stays
+  Standard, so no one gets a 32 MB download or slower processing without asking. A change
+  starts the download of the chosen set at once, through the existing model download, not
+  at the next Record.
+- The download header says *Models ready*, or *Downloading* and the labels of the missing
+  files, since the speaker files are not speech models. Start refuses with "Margin is still
+  getting the <labels> model".
+- Margin sets only `diarization.model`. The speaker patches of the vendored core (D80, #27 to
+  #30) stay at upstream's defaults.
+- Not measured on v0.34.2.
