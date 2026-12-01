@@ -3133,7 +3133,8 @@ pub(crate) fn write_meeting_rttm(meeting_path: &Path, segments: &[SpeakerSegment
             return;
         }
     }
-    let temp = path.with_extension(format!("rttm.{}.tmp", std::process::id()));
+    remove_stale_rttm_temps(&path);
+    let temp = unique_rttm_temp(&path);
     let write = || -> std::io::Result<()> {
         use std::io::Write;
         let mut options = std::fs::OpenOptions::new();
@@ -3157,13 +3158,48 @@ pub(crate) fn write_meeting_rttm(meeting_path: &Path, segments: &[SpeakerSegment
 /// First line of every RTTM core writes. RTTM readers skip `;;` comment lines.
 const RTTM_MARKER: &str = ";; written by Margin";
 
+/// Reads at most 64 bytes, whatever the file holds.
 fn starts_with_rttm_marker(path: &Path) -> bool {
-    use std::io::BufRead;
-    std::fs::File::open(path)
-        .ok()
-        .and_then(|file| std::io::BufReader::new(file).lines().next())
-        .and_then(Result::ok)
-        .is_some_and(|line| line == RTTM_MARKER)
+    use std::io::Read;
+    let mut prefix = Vec::with_capacity(64);
+    let read = std::fs::File::open(path).and_then(|file| file.take(64).read_to_end(&mut prefix));
+    read.is_ok() && prefix.starts_with(format!("{RTTM_MARKER}\n").as_bytes())
+}
+
+/// `<meeting>.diarization.rttm.<pid>-<n>.tmp`: unique per write, so two writers
+/// never share a temp file.
+fn unique_rttm_temp(path: &Path) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}-{n}.tmp", std::process::id()));
+    std::path::PathBuf::from(name)
+}
+
+/// Temp files of an interrupted write, left beside `path` more than a minute
+/// ago. A live write finishes well within that.
+fn remove_stale_rttm_temps(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let prefix = format!("{name}.");
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else { continue };
+        if !file_name.starts_with(&prefix) || !file_name.ends_with(".tmp") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(60));
+        if stale && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Where `write_meeting_rttm` puts a meeting's RTTM.
@@ -5451,6 +5487,40 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&target).unwrap(), ";; written by Margin\nkeep");
             std::fs::remove_file(&written).unwrap();
         }
+    }
+
+    #[test]
+    fn rttm_temps_are_unique_and_only_stale_ones_are_cleaned() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("m.diarization.rttm");
+        let (a, b) = (unique_rttm_temp(&target), unique_rttm_temp(&target));
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().ends_with(".tmp") && a.to_string_lossy().starts_with(&*target.to_string_lossy()));
+        let stale = directory.path().join("m.diarization.rttm.1-0.tmp");
+        let fresh = directory.path().join("m.diarization.rttm.2-0.tmp");
+        let other = directory.path().join("other.rttm.1-0.tmp");
+        for file in [&stale, &fresh, &other] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+        std::fs::File::options().write(true).open(&other).unwrap().set_modified(old).unwrap();
+        remove_stale_rttm_temps(&target);
+        assert!(!stale.exists());
+        assert!(fresh.exists(), "another writer's live temp is left alone");
+        assert!(other.exists(), "temps of other files are left alone");
+    }
+
+    #[test]
+    fn the_rttm_marker_check_reads_only_a_short_prefix() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("x.rttm");
+        std::fs::write(&file, format!(";; written by Margin\n{}", "S".repeat(1 << 20))).unwrap();
+        assert!(starts_with_rttm_marker(&file));
+        std::fs::write(&file, "x".repeat(1 << 20)).unwrap();
+        assert!(!starts_with_rttm_marker(&file));
+        std::fs::write(&file, ";; written by Margin plus more\n").unwrap();
+        assert!(!starts_with_rttm_marker(&file));
     }
 
     #[test]

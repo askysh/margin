@@ -411,6 +411,9 @@ pub struct TranscriptionConfig {
     /// a model the host cannot download). Empty, the default: a missing model
     /// is an error, as before.
     pub missing_model_fallbacks: Vec<String>,
+    /// Language for a fallback model from `missing_model_fallbacks`, instead
+    /// of `language`, which may suit only the missing model. `None`: detect.
+    pub missing_model_fallback_language: Option<String>,
 }
 
 pub const VALID_PARAKEET_MODELS: &[&str] = &["tdt-ctc-110m", "tdt-600m"];
@@ -1873,6 +1876,7 @@ impl Default for TranscriptionConfig {
             suppress_nst: false,
             prompt_terms_only: false,
             missing_model_fallbacks: Vec::new(),
+            missing_model_fallback_language: None,
         }
     }
 }
