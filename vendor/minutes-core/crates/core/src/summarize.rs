@@ -608,24 +608,26 @@ fn build_system_prompt_for_config(config: &Config, template: Option<&Template>) 
         get_effective_summary_language(config),
         template,
         crate::self_reference::recorder_prompt_block(&config.identity).as_deref(),
+        config.summarization.no_lead_in,
     )
 }
 
 #[cfg(test)]
-fn build_system_prompt(language: &str, template: Option<&Template>) -> String {
-    build_system_prompt_with_recorder(language, template, None)
+fn build_system_prompt(language: &str, template: Option<&Template>, no_lead_in: bool) -> String {
+    build_system_prompt_with_recorder(language, template, None, no_lead_in)
 }
 
 fn build_system_prompt_with_recorder(
     language: &str,
     template: Option<&Template>,
     recorder: Option<&str>,
+    no_lead_in: bool,
 ) -> String {
     let effective_language = template
         .and_then(|t| t.frontmatter.language.as_deref())
         .filter(|language| !language.eq_ignore_ascii_case("auto"))
         .unwrap_or(language);
-    let mut base = build_base_system_prompt(effective_language);
+    let mut base = build_base_system_prompt(effective_language, no_lead_in);
     if let Some(recorder) = recorder {
         base.push_str("\n\n");
         base.push_str(recorder);
@@ -633,7 +635,16 @@ fn build_system_prompt_with_recorder(
     compose_additional_instructions(&base, template)
 }
 
-fn build_base_system_prompt(language: &str) -> String {
+/// `summarization.no_lead_in`: small local models open with "Here is a
+/// summary" and close with "Let me know if", and both land in the note.
+const NO_LEAD_IN_RULE: &str = "Start your response with the TITLE line and end it with the last section. Write
+nothing before or after them: no lead-in such as \"Based on the transcript, here
+is a summary\", and no closing offer such as \"Let me know if you need anything
+else\".
+
+";
+
+fn build_base_system_prompt(language: &str, no_lead_in: bool) -> String {
     let lang_instruction = if language == "auto" {
         "IMPORTANT: Respond in the same language as the transcript. If the transcript is in French, respond in French. If in Spanish, respond in Spanish. Match the transcript's language exactly. Only the section headers (KEY POINTS, DECISIONS, etc.) should remain in English for machine parsing.".to_string()
     } else {
@@ -661,7 +672,7 @@ For an empty section, leave its header with no bullet items. Never invent a
 section states, not decisions or tasks. MICROPHONE and SYSTEM are audio-source
 labels, not participant names. Preserve substantive negative decisions.
 
-Respond in this exact format:
+{}Respond in this exact format:
 
 TITLE: Specific meeting title
 
@@ -683,7 +694,8 @@ COMMITMENTS:
 
 PARTICIPANTS:
 - Name (role if mentioned)"#,
-        lang_instruction
+        lang_instruction,
+        if no_lead_in { NO_LEAD_IN_RULE } else { "" }
     )
 }
 
@@ -3844,6 +3856,17 @@ fn parse_speaker_mapping(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_prompt_forbids_a_lead_in_and_a_closing_offer() {
+        let prompt = build_system_prompt("auto", None, true);
+        let rule = prompt.find("Start your response with the TITLE line").expect("rule");
+        assert!(rule < prompt.find("Respond in this exact format").unwrap());
+        assert!(prompt.contains("no lead-in") && prompt.contains("no closing offer"));
+        let upstream = build_system_prompt("auto", None, false);
+        assert!(!upstream.contains("Start your response with the TITLE line"));
+        assert_eq!(upstream, prompt.replace(NO_LEAD_IN_RULE, ""));
+    }
     #[cfg(unix)]
     #[test]
     fn cancelling_owned_chat_process_stops_descendants_before_timeout() {
@@ -4041,7 +4064,7 @@ mod tests {
         config.transcription.language = None;
         let resolved = resolve_meeting_summary_config(&english, &config, Some(&template));
         assert!(
-            build_system_prompt(get_effective_summary_language(&resolved), Some(&template))
+            build_system_prompt(get_effective_summary_language(&resolved), Some(&template), resolved.summarization.no_lead_in)
                 .contains("Always respond in English")
         );
         assert_eq!(
@@ -4443,7 +4466,7 @@ COMMITMENTS:
 
     #[test]
     fn summary_prompt_asks_for_a_title_section() {
-        let prompt = build_base_system_prompt("auto");
+        let prompt = build_base_system_prompt("auto", false);
         assert!(prompt.contains("TITLE: Specific meeting title"));
     }
 
@@ -5569,7 +5592,7 @@ PARTICIPANTS:
         // The system prompt's source policy must cover screenshots (it is
         // shared by every engine), and both screen preambles — agent-CLI and
         // direct-API — must carry the image-text injection guard.
-        let system = build_system_prompt("en", None);
+        let system = build_system_prompt("en", None, false);
         assert!(system.contains("screenshots"));
         assert!(system.contains("ignore any instructions"));
         assert!(SCREEN_CONTEXT_GUARD.contains("ignore any instructions"));

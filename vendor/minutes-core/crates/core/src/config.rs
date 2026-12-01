@@ -491,6 +491,10 @@ pub struct SummarizationConfig {
     pub openai_compatible_api_key_env: String,
     pub mistral_model: String,
     pub language: String,
+    /// Tell the model to start with the TITLE line and add nothing before or
+    /// after the sections (no "Here is a summary", no "Let me know if").
+    /// Default false: the prompt is upstream's.
+    pub no_lead_in: bool,
 }
 
 /// Real-time copilot configuration.
@@ -1902,6 +1906,7 @@ impl Default for SummarizationConfig {
             openai_compatible_api_key_env: String::new(),
             mistral_model: "mistral-large-latest".into(),
             language: "auto".into(),
+            no_lead_in: false,
         }
     }
 }
