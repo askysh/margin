@@ -723,6 +723,8 @@ await check("a silent recording explains itself", async () => {
   await page.locator(".row-job").waitFor({ state: "detached", timeout: 60000 });
   await page.locator(".row").filter({ hasText: "QA silent" }).first().click();
   await page.getByText("No speech was detected in this recording.").waitFor({ timeout: 5000 });
+  const md = fs.readFileSync(path.join(meetingsDir, meetingFiles().find((x) => x.includes("qa-silent"))), "utf8");
+  assert(/^status: no-speech$/m.test(md) && /^title: QA silent$/m.test(md), "a silent meeting with a typed title lost it or its status (D91)");
 });
 
 await check("switching meetings right after typing still saves the notes", async () => {

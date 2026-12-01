@@ -1981,6 +1981,9 @@ decision says what differs from the pull request.
   save made general) refuses a write that would change any byte outside `## Summary`. The
   silence scrub, the no-speech rule and the title rules of the pull request (D71, D90, D91,
   D92) are not ported.
+- Revised (1 Dec 2026): the silence scrub, the no-speech rule and the title rules are now
+  ported (D71, D90, D91, D92). The scrub runs before the summary, and the chatter rule here
+  runs after it.
 - New fact: a summary began "Based on the transcript provided, here is a structured summary
   of ...". The model answered in free text, and core stores that as `## Summary`. The prompt
   is core's, so Margin does not edit it.
@@ -2077,3 +2080,89 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   the box), and does not follow the settings back. Editing the text clears the mark. Nothing
   is saved until the backend accepts the text. This holds for every text box in Settings.
 - The refusal's toast closes when the same setting saves.
+
+### D71. Whisper's prompt echoes are removed from the transcript
+- From pull request 25. Differs: the scrub is its own module (`scrub.rs`), and it runs when
+  a job has just finished, by the clean marker of D90.
+- New fact (benchmark, 26 Nov 2026): on room tone, keyboard noise and hum, Whisper wrote
+  "Silence test. Preserve spelling exactly when hearing." 8 times in 225 seconds. Core gives
+  Whisper the prompt "Names and terms that may appear in this audio: <title, names>.
+  Preserve spelling exactly when heard." and Whisper reads it back on noise. Digital silence
+  gave no text.
+- Pick: when a meeting is ready, before the summary, Margin removes transcript lines that
+  hold the prompt's fixed words, and title-only lines that occur two or more times. One
+  title-only line stays, since it can be real speech. Notes and frontmatter do not change.
+  The dev CLI's `process` does the same, so a benchmark measures what the app shows.
+- Not measured again on v0.34.2, which changed how core feeds Whisper (D102).
+
+### D90. Lines Whisper makes up on silence are removed, once, and kept beside the meeting
+- From pull request 25, with its final review (28 Nov 2026). Differs, from the unmerged
+  session: silence phrases are taken out of a line one by one and a few words may remain,
+  subtitle credits go at any length, and a clean marker decides which meetings are new. The
+  rule of that session for lines in another script (its D95, which clashes with D95 here) is
+  not taken: the review's rule for a single short stray line stays.
+- New fact (Grug round H2): a 3-second near-silent recording came back as `[SPEAKER_1 0:00]
+  [SYSTEM] Продолжение следует...` ("To be continued") and `...of royal descent in zoos
+  across the world.`. The meeting got an invented title, a project page and a summary.
+- Options: a phrase list only (misses what nobody lists), a model that judges each line
+  (slow, and it would run on speech too), or the scrub of D71 with a few rules.
+- Pick: the D71 scrub also drops a line when:
+  - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
+  - it holds a subtitle credit ("Amara.org", "Субтитры сделал", "字幕由" and others), at any
+    length. Nobody says these in a meeting.
+  - it is silence phrases ("Thanks for watching", "Продолжение следует", in 12 languages)
+    with at most 3 other words once every phrase is taken out. Each Chinese, Japanese or
+    Thai letter counts as a word, since those scripts have no spaces. So "Thank you for
+    watching. Please subscribe and like." goes, and "Thank you for listening, so the next
+    item is the Q3 budget." stays.
+  - it is the meeting's single line in another script (not Indic, not Latin), has at most 6
+    words, and the meeting has more than 10 other lines. Two or more such lines are someone
+    speaking that language. Indic scripts are mixed into English speech by real speakers,
+    so they are never foreign.
+  - it is a `...` fragment left in a transcript of 12 words or fewer after something else
+    went, or core's trailing-noise marker when no speech is left.
+  - "Thank you", "bye" and one-word lines go only when nothing else real is left.
+- The `[SYSTEM]` and `[MICROPHONE]` tags are core's capture-source tags on call lines, so a
+  line is judged by what follows the tag.
+- Every removed line is appended, under a timestamp, to `.<meeting file>.scrubbed.txt`
+  beside the meeting: 0600, a regular file only, never through a symlink (`O_NOFOLLOW`), and
+  Delete takes it too (D10). When it cannot be written, the meeting is not changed. A
+  `processing_warnings` entry (`reason: lines_removed`) gives the count. The frontmatter
+  edit goes through `frontmatter.rs`, so keys that core does not know stay.
+- When the scrub runs: Stop, a retry and the dev CLI's `queue` write a clean marker
+  `<job>.clean` in the drafts folder, and the launch writes one for every job still active.
+  `finish` cleans the meeting when it removes the marker. A meeting from before, or one that
+  the first poll after launch finds in the archive, has no marker and is never rewritten. A
+  meeting that finished while Margin was closed has one, so it is cleaned and summarized at
+  the next launch, without a second "Meeting ready".
+- Cost: a real "Thank you" as the only thing said is dropped (kept in the sidecar). A real
+  line that is a silence phrase and up to 3 more words is dropped too ("Thank you for
+  listening, any questions?"), and kept in the sidecar. Whisper sentences that are plain
+  English in a longer recording, and credits that are not on the list, are not seen. A job
+  that never finishes leaves its marker behind.
+- Not measured on v0.34.2 output, which changed decoding (D102). The tests use the text
+  fixtures of pull request 25.
+
+### D91. A meeting with no speech says so, and gets no title or summary from nothing
+- From pull request 25. Differs: none in the rule.
+- When the scrub removed lines and no words are left, Margin writes `status: no-speech` (the
+  meeting view explains it), a `processing_warnings` entry (`step: transcribe`, `reason:
+  no_speech`), and, for a meeting that had no title at Stop, the title "No speech recorded"
+  with its entities cleared. A title that the user chose stays. No summary or title model
+  runs, and the meeting still reaches the wiki without a summary (D70).
+- The scrub's count gates this, so a transcript that was already empty for another reason
+  is not touched here. A meeting core already marked `no-speech` also gets no summary.
+
+### D103. Known gap: the command after each meeting sees the transcript before Margin cleans it
+- From the unmerged session of pull request 25, where it was D96.
+- New fact (code review of pull request 25): core runs `hooks.post_record` (Use Margin Desk)
+  in the processing worker, and with summaries off the worker also updates the wiki. Margin
+  cleans the transcript later, in the app (D71, D90, D91). So on a silent recording the hook
+  and the wiki can read a line that Whisper made up.
+- Options: move the cleaning into the worker before core's hook, run the hook and the wiki
+  update from the app after the cleaning, or leave it and say so.
+- Pick for now: leave it. Both fixes change when the hook runs or patch core's pipeline, and
+  need their own test pass. A meeting with a summary already reaches the wiki after the
+  cleaning (D70).
+- Cost: Margin Desk can make tasks from a made-up line, and with summaries off the wiki can
+  get its people. Fix this before the hook is on by default.

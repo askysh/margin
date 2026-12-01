@@ -333,6 +333,8 @@ pub mod ops {
 
     pub fn retry_job(id: String) -> Res<()> {
         minutes_core::jobs::requeue_job(&id).map_err(|e| e.to_string())?;
+        // The run rewrites the meeting file, so its transcript is cleaned again.
+        processing::mark_for_cleaning(&id);
         processing::spawn_worker();
         Ok(())
     }

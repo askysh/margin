@@ -356,12 +356,12 @@ pub fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Core writes `[m:ss]` with no limit on the minutes, so a long meeting has `[100:00]`.
-fn turn_re() -> &'static Regex {
+pub(crate) fn turn_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^\[(?:(.+?) )?(\d+:\d{2}(?::\d{2})?)\]\s?(.*)$").unwrap())
 }
 
-fn parse_transcript(body: &str) -> Vec<Turn> {
+pub(crate) fn parse_transcript(body: &str) -> Vec<Turn> {
     let re = turn_re();
     let mut turns: Vec<Turn> = Vec::new();
     for line in body.lines() {
@@ -911,11 +911,12 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
 /// stems, the voice embeddings, and the hidden backups that core's "summarize again" keeps
-/// (`.<name>.md.pre-resummarize.<time>.bak`). Each backup is a full copy of the meeting,
-/// so a delete must take them too (D10).
+/// (`.<name>.md.pre-resummarize.<time>.bak`), and the lines the scrub removed
+/// (`scrub::scrubbed_path`). Each holds meeting text, so a delete must take them too (D10).
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
+    items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {

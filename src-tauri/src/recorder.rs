@@ -458,6 +458,7 @@ impl Recorder {
                 None if job.title.is_none() => processing::mark_untitled(&job.id),
                 None => {}
             }
+            processing::mark_for_cleaning(&job.id);
             // What rolling transcription did for this job. A later step keeps it with the job.
             if let Some(progress) = &rolling_progress {
                 tracing::info!(job = %job.id, behind_secs = progress.behind_secs, recorded_secs = progress.recorded_secs, stopped = ?progress.stopped, "rolling transcription at Stop");

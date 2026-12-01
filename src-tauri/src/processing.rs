@@ -174,6 +174,18 @@ pub fn mark_untitled(job_id: &str) {
     let _ = std::fs::write(untitled_marker(job_id), b"");
 }
 
+/// Present from the queue until Margin has cleaned the finished transcript (D90). The worker
+/// can finish while Margin is closed (Quit Anyway, D55), so "just finished" cannot be read
+/// from the poll. A meeting from before has no marker, so it is never cleaned at a launch.
+fn clean_marker(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.clean"))
+}
+
+/// A job was queued or retried: clean its transcript once, when it is ready.
+pub fn mark_for_cleaning(job_id: &str) {
+    let _ = std::fs::write(clean_marker(job_id), b"");
+}
+
 /// Holds the title that the user typed or changed after the first rolling piece started,
 /// until the meeting is ready (D96). The job is queued with the title from that moment,
 /// because that title makes the decode hints of the final pass, and the pieces of rolling
@@ -443,8 +455,13 @@ fn path_key(path: &str) -> String {
 /// archive and drafts folders. The full listing, which reads every archived job, runs only
 /// when one of those changed (docs/perf.md).
 pub fn spawn_watcher() {
-    // Resume anything left from a previous run (crash, quit mid-processing).
-    if !jobs::active_jobs().is_empty() {
+    // Resume anything left from a previous run (crash, quit mid-processing). A job queued
+    // by a Margin from before the clean marker has none, and it is not finished yet.
+    let active = jobs::active_jobs();
+    for job in &active {
+        mark_for_cleaning(&job.id);
+    }
+    if !active.is_empty() {
         spawn_worker();
     }
     std::thread::Builder::new()
@@ -541,9 +558,18 @@ fn finish(job: &JobView, announce: bool) {
     restore_notes(job, Path::new(output));
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
+    // Only a job queued by this Margin and not cleaned yet: the first poll at launch passes
+    // every archived job here, and the scrub must never rewrite a meeting that was done.
+    let fresh = std::fs::remove_file(clean_marker(&job.id)).is_ok();
+    let no_speech = fresh && clean_transcript(Path::new(output), untitled);
+    // A meeting that finished while Margin was closed is fresh but not announced. It still
+    // needs its summary, which also updates the wiki (D70).
+    if fresh && !announce {
+        summarize_or_ingest(output, untitled, no_speech);
+    }
     if announce {
         events::emit("meeting-ready", serde_json::json!({ "job_id": job.id, "path": output }));
-        crate::summaries::summarize_in_background(output.to_string(), untitled);
+        summarize_or_ingest(output, untitled, no_speech);
         // Settings → "Keep audio": a good moment to drop audio that is now too old.
         std::thread::spawn(|| corecfg::audio_cleanup(&corecfg::load()));
         events::notify(events::Notice {
@@ -557,6 +583,39 @@ fn finish(job: &JobView, announce: bool) {
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
     }
+}
+
+/// A meeting with no speech gets no summary and no title made from nothing (D91). It still
+/// reaches the wiki once.
+fn summarize_or_ingest(output: &str, untitled: bool, no_speech: bool) {
+    if no_speech {
+        tracing::info!("no speech in the meeting; no summary or title is made from nothing");
+        let output = output.to_string();
+        std::thread::spawn(move || crate::summaries::ingest_without_summary(Path::new(&output)));
+    } else {
+        crate::summaries::summarize_in_background(output.to_string(), untitled);
+    }
+}
+
+/// Before the summary reads the transcript: remove what Whisper made up (D71, D90), and say
+/// so when nothing real is left (D91). Returns true for a meeting with no speech. The worker
+/// synced the derived views (the vault copy) before these edits, so they sync again.
+fn clean_transcript(path: &Path, untitled: bool) -> bool {
+    let removed = crate::scrub::clean_file(path).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not check the transcript for lines Whisper made up");
+        0
+    });
+    if removed > 0 {
+        tracing::info!(removed, "removed lines Whisper made up from the transcript");
+    }
+    let no_speech = crate::scrub::mark_no_speech(path, untitled, removed).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not check the meeting for speech");
+        false
+    });
+    if removed > 0 {
+        let _ = minutes_core::derived::refresh_derived_views(path, &corecfg::load(), &Default::default());
+    }
+    no_speech
 }
 
 /// Put the notes draft (the exact notes, with edits made during processing) into the
@@ -610,6 +669,60 @@ fn core_wrote_these_notes(written: &str, queued: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    const OLD_MEETING: &str = "---\ntitle: Planning\ntype: meeting\ndate: 2026-11-20T10:00:00+05:30\nduration: 5m\nstatus: complete\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] We ship on Friday.\n[SPEAKER_1 0:09] [SYSTEM] Продолжение следует...\n";
+
+    fn finished_job(id: &str, file: &Path) -> JobView {
+        JobView {
+            id: id.into(),
+            title: None,
+            state: JobState::Complete,
+            stage: None,
+            output_path: Some(file.display().to_string()),
+            created_at: "2026-11-20T10:05:00+05:30".into(),
+            error: None,
+            dismissed: false,
+            draft: None,
+            times: JobTimes::default(),
+        }
+    }
+
+    fn meeting_in_temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("margin-finish-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("m.md");
+        std::fs::write(&file, OLD_MEETING).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_launch_poll_leaves_an_old_meeting_file_alone() {
+        let file = meeting_in_temp("old");
+        finish(&finished_job("finish-old", &file), false);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_MEETING);
+        finish(&finished_job("finish-old", &file), true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_MEETING, "no marker, no scrub, announced or not");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_meeting_that_finished_while_margin_was_closed_is_cleaned_once() {
+        std::fs::create_dir_all(paths::drafts_dir()).unwrap();
+        let file = meeting_in_temp("closed");
+        mark_for_cleaning("finish-closed");
+        finish(&finished_job("finish-closed", &file), false);
+        let cleaned = std::fs::read_to_string(&file).unwrap();
+        assert!(!cleaned.contains("Продолжение следует"), "{cleaned}");
+        assert!(cleaned.contains("We ship on Friday."));
+        assert!(!clean_marker("finish-closed").exists(), "the marker goes with the first clean");
+        // A later view change of the same job does not clean or write again.
+        std::fs::write(&file, OLD_MEETING).unwrap();
+        finish(&finished_job("finish-closed", &file), false);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_MEETING);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     #[test]
     fn quit_message_names_the_meeting() {
         let one = super::quit_message(&[Some("Weekly".into())]);
@@ -620,8 +733,6 @@ mod tests {
         let three = super::quit_message(&[Some("A".into()), None, None]);
         assert!(three.starts_with("“A” and 2 more meetings are not ready yet."), "{three}");
     }
-
-    use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("margin-processing-{name}-{}", std::process::id()));

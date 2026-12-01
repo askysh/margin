@@ -49,6 +49,16 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 - Search excerpts no longer show `**`, `__` and backticks.
 - The ruling of the notes now sits under each line of text, also under the placeholder.
+- Lines that Whisper makes up on silence or noise are removed from a new meeting's
+  transcript before its summary: "Thanks for watching", "Продолжение следует...", subtitle
+  credits, and its own prompt read back ("Preserve spelling exactly when heard"). Each
+  removed line is kept in a hidden `.<meeting>.scrubbed.txt` beside the meeting, and Delete
+  takes that file too. A line in another script goes only when it is the one short stray
+  line of a longer meeting, and Indic scripts never go (D71, D90).
+- A recording with nothing real left is marked *no speech*, and an untitled one is named
+  "No speech recorded", instead of getting an invented title and summary (D91).
+- A meeting that finished while Margin was closed is cleaned and summarized at the next
+  launch. Meetings that were already done are never rewritten (D90).
 
 ## [0.0.12] - 2026-11-30
 

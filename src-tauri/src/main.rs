@@ -46,6 +46,7 @@ mod recorder;
 mod reset;
 mod rolling;
 mod screenshare;
+mod scrub;
 mod shortcut;
 mod speakers;
 mod summaries;
