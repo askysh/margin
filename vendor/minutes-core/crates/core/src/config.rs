@@ -412,7 +412,7 @@ pub struct TranscriptionConfig {
     /// the default: such a model is an error, as before.
     pub missing_model_fallbacks: Vec<String>,
     /// With `missing_model_fallbacks` set, `language` belongs to `model` alone,
-    /// and every other whisper model (a fallback, the live model) runs with
+    /// and every other model (a fallback, the live transcript, dictation) runs with
     /// this language instead. `None`: detect. See [`Self::language_for`].
     pub missing_model_fallback_language: Option<String>,
 }
@@ -2015,6 +2015,12 @@ impl Config {
             &self.live_transcript.model
         };
         self.transcription.language_for(live_model)
+    }
+
+    /// The language of dictation, which runs `dictation.model` (or, for its
+    /// Apple Speech and Parakeet backends, no whisper model at all).
+    pub fn dictation_language(&self) -> Option<String> {
+        self.transcription.language_for(&self.dictation.model)
     }
 
     /// Effective backend for the standalone live transcript path.
@@ -4306,5 +4312,19 @@ mod sidecar_tristate_rejection_tests {
         config.transcription.missing_model_fallback_language = None;
         config.dictation.model = "base".into();
         assert_eq!(config.live_language(), None, "detect");
+    }
+
+    #[test]
+    fn dictation_gets_the_language_only_when_it_runs_the_configured_model() {
+        let mut config = Config::default();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        config.dictation.model = "small".into();
+        assert_eq!(config.dictation_language().as_deref(), Some("hi"), "no fallbacks: upstream");
+        config.transcription.missing_model_fallbacks = vec!["small".into()];
+        assert_eq!(config.dictation_language().as_deref(), Some("de"));
+        config.dictation.model = "hinglish".into();
+        assert_eq!(config.dictation_language().as_deref(), Some("hi"));
     }
 }

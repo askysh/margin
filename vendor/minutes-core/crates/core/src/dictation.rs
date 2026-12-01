@@ -645,7 +645,7 @@ where
 
         let mut vad = Vad::new();
         let mut streaming = StreamingWhisper::with_partial_max_secs(
-            config.transcription.language.clone(),
+            config.dictation_language(),
             config.transcription.partial_max_secs,
         )
         .with_recognition_hint(
@@ -1115,7 +1115,7 @@ use crate::sherpa_engine::parakeet_v3_fits_language;
 pub fn auto_dictation_uses_parakeet(config: &Config) -> bool {
     crate::transcribe::auto_transcription_engine_resolution(config).engine == "sherpa"
         && parakeet_v3_fits_language(
-            config.transcription.language.as_deref(),
+            config.dictation_language().as_deref(),
             &config.ui.language,
         )
         && sherpa_dictation_available(config)
@@ -1290,7 +1290,7 @@ fn transcribe_utterance_with_apple_speech(
         return Ok(None);
     }
 
-    let locale = crate::apple_speech::live_locale_hint(config.transcription.language.as_deref());
+    let locale = crate::apple_speech::live_locale_hint(config.dictation_language().as_deref());
     let result = crate::apple_speech_worker::transcribe_samples(
         samples,
         locale.as_deref(),
@@ -2047,9 +2047,10 @@ fn process_utterance(
 ) -> Option<DictationResult> {
     let mut state = ctx.create_state().ok()?;
 
+    let language = config.dictation_language();
     let mut params = crate::transcribe::default_whisper_params(None);
     params.set_n_threads(num_cpus());
-    params.set_language(config.transcription.language.as_deref());
+    params.set_language(language.as_deref());
 
     if let Err(e) = state.full(params, samples) {
         tracing::error!("whisper transcription failed: {}", e);

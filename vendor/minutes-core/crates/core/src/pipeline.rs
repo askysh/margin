@@ -5754,6 +5754,9 @@ where
     );
     let mut raw_summary: Option<summarize::Summary> = None;
     let mut summary_coverage: Option<summarize::SummaryCoverage> = None;
+    // Only the transcript write knew which model ran.
+    let model_fallback =
+        crate::transcribe::ModelFallback::recorded_in(&artifact.frontmatter.processing_warnings);
     let summary = if config.summarization.engine != "none" {
         on_progress(PipelineStage::Summarizing);
         // Notes are passed separately so the agent path can byte-budget them
@@ -5763,13 +5766,11 @@ where
             context.template.as_ref(),
             merged_recording_health.as_ref(),
         );
-        let fallback =
-            crate::transcribe::ModelFallback::recorded_in(&artifact.frontmatter.processing_warnings);
         let report = summarize::summarize_with_template_report(
             &transcript,
             context.user_notes.as_deref(),
             &screen_files,
-            &summarize::config_for_transcript(config, fallback.as_ref()),
+            &summarize::config_for_transcript(config, model_fallback.as_ref()),
             caveat_template.as_ref().or(context.template.as_ref()),
             Some(&audio_log_target),
         );
@@ -6019,6 +6020,7 @@ where
         raw_summary.as_ref(),
         &entities,
         config,
+        model_fallback.as_ref(),
         summarize::refine_title,
     );
     canonicalize_refined_title(self_references.as_ref(), &mut title_generation);
@@ -6778,6 +6780,7 @@ where
         raw_summary.as_ref(),
         &entities,
         config,
+        filter_stats.model_fallback.as_ref(),
         summarize::refine_title,
     );
     canonicalize_refined_title(self_references.as_ref(), &mut title_generation);
@@ -7284,6 +7287,7 @@ fn title_generation_decision<F>(
     raw_summary: Option<&summarize::Summary>,
     entities: &markdown::EntityLinks,
     config: &Config,
+    model_fallback: Option<&crate::transcribe::ModelFallback>,
     refine: F,
 ) -> TitleGenerationDecision
 where
@@ -7310,13 +7314,14 @@ where
         };
     }
 
+    // The title is in the transcript's language, as the summary is.
     maybe_refine_title_with_llm(
         auto_title,
         explicit_title,
         summary_text,
         raw_summary,
         entities,
-        config,
+        &summarize::config_for_transcript(config, model_fallback),
         refine,
     )
 }
@@ -10520,6 +10525,40 @@ mod tests {
     }
 
     #[test]
+    fn the_llm_title_follows_the_language_of_the_model_that_transcribed() {
+        let summary = sample_summary();
+        let mut config = Config::default();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallbacks = vec!["small".into()];
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        let fallback = crate::transcribe::ModelFallback {
+            requested: "hinglish".into(),
+            used: "small".into(),
+            cause: crate::transcribe::ModelUnavailable::FailedToLoad,
+        };
+        for (model_fallback, expected) in [(None, "hi"), (Some(&fallback), "de")] {
+            let mut language = None;
+            title_generation_decision(
+                "Recording",
+                None,
+                None,
+                true,
+                Some("Weekly team status and planning."),
+                Some(&summary),
+                &markdown::EntityLinks::default(),
+                &config,
+                model_fallback,
+                |_, _, _, refine_config| {
+                    language = Some(summarize::get_effective_summary_language(refine_config).to_string());
+                    Err("no model in tests".into())
+                },
+            );
+            assert_eq!(language.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn calendar_title_wins_when_toggle_enabled() {
         let summary = sample_summary();
         let mut config = Config::default();
@@ -10533,6 +10572,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &config,
+            None,
             |_, _, _, _| panic!("LLM refine must not run when the calendar title wins"),
         );
 
@@ -10555,6 +10595,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &Config::default(),
+            None,
             |_, _, _, _| {
                 Ok(summarize::TitleRefinement {
                     title: "Q3 Roadmap Planning".into(),
@@ -10582,6 +10623,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &config,
+            None,
             |_, _, _, _| {
                 Ok(summarize::TitleRefinement {
                     title: "Q3 Roadmap Planning".into(),
@@ -10609,6 +10651,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &config,
+            None,
             |_, _, _, _| panic!("LLM refine must not run when an explicit title is set"),
         );
 
@@ -10630,6 +10673,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &config,
+            None,
             |_, _, _, _| {
                 Ok(summarize::TitleRefinement {
                     title: "Q3 Roadmap Planning".into(),
@@ -10656,6 +10700,7 @@ mod tests {
             Some(&summary),
             &markdown::EntityLinks::default(),
             &config,
+            None,
             |_, _, _, _| {
                 Ok(summarize::TitleRefinement {
                     title: "Q3 Roadmap Planning".into(),
