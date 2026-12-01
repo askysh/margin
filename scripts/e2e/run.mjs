@@ -242,7 +242,8 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
   assert((await page.evaluate(() => window.__E2E__.calls)).includes("download_models"), "download not started on setup");
 });
 await check("permissions step explains and never prompts", async () => {
-  await page.getByText("System audio", { exact: true }).waitFor();
+  // With the permission granted the title also holds an "Allowed" badge, so match its start.
+  await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
   await page.getByText(/Margin never records your screen/).waitFor();
   await noteSetupHeader();
   await page.keyboard.press("Enter");
