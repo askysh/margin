@@ -567,6 +567,22 @@ fn build_title_refinement_input(
 
 // ── Prompt ────────────────────────────────────────────────────
 
+/// The config to summarize a transcript with. After a model fallback
+/// (`transcription.missing_model_fallbacks`) the transcript is in the language
+/// the fallback ran with, not `transcription.language`, so that is the
+/// language an `"auto"` summary language follows. Without one, `config`.
+pub fn config_for_transcript<'a>(
+    config: &'a Config,
+    fallback: Option<&crate::transcribe::ModelFallback>,
+) -> std::borrow::Cow<'a, Config> {
+    let Some(fallback) = fallback else {
+        return std::borrow::Cow::Borrowed(config);
+    };
+    let mut adjusted = config.clone();
+    adjusted.transcription.language = config.transcription.language_for(&fallback.used);
+    std::borrow::Cow::Owned(adjusted)
+}
+
 /// Returns the effective language for summarization prompts.
 ///
 /// When `config.summarization.language` is `"auto"` and a transcription
@@ -4020,6 +4036,27 @@ mod tests {
         assert!(!summary.text.contains("Aucune décision"));
         assert!(!summary.text.contains("None."));
         assert!(summary.text.contains("No changes to pricing."));
+    }
+
+    #[test]
+    fn an_auto_summary_follows_the_language_of_the_model_that_transcribed() {
+        let mut config = Config::default();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallbacks = vec!["small".into()];
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        let fallback = crate::transcribe::ModelFallback {
+            requested: "hinglish".into(),
+            used: "small".into(),
+            cause: crate::transcribe::ModelUnavailable::Missing,
+        };
+        assert_eq!(get_effective_summary_language(&config_for_transcript(&config, None)), "hi");
+        assert!(matches!(config_for_transcript(&config, None), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(get_effective_summary_language(&config_for_transcript(&config, Some(&fallback))), "de");
+        config.transcription.missing_model_fallback_language = None;
+        assert_eq!(get_effective_summary_language(&config_for_transcript(&config, Some(&fallback))), "auto");
+        config.summarization.language = "French".into();
+        assert_eq!(get_effective_summary_language(&config_for_transcript(&config, Some(&fallback))), "French");
     }
 
     #[test]

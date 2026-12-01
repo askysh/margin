@@ -5763,11 +5763,13 @@ where
             context.template.as_ref(),
             merged_recording_health.as_ref(),
         );
+        let fallback =
+            crate::transcribe::ModelFallback::recorded_in(&artifact.frontmatter.processing_warnings);
         let report = summarize::summarize_with_template_report(
             &transcript,
             context.user_notes.as_deref(),
             &screen_files,
-            config,
+            &summarize::config_for_transcript(config, fallback.as_ref()),
             caveat_template.as_ref().or(context.template.as_ref()),
             Some(&audio_log_target),
         );
@@ -6516,7 +6518,7 @@ where
             &transcript,
             user_notes.as_deref(),
             &screen_files,
-            config,
+            &summarize::config_for_transcript(config, filter_stats.model_fallback.as_ref()),
             caveat_template.as_ref().or(template),
             Some(&audio_log_target),
         );

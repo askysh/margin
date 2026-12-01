@@ -688,12 +688,12 @@ pub fn resummarize_meeting(
     opts: &ResummarizeOptions,
 ) -> Result<ResummarizeReport, ResummarizeError> {
     let mut report =
-        resummarize_meeting_with_report(path, config, opts, |transcript, notes, template| {
+        resummarize_meeting_with_report(path, config, opts, |summary_config, transcript, notes, template| {
             summarize::summarize_with_template_report(
                 transcript,
                 notes,
                 &[], // v1 is text-only: no screenshot re-feed
-                config,
+                summary_config,
                 template,
                 None,
             )
@@ -731,7 +731,7 @@ pub(crate) fn resummarize_meeting_with<F>(
 where
     F: FnOnce(&str, Option<&str>, Option<&Template>) -> Option<Summary>,
 {
-    resummarize_meeting_with_report(path, config, opts, |transcript, notes, template| {
+    resummarize_meeting_with_report(path, config, opts, |_, transcript, notes, template| {
         summarize::SummaryReport {
             summary: run_summarize(transcript, notes, template),
             coverage: None,
@@ -746,7 +746,7 @@ fn resummarize_meeting_with_report<F>(
     run_summarize: F,
 ) -> Result<ResummarizeReport, ResummarizeError>
 where
-    F: FnOnce(&str, Option<&str>, Option<&Template>) -> summarize::SummaryReport,
+    F: FnOnce(&Config, &str, Option<&str>, Option<&Template>) -> summarize::SummaryReport,
 {
     let engine = config.summarization.engine.clone();
     if engine == "none" {
@@ -792,8 +792,10 @@ where
 
     // The summarize stage — the only model invocation, preview included.
     let started = Instant::now();
+    let fallback = crate::transcribe::ModelFallback::recorded_in(&fm.processing_warnings);
+    let summary_config = summarize::config_for_transcript(config, fallback.as_ref());
     let summarize::SummaryReport { summary, coverage } =
-        run_summarize(&transcript, notes.as_deref(), template.as_ref());
+        run_summarize(&summary_config, &transcript, notes.as_deref(), template.as_ref());
     if let Some(incomplete) = coverage.as_ref().filter(|coverage| !coverage.complete) {
         return Err(ResummarizeError::SummarizeFailed {
             engine: engine.clone(),
@@ -1384,7 +1386,7 @@ mod tests {
                     apply,
                     ..ResummarizeOptions::default()
                 },
-                |_, _, _| summarize::SummaryReport {
+                |_, _, _, _| summarize::SummaryReport {
                     summary: Some(good_summary()),
                     coverage: Some(summarize::SummaryCoverage {
                         complete: true,
@@ -1411,6 +1413,35 @@ mod tests {
     }
 
     #[test]
+    fn after_a_model_fallback_the_summary_language_follows_the_fallback() {
+        let mut config = test_config();
+        config.transcription.model = "hinglish".into();
+        config.transcription.language = Some("hi".into());
+        config.transcription.missing_model_fallbacks = vec!["small".into()];
+        config.transcription.missing_model_fallback_language = Some("de".into());
+        let warning = "processing_warnings:\n  - step: transcribe\n    reason: model_fallback\n    message: used small because hinglish failed to load\n";
+        for (meeting, expected) in [
+            (MEETING.to_string(), "hi"),
+            (MEETING.replacen("action_items:", &format!("{warning}action_items:"), 1), "de"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("meeting.md");
+            fs::write(&path, meeting).unwrap();
+            let mut language = None;
+            let _ = resummarize_meeting_with_report(
+                &path,
+                &config,
+                &ResummarizeOptions::default(),
+                |summary_config, _, _, _| {
+                    language = Some(summarize::get_effective_summary_language(summary_config).to_string());
+                    summarize::SummaryReport { summary: None, coverage: None }
+                },
+            );
+            assert_eq!(language.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn incomplete_coverage_is_a_precise_no_write_failure() {
         for partial_output in [None, Some(good_summary())] {
             let dir = TempDir::new().unwrap();
@@ -1422,7 +1453,7 @@ mod tests {
                     apply: true,
                     ..ResummarizeOptions::default()
                 },
-                |_, _, _| summarize::SummaryReport {
+                |_, _, _, _| summarize::SummaryReport {
                     summary: partial_output,
                     coverage: Some(summarize::SummaryCoverage {
                         complete: false,

@@ -119,6 +119,11 @@ impl ModelFallback {
         }
     }
 
+    /// The fallback recorded among a meeting's processing warnings, if any.
+    pub fn recorded_in(warnings: &[crate::markdown::ProcessingWarning]) -> Option<Self> {
+        warnings.iter().find_map(Self::from_warning)
+    }
+
     /// The fallback that [`Self::warning`] recorded, so hosts read it back
     /// without knowing the message format. `None` for any other warning.
     pub fn from_warning(warning: &crate::markdown::ProcessingWarning) -> Option<Self> {
