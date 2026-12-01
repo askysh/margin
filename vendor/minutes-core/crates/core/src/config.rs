@@ -403,6 +403,10 @@ pub struct TranscriptionConfig {
     /// Suppress whisper's non-speech tokens (bracketed sound events, music
     /// symbols): whisper.cpp's `suppress_nst`. Default false, as whisper.cpp.
     pub suppress_nst: bool,
+    /// Give whisper the vocabulary terms alone as its prompt, instead of the
+    /// sentence "Names and terms that may appear in this audio: ... Preserve
+    /// spelling exactly when heard." Default false.
+    pub prompt_terms_only: bool,
 }
 
 pub const VALID_PARAKEET_MODELS: &[&str] = &["tdt-ctc-110m", "tdt-600m"];
@@ -1833,6 +1837,7 @@ impl Default for TranscriptionConfig {
             vad_speech_pad_ms: None,
             n_max_text_ctx: None,
             suppress_nst: false,
+            prompt_terms_only: false,
         }
     }
 }

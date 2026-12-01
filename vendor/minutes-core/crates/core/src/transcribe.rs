@@ -471,6 +471,19 @@ impl DecodeHints {
         ))
     }
 
+    /// The terms alone, comma-separated (`transcription.prompt_terms_only`).
+    /// Whisper's prompt is earlier "transcript" that conditions spelling and
+    /// style, not an instruction it follows, so the instruction sentence can be
+    /// read back on noise. But a bare, unpunctuated list also conditions an
+    /// unpunctuated style: on AMI it raised WER (UPSTREAM-PATCHES #26 in Margin).
+    pub fn whisper_terms_prompt(&self) -> Option<String> {
+        let phrases = self.combined_phrases(12);
+        if phrases.is_empty() {
+            return None;
+        }
+        Some(phrases.join(", "))
+    }
+
     #[cfg(feature = "parakeet")]
     fn parakeet_local_boost_phrases(&self) -> Vec<String> {
         self.priority_phrases
@@ -2081,7 +2094,12 @@ fn transcribe_with_whisper(
     params.set_n_threads(num_cpus());
     params.set_language(config.transcription.language.as_deref());
     params.set_token_timestamps(true);
-    if let Some(initial_prompt) = hints.whisper_initial_prompt() {
+    let initial_prompt = if config.transcription.prompt_terms_only {
+        hints.whisper_terms_prompt()
+    } else {
+        hints.whisper_initial_prompt()
+    };
+    if let Some(initial_prompt) = initial_prompt {
         tracing::debug!(
             phrases = hints.combined_phrases(12).len(),
             "applying whisper decode hints"
@@ -6790,6 +6808,10 @@ Hello there.
         assert!(prompt.contains("Alex Chen"));
         assert!(prompt.contains("X1 Planning"));
         assert!(prompt.contains("Preserve spelling exactly"));
+        assert_eq!(
+            hints.whisper_terms_prompt().as_deref(),
+            Some("Mat, Alex Chen, X1 Planning")
+        );
     }
 
     #[test]
