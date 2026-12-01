@@ -213,6 +213,8 @@ export interface ModelFile {
   installed: boolean;
   /** The live transcript model. Recording does not wait for it. */
   live: boolean;
+  /** No download exists: the user copies the file into the models folder (D81). */
+  local_only: boolean;
 }
 
 export interface ModelProgress {

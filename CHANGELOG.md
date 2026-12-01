@@ -21,6 +21,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   decisions and action items. Also a command to run after each meeting, with *Use Margin
   Desk*, which quotes the paths of Node and Margin Desk (D70).
 - The last setup step says that Margin Desk is in Settings → Knowledge (D74).
+- A Hindi + English model for Hindi-heavy calls, from a file you add: `ggml-hinglish.bin`
+  in the models folder. Margin refuses it until the file is there and complete. While it is
+  selected, meetings are transcribed as Hindi, and transcribing during the meeting is off.
+  When the file goes missing or breaks, core uses another installed model with your earlier
+  language, and Margin says so at Start and when the meeting is ready (D81, D83).
 
 ### Changed
 

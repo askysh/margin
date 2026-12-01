@@ -568,6 +568,8 @@ fn finish(job: &JobView, announce: bool) {
         summarize_or_ingest(output, untitled, no_speech);
     }
     if announce {
+        // Before the summary rewrites the file.
+        let fallback_notice = std::fs::read_to_string(output).ok().and_then(|content| model_fallback_notice(output, &content));
         events::emit("meeting-ready", serde_json::json!({ "job_id": job.id, "path": output }));
         summarize_or_ingest(output, untitled, no_speech);
         // Settings → "Keep audio": a good moment to drop audio that is now too old.
@@ -580,9 +582,35 @@ fn finish(job: &JobView, announce: bool) {
             job: None,
             calendar: None,
         });
+        if let Some(notice) = fallback_notice {
+            events::notify(notice);
+        }
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
     }
+}
+
+/// Core transcribed the meeting with a fallback model (its `model_fallback` processing
+/// warning, D83). Margin's size check passes a large file that then fails to load, so only
+/// the meeting file can say which model ran.
+fn model_fallback_notice(output: &str, content: &str) -> Option<events::Notice> {
+    use minutes_core::transcribe::{ModelFallback, ModelUnavailable};
+    let frontmatter: minutes_core::markdown::Frontmatter = serde_yaml::from_str(minutes_core::markdown::split_frontmatter(content).0).ok()?;
+    let fallback = ModelFallback::recorded_in(&frontmatter.processing_warnings)?;
+    let model = if fallback.requested == "hinglish" { "Hindi + English model".to_string() } else { format!("The {} model", fallback.requested) };
+    let what = match fallback.cause {
+        ModelUnavailable::FailedToLoad => "failed to load",
+        ModelUnavailable::Missing => "file was missing",
+        ModelUnavailable::Empty => "file was empty",
+    };
+    Some(events::Notice {
+        title: format!("{model} {what}"),
+        body: format!("This meeting used {}.", fallback.used),
+        meeting: Some(output.to_string()),
+        call_app: None,
+        job: None,
+        calendar: None,
+    })
 }
 
 /// A meeting with no speech gets no summary and no title made from nothing (D91). It still
@@ -699,6 +727,17 @@ mod tests {
         let file = dir.join("m.md");
         std::fs::write(&file, OLD_MEETING).unwrap();
         file
+    }
+
+    #[test]
+    fn a_fallback_model_is_announced_from_the_meeting_file() {
+        let file = "---\ntitle: Standup\ntype: meeting\ndate: 2026-11-27T10:00:00+05:30\nduration: 5m\nstatus: degraded\nprocessing_warnings:\n  - step: transcribe\n    reason: model_fallback\n    message: used large-v3-turbo because hinglish failed to load\n---\n\n## Transcript\n\nHello.\n";
+        let notice = model_fallback_notice("/m/standup.md", file).expect("a notice");
+        assert_eq!(notice.title, "Hindi + English model failed to load");
+        assert_eq!(notice.body, "This meeting used large-v3-turbo.");
+        assert_eq!(notice.meeting.as_deref(), Some("/m/standup.md"));
+        let plain = file.replace("reason: model_fallback", "reason: summarize_failed");
+        assert!(model_fallback_notice("/m/standup.md", &plain).is_none());
     }
 
     #[test]

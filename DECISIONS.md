@@ -2189,3 +2189,55 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   loses a trailing "..." or "…".
 - Cost: a title typed as the opening words of the speech before the first summary is taken
   for the machine's.
+
+### D81. A Hindi + English model, from a file the user adds
+- From pull request 25. Differs: the fallback comes from the vendored core at v0.34.2,
+  where #33 was adapted to its decode plan (D80).
+- New fact (Hinglish trial, 26 Nov 2026): Trelis/whisper-hinglish-preview (Apache-2.0),
+  converted to ggml, loads as a normal large-v3 model in stock whisper.cpp. On FLEURS Hindi
+  (25 clips) its WER was 12.1, against 20.8 for large-v3-turbo with language `hi`. It writes
+  Devanagari only, English words included.
+- Pick: a fourth transcription model, `hinglish`, "Hindi + English (Devanagari)". It is for
+  Hindi-heavy calls and is never the default.
+  - No public URL hosts the converted file. Margin offers no download: the model is ready
+    when `ggml-hinglish.bin` (q5_0, 1.08 GB) is in the models folder. A download attempt says
+    where to put the file (`models::fetch`, `local_only`).
+  - Margin refuses to select it until `ggml-hinglish.bin` is in the models folder and at
+    least 500 MB, so a half-copied file does not count. If the file goes missing, or breaks,
+    later, core transcribes with large-v3-turbo if installed, else small (UPSTREAM-PATCHES
+    #33). Margin sets `missing_model_fallbacks` only while Hinglish is selected. A missing
+    file never blocks the other downloads.
+  - While it is selected, the transcription language is `hi`. `save` remembers the language
+    from before (`language-before-hinglish` next to config.toml), and gives it back when
+    another model is chosen.
+  - Rolling transcription is off with it (`corecfg::rolling_supported`). Rolling pieces must
+    come from the final pass's model, and this one cannot keep up live.
+  - The live transcript uses Balanced (`small`), as with Best.
+- The model is not on the speech model buttons in Settings or setup, as in the pull
+  request. It is chosen by its id through the settings, for example in `config.toml`.
+- Not measured on v0.34.2.
+
+### D83. Hinglish: which language each model runs with, and what the notices say
+- From pull request 25. Differs: none in the rule.
+- New fact (review of D81, 27 Nov 2026): core read `transcription.language` (`hi`) where the
+  Hinglish model never runs: the live transcript, which uses `small`, and the process trace
+  of a meeting that fell back. Core skips a fallback that fails to load, and a broken file of
+  500 MB or more passes Margin's size check.
+- Rule in core (UPSTREAM-PATCHES #33): while `missing_model_fallbacks` is set, `language`
+  belongs to `transcription.model` alone. Every other whisper model, a fallback or the live
+  model, runs with `missing_model_fallback_language`, which Margin sets to the user's
+  language from before Hinglish (auto-detect by default).
+- Notices:
+  - At Start, with the file missing or under 500 MB: "Hindi + English model file is missing
+    or unreadable", "This meeting uses another installed model, language <name>." It names
+    no model, since only core knows which one loads. With no fallback installed, Start
+    refuses and says where the file goes.
+  - After processing: core writes `{step: transcribe, reason: model_fallback, message: "used
+    <model> because hinglish missing|empty|failed to load"}` into the meeting file. With
+    "Meeting ready", Margin shows "Hindi + English model failed to load" (or "file was
+    missing", "file was empty") and "This meeting used <model>." Like "Meeting ready", it
+    comes once.
+- Summary and title: after a fallback they follow the language the fallback ran with, read
+  from the meeting's `model_fallback` record (core's resummarize, and Margin's title step).
+- Gap (UPSTREAM-PATCHES #33): a meeting built only from accepted rolling spans has no
+  record. With Hinglish, rolling is off, so this gap does not apply to it.

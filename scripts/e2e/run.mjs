@@ -1177,6 +1177,15 @@ if (summaries === "fake-ollama") {
     await closeSettings();
   });
 }
+await check("settings: the Hindi + English model is refused without its file, and nothing changes (D81)", async () => {
+  const invoke = async (cmd, args) => (await fetch(`http://127.0.0.1:${port.bridge}/invoke`, { method: "POST", body: JSON.stringify({ cmd, args }) })).json();
+  const boot = await invoke("boot", {});
+  const before = cfgText();
+  const answer = await invoke("save_settings", { settings: { ...boot.value.settings, model: "hinglish" } });
+  assert(!answer.ok && /ggml-hinglish\.bin/.test(answer.error) && /no download/.test(answer.error), `answer: ${JSON.stringify(answer)}`);
+  assert(cfgText() === before, "a refused model changed config.toml");
+  assert(!fs.existsSync(path.join(marginHome, "language-before-hinglish")), "a refused model left a language behind");
+});
 await check("settings: Knowledge saves the command to run after each meeting (D70)", async () => {
   await openSettings("Knowledge");
   const box = page.getByLabel("Run this command");
