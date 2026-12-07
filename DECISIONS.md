@@ -2326,3 +2326,27 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   a model would write facts that nobody can check against the transcript.
 - Gap: the Download button waits for the whole pull and shows no progress. Ollama's
   streamed progress is not read.
+
+### D111. Margin reloads when another app changes a meeting file
+- New fact: the meetings folder is often a Google Drive or iCloud folder, and Obsidian and
+  the minutes CLI write the same files. Margin read a file again only at window focus, so
+  a change from a sync showed late, or never while the window kept focus.
+- Options: poll every few seconds, or watch the folder. Margin already has `notify` 8.2.2
+  in the lock, through minutes-core, so watching adds no new code to the build.
+- Pick: **watch the folder** (`fswatch.rs`), recursively, and report a meeting file (a
+  visible `.md` file at the depth the library reads) once it has been quiet for 600 ms, or
+  after 3 s for a file that never goes quiet. The page gets `meetings-changed` with the
+  changed and removed paths. The library reads again. The open meeting reads again, or,
+  with unsaved notes, shows *Changed on disk. Reload?* and holds the autosave until you
+  answer: *Reload* drops the unsaved notes, *Keep mine* saves them over the file's notes
+  section. During processing or a summary the view leaves the change to those, which
+  reload it themselves. A removed open meeting closes.
+- Margin's own saves: `fsutil::write_atomic` records a hash of each file it writes, and a
+  summary records the file that core wrote. A change whose file still has that hash is
+  dropped. A hash, not a time window, so a sync client that rewrites the file a second
+  after Margin's save still reaches the page. Temp files are hidden names and never count.
+- The watcher checks every 5 seconds that it watches the folder in the settings, and moves
+  when the folder changes.
+- `notify` goes into Margin's Cargo.toml at "8.2", the release minutes-core already locks.
+- Not measured: how a large Drive folder behaves with FSEvents. The library list cache
+  (by size and time) keeps the reread cheap.

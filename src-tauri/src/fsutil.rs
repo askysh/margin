@@ -33,8 +33,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Re
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
         replace(&tmp, path)
     })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    match &written {
+        // The folder watcher drops a change that is only this write (fswatch.rs, D111).
+        Ok(()) => crate::fswatch::note_written(path, bytes),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
     written
 }

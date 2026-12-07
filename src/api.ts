@@ -248,6 +248,12 @@ export interface Backends {
   ollama_models: string[];
 }
 
+/** The `meetings-changed` event: meeting files that another app changed, added or removed (D111). */
+export interface MeetingsChanged {
+  changed: string[];
+  removed: string[];
+}
+
 /** The brain model (D110): from Ollama's downloaded list and its in-memory list. */
 export interface BrainView {
   model: string;

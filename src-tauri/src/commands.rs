@@ -551,6 +551,9 @@ pub mod ops {
                         Ok(false) => {}
                         Err(error) => tracing::warn!(%error, "could not clean the summary"),
                     }
+                    // Core wrote the file itself, so the folder watcher must not take it
+                    // for another app's change (D111). The summary event reloads the view.
+                    crate::fswatch::note_written_file(&p);
                 }
             }
             report

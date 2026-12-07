@@ -2901,6 +2901,7 @@ dependencies = [
  "hound",
  "libc",
  "minutes-core",
+ "notify",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

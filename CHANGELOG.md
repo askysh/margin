@@ -9,6 +9,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
+  once. With unsaved notes, Margin asks "Changed on disk. Reload?" and saves nothing until
+  you answer (D111).
 - Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
   downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
   after each use, so the next summary starts at once (D110).

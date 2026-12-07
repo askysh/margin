@@ -25,6 +25,7 @@ mod events;
 mod extras;
 mod frontmatter;
 mod fsutil;
+mod fswatch;
 mod jobfacts;
 mod library;
 mod logs;
@@ -132,6 +133,7 @@ fn main() {
             shortcut::refresh(&handle);
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
+            fswatch::start();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
