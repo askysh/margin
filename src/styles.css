@@ -66,7 +66,7 @@ button { cursor: default; }
 .rec-time { font-size: 13px; min-width: 52px; margin-left: -4px; text-align: left; color: var(--ink); }
 .rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tally); display: inline-block; animation: breathe 1.8s ease-in-out infinite; flex: none; }
 /* On hold: grey bars in place of the red dot, so nothing suggests that Margin records. */
-.rec-control.held .rec-dot { animation: none; background: transparent; border-radius: 0; border-left: 3px solid var(--ink-2); border-right: 3px solid var(--ink-2); }
+.rec-control.held .rec-dot, .row-live.held .rec-dot { animation: none; background: transparent; border-radius: 0; border-left: 3px solid var(--ink-2); border-right: 3px solid var(--ink-2); }
 .rec-control.held .rec-time { color: var(--ink-2); }
 .rec-control .icon-btn.muted { color: var(--danger); }
 .rec-dot.small { width: 7px; height: 7px; margin-right: 7px; }

@@ -11,6 +11,8 @@ interface Props {
   selection: Selection;
   recording: boolean;
   recordingTitle: string | null;
+  /** The recording is on hold (D105): nothing is recorded until Resume. */
+  held: boolean;
   elapsed: number;
   onSelect: (s: Selection) => void;
   /** Show only meetings with this attendee. */
@@ -18,7 +20,7 @@ interface Props {
   onPerson: (p: string | null) => void;
 }
 
-export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, elapsed, onSelect, person, onPerson }: Props) {
+export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, held, elapsed, onSelect, person, onPerson }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, string> | null>(null);
   // The spelling that the search used instead of the query (D93).
@@ -106,9 +108,9 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
 
       <nav className="list" aria-label="Meetings">
         {recording && (
-          <button className={`row row-live ${selection.type === "live" ? "selected" : ""}`} onClick={() => onSelect({ type: "live" })}>
-            <span className="row-title"><span className="rec-dot small" aria-hidden />{recordingTitle || "Recording now"}</span>
-            <span className="row-meta mono">{clock(elapsed)}</span>
+          <button className={`row row-live${held ? " held" : ""} ${selection.type === "live" ? "selected" : ""}`} onClick={() => onSelect({ type: "live" })}>
+            <span className="row-title"><span className="rec-dot small" aria-hidden />{recordingTitle || (held ? "Recording" : "Recording now")}</span>
+            <span className="row-meta mono">{held ? `On hold · ${clock(elapsed)}` : clock(elapsed)}</span>
           </button>
         )}
         {jobs.map((j) => (

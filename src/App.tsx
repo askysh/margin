@@ -379,6 +379,7 @@ export default function App() {
         selection={selection}
         recording={recording}
         recordingTitle={recorder?.title ?? null}
+        held={!!recorder?.held}
         elapsed={tick.elapsed_secs}
         onSelect={select}
         person={person}
