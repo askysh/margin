@@ -1303,13 +1303,13 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   fs.writeFileSync(oldMd, fs.readFileSync(path.join(meetingsDir, recent), "utf8").replace(/^date: .*$/m, `date: ${longAgo}`).replace(/^title: .*$/m, "title: QA old meeting"));
   fs.copyFileSync(recentWav, oldWav);
   await openSettings("General");
-  await page.getByLabel("Keep audio").selectOption("7");
+  await page.getByLabel("Keep audio", { exact: true }).selectOption("7");
   await settled();
   assert(inSection("retention", "auto_cleanup = true") && inSection("retention", "successful_audio_days = 7"), "retention not written");
   assert(!fs.existsSync(oldWav), "old audio kept");
   assert(fs.existsSync(oldMd), "old meeting file removed");
   assert(fs.existsSync(recentWav), "recent audio removed");
-  await page.getByLabel("Keep audio").selectOption("0");
+  await page.getByLabel("Keep audio", { exact: true }).selectOption("0");
   await settled();
   assert(inSection("retention", "auto_cleanup = false"), "forever not restored");
   await closeSettings();
