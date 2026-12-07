@@ -2648,3 +2648,61 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   - Meaning hits are the top 10 above a cosine floor of 0.3. The floor is not measured on
     real meetings. It only keeps unrelated meetings out of a short library.
   - With the switch off, or with no helper or model, search is word search only, as before.
+
+### D117. A 27-minute meeting on resident Ollama: the summary ran, but its context is 4096 tokens
+- New fact (7 Dec 2026, EVIDENCE unless marked): AMI IS1003b, 27 min 26 s, 4 speakers, run
+  through the release build in a sandbox. Transcription `large-v3-turbo`, speakers
+  `community-1`, then the summary the way the app makes it (`margin --dev process` with the
+  summary off, then `--dev summarize <md> ollama`, so the D69 forwarder sends
+  `"think": false`). Model `qwen3.5:4b` on resident Ollama 0.32.14.
+
+  | Stage | Time | Machine load average (1 / 5 / 15 min) |
+  |---|---|---|
+  | Transcribe | 315 s | 6.1 / 32.6 / 56.5 at start |
+  | Diarize | 115 s | |
+  | Save | under 1 s | 21.2 / 46.1 / 54.9 at the end |
+  | Summary | 105 s | 17.0 / 43.9 / 54.0 at start, 48.8 / 45.3 / 53.2 at the end |
+  | Whole pipeline | 430 s transcript, 535 s with the summary | |
+
+  The Mac was shared with other agents compiling, so every time is slower than an idle
+  machine would give. Audio 1646 s: transcript and speakers at 0.26 of real time.
+- The transcript: 2899 spoken words (317 lines), 15453 characters without labels, 20473
+  with the `[SPEAKER 0:00]` labels. The speaker model found 8 voices where the meeting has 4,
+  and 92 of 295 segments stayed UNKNOWN, which is the known state of D72, not this
+  decision's subject.
+- Token size. The estimate the brief asked for, words x 1.3, is 3770 tokens
+  (**an estimate**). Ollama's own count of the text with labels (`prompt_eval_count`, one
+  call each, nothing generated): 2000 characters 763 tokens, 6000 2081, 10000 3454,
+  20473 characters (the whole transcript) 7032 tokens. So labels and timestamps make it
+  about 1.9 times the words x 1.3 figure, roughly 2.9 characters per token, not 4.
+- Context. `ollama show qwen3.5:4b` says 262144, the model's limit. While the summary ran,
+  `ollama ps` said **CONTEXT 4096** (a sample every 5 s, all the same), Ollama's default,
+  because core's `/api/generate` request sets no `num_ctx` and Margin's forwarder only adds
+  `think`.
+- What follows:
+  - Core cuts the transcript into chunks of `chunk_max_tokens` = 4000, counted as 4
+    characters per token (16000 characters), and summarizes each chunk in its own request,
+    then joins the answers (vendored `summarize.rs`, `build_prompt`,
+    `summarize_with_ollama`). It does not shorten a chunk for the model's real context.
+  - At 2.9 characters per token a 16000-character chunk is about 5500 tokens, over 4096.
+    Ollama then drops part of the prompt: asked for 16000 and for 20473 characters with
+    the default context, it evaluated 2050 tokens both times, and with `num_ctx` 16384 it
+    evaluated all 7032. The cause of the cut is INFERENCE (no server log was available),
+    the equal counts are EVIDENCE. So this meeting's transcript, 20473 characters, goes in
+    two chunks (INFERENCE: the Ollama path logs no chunk count) and the first one loses
+    part of its text unseen.
+  - Chunking exists, so a long meeting does not need a new chunked mode. What it needs is
+    chunks that fit: either `num_ctx` in the forwarder's body (it already rewrites the
+    JSON), or a smaller `chunk_max_tokens` for Ollama. The time of one chunk was about
+    half of the 105 s here (INFERENCE, 2 chunks), well under the forwarder's 115 s limit.
+    A 90-minute meeting is about 70000 characters, 5 chunks, 4 to 5 minutes at this load,
+    and every chunk must finish in 115 s on its own. A slower model or a loaded machine can
+    fail a chunk, and the whole summary with it.
+  - Each chunk is summarized alone and the answers are joined, with no merge pass. The
+    output of this run read as one summary, but it said "in this segment", the words of a
+    chunk. UNKNOWN how it reads at 5 chunks.
+- Pick: nothing changed in code. The numbers above stay here so the next change is made on
+  them. Follow-up to decide: add `options.num_ctx` (16384 holds 7032 tokens with room) to
+  the body that `ollama_proxy.rs` rewrites, and measure a 60-minute meeting. The output of
+  the run is at
+  `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/b3/summarized.md`.
