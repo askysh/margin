@@ -414,7 +414,7 @@ export default function App() {
                 <>
                   <button
                     className="icon-btn"
-                    aria-label={recorder?.held ? "Resume recording" : "Hold recording"}
+                    aria-label="Hold recording"
                     aria-pressed={!!recorder?.held}
                     title={recorder?.held ? "Resume. Margin records again." : "Hold. Nothing is recorded until you resume."}
                     onClick={holdOrResume}
@@ -428,7 +428,7 @@ export default function App() {
                   {recorder?.kind === "call" && (
                     <button
                       className={`icon-btn${recorder.muted ? " muted" : ""}`}
-                      aria-label={recorder.muted ? "Unmute your microphone" : "Mute your microphone"}
+                      aria-label="Mute your microphone"
                       aria-pressed={recorder.muted}
                       title={recorder.muted ? "Unmute. Your microphone is muted." : "Mute your microphone. The call audio is still recorded."}
                       onClick={muteOrUnmute}

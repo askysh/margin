@@ -62,18 +62,20 @@ export function KnowledgeReview({ notify }: { notify: (t: string, tone?: "info" 
 function FactRow({ fact, busy, onAccept, onReject }: { fact: ReviewFact; busy: boolean; onAccept: (text: string) => void; onReject: () => void }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(fact.text);
+  // Every row has the same three buttons, so each one says which fact it acts on.
+  const which = `the fact about ${fact.person_name}: ${fact.text.length > 60 ? `${fact.text.slice(0, 60)}…` : fact.text}`;
   return (
     <Row
       title={fact.person_name}
       help={editing ? (
-        <input className="field" aria-label={`Fact about ${fact.person_name}`} value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <input className="field" aria-label={`Fact about ${fact.person_name}`} value={text} maxLength={500} autoFocus onChange={(e) => setText(e.target.value)} />
       ) : (
         <>{fact.text} <span className="mono">{fact.source_date}</span></>
       )}
     >
-      <button className="btn btn-quiet" disabled={busy || !text.trim()} onClick={() => onAccept(text)}>Accept</button>
-      {!editing && <button className="btn btn-quiet" disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
-      <button className="btn btn-quiet" disabled={busy} onClick={onReject}>Reject</button>
+      <button className="btn btn-quiet" aria-label={`Accept ${which}`} disabled={busy || !text.trim()} onClick={() => onAccept(text)}>Accept</button>
+      {!editing && <button className="btn btn-quiet" aria-label={`Edit ${which}`} disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
+      <button className="btn btn-quiet" aria-label={`Reject ${which}`} disabled={busy} onClick={onReject}>Reject</button>
     </Row>
   );
 }

@@ -164,8 +164,12 @@ export function Chip() {
     }
     setSaid(ctl.held ? "On hold. Nothing is recorded." : "Recording again.");
   }, [ctl.held]);
+  // Unmute is said too, or the status keeps "muted" after the microphone is back on.
+  const wasMuted = useRef(false);
   useEffect(() => {
     if (ctl.muted) setSaid("Your microphone is muted.");
+    else if (wasMuted.current) setSaid("Your microphone is on.");
+    wasMuted.current = ctl.muted;
   }, [ctl.muted]);
 
   // The window must be wide before the controls slide out, so they are never cut off.
@@ -364,7 +368,7 @@ export function Chip() {
             <button
               type="button"
               className={`cbtn hold${ctl.held ? " on" : ""}`}
-              aria-label={ctl.held ? "Resume recording" : "Hold recording"}
+              aria-label="Hold recording"
               aria-pressed={ctl.held}
               title={ctl.held ? "Resume" : "Hold"}
               onClick={hold}
@@ -379,7 +383,7 @@ export function Chip() {
               <button
                 type="button"
                 className={`cbtn mute${ctl.muted ? " on" : ""}`}
-                aria-label={ctl.muted ? "Unmute your microphone" : "Mute your microphone"}
+                aria-label="Mute your microphone"
                 aria-pressed={ctl.muted}
                 title={ctl.muted ? "Unmute" : "Mute"}
                 onClick={mute}

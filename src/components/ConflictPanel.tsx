@@ -15,6 +15,15 @@ function sideLabel(s: ConflictSide): string {
   return [s.name, s.modified ? `changed ${whenParts(s.modified, null).join(" ")}` : ""].filter(Boolean).join(" · ");
 }
 
+/** After a keep, the kept meeting opens in place of the copy and loads a moment later. Its
+ * title takes the focus, so a keyboard user does not start again at the top of the page. Only
+ * while the focus is lost (on the page body), so a click made meanwhile wins. */
+function focusTitleWhenShown(tries = 40) {
+  const title = document.querySelector<HTMLElement>('[aria-label="Meeting title"]');
+  if (title && document.activeElement === document.body) title.focus();
+  if (tries > 0) window.setTimeout(() => focusTitleWhenShown(tries - 1), 50);
+}
+
 /** A sync conflict copy (D112): compare it with its original and keep one. The other goes to the Trash. */
 export function ConflictPanel({ path, notify, onKept }: Props) {
   const [pair, setPair] = useState<ConflictPair | null>(null);
@@ -53,6 +62,7 @@ export function ConflictPanel({ path, notify, onKept }: Props) {
       const kept = await api.keepConflict(path, keepCopy);
       notify("Kept one version. The other is in the Trash.");
       onKept(kept);
+      focusTitleWhenShown();
     } catch (e) {
       notify(errorText(e), "error");
     } finally {
@@ -64,7 +74,7 @@ export function ConflictPanel({ path, notify, onKept }: Props) {
     <div className="callout conflict">
       <p>
         <strong>Conflict copy.</strong> Your sync app kept two versions of this meeting.{" "}
-        <button className="link-btn" aria-expanded={!!pair} onClick={compare}>{pair ? "Hide compare" : "Compare"}</button>
+        <button className="link-btn" aria-expanded={!!pair} onClick={compare}>Compare</button>
       </p>
       {pair && (
         <>

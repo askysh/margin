@@ -80,6 +80,8 @@ button { cursor: default; }
 .search-corrected { margin: -4px 12px 8px; font-size: 12px; color: var(--pencil); }
 .search input { flex: 1; border: none; outline: none; background: none; min-width: 0; color: var(--ink); }
 .search input::placeholder { color: var(--placeholder); }
+/* The input has no outline of its own, so the box shows the app's focus ring. */
+.search:has(input:focus-visible) { outline: 2px solid var(--rule); outline-offset: 2px; }
 .list { overflow-y: auto; padding: 0 8px 16px; flex: 1; }
 .group-label { font-size: 11px; font-weight: 600; color: var(--pencil); padding: 14px 8px 4px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; text-align: left; border: none; background: none; padding: 6px 8px; border-radius: 7px; }
@@ -499,6 +501,9 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
   .is-compact .set-nav-back, .is-compact .set-nav-item { justify-content: center; padding: 6px 0; }
   .is-compact .set-nav-back { width: calc(100% - 12px); margin: 0 6px 10px; }
   .is-compact .set-nav-list { padding: 0 6px 14px; }
+  /* Hold, Mute and Snap made the recording controls wider than the minimum window (440px):
+     they wrap to a second row instead of running off the edge. */
+  .toolbar, .rec-control { flex-wrap: wrap; row-gap: 4px; }
 }
 
 /* ---------------------------------------------------------------- Ask: a bar that opens upward (D50) */
