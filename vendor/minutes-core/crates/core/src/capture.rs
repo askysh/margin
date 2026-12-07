@@ -12,7 +12,7 @@ use crate::streaming::{AudioChunk, AudioStream};
 #[cfg(feature = "streaming")]
 use crossbeam_channel::{Receiver, Sender};
 #[cfg(feature = "streaming")]
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Shared audio level (0–100 scale) for UI visualization.
 /// Updated ~10x per second from the cpal callback.
@@ -1702,6 +1702,12 @@ struct DualSourceSlots {
     /// Consecutive voice chunks of exact zeros, as the device delivered them (#37). A
     /// muted chunk counts by what the device sent, before the mute zeroes it.
     voice_zero_run: u64,
+    /// Whether the capture is held now (#36). The recording loop sets it each turn.
+    held: bool,
+    /// Slots whose audio arrived while held (#36). A slot waits for both sources before it
+    /// is written, up to 8 s when the voice source lags (#37), so the state at write time
+    /// would record held audio after Resume and drop the last audio before Hold.
+    held_slots: BTreeSet<u64>,
 }
 
 #[cfg(feature = "streaming")]
@@ -1718,13 +1724,22 @@ impl DualSourceSlots {
         }
         let slot = dual_source_slot_for_chunk(self.slot_base, &chunk);
         self.next_slot.get_or_insert(slot);
+        self.mark_if_held(slot);
         self.voice.insert(slot, chunk.samples);
     }
 
     fn queue_system(&mut self, chunk: AudioChunk) {
         let slot = dual_source_slot_for_chunk(self.slot_base, &chunk);
         self.next_slot.get_or_insert(slot);
+        self.mark_if_held(slot);
         self.system.insert(slot, chunk.samples);
+    }
+
+    /// A slot that either source delivered while held is written nowhere.
+    fn mark_if_held(&mut self, slot: u64) {
+        if self.held {
+            self.held_slots.insert(slot);
+        }
     }
 
     fn drain(
@@ -1800,8 +1815,10 @@ impl DualSourceSlots {
             // A slot with neither source pads both stems.
             slot_stats.record(voice.is_some(), system.is_some());
             // Held (#36): the slot is consumed and written nowhere, so the stems stay
-            // aligned and continue with the first slot after Resume.
-            if !held {
+            // aligned and continue with the first slot after Resume. A slot with no audio
+            // has no arrival time, so the state now decides.
+            let slot_held = self.held_slots.remove(&slot) || (held && voice.is_none() && system.is_none());
+            if !slot_held {
                 writers.write_slot(&padded_slot(voice), &padded_slot(system), live_tx)?;
             }
             slot += 1;
@@ -2026,6 +2043,7 @@ fn record_to_wav_dual_source(
         crate::streaming::refresh_mic_mute_from_sentinel();
 
         let held = capture_held();
+        slots.held = held;
         match safety_check_for_turn(&mut safety_guard, held, audio_level, || {
             detect_active_call_app(config).is_some()
         }) {
@@ -4876,6 +4894,7 @@ mod tests {
         // Slots 0-3 before the hold, 4-8 held, 9-11 after it. The value names the slot.
         for index in 0..12u64 {
             let held = (4..9).contains(&index);
+            slots.held = held;
             let value = (index + 1) as f32 / 64.0;
             slots.queue_voice(slot_chunk(index, value, SourceRole::Voice), false);
             slots.queue_system(slot_chunk(index, -value, SourceRole::Call));
@@ -4898,6 +4917,34 @@ mod tests {
             assert!((voice[i] - to_i16(value)).abs() <= 1, "voice slot {slot}: {}", voice[i]);
             assert!((system[i] - to_i16(-value)).abs() <= 1, "system slot {slot}: {}", system[i]);
         }
+    }
+
+    /// #36: the hold follows the time the audio arrived, not the time it is written. The
+    /// voice source lags, so held slots are still waiting at Resume and audio from before
+    /// Hold is still waiting at Hold.
+    #[cfg(feature = "streaming")]
+    #[test]
+    fn a_hold_follows_arrival_when_the_voice_source_lags() {
+        use crate::streaming::SourceRole;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.wav");
+        let mut writers = DualCaptureWriters::new(&path).unwrap();
+        let mut stats = DualSlotStats::default();
+        let mut slots = DualSourceSlots::default();
+        // The system source delivers slots 0-5 on time: 0-1 before Hold, 2-3 held, 4-5 after.
+        for index in 0..6u64 {
+            slots.held = (2..4).contains(&index);
+            slots.queue_system(slot_chunk(index, -0.5, SourceRole::Call));
+        }
+        // The voice source catches up after Resume, and only then are the slots written.
+        slots.held = false;
+        for index in 0..6u64 {
+            slots.queue_voice(slot_chunk(index, 0.5, SourceRole::Voice), false);
+        }
+        slots.flush_through(slots.last_slot(), &mut writers, &None, &mut stats, false).unwrap();
+        let (written, _) = writers.finalize().unwrap();
+        assert_eq!(written, 4 * DUAL_SOURCE_SLOT_SAMPLES as u64, "slots 2 and 3 are not recorded");
+        assert!(slots.held_slots.is_empty(), "a written slot leaves no mark");
     }
 
     /// #36: the single-source writer drains its queue while held and writes nothing.

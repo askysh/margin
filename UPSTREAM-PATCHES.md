@@ -626,9 +626,14 @@ names.
   dual-source mixer skips `write_slot` for both stems, so they stay aligned. The safety
   guard counts no silence and no call-ended time while held, and still checks the time and
   disk limits. The level reads 0.
+- **Dual source:** a slot is held when either source delivers it while held
+  (`DualSourceSlots::held_slots`), not when it is written. A slot waits for both sources,
+  up to 8 s when the voice source lags (#37), so the state at write time would record held
+  audio after Resume. A slot that neither source delivered follows the state at write time.
 - **Why:** D105. The recording skips the held span, so the duration, rolling transcription
   and the final pass agree with no change to them.
 - **Tests:** `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
+  `a_hold_follows_arrival_when_the_voice_source_lags`,
   `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`.
 
 ## 37. A voice watchdog restarts a stalled or zeroed mic
