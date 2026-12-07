@@ -6,7 +6,8 @@
 //! 2-minute summary limit on hidden reasoning, so the summary fails. Ollama turns this off
 //! with `"think": false` in the request body, and an Ollama Modelfile cannot set it. So for
 //! the length of one call Margin points core's `ollama_url` at this forwarder. It adds
-//! `keep_alive` and, when "Answer without thinking first" is on, `"think": false` to the
+//! `keep_alive`, a `num_ctx` that fits core's summary chunks (D117) and, when "Answer
+//! without thinking first" is on, `"think": false` to the
 //! JSON body of `/api/generate` and `/api/chat`, and passes every other request through
 //! unchanged. UPSTREAM-PATCHES.md asks core for `ollama_think` and `ollama_keep_alive`
 //! keys. This module goes away when core has them.
@@ -28,6 +29,13 @@ pub const KEEP_ALIVE: &str = "30m";
 /// client disconnects, so the forwarder gives up a little earlier, and a timed-out summary
 /// does not leave the model busy for the next try.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(115);
+
+/// The context window asked of Ollama (D117). Core sends no `num_ctx`, so Ollama ran
+/// qwen3.5:4b at 4096 tokens and cut each summary chunk to about 2050 evaluated tokens.
+/// Core's chunks are 16000 characters, and a speaker-labelled transcript runs about 2.9
+/// characters per token, so a chunk is about 5500 tokens plus the prompt and the answer.
+/// At 16384 the whole 7032-token test meeting was evaluated.
+pub const NUM_CTX: u64 = 16384;
 
 /// A running forwarder. It stops when dropped.
 pub struct Forwarder {
@@ -72,9 +80,9 @@ pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder>
     }
 }
 
-/// The request body for a model path and a JSON object body, with `keep_alive` added and,
-/// with `think_off`, `"think": false` added. A key the caller set stays as it is. Any other
-/// body comes back unchanged.
+/// The request body for a model path and a JSON object body, with `keep_alive` and
+/// `options.num_ctx` added and, with `think_off`, `"think": false` added. A key the caller
+/// set stays as it is. Any other body comes back unchanged.
 pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
     let path = path.split('?').next().unwrap_or(path);
     if !MODEL_PATHS.contains(&path) {
@@ -82,12 +90,23 @@ pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
     }
     match serde_json::from_slice::<serde_json::Value>(body) {
         Ok(serde_json::Value::Object(mut map)) => {
-            let before = map.len();
-            map.entry("keep_alive").or_insert_with(|| KEEP_ALIVE.into());
-            if think_off {
-                map.entry("think").or_insert(serde_json::Value::Bool(false));
+            let mut changed = false;
+            if !map.contains_key("keep_alive") {
+                map.insert("keep_alive".into(), KEEP_ALIVE.into());
+                changed = true;
             }
-            if map.len() == before {
+            if think_off && !map.contains_key("think") {
+                map.insert("think".into(), serde_json::Value::Bool(false));
+                changed = true;
+            }
+            match map.entry("options").or_insert_with(|| serde_json::json!({})) {
+                serde_json::Value::Object(options) if !options.contains_key("num_ctx") => {
+                    options.insert("num_ctx".into(), NUM_CTX.into());
+                    changed = true;
+                }
+                _ => {}
+            }
+            if !changed {
                 return body.to_vec();
             }
             serde_json::to_vec(&map).unwrap_or_else(|_| body.to_vec())
@@ -160,6 +179,7 @@ mod tests {
         assert_eq!(v["think"], false);
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["model"], "qwen3.5:4b");
+        assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         let chat: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat?x=1", br#"{"model":"m","messages":[]}"#, true)).unwrap();
         assert_eq!(chat["think"], false);
         assert_eq!(chat["keep_alive"], KEEP_ALIVE);
@@ -173,12 +193,22 @@ mod tests {
     }
 
     #[test]
-    fn with_thinking_allowed_only_keep_alive_is_added() {
+    fn with_thinking_allowed_think_is_not_added() {
         let v: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"model":"m"}"#, false)).unwrap();
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
+        assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         assert!(v.get("think").is_none(), "the model may think first");
-        let body = br#"{"model":"m","keep_alive":"5m"}"#;
+        let body = br#"{"model":"m","keep_alive":"5m","options":{"num_ctx":8192}}"#;
         assert_eq!(rewrite("/api/generate", body, false), body.to_vec(), "nothing to add leaves the bytes as they were");
+    }
+
+    #[test]
+    fn num_ctx_joins_the_callers_options_and_never_replaces_its_own() {
+        let v: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"model":"m","options":{"temperature":0.2}}"#, true)).unwrap();
+        assert_eq!(v["options"]["num_ctx"], NUM_CTX);
+        assert_eq!(v["options"]["temperature"], 0.2, "the caller's other options stay");
+        let own: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat", br#"{"model":"m","options":{"num_ctx":4096}}"#, true)).unwrap();
+        assert_eq!(own["options"]["num_ctx"], 4096, "a caller's own num_ctx stays");
     }
 
     /// A stand-in for Ollama that answers with the body it received.

@@ -2706,3 +2706,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   the body that `ollama_proxy.rs` rewrites, and measure a 60-minute meeting. The output of
   the run is at
   `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/b3/summarized.md`.
+- Follow-up done (7 Dec 2026, on `feature/v2-integrated`): the forwarder now adds
+  `options.num_ctx` = 16384 (`ollama_proxy::NUM_CTX`) to every request that has none, and
+  keeps a caller's own `num_ctx` and other options. Unit tests pass (EVIDENCE). Not yet
+  re-run on a real meeting with `ollama ps` (UNKNOWN whether the 16384 window costs more
+  time or memory on this Mac). The 60-minute measurement is still open.

@@ -89,6 +89,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- Summaries made with Ollama no longer lose part of a long meeting: Margin asks Ollama for
+  a 16384-token window instead of its default 4096, which cut each part of the transcript
+  short without saying so (D117).
 - A microphone that stops delivering sound during a call, or sends only silence, is
   restarted, also when the silent-microphone warning shows. Seen with a Bluetooth headset
   (D109).

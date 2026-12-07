@@ -47,6 +47,10 @@ names.
   Ollama unloads the model 5 minutes after a call, and the next meeting's summary waits for
   the load. Core's own prewarm (`ollama.rs`) sends `"10m"`, but the summary calls send
   nothing.
+- **Also:** send `options.num_ctx` big enough for a chunk. Core's 4000-token chunks are
+  counted at 4 characters per token, but a labelled transcript runs about 2.9, so a chunk
+  is about 5500 tokens and Ollama's default 4096 window cuts it without an error (D117).
+  Margin's forwarder sends 16384 until core does.
 
 ## 4. Rename a speaker in the Markdown itself
 - **Where:** `crates/core/src/overlays.rs` (`write_speaker_confirmation`) and the CLI's
