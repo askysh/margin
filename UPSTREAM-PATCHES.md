@@ -608,3 +608,32 @@ names.
   this commit: #34's doc says a padded chunk may pass 45 s by up to twice the padding, and
   its test asserts that bound. The `write_rttm` doc names the real file,
   `<meeting>.diarization.rttm`.
+
+## 36. Hold: the capture keeps its streams open and writes nothing
+- **In Margin's vendored core** (v0.34.2). Margin-only: upstream has no hold.
+- **Where:** `crates/core/src/capture.rs` `set_capture_held`, `capture_held`,
+  `safety_check_for_turn`, `CaptureWriterPump::start` (a `held` function), `flush_through`
+  (a `held` flag), `record_to_wav_with_lifecycle` (clears the flag at start).
+- **What:** while held, the single-source pump drains and drops its samples, and the
+  dual-source mixer skips `write_slot` for both stems, so they stay aligned. The safety
+  guard counts no silence and no call-ended time while held, and still checks the time and
+  disk limits. The level reads 0.
+- **Why:** D105. The recording skips the held span, so the duration, rolling transcription
+  and the final pass agree with no change to them.
+- **Tests:** `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
+  `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`.
+
+## 37. A voice watchdog restarts a stalled or zeroed mic
+- **In Margin's vendored core** (v0.34.2). Margin-only.
+- **Where:** `crates/core/src/capture.rs` `DualSourceSlots::voice_lag`, `voice_zero_run`
+  (counted before the mute fill), `VoiceWatchdog`, `VoiceFault`, `log_voice_restart`,
+  `request_source_restart`, and the dual loop's restart condition.
+- **What:** the streams restart when the voice source lags 80 slots (8 s) behind the call
+  audio or delivers 100 slots (10 s) of digital zeros. The first restart waits 30 s, the
+  wait doubles up to 600 s, and it resets after 60 s healthy. A host can ask for one
+  restart with `request_source_restart`. Each restart writes `voice_source_restarted` to the
+  capture log.
+- **Why:** D109. A voice stream that stops delivering freezes the mixer's safe slot, and
+  cpal reports no error for it, so before this nothing restarted it.
+- **Tests:** `capture::tests::the_slots_measure_a_stalled_and_a_zeroed_voice_source`,
+  `the_voice_watchdog_restarts_and_backs_off`.

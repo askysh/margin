@@ -29,6 +29,17 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Settings → Transcription and setup add the Hindi + English model with a file chooser.
   Margin checks the file, copies it into the models folder, and shows whether it is added,
   ready or not a whole model (D104).
+- Hold and Resume on the recording chip, in the live view and in the menu bar. Nothing is
+  recorded while on hold, and the note lists each hold under *Held* with its clock times
+  (D105).
+- Mute your microphone during a call, from the chip, the live view or the menu bar. The
+  call audio is still recorded, and the silent-microphone warning stays quiet while you
+  are muted (D106).
+- Snap the shared screen from the chip or the live view. The image and its text go in the
+  note under *Screens*, and the images sit in a folder beside the meeting file. *Snap the
+  shared screen when it changes* in Settings → Recording does it by itself, at most every
+  20 seconds. Off by default. Margin asks for Screen Recording on the first snap, and
+  Settings → Permissions shows it (D107, D108).
 
 ### Changed
 
@@ -59,6 +70,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A microphone that stops delivering sound during a call, or sends only silence, is
+  restarted, also when the silent-microphone warning shows. Seen with a Bluetooth headset
+  (D109).
 - Search excerpts no longer show `**`, `__` and backticks.
 - The ruling of the notes now sits under each line of text, also under the placeholder.
 - Lines that Whisper makes up on silence or noise are removed from a new meeting's
