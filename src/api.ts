@@ -422,6 +422,16 @@ export interface JobFacts {
 export interface SearchHit {
   path: string;
   excerpt: string;
+  /** Search by meaning found this meeting (D116). Hits then come in rank-fusion order, not by date. */
+  by_meaning?: boolean;
+}
+
+/** Search by meaning (D115). `indexing` is [checked, total] while the index catches up. */
+export interface MeaningView {
+  on: boolean;
+  helper: boolean;
+  model: boolean;
+  indexing: [number, number] | null;
 }
 
 /** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
@@ -486,6 +496,10 @@ export const api = {
   knowledgeReview: () => invoke<KnowledgeReview>("knowledge_review"),
   knowledgeDecide: (id: string, accept: boolean, text: string | null) => invoke<KnowledgeReview>("knowledge_decide", { id, accept, text }),
   knowledgeMerge: (from: string, into: string) => invoke<KnowledgeReview>("knowledge_merge", { from, into }),
+  meaningState: () => invoke<MeaningView>("meaning_state"),
+  setMeaningSearch: (on: boolean) => invoke<MeaningView>("set_meaning_search", { on }),
+  /** Downloads the meaning model. Call it only from the Download button (D115). */
+  downloadMeaningModel: () => invoke<MeaningView>("download_meaning_model"),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
   renameSpeaker: (path: string, label: string, name: string, rememberVoice: boolean) =>

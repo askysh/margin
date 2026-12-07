@@ -6,6 +6,7 @@ import { DownloadProgress, MODEL_CHOICES, useLocalModel } from "./Models";
 import { HINGLISH, localModelLine } from "../localModel";
 import { SummaryChoice } from "./SummaryChoice";
 import { KnowledgeReview } from "./KnowledgeReview";
+import { MeaningSearch } from "./MeaningSearch";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
@@ -360,6 +361,7 @@ export function KnowledgeSection({ s, save, notify }: SettingsView) {
         />
       </Card>
       {s.knowledge_enabled && <KnowledgeReview notify={notify} />}
+      <MeaningSearch />
       <Card title="After each meeting">
         <TextRow
           id="set-post-record"

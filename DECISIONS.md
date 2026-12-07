@@ -2417,3 +2417,47 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   the name, so a name that core resolves to another slug is not merged. Decisions are kept
   by a hash of the source, the person and the fact text, so a fact whose text changes
   comes back for review.
+
+### D115. Search by meaning: core's embed worker as a helper, off until you turn it on
+- New fact: core has semantic search (`semantic`, `semantic_search`) that runs
+  EmbeddingGemma through a separate helper, `minutes-embed-worker`. The helper is upstream's
+  `crates/embed-worker`. Its build downloads and builds a pinned llama.cpp (tag b11889)
+  with cmake. A release build here took 2 m 34 s and gives a 10.7 MB binary. The model is
+  309,855,520 bytes, and core checks its sha256 when it installs it.
+- Options: bundle the helper through tauri's `externalBin` now, or ship the code with the
+  helper found through `MINUTES_EMBED_WORKER` or beside the app binary, and ask first.
+- Pick: **ship the code, ask before bundling.** C5 needs the maintainer's approval,
+  because bundling adds a native llama.cpp build (cmake and the network at build time) to
+  every release and about 11 MB to the app.
+  - `scripts/build-embed-worker.sh` builds the helper from the upstream commit that
+    `vendor/minutes-core/Cargo.toml` names, into `src-tauri/binaries/` under the sidecar
+    name. `tauri.conf.json` does not list it, because tauri then needs the file for every
+    build (INFERENCE from the two Swift sidecars, which are listed and always built).
+    Approval means one more `externalBin` line and a step in the release build.
+  - Settings → Knowledge → *Search by meaning* is off by default. The model downloads only
+    from its Download button, and a good download turns the switch on. The switch refuses
+    to turn on without the helper and the model, and says which is missing.
+  - With the switch on, Margin brings core's index up to date at start, after each meeting
+    is ready and after another app changes a meeting file (D111). Core keeps one helper
+    process warm for all searches. The index and the model stay on this computer.
+- Tested: core's two real-worker tests pass with the helper built here and the downloaded
+  model (`real_worker_ranks_the_meant_document_first`,
+  `real_sync_and_search_follow_content_and_sensitivity`). Margin's own path from the
+  switch to a fused result is tested with a fake meaning list, not with the real helper.
+- No new dependency in Margin's Cargo.lock: `semantic` and `semantic_search` are already in
+  the vendored core.
+
+### D116. Hybrid search: word hits and meaning hits by reciprocal rank fusion
+- New fact: Margin's word search is a substring search over whole files (D79, D93), not
+  core's FTS5 index. Core's semantic search gives a list ranked by cosine similarity.
+- Pick: **reciprocal rank fusion** with k = 60: score = sum of 1 / (k + rank) over the
+  lists that hold the meeting (Cormack, Clarke and Büttcher, "Reciprocal Rank Fusion
+  outperforms Condorcet and individual Rank Learning Methods", SIGIR 2009). Ties keep the
+  word list's order. RRF needs only ranks, so the two scores never have to be on one scale.
+  - The word side is Margin's substring search, with the typo search and the *Showing
+    results for* line unchanged. A meeting found only by meaning shows *by meaning*, and
+    the sidebar then shows one *Best matches* group in fused order in place of the date
+    groups. Word hits keep their excerpts.
+  - Meaning hits are the top 10 above a cosine floor of 0.3. The floor is not measured on
+    real meetings. It only keeps unrelated meetings out of a short library.
+  - With the switch off, or with no helper or model, search is word search only, as before.

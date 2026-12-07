@@ -9,6 +9,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
+  thing in other words, ranked together with word matches. Off by default. The model
+  (about 310 MB) downloads only when you click Download. It needs a helper that release
+  builds do not have yet (D115, D116).
 - Settings → Knowledge → Review: facts that Margin is not sure of wait for Accept, Edit or
   Reject before they go into the wiki, and names that may be one person can be merged on a
   click (D114).
