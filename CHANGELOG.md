@@ -9,6 +9,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
+  library. The meeting compares both versions and keeps the one you pick. The other goes
+  to the Trash (D112).
 - A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
   once. With unsaved notes, Margin asks "Changed on disk. Reload?" and saves nothing until
   you answer (D111).

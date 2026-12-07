@@ -2350,3 +2350,22 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - `notify` goes into Margin's Cargo.toml at "8.2", the release minutes-core already locks.
 - Not measured: how a large Drive folder behaves with FSEvents. The library list cache
   (by size and time) keeps the reread cheap.
+
+### D112. Sync conflict copies: a badge, a compare, and keep one
+- New fact: Google Drive keeps both versions when a meeting file changes on two computers:
+  `<name>.md` and `<name> (1).md`, then ` (2)`. Margin listed both with the same title,
+  and nothing said which was which.
+- Pick (`conflicts.rs`): a file is a conflict copy when its name ends in ` (N).md`, N from 1
+  to 99 with no leading zero, and `<name>.md` is beside it. A numbered name with no
+  original is a real name ("Plan (2)"). The check runs at each read of the library and the
+  meeting, not from the list cache, because the original can go.
+- The library row says *conflict copy*. The meeting view says *Conflict copy* and offers
+  *Compare*: both files in full, side by side, with their change times, and the parts that
+  differ (the frontmatter, and each section by heading).
+- *Keep the original* moves the copy to the Trash. *Keep this copy* moves the original
+  `.md` to the Trash and renames the copy to the original's name, so the audio, the job
+  record and links still find the meeting. Only the `.md` goes: the audio belongs to the
+  meeting that stays. Each asks first. The Trash step comes before the rename, so a failed
+  rename leaves both texts: one in the Trash, one under the numbered name. Nothing is
+  deleted for good (D10).
+- Not done: iCloud's `<name> 2.md` form. Its rule differs, and no copy was seen to check it.

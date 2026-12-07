@@ -236,6 +236,11 @@ export default function App() {
     setSelection({ type: "home" });
     refreshMeetings();
   }, [refreshMeetings]);
+  // A conflict copy resolved in the meeting view opens the meeting that stays (D112).
+  const showMeeting = useCallback((path: string) => {
+    setSelection({ type: "meeting", path });
+    refreshMeetings();
+  }, [refreshMeetings]);
   // Stable, because Sidebar is memoised against the ticking clock. In a narrow window a
   // pick in the drawer also closes it, so the meeting shows.
   const select = useCallback((s: Selection) => {
@@ -458,6 +463,7 @@ export default function App() {
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
+              onOpen={showMeeting}
               job={finishing}
               onPerson={setPerson}
             />

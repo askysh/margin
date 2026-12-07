@@ -140,6 +140,8 @@ export interface MeetingSummary {
   status: string | null;
   snippet: string;
   people: string[];
+  /** The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md` (D112). */
+  conflict_of?: string | null;
 }
 
 export interface Turn {
@@ -246,6 +248,22 @@ export interface Backends {
   claude_path: string | null;
   ollama_running: boolean;
   ollama_models: string[];
+}
+
+/** One file of a sync conflict pair (D112). */
+export interface ConflictSide {
+  path: string;
+  name: string;
+  text: string;
+  modified: string | null;
+  bytes: number;
+}
+
+export interface ConflictPair {
+  original: ConflictSide;
+  copy: ConflictSide;
+  /** Section headings that differ, and "Frontmatter". Empty when the files are the same. */
+  differs: string[];
 }
 
 /** The `meetings-changed` event: meeting files that another app changed, added or removed (D111). */
@@ -444,6 +462,8 @@ export const api = {
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
   search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
+  conflictPair: (path: string) => invoke<ConflictPair>("conflict_pair", { path }),
+  keepConflict: (path: string, keepCopy: boolean) => invoke<string>("keep_conflict", { path, keepCopy }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
   renameSpeaker: (path: string, label: string, name: string, rememberVoice: boolean) =>

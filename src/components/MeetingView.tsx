@@ -11,6 +11,7 @@ import { ActionItems } from "./ActionItems";
 import { AudioPlayer, type AudioHandle } from "./AudioPlayer";
 import { MoreMenu } from "./MoreMenu";
 import { CopyMenu } from "./CopyMenu";
+import { ConflictPanel } from "./ConflictPanel";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
@@ -26,12 +27,14 @@ interface Props {
   job: Job | null;
   /** Show the meetings this person was in. */
   onPerson?: (name: string) => void;
+  /** Open another meeting: the one that stays after a conflict copy is resolved (D112). */
+  onOpen?: (path: string) => void;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, onOpen }: Props) {
   const processing = !!job;
   const [m, setM] = useState<MeetingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -347,6 +350,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             </p>
           </div>
         )}
+
+        {m.conflict_of && !processing && <ConflictPanel path={path} notify={notify} onKept={(kept) => (onOpen ? onOpen(kept) : onDeleted())} />}
 
         {m.capture_notice && (
           <div className="callout">
