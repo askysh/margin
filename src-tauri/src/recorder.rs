@@ -355,15 +355,18 @@ impl Recorder {
         guard.as_ref().is_some_and(|a| !a.stopping && a.held_since.is_none() && a.snap_policy.due(now, hash))
     }
 
-    pub fn add_snap(&self, snap: crate::capturelog::Snap, hash: Option<u64>, now: Instant) {
+    /// False when the snapshot came too late to keep: Stop took the log, or Hold began while
+    /// the helper ran. The caller then deletes the image, so nothing from a held span or
+    /// after Stop stays on disk.
+    pub fn add_snap(&self, snap: crate::capturelog::Snap, hash: Option<u64>, now: Instant) -> bool {
         {
             let mut guard = self.active.lock().unwrap();
-            // A snapshot that lands after Stop took the log stays in the folder, unlisted.
-            let Some(a) = guard.as_mut().filter(|a| !a.stopping) else { return };
+            let Some(a) = guard.as_mut().filter(|a| !a.stopping && a.held_since.is_none()) else { return false };
             a.snap_policy.kept(now, hash);
             a.snaps.push(snap);
         }
         events::emit("recorder", self.view());
+        true
     }
 
     pub fn start(&self, kind: Kind, title: Option<String>) -> Result<RecorderView, String> {

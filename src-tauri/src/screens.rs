@@ -191,8 +191,13 @@ pub fn snap_now() -> Result<Snap, String> {
     take(&[]).map_err(|e| e.text())
 }
 
+/// One snap at a time. The name is picked before the helper writes the image, up to 20 s
+/// later, so a toolbar Snap and an auto-capture in the same second would get the same name.
+static TAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Capture, keep the image, and give the snapshot to the recorder.
 fn take(apps: &[String]) -> Result<Snap, SnapError> {
+    let _one_at_a_time = TAKING.lock().unwrap_or_else(|e| e.into_inner());
     let (dir, at_secs) = recorder().snap_target().map_err(SnapError::Failed)?;
     std::fs::create_dir_all(&dir).map_err(|e| SnapError::Failed(e.to_string()))?;
     let now = Local::now();
@@ -206,7 +211,10 @@ fn take(apps: &[String]) -> Result<Snap, SnapError> {
         title: answer.title.unwrap_or_default(),
         text: answer.text.unwrap_or_default(),
     };
-    recorder().add_snap(snap.clone(), answer.hash.as_deref().and_then(parse_hash), Instant::now());
+    if !recorder().add_snap(snap.clone(), answer.hash.as_deref().and_then(parse_hash), Instant::now()) {
+        let _ = std::fs::remove_file(dir.join(&snap.file));
+        return Err(SnapError::Failed("The recording stopped or went on hold before the snapshot was ready.".into()));
+    }
     Ok(snap)
 }
 
