@@ -2271,15 +2271,16 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   pieces. With core's defaults it accepts all of them. Before padding goes on, the span
   check of UPSTREAM-PATCHES #34 must be measured on real recordings, or rolling work is
   thrown away at Stop.
-- Measurement (7 Dec 2026, 12:55 to 15:45 IST): the runs are done, scoring is pending. Each
-  of 10 runs (5 variants on AMI ES2004a, 17.5 min, and TS3003a, 25.1 min) went through the
+- Measurement (7 Dec 2026, 12:55 to 15:45 IST, scored at 15:55): the runs are done and
+  scored. Each of 10 runs (5 variants on AMI ES2004a, 17.5 min, and TS3003a, 25.1 min) went through the
   release build's `margin --dev process` in its own sandbox: `large-v3-turbo`, no summary,
   `community-1` with `write_rttm = true`. The transcripts (`.md`) and raw segments
   (`.diarization.rttm`) are kept under
   `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/<variant>/`, with each
-  run's config and log under `measure/sbx/<variant>-<meeting>/`. No WER or DER was
-  computed: scoring needs Node, which this session may not run. The exact commands and the
-  RTTM script (`measure/rttm-der.mjs`, never run) are in `CHECKS-PENDING.md`.
+  run's config and log under `measure/sbx/<variant>-<meeting>/`. A later session scored
+  each variant folder with Margin Desk's `bench/run.mjs --ami <AMI annotations> --meetings
+  <variant folder>` (its normaliser drops fillers and expands contractions, and leaves
+  numbers as they are).
 
   | Variant | Settings | Applied? |
   |---|---|---|
@@ -2302,15 +2303,34 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
     average on this Mac went from 3 to 150 while other agents compiled. The first attempt
     inside the Bash sandbox crashed at once (Metal could not allocate a buffer), so every
     run was made outside it.
+  - Scores (EVIDENCE, `bench/run.mjs`). WER over 2676 (ES2004a) and 2521 (TS3003a)
+    reference words, content WER without backchannels, and RTTM strict DER with UNKNOWN
+    dropped:
 
-  Decision: no change, the values stay at 4.0 / 0 ms / off until the runs are scored. The
-  rule for changing them is fixed ahead of the scoring: change a default only if WER
-  improves on BOTH meetings and RTTM strict DER gets no more than 1 point worse on either.
-  Turning padding on also needs a live rolling check first that shows no loss (the span
-  check of UPSTREAM-PATCHES #34). Conditioning needs its own runs on a build where the
-  setting applies.
-- To do: measure on AMI with v0.34.2, set the pair and the switch from the result, and add
-  the line under *Names and words to spell right* that the word list turns conditioning
+    | Variant | WER ES2004a | WER TS3003a | Pooled WER | Pooled content WER | RTTM strict DER ES2004a / TS3003a |
+    |---|---|---|---|---|---|
+    | base | 26.9% | 26.9% | 26.9% | 25.2% | 32.2% / 33.3% |
+    | c25p300 | 25.0% | 23.7% | 24.4% | 22.5% | 32.2% / 33.3% |
+    | c3p300 | 25.3% | 24.8% | 25.1% | 23.2% | 32.2% / 33.3% |
+
+    `ctx0` and `c25p300ctx0` score the same as base and c25p300, because their transcripts
+    are the same. The RTTM files of every variant are byte for byte the same as base:
+    diarization reads the whole stem and does not use the chunker, so DER cannot move.
+    Padding cuts deletions (TS3003a: 403 to 282) and adds insertions (73 to 129).
+  - The runs are deterministic: the two pairs that ran the same settings (ctx0 and base,
+    c25p300ctx0 and c25p300) wrote the same transcript on both meetings. So the gain of
+    c25p300 (1.9 and 3.2 points) is not noise between runs. It is still 2 meetings of 1 corpus.
+
+  Decision: no change yet, the values stay at 4.0 / 0 ms / off. Against the rule fixed
+  before the scoring, c25p300 passes the WER leg (better on both meetings) and the DER leg
+  (no change). It does not pass the padding leg: the live rolling check that shows no loss
+  (the span check of UPSTREAM-PATCHES #34) was not run, and the 1 Dec synthetic test above
+  lost 5 of 7 rolling pieces with a 300 ms pad. c25p300 is the candidate. It goes in when
+  that check passes on real recordings. Conditioning needs its own runs on a build where
+  the setting applies.
+- To do: run the live rolling check with c25p300 and set the pair from it. Measure
+  conditioning on a build with `NO_TEXT_CONTEXT = true`, set the switch from the result, and
+  add the line under *Names and words to spell right* that the word list turns conditioning
   back on.
 
 ### D104. The Hindi + English model gets a file chooser in Settings and setup
