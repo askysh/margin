@@ -1,0 +1,198 @@
+//! Conflict copies that a sync client leaves in the meetings folder (D112).
+//!
+//! When the same meeting changes on two computers, Google Drive keeps both: the file, and
+//! `<name> (1).md` beside it, then ` (2)` and so on. Margin lists both as meetings, with
+//! the same title. This finds such copies, shows both files side by side, and keeps the
+//! one you pick. The other goes to the Trash. Nothing is deleted for good.
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// Drive numbers copies from 1. A larger number is almost surely part of a real name.
+const MAX_COPY: u32 = 99;
+
+/// The file that `path` is a conflict copy of: `<name> (N).md` with `<name>.md` beside it.
+/// None for any other file, and for a numbered name whose original is not there (a meeting
+/// that is really called "Plan (2)").
+pub fn original_of(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".md")?;
+    let open = stem.rfind(" (")?;
+    let number = stem[open + 2..].strip_suffix(')')?;
+    if number.is_empty() || number.starts_with('0') || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if number.parse::<u32>().ok().filter(|n| (1..=MAX_COPY).contains(n)).is_none() || open == 0 {
+        return None;
+    }
+    let original = path.with_file_name(format!("{}.md", &stem[..open]));
+    original.is_file().then_some(original)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Side {
+    pub path: String,
+    pub name: String,
+    pub text: String,
+    /// Last change, RFC 3339, local time.
+    pub modified: Option<String>,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Pair {
+    pub original: Side,
+    pub copy: Side,
+    /// Section headings whose text differs, in the original's order, then the copy's.
+    /// "Frontmatter" when the frontmatter differs. Empty when the files are the same.
+    pub differs: Vec<String>,
+}
+
+fn side(path: &Path) -> Result<Side, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let meta = std::fs::metadata(path).ok();
+    Ok(Side {
+        path: path.display().to_string(),
+        name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        modified: meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
+        bytes: meta.map_or(text.len() as u64, |m| m.len()),
+        text,
+    })
+}
+
+/// Which parts of two meeting files differ.
+pub fn differing_parts(a: &str, b: &str) -> Vec<String> {
+    let (fm_a, body_a) = minutes_core::markdown::split_frontmatter(a);
+    let (fm_b, body_b) = minutes_core::markdown::split_frontmatter(b);
+    let mut out = Vec::new();
+    if fm_a != fm_b {
+        out.push("Frontmatter".to_string());
+    }
+    let (sa, sb) = (crate::library::sections(body_a), crate::library::sections(body_b));
+    let body_of = |list: &[crate::library::Section], heading: &str| list.iter().find(|s| s.heading == heading).map(|s| s.body.trim_end().to_string());
+    for heading in sa.iter().chain(sb.iter()).map(|s| s.heading.clone()) {
+        if !out.contains(&heading) && body_of(&sa, &heading) != body_of(&sb, &heading) {
+            out.push(heading);
+        }
+    }
+    out
+}
+
+/// Both files of a conflict copy, for the compare view.
+pub fn pair(copy: &Path) -> Result<Pair, String> {
+    crate::library::ensure_inside_output(copy)?;
+    let original = original_of(copy).ok_or("This file is not a conflict copy, or its original is gone.")?;
+    let (original, copy) = (side(&original)?, side(copy)?);
+    let differs = differing_parts(&original.text, &copy.text);
+    Ok(Pair { original, copy, differs })
+}
+
+/// Keeps one file of a conflict pair and moves the other to the Trash. Keeping the copy
+/// gives it the original's name, so links and the job record still find the meeting. The
+/// audio and other files beside the original belong to the meeting and stay.
+///
+/// The Trash step comes first. If the rename after it fails, both texts still exist: the
+/// original in the Trash and the copy under its numbered name.
+pub fn keep(copy: &Path, keep_copy: bool) -> Result<String, String> {
+    keep_with(copy, keep_copy, &|p| trash::delete(p).map_err(|e| e.to_string()))
+}
+
+/// `keep`, with the move to the Trash given, so a test can stand in for the real Trash.
+fn keep_with(copy: &Path, keep_copy: bool, to_trash: &dyn Fn(&Path) -> Result<(), String>) -> Result<String, String> {
+    crate::library::ensure_inside_output(copy)?;
+    let original = original_of(copy).ok_or("This file is not a conflict copy, or its original is gone.")?;
+    crate::fsutil::with_file_lock(&original, || {
+        if keep_copy {
+            to_trash(&original).map_err(|e| format!("Could not move the original to the Trash: {e}"))?;
+            std::fs::rename(copy, &original).map_err(|e| {
+                format!("The original is in the Trash, and the copy kept its name {} because it could not be renamed: {e}", copy.display())
+            })?;
+        } else {
+            to_trash(copy).map_err(|e| format!("Could not move the copy to the Trash: {e}"))?;
+        }
+        // The page reloads after this. The watcher must not ask about Margin's own change.
+        crate::fswatch::note_written_file(&original);
+        Ok(original.display().to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("margin-conflicts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_numbered_copy_is_found_only_beside_its_original() {
+        let dir = folder("names");
+        for f in ["Standup.md", "Standup (1).md", "Standup (2).md", "Plan (2).md", "Odd (0).md", "Odd.md", "Big (100).md", "Big.md", "x (1)", "x"] {
+            std::fs::write(dir.join(f), "---\ntitle: t\n---\n").unwrap();
+        }
+        assert_eq!(original_of(&dir.join("Standup (1).md")), Some(dir.join("Standup.md")));
+        assert_eq!(original_of(&dir.join("Standup (2).md")), Some(dir.join("Standup.md")));
+        assert_eq!(original_of(&dir.join("Standup.md")), None);
+        assert_eq!(original_of(&dir.join("Plan (2).md")), None, "a real name with a number and no original");
+        assert_eq!(original_of(&dir.join("Odd (0).md")), None);
+        assert_eq!(original_of(&dir.join("Big (100).md")), None);
+        assert_eq!(original_of(&dir.join("x (1)")), None, "not Markdown");
+        assert_eq!(original_of(&dir.join(" (1).md")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_differing_parts_are_named() {
+        let a = "---\ntitle: A\n---\n\n## Summary\n\nS\n\n## Notes\n\n- one\n\n## Transcript\n\n[A 0:00] hi\n";
+        let b = "---\ntitle: A\n---\n\n## Summary\n\nS\n\n## Notes\n\n- one\n- two\n\n## Transcript\n\n[A 0:00] hi\n";
+        assert_eq!(differing_parts(a, b), vec!["Notes".to_string()]);
+        assert!(differing_parts(a, a).is_empty());
+        let c = a.replace("title: A", "title: B").replace("## Summary\n\nS\n\n", "");
+        assert_eq!(differing_parts(a, &c), vec!["Frontmatter".to_string(), "Summary".to_string()]);
+    }
+
+    /// `keep` goes through the Trash, so it runs here only on files inside a sandbox
+    /// meetings folder (MARGIN_HOME), never the person's own.
+    fn sandbox_meetings() -> Option<PathBuf> {
+        let home = std::env::var_os("MARGIN_HOME")?;
+        let out = crate::library::output_dir();
+        out.starts_with(&home).then_some(out)
+    }
+
+    #[test]
+    fn keeping_one_file_trashes_the_other_and_never_deletes() {
+        let Some(out) = sandbox_meetings() else {
+            eprintln!("skipped: MARGIN_HOME is not set, so the meetings folder may be real");
+            return;
+        };
+        std::fs::create_dir_all(&out).unwrap();
+        let tag = std::process::id();
+        let original = out.join(format!("Sync {tag}.md"));
+        let copy = out.join(format!("Sync {tag} (1).md"));
+        let audio = original.with_extension("wav");
+        std::fs::write(&original, "---\ntitle: o\n---\n\n## Notes\n\nold\n").unwrap();
+        std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnew\n").unwrap();
+        std::fs::write(&audio, b"RIFF").unwrap();
+        let p = pair(&copy).unwrap();
+        assert_eq!(p.differs, vec!["Notes".to_string()]);
+        assert_eq!(keep(&copy, true).unwrap(), original.display().to_string());
+        assert!(!copy.exists());
+        assert!(std::fs::read_to_string(&original).unwrap().contains("new"), "the copy took the original's name");
+        assert!(audio.exists(), "the meeting's audio stays");
+
+        std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnewer\n").unwrap();
+        keep(&copy, false).unwrap();
+        assert!(!copy.exists());
+        assert!(std::fs::read_to_string(&original).unwrap().contains("new"));
+        assert!(keep(&copy, false).is_err(), "no copy left");
+        for f in [&original, &audio] {
+            let _ = trash::delete(f);
+        }
+    }
+}
