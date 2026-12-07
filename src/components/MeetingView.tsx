@@ -143,6 +143,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   useDebounced(notes, 600, (v) => {
     if (!diskChangedRef.current) saveNotes(v);
   });
+  // Leaving the meeting while the question shows must not drop the typed notes, so they
+  // win as they did before D111. Only the Notes section is written.
+  useEffect(() => () => {
+    if (diskChangedRef.current) saveNotes(notesNow.current);
+  }, []);
   function saveNotes(v: string) {
     if (!unsaved()) return;
     const upTo = edits.current;
