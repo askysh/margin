@@ -556,6 +556,8 @@ fn finish(job: &JobView, announce: bool) {
         return;
     }
     restore_notes(job, Path::new(output));
+    // Before the scrub and the summary read the file: the held spans and the snapshots.
+    crate::capturelog::apply(&job.id, Path::new(output));
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     // Only a job queued by this Margin and not cleaned yet: the first poll at launch passes

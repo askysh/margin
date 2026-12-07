@@ -5,6 +5,7 @@ mod audio;
 mod calendar_access;
 mod calendar_watch;
 mod calldetect;
+mod capturelog;
 mod capturenotice;
 mod capturewatch;
 mod chat;
@@ -186,6 +187,8 @@ fn main() {
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,
+            commands::tauri_cmds::hold_recording,
+            commands::tauri_cmds::set_mic_muted,
             commands::tauri_cmds::shrink_to_chip,
             commands::tauri_cmds::toggle_notepad,
             commands::tauri_cmds::chip_open_notes,

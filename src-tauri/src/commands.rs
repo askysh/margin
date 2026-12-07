@@ -330,6 +330,19 @@ pub mod ops {
         Ok(recorder().view())
     }
 
+    /// Hold (`held` true) or Resume, from the chip, the live view or the menu bar (D105).
+    pub fn hold_recording(held: bool) -> Res<RecorderView> {
+        if held {
+            recorder().hold()
+        } else {
+            recorder().resume()
+        }
+    }
+
+    pub fn set_mic_muted(muted: bool) -> Res<RecorderView> {
+        recorder().set_mic_muted(muted)
+    }
+
     pub fn set_draft_notes(text: String) -> Res<()> {
         recorder().set_notes(text);
         Ok(())
@@ -678,6 +691,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         // The bridge has no calendar, and it never opens a link in a browser.
         "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
         "recorder_view" => out(ops::recorder_view()),
+        "hold_recording" => out(ops::hold_recording(arg(a, "held")?)),
+        "set_mic_muted" => out(ops::set_mic_muted(arg(a, "muted")?)),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
         "chip_open_notes" => out(ops::chip_open_notes()),
@@ -770,6 +785,8 @@ pub mod tauri_cmds {
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
+    cmd!(hold_recording(held: bool) -> RecorderView);
+    cmd!(set_mic_muted(muted: bool) -> RecorderView);
     cmd!(shrink_to_chip() -> ());
     cmd!(toggle_notepad() -> ());
     cmd!(chip_open_notes() -> ());
