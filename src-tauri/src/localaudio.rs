@@ -232,11 +232,11 @@ fn pinned(meeting: &Path) -> bool {
 /// Every file in `local` with its last change, and whether a pinned meeting links it. The
 /// pin is read through the meetings' links, not from the file's name: a meeting renamed in
 /// Obsidian keeps its link but no longer matches the name of its audio.
-fn listed_for_cleanup(output: &Path, local: &Path) -> Vec<(PathBuf, SystemTime, bool)> {
-    let keep: std::collections::HashSet<PathBuf> = links(output, local)
-        .into_iter()
+fn listed_for_cleanup(local: &Path, linked: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, SystemTime, bool)> {
+    let keep: std::collections::HashSet<PathBuf> = linked
+        .iter()
         .filter(|(meeting, _)| pinned(meeting))
-        .flat_map(|(_, audio)| files_of(&audio))
+        .flat_map(|(_, audio)| files_of(audio))
         .filter_map(|p| p.canonicalize().ok())
         .collect();
     let mut files = Vec::new();
@@ -257,16 +257,34 @@ pub fn cleanup(cfg: &minutes_core::config::Config) -> usize {
     if !cfg.retention.auto_cleanup {
         return 0;
     }
-    let listed = listed_for_cleanup(&cfg.output_dir, &local_dir());
-    let mut removed = 0;
-    for path in expired(&listed, SystemTime::now(), cfg.retention.successful_audio_days) {
-        match std::fs::remove_file(&path) {
-            Ok(()) => removed += 1,
-            Err(error) => tracing::warn!(path = %path.display(), %error, "local audio cleanup"),
-        }
-    }
+    let removed = cleanup_in(&cfg.output_dir, &local_dir(), cfg.retention.successful_audio_days, SystemTime::now());
     if removed > 0 {
         tracing::info!(count = removed, "deleted old meeting audio on this Mac");
+    }
+    removed
+}
+
+/// The screen snapshots of a meeting go with its recording (D107). Core's cleanup finds
+/// them beside the audio it removed, and a moved recording is not beside its meeting, so
+/// the meeting is found through its link.
+fn cleanup_in(output: &Path, local: &Path, days: u32, now: SystemTime) -> usize {
+    let linked = links(output, local);
+    let meeting_of: std::collections::HashMap<&PathBuf, &PathBuf> = linked.iter().map(|(meeting, audio)| (audio, meeting)).collect();
+    let mut removed = 0;
+    for path in expired(&listed_for_cleanup(local, &linked), now, days) {
+        let real = path.canonicalize().ok();
+        if let Err(error) = std::fs::remove_file(&path) {
+            tracing::warn!(path = %path.display(), %error, "local audio cleanup");
+            continue;
+        }
+        removed += 1;
+        let Some(meeting) = real.as_ref().and_then(|r| meeting_of.get(r)) else { continue };
+        let screens = crate::capturelog::screens_dir_for(meeting);
+        if screens.is_dir() {
+            if let Err(error) = std::fs::remove_dir_all(&screens) {
+                tracing::warn!(path = %screens.display(), %error, "could not delete old screen snapshots");
+            }
+        }
     }
     removed
 }
@@ -397,11 +415,31 @@ mod tests {
         let other = recorded(&out, "Retro", "---\ntitle: Retro\n---\n");
         move_to(&other, &out, &local).unwrap().unwrap();
 
-        let listed = listed_for_cleanup(&out, &local);
+        let listed = listed_for_cleanup(&local, &links(&out, &local));
         let pin_of = |name: &str| listed.iter().find(|(p, _, _)| p.file_name().unwrap() == name).map(|(_, _, pin)| *pin);
         assert_eq!(pin_of("Standup.wav"), Some(true));
         assert_eq!(listed.iter().filter(|(_, _, pin)| *pin).count(), 2, "the recording and its stem");
         assert_eq!(pin_of("Retro.wav"), Some(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn old_moved_audio_takes_its_meetings_snapshots_with_it() {
+        let root = folder("expire");
+        let (out, local) = (root.join("Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&out).unwrap();
+        let meeting = recorded(&out, "Retro", "---\ntitle: Retro\n---\n");
+        move_to(&meeting, &out, &local).unwrap().unwrap();
+        let screens = crate::capturelog::screens_dir_for(&meeting);
+        std::fs::create_dir_all(&screens).unwrap();
+        std::fs::write(screens.join("103215.png"), b"png").unwrap();
+
+        let later = SystemTime::now() + Duration::from_secs(40 * 86_400);
+        assert_eq!(cleanup_in(&out, &local, 30, SystemTime::now()), 0, "nothing is old yet");
+        assert!(screens.is_dir());
+        assert_eq!(cleanup_in(&out, &local, 30, later), 2, "the recording and its stem");
+        assert!(!screens.exists(), "the snapshots went with the audio");
+        assert!(meeting.is_file(), "the transcript stays");
         let _ = std::fs::remove_dir_all(&root);
     }
 
