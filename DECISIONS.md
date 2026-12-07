@@ -2271,20 +2271,44 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   pieces. With core's defaults it accepts all of them. Before padding goes on, the span
   check of UPSTREAM-PATCHES #34 must be measured on real recordings, or rolling work is
   thrown away at Stop.
-- Measurement attempt (7 Dec 2026): not run. The first run died when the Mac slept, and the
-  retry started at 05:01 IST, after its 04:00 deadline. None of the variants ran on either
-  meeting, so there are no WER or RTTM DER numbers.
+- Measurement (7 Dec 2026, 12:55 to 15:45 IST): the runs are done, scoring is pending. Each
+  of 10 runs (5 variants on AMI ES2004a, 17.5 min, and TS3003a, 25.1 min) went through the
+  release build's `margin --dev process` in its own sandbox: `large-v3-turbo`, no summary,
+  `community-1` with `write_rttm = true`. The transcripts (`.md`) and raw segments
+  (`.diarization.rttm`) are kept under
+  `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/<variant>/`, with each
+  run's config and log under `measure/sbx/<variant>-<meeting>/`. No WER or DER was
+  computed: scoring needs Node, which this session may not run. The exact commands and the
+  RTTM script (`measure/rttm-der.mjs`, never run) are in `CHECKS-PENDING.md`.
 
-  | Variant | ES2004a | TS3003a |
+  | Variant | Settings | Applied? |
   |---|---|---|
-  | base (4.0 / 0 ms / conditioning on) | not run | not run |
-  | c25p300 (2.5 / 300 ms) | not run | not run |
-  | ctx0 (`n_max_text_ctx = 0`) | not run | not run |
+  | base | 4.0 / 0 ms / conditioning on | yes |
+  | c25p300 | 2.5 / 300 ms | yes, transcripts differ from base on both meetings |
+  | c3p300 | 3.0 / 300 ms | yes, transcripts differ from base and from c25p300 |
+  | ctx0 | `n_max_text_ctx = 0` | **no**, transcripts are identical to base |
+  | c25p300ctx0 | 2.5 / 300 ms and 0 | **no for the 0**, transcripts are identical to c25p300 |
 
-  Decision: no change, the values stay at 4.0 / 0 ms / off. The rule for changing them is
-  fixed ahead of the next run: WER must improve on both meetings, RTTM strict DER may get no
-  more than 1 point worse on either, and turning padding on also needs a live rolling check
-  that shows no loss.
+  - New fact (EVIDENCE: transcripts compared line by line, `pin_transcription_defaults`
+    read): a 0 in config.toml never reaches Whisper while `NO_TEXT_CONTEXT` is off. The
+    pin counts a 0 as Margin's own value and puts it back to core's default in memory,
+    and config.toml keeps the 0, which hides it. So `ctx0` and `c25p300ctx0` measured
+    base and c25p300 again, and say nothing about conditioning. Measuring it needs a
+    build with `NO_TEXT_CONTEXT = true`.
+  - Counts in the transcript sections (EVIDENCE, `wc`, not WER): ES2004a 197 lines
+    (base), 182 (c25p300), 181 (c3p300); TS3003a 227, 245, 246. Padding changes how the
+    speech is cut, as the pull request said, so the scores can differ.
+  - Wall time per run, 478 s to 959 s, is not comparable between variants: the load
+    average on this Mac went from 3 to 150 while other agents compiled. The first attempt
+    inside the Bash sandbox crashed at once (Metal could not allocate a buffer), so every
+    run was made outside it.
+
+  Decision: no change, the values stay at 4.0 / 0 ms / off until the runs are scored. The
+  rule for changing them is fixed ahead of the scoring: change a default only if WER
+  improves on BOTH meetings and RTTM strict DER gets no more than 1 point worse on either.
+  Turning padding on also needs a live rolling check first that shows no loss (the span
+  check of UPSTREAM-PATCHES #34). Conditioning needs its own runs on a build where the
+  setting applies.
 - To do: measure on AMI with v0.34.2, set the pair and the switch from the result, and add
   the line under *Names and words to spell right* that the word list turns conditioning
   back on.
