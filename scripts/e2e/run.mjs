@@ -1637,7 +1637,9 @@ await check("chip: draws the time, the level and silence from the recorder event
   await c.mouse.move(2, 2);
   await c.locator(".chip:not(.open)").waitFor();
   // Keyboard: Tab opens the controls, arrows move the chip, Escape gives the focus back.
-  await c.keyboard.press("Tab");
+  // WebKit's Tab skips buttons unless macOS keyboard navigation is on. Option+Tab reaches every
+  // control whatever the setting, so the check does not depend on this Mac's preferences.
+  await c.keyboard.press("Alt+Tab");
   await c.locator(".chip.open").waitFor();
   await c.keyboard.press("ArrowDown");
   await c.keyboard.press("Shift+ArrowUp");
