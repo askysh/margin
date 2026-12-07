@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type MeetingsChanged, type RecorderView } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
@@ -154,6 +154,13 @@ export default function App() {
       on<Job[]>("jobs", setJobs),
       // A summary changes the list's snippet, and can give an untitled meeting its title (D59).
       on<{ path: string; running: boolean }>("summary-status", (e) => !e.running && refreshMeetings()),
+      // Another app changed the meetings folder (D111). The open meeting reads its own file
+      // again, or asks first (MeetingView). One that is gone closes.
+      on<MeetingsChanged>("meetings-changed", ({ removed }) => {
+        refreshMeetings();
+        const sel = selectionRef.current;
+        if (sel.type === "meeting" && removed.includes(sel.path)) setSelection({ type: "home" });
+      }),
       on<{ job_id: string; path: string }>("meeting-ready", ({ job_id, path }) => {
         refreshMeetings();
         const sel = selectionRef.current;
@@ -227,6 +234,11 @@ export default function App() {
 
   const goHome = useCallback(() => {
     setSelection({ type: "home" });
+    refreshMeetings();
+  }, [refreshMeetings]);
+  // A conflict copy resolved in the meeting view opens the meeting that stays (D112).
+  const showMeeting = useCallback((path: string) => {
+    setSelection({ type: "meeting", path });
     refreshMeetings();
   }, [refreshMeetings]);
   // Stable, because Sidebar is memoised against the ticking clock. In a narrow window a
@@ -505,6 +517,7 @@ export default function App() {
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
+              onOpen={showMeeting}
               job={finishing}
               onPerson={setPerson}
             />

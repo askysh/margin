@@ -43,6 +43,10 @@ names.
   Add `summarization.ollama_timeout_secs`, defaulting to the current 120.
 - **Workaround:** Margin's error message names the cause and suggests a non-thinking model
   or Claude.
+- **Also:** send `"keep_alive"` from a new `summarization.ollama_keep_alive` key. Without it,
+  Ollama unloads the model 5 minutes after a call, and the next meeting's summary waits for
+  the load. Core's own prewarm (`ollama.rs`) sends `"10m"`, but the summary calls send
+  nothing.
 
 ## 4. Rename a speaker in the Markdown itself
 - **Where:** `crates/core/src/overlays.rs` (`write_speaker_confirmation`) and the CLI's
@@ -637,3 +641,21 @@ names.
   cpal reports no error for it, so before this nothing restarted it.
 - **Tests:** `capture::tests::the_slots_measure_a_stalled_and_a_zeroed_voice_source`,
   `the_voice_watchdog_restarts_and_backs_off`.
+
+## 38. A review list for knowledge facts, and person merges on request
+- **In Margin's vendored core** (v0.34.2). New module `knowledge_review.rs`, a
+  `knowledge.review` key (default `false`) and one call in `knowledge.rs`
+  `write_authorized_meeting`.
+- **Why:** a fact below `knowledge.min_confidence` (a person only mentioned, for example)
+  is counted in `facts_skipped` and then lost. A host has no way to let a person confirm
+  it. `entity_cluster` can tell that two names may be one person, but it is
+  `pub(crate)` and nothing can act on it.
+- **Patch:** with `knowledge.review = true`, each fact below the threshold is kept in
+  `<minutes_dir>/knowledge-review.json` (file-locked, written by rename). `pending`,
+  `decide` (accept with text, or reject) and `merge_people` are public. A decision and a
+  merge take effect through `refresh_after_source_change`, so the normal authorized write
+  retracts and rewrites the meeting's derivatives. An accepted fact is written at
+  `Explicit`. `suggest_person_merges` wraps the clustering and never merges. With the key
+  off, nothing is stored and the write is as upstream.
+- **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
+  through the wiki adapter.

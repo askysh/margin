@@ -2,6 +2,7 @@
 
 mod applespeech;
 mod audio;
+mod brain;
 mod calendar_access;
 mod calendar_watch;
 mod calldetect;
@@ -16,6 +17,7 @@ mod chip;
 #[path = "chip_off.rs"]
 mod chip;
 mod commands;
+mod conflicts;
 mod corecfg;
 #[cfg(test)]
 mod coresrc;
@@ -25,8 +27,11 @@ mod events;
 mod extras;
 mod frontmatter;
 mod fsutil;
+mod fswatch;
 mod jobfacts;
 mod library;
+mod localaudio;
+mod meaning;
 mod logs;
 mod models;
 #[cfg(target_os = "macos")]
@@ -133,6 +138,9 @@ fn main() {
             shortcut::refresh(&handle);
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
+            fswatch::start();
+            // The meaning index catches up with meetings changed while Margin was closed.
+            meaning::index_in_background();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
@@ -185,6 +193,8 @@ fn main() {
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::brain_state,
+            commands::tauri_cmds::pull_brain_model,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,
@@ -219,6 +229,14 @@ fn main() {
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
+            commands::tauri_cmds::conflict_pair,
+            commands::tauri_cmds::keep_conflict,
+            commands::tauri_cmds::knowledge_review,
+            commands::tauri_cmds::knowledge_decide,
+            commands::tauri_cmds::knowledge_merge,
+            commands::tauri_cmds::meaning_state,
+            commands::tauri_cmds::set_meaning_search,
+            commands::tauri_cmds::download_meaning_model,
             commands::tauri_cmds::reveal_in_finder,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,

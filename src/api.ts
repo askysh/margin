@@ -29,6 +29,8 @@ export interface Settings {
   rolling_transcription?: boolean;
   /** Ollama summaries answer without thinking first. On by default (D69). */
   ollama_fast?: boolean;
+  /** Move meeting audio out of the meetings folder to this Mac once it is ready. Off by default (D113). */
+  local_audio?: boolean;
   /** Core's speaker model set: Standard or Better (D72). */
   speaker_model?: "legacy" | "community-1";
   /** Core's knowledge wiki after each meeting, facts from the frontmatter only (D70). */
@@ -158,6 +160,8 @@ export interface MeetingSummary {
   status: string | null;
   snippet: string;
   people: string[];
+  /** The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md` (D112). */
+  conflict_of?: string | null;
 }
 
 export interface Turn {
@@ -266,6 +270,52 @@ export interface Backends {
   claude_path: string | null;
   ollama_running: boolean;
   ollama_models: string[];
+}
+
+/** A fact below the wiki's confidence threshold, waiting for Accept, Edit or Reject (D114). */
+export interface ReviewFact {
+  id: string;
+  meeting_path: string;
+  person_name: string;
+  text: string;
+  category: string;
+  confidence: string;
+  source_date: string;
+}
+
+export interface KnowledgeReview {
+  facts: ReviewFact[];
+  /** Groups of names from the library that may be one person. */
+  people: string[][];
+}
+
+/** One file of a sync conflict pair (D112). */
+export interface ConflictSide {
+  path: string;
+  name: string;
+  text: string;
+  modified: string | null;
+  bytes: number;
+}
+
+export interface ConflictPair {
+  original: ConflictSide;
+  copy: ConflictSide;
+  /** Section headings that differ, and "Frontmatter". Empty when the files are the same. */
+  differs: string[];
+}
+
+/** The `meetings-changed` event: meeting files that another app changed, added or removed (D111). */
+export interface MeetingsChanged {
+  changed: string[];
+  removed: string[];
+}
+
+/** The brain model (D110): from Ollama's downloaded list and its in-memory list. */
+export interface BrainView {
+  model: string;
+  state: "no_ollama" | "not_installed" | "ready" | "loaded";
+  keep_alive: string;
 }
 
 export interface ResetPreview {
@@ -392,6 +442,16 @@ export interface JobFacts {
 export interface SearchHit {
   path: string;
   excerpt: string;
+  /** Search by meaning found this meeting (D116). Hits then come in rank-fusion order, not by date. */
+  by_meaning?: boolean;
+}
+
+/** Search by meaning (D115). `indexing` is [checked, total] while the index catches up. */
+export interface MeaningView {
+  on: boolean;
+  helper: boolean;
+  model: boolean;
+  indexing: [number, number] | null;
 }
 
 /** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
@@ -424,6 +484,8 @@ export const api = {
   requestPermission: (which: "microphone" | "system-audio" | "screen-recording") => invoke<PermState>("request_permission", { which }),
   openPrivacySettings: (pane: "microphone" | "system-audio" | "screen-recording") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
+  brainState: (model: string) => invoke<BrainView>("brain_state", { model }),
+  pullBrainModel: (model: string) => invoke<BrainView>("pull_brain_model", { model }),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
   deskCommand: () => invoke<string | null>("desk_command"),
@@ -455,6 +517,15 @@ export const api = {
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
   search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
+  conflictPair: (path: string) => invoke<ConflictPair>("conflict_pair", { path }),
+  keepConflict: (path: string, keepCopy: boolean) => invoke<string>("keep_conflict", { path, keepCopy }),
+  knowledgeReview: () => invoke<KnowledgeReview>("knowledge_review"),
+  knowledgeDecide: (id: string, accept: boolean, text: string | null) => invoke<KnowledgeReview>("knowledge_decide", { id, accept, text }),
+  knowledgeMerge: (from: string, into: string) => invoke<KnowledgeReview>("knowledge_merge", { from, into }),
+  meaningState: () => invoke<MeaningView>("meaning_state"),
+  setMeaningSearch: (on: boolean) => invoke<MeaningView>("set_meaning_search", { on }),
+  /** Downloads the meaning model. Call it only from the Download button (D115). */
+  downloadMeaningModel: () => invoke<MeaningView>("download_meaning_model"),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
   renameSpeaker: (path: string, label: string, name: string, rememberVoice: boolean) =>

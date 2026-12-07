@@ -34,11 +34,12 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
       <button type="button"
         role="radio"
         aria-checked={engine === "ollama"}
-        disabled={!ollama || !backends?.ollama_models.length}
+        disabled={!ollama}
         className={`option ${engine === "ollama" ? "on" : ""}`}
         onClick={() => {
           const installed = backends?.ollama_models ?? [];
-          const model = value.ollama_model && installed.includes(value.ollama_model) ? value.ollama_model : installed[0] ?? "";
+          // With nothing downloaded, the saved model stays, and Settings offers its download (D110).
+          const model = value.ollama_model && installed.includes(value.ollama_model) ? value.ollama_model : installed[0] ?? value.ollama_model ?? "";
           onChange({ ...value, summary_engine: "ollama", ollama_model: model });
         }}
       >
@@ -48,7 +49,7 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
             ? "Ollama isn't running. Start it to use this."
             : backends?.ollama_models.length
               ? `Fully local. Nothing leaves this ${DEVICE}.`
-              : "Ollama has no models yet. Run `ollama pull llama3.2` first."}
+              : "Ollama has no models yet. Choose this, then click Download."}
         </span>
       </button>
       {ollama && engine === "ollama" && (
@@ -59,6 +60,7 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
             value={value.ollama_model}
             onChange={(e) => onChange({ ...value, ollama_model: e.target.value })}
           >
+            {value.ollama_model && !(backends?.ollama_models ?? []).some((m) => m === value.ollama_model || m === `${value.ollama_model}:latest`) && <option value={value.ollama_model}>{value.ollama_model} (not downloaded)</option>}
             {(backends?.ollama_models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
         </label>

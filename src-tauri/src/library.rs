@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-const SKIP_DIRS: &[&str] = &["archive", "failed-captures", "processed", "failed", "daily", "dictations"];
+pub(crate) const SKIP_DIRS: &[&str] = &["archive", "failed-captures", "processed", "failed", "daily", "dictations"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MeetingSummary {
@@ -24,6 +24,9 @@ pub struct MeetingSummary {
     pub snippet: String,
     /// Attendees from the frontmatter, for the library's people filter.
     pub people: Vec<String>,
+    /// The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md`
+    /// (conflicts.rs, D112). Worked out at each read, not cached: the original can go.
+    pub conflict_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +90,9 @@ pub fn list() -> Vec<MeetingSummary> {
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
     let mut out = cached_summaries(files);
+    for m in &mut out {
+        m.conflict_of = crate::conflicts::original_of(Path::new(&m.path)).map(|p| p.display().to_string());
+    }
     // Dates carry different UTC offsets, so compare instants, not strings.
     let instant = |m: &MeetingSummary| {
         m.date
@@ -228,6 +234,7 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         status: str_field(&fm, "status"),
         snippet,
         people: string_list(&fm, "attendees"),
+        conflict_of: None,
     })
 }
 
@@ -409,7 +416,8 @@ pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
     let content = std::fs::read_to_string(path).map_err(|e| format!("Could not open meeting: {e}"))?;
-    let summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    let mut summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    summary.conflict_of = crate::conflicts::original_of(path).map(|p| p.display().to_string());
     let (fm, body) = frontmatter(&content);
     let all = sections(body);
     let notes = all.iter().find(|s| s.heading == "Notes").map(|s| s.body.clone()).unwrap_or_default();
@@ -444,7 +452,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         transcript,
         speakers,
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
-        has_audio: path.with_extension("wav").exists(),
+        has_audio: path.with_extension("wav").exists() || crate::localaudio::linked(path).is_some(),
         action_items,
         summarizing: false,
         times: None,
@@ -587,6 +595,9 @@ pub fn audio_path(path: &Path) -> Result<PathBuf, String> {
     let wav = path.with_extension("wav");
     if wav.is_file() {
         Ok(wav)
+    } else if let Some(local) = crate::localaudio::linked(path) {
+        // Moved to this Mac (D113).
+        Ok(local)
     } else {
         Err("This meeting has no recording.".into())
     }
@@ -728,6 +739,8 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
 pub struct SearchHit {
     pub path: String,
     pub excerpt: String,
+    /// Found by meaning, not by its words (D116). The excerpt is the related passage.
+    pub by_meaning: bool,
 }
 
 /// What a search answers: the hits, and when the query found nothing and a near-miss
@@ -740,8 +753,35 @@ pub struct SearchResults {
 }
 
 /// Case-insensitive search over whole files, with a typo fallback when nothing matches.
+/// With search by meaning on, the meetings related by meaning join the word hits
+/// (meaning.rs, D116).
 pub fn search(query: &str) -> SearchResults {
-    search_in(&list(), query)
+    let meetings = list();
+    let mut results = search_in(&meetings, query);
+    if let Some(meaning) = crate::meaning::hits(query) {
+        results.hits = fuse(std::mem::take(&mut results.hits), meaning, &meetings);
+    }
+    results
+}
+
+/// The word hits and the meaning hits in one list, best first, by reciprocal rank fusion
+/// (`meaning::rrf`, k = 60). The word list keeps its order (the library's), so a meeting
+/// high in both lists comes first. A word hit keeps its excerpt, the line with the words.
+/// A meeting that the library does not list (in a skipped folder, say) is left out, as it
+/// is from the word search.
+fn fuse(words: Vec<SearchHit>, meaning: Vec<(String, String)>, listed: &[MeetingSummary]) -> Vec<SearchHit> {
+    let real = |p: &str| Path::new(p).canonicalize().unwrap_or_else(|_| PathBuf::from(p));
+    let by_real: HashMap<PathBuf, &str> = listed.iter().map(|m| (real(&m.path), m.path.as_str())).collect();
+    let meaning: Vec<(String, String)> = meaning.into_iter().filter_map(|(p, excerpt)| by_real.get(&real(&p)).map(|listed| (listed.to_string(), excerpt))).collect();
+    let order = crate::meaning::rrf(
+        &[words.iter().map(|h| h.path.clone()).collect(), meaning.iter().map(|(p, _)| p.clone()).collect()],
+        crate::meaning::RRF_K,
+    );
+    let mut by_path: HashMap<String, SearchHit> = words.into_iter().map(|h| (h.path.clone(), h)).collect();
+    for (path, excerpt) in meaning {
+        by_path.entry(path.clone()).or_insert(SearchHit { path, excerpt, by_meaning: true });
+    }
+    order.into_iter().filter_map(|p| by_path.remove(&p)).collect()
 }
 
 /// `search` over a given list of meetings. The extra pass for a typo reads every file once
@@ -867,7 +907,7 @@ fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
     if !in_title && line.is_none() {
         return None;
     }
-    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default() })
+    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default(), by_meaning: false })
 }
 
 /// The first line of `body` that contains the lowercase `q`, ignoring case.
@@ -972,6 +1012,8 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
     items.extend(Some(crate::capturelog::screens_dir_for(path)).filter(|p| p.is_dir()));
+    // Audio that Margin moved to this Mac goes with the meeting (D113).
+    items.extend(crate::localaudio::linked_files(path));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
@@ -1232,6 +1274,24 @@ mod tests {
     }
 
     #[test]
+    fn meaning_hits_join_word_hits_by_rank_fusion() {
+        let (dir, meetings) = library_of("fuse", &[("a.md", "warranty"), ("b.md", "pricing"), ("c.md", "renewal terms")]);
+        let path = |f: &str| dir.join(f).display().to_string();
+        let words = search_exact(&meetings, "warranty");
+        assert_eq!(words.len(), 1);
+        // Core may report the real path (`/private/var/…`). It still maps to the listed one.
+        let real_c = dir.join("c.md").canonicalize().unwrap().display().to_string();
+        let meaning = vec![(real_c, "renewal terms".to_string()), (path("a.md"), "warranty".to_string()), ("/not/listed.md".to_string(), "x".to_string())];
+        let fused = fuse(words, meaning, &meetings);
+        let order: Vec<(&str, bool)> = fused.iter().map(|h| (h.path.as_str(), h.by_meaning)).collect();
+        let (a, c) = (path("a.md"), path("c.md"));
+        assert_eq!(order, vec![(a.as_str(), false), (c.as_str(), true)], "a is in both lists, c only by meaning, the unlisted file is left out");
+        assert_eq!(fused[0].excerpt, "warranty", "a word hit keeps its excerpt");
+        assert!(fuse(vec![], vec![], &meetings).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn search_answers_with_no_correction_when_the_query_has_hits() {
         let (dir, meetings) = library_of("hits", &[("a.md", "the warranty runs two years"), ("b.md", "pricing was agreed")]);
         let r = search_in(&meetings, "warranty");
@@ -1309,7 +1369,7 @@ mod tests {
     fn search_results_serialize_with_a_corrected_field() {
         let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None }).unwrap();
         assert_eq!(none, serde_json::json!({ "hits": [], "corrected": null }));
-        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into() }], corrected: Some("warranty".into()) };
+        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into(), by_meaning: false }], corrected: Some("warranty".into()) };
         let some = serde_json::to_value(some).unwrap();
         assert_eq!(some["corrected"], "warranty");
         assert_eq!(some["hits"][0]["path"], "/a.md");

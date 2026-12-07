@@ -9,6 +9,25 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
+  thing in other words, ranked together with word matches. Off by default. The model
+  (about 310 MB) downloads only when you click Download. It needs a helper that release
+  builds do not have yet (D115, D116).
+- Settings → Knowledge → Review: facts that Margin is not sure of wait for Accept, Edit or
+  Reject before they go into the wiki, and names that may be one person can be merged on a
+  click (D114).
+- *Keep audio on this Mac* in Settings → General: when a meeting is ready, its audio moves
+  out of the meetings folder, so Google Drive or iCloud gets only the transcript and
+  notes. The meeting still plays it, and *Keep audio* still applies. Off by default (D113).
+- A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
+  library. The meeting compares both versions and keeps the one you pick. The other goes
+  to the Trash (D112).
+- A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
+  once. With unsaved notes, Margin asks "Changed on disk. Reload?" and saves nothing until
+  you answer (D111).
+- Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
+  downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
+  after each use, so the next summary starts at once (D110).
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
   qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
 - *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a

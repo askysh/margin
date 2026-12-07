@@ -1486,6 +1486,9 @@ pub struct KnowledgeConfig {
     /// Minimum confidence for facts to be written. "explicit" (safest), "strong", "inferred", "tentative".
     /// Facts below this threshold are logged but not written to person profiles.
     pub min_confidence: String,
+    /// Keep facts below `min_confidence` in a review list instead of only counting them
+    /// (`knowledge_review`). Off by default: a fact is then only counted.
+    pub review: bool,
 }
 
 impl Default for KnowledgeConfig {
@@ -1499,6 +1502,7 @@ impl Default for KnowledgeConfig {
             log_file: "log.md".into(),
             index_file: "index.md".into(),
             min_confidence: "strong".into(),
+            review: false,
         }
     }
 }

@@ -115,6 +115,10 @@ pub struct AppSettings {
     /// Ollama summaries answer without thinking first (ollama_proxy.rs). Kept in prefs.json.
     #[serde(default)]
     pub ollama_fast: Option<bool>,
+    /// Keep meeting audio on this Mac, out of the synced meetings folder (localaudio.rs,
+    /// D113). Kept in prefs.json.
+    #[serde(default)]
+    pub local_audio: Option<bool>,
     /// Core's speaker model set: "legacy" or "community-1" (D72).
     #[serde(default)]
     pub speaker_model: Option<String>,
@@ -244,6 +248,9 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // says `true`, so the file cannot tell a choice from a default.
     cfg.privacy.hide_from_screen_share = prefs.hide_from_screen_share;
     cfg.transcription.model_path = paths::models_dir();
+    // With the wiki on, facts below the threshold wait in Settings → Knowledge → Review
+    // instead of being only counted (D114, UPSTREAM-PATCHES #38).
+    cfg.knowledge.review = cfg.knowledge.enabled;
     // A local-only model's file can go missing. Core then transcribes with the first of these
     // that loads (UPSTREAM-PATCHES #33), and Start says so (commands.rs). With any other
     // model the list is empty, and core behaves as upstream.
@@ -341,6 +348,7 @@ pub fn settings(cfg: &Config) -> AppSettings {
         open_at_login: None,
         rolling_transcription: None,
         ollama_fast: None,
+        local_audio: None,
         speaker_model: Some(cfg.diarization.model.clone()),
         calendar: Some(cfg.calendar.enabled),
         knowledge_enabled: Some(cfg.knowledge.enabled),
@@ -591,7 +599,8 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
             Err(error) => tracing::warn!(path = %dir.display(), %error, "could not delete old screen snapshots"),
         }
     }
-    removal.removed.len()
+    // The audio that Margin moved out of the meetings folder follows the same setting (D113).
+    removal.removed.len() + crate::localaudio::cleanup(cfg)
 }
 
 pub fn expand_tilde(path: &str) -> String {

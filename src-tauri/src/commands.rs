@@ -255,6 +255,18 @@ pub mod ops {
         Ok(summaries::detect(&corecfg::load().summarization.ollama_url))
     }
 
+    /// The brain model's state (D110). `model` is the one Settings shows, saved or not.
+    pub fn brain_state(model: String) -> Res<crate::brain::BrainView> {
+        Ok(crate::brain::view(&corecfg::load().summarization.ollama_url, model.trim()))
+    }
+
+    /// Download the brain model. Only the Download button calls this.
+    pub fn pull_brain_model(model: String) -> Res<crate::brain::BrainView> {
+        let url = corecfg::load().summarization.ollama_url;
+        crate::brain::pull(&url, model.trim())?;
+        Ok(crate::brain::view(&url, model.trim()))
+    }
+
     pub fn start_recording(kind: Kind, title: Option<String>) -> Res<RecorderView> {
         let cfg = corecfg::load();
         let mut fallback_notice = None;
@@ -464,6 +476,69 @@ pub mod ops {
         Ok(())
     }
 
+    /// Both files of a sync conflict copy, for the compare view (D112).
+    pub fn conflict_pair(path: String) -> Res<crate::conflicts::Pair> {
+        crate::conflicts::pair(Path::new(&path))
+    }
+
+    /// Keeps one file of a conflict pair. The other goes to the Trash. Returns the path the
+    /// kept meeting has now.
+    pub fn keep_conflict(path: String, keep_copy: bool) -> Res<String> {
+        let copy = PathBuf::from(&path);
+        if let Some(original) = crate::conflicts::original_of(&copy) {
+            processing::ensure_not_processing(&original)?;
+        }
+        crate::conflicts::keep(&copy, keep_copy)
+    }
+
+    #[derive(Serialize)]
+    pub struct KnowledgeReview {
+        /// Facts below the confidence threshold that wait for Accept, Edit or Reject.
+        facts: Vec<minutes_core::knowledge_review::ReviewItem>,
+        /// Names from the library that may be one person. Nothing merges without a click.
+        people: Vec<Vec<String>>,
+    }
+
+    /// Settings → Knowledge → Review (D114). Reads core's review list.
+    pub fn knowledge_review() -> Res<KnowledgeReview> {
+        let cfg = corecfg::load();
+        let mut names: Vec<String> = library::list().into_iter().flat_map(|m| m.people).collect();
+        names.sort();
+        names.dedup();
+        Ok(KnowledgeReview {
+            facts: minutes_core::knowledge_review::pending(&cfg)?,
+            people: minutes_core::knowledge_review::suggest_person_merges(&names),
+        })
+    }
+
+    /// Accept (with the text shown, edited or not) or reject one fact, through core.
+    pub fn knowledge_decide(id: String, accept: bool, text: Option<String>) -> Res<KnowledgeReview> {
+        use minutes_core::knowledge_review::Decision;
+        let decision = if accept { Decision::Accepted { text: text.unwrap_or_default() } } else { Decision::Rejected };
+        minutes_core::knowledge_review::decide(&corecfg::load(), &id, decision)?;
+        knowledge_review()
+    }
+
+    /// Files one person's facts under another, through core. Only a click calls this.
+    pub fn knowledge_merge(from: String, into: String) -> Res<KnowledgeReview> {
+        minutes_core::knowledge_review::merge_people(&corecfg::load(), &from, &into)?;
+        knowledge_review()
+    }
+
+    /// Search by meaning: the switch, the helper, the model and the index (D115).
+    pub fn meaning_state() -> Res<crate::meaning::MeaningView> {
+        Ok(crate::meaning::view())
+    }
+
+    pub fn set_meaning_search(on: bool) -> Res<crate::meaning::MeaningView> {
+        crate::meaning::set_on(on)
+    }
+
+    /// Downloads the meaning model. Only the Download button calls this.
+    pub fn download_meaning_model() -> Res<crate::meaning::MeaningView> {
+        crate::meaning::download()
+    }
+
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
@@ -537,7 +612,7 @@ pub mod ops {
             return Err(summaries::ALREADY_WRITING.into());
         };
         let mut cfg = cfg;
-        let _forwarder = crate::ollama_proxy::fast_ollama(&mut cfg);
+        let _forwarder = crate::ollama_proxy::route_ollama(&mut cfg);
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
         let report = crate::fsutil::with_file_lock(&p, || {
@@ -564,6 +639,9 @@ pub mod ops {
                         Ok(false) => {}
                         Err(error) => tracing::warn!(%error, "could not clean the summary"),
                     }
+                    // Core wrote the file itself, so the folder watcher must not take it
+                    // for another app's change (D111). The summary event reloads the view.
+                    crate::fswatch::note_written_file(&p);
                 }
             }
             report
@@ -698,6 +776,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
         "open_privacy_settings" => Ok(serde_json::Value::Null),
         "summary_backends" => out(ops::summary_backends()),
+        "brain_state" => out(ops::brain_state(arg(a, "model")?)),
+        "pull_brain_model" => out(ops::pull_brain_model(arg(a, "model")?)),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
         // The bridge has no calendar, and it never opens a link in a browser.
@@ -731,6 +811,14 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
+        "conflict_pair" => out(ops::conflict_pair(arg(a, "path")?)),
+        "keep_conflict" => out(ops::keep_conflict(arg(a, "path")?, arg(a, "keepCopy")?)),
+        "knowledge_review" => out(ops::knowledge_review()),
+        "knowledge_decide" => out(ops::knowledge_decide(arg(a, "id")?, arg(a, "accept")?, arg(a, "text")?)),
+        "knowledge_merge" => out(ops::knowledge_merge(arg(a, "from")?, arg(a, "into")?)),
+        "meaning_state" => out(ops::meaning_state()),
+        "set_meaning_search" => out(ops::set_meaning_search(arg(a, "on")?)),
+        "download_meaning_model" => out(ops::download_meaning_model()),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
@@ -795,6 +883,8 @@ pub mod tauri_cmds {
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
+    cmd!(brain_state(model: String) -> crate::brain::BrainView);
+    cmd!(pull_brain_model(model: String) -> crate::brain::BrainView);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
@@ -822,6 +912,14 @@ pub mod tauri_cmds {
     cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
+    cmd!(conflict_pair(path: String) -> crate::conflicts::Pair);
+    cmd!(keep_conflict(path: String, keep_copy: bool) -> String);
+    cmd!(knowledge_review() -> ops::KnowledgeReview);
+    cmd!(knowledge_decide(id: String, accept: bool, text: Option<String>) -> ops::KnowledgeReview);
+    cmd!(knowledge_merge(from: String, into: String) -> ops::KnowledgeReview);
+    cmd!(meaning_state() -> crate::meaning::MeaningView);
+    cmd!(set_meaning_search(on: bool) -> crate::meaning::MeaningView);
+    cmd!(download_meaning_model() -> crate::meaning::MeaningView);
     cmd!(reveal_in_finder(path: String) -> ());
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);

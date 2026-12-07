@@ -2439,3 +2439,168 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   route macOS gives only a floor. If the log shows restarts with no change, the next step
   is to offer the built-in mic in the warning, which D68's *Change microphone* already
   points to.
+
+### D110. One resident Ollama brain model, kept in memory by the forwarder
+- New fact (owner, 6 Dec 2026): the brain is a resident Ollama model, not Apple's on-device
+  model. Core's summary calls (`summarize.rs` `/api/generate`, three places) send no
+  `keep_alive`, so Ollama unloads the model 5 minutes after each call. Core's prewarm
+  (`ollama.rs`) sends `"10m"`, and Margin does not call it.
+- Options: a core patch for a `keep_alive` key, Margin's own prewarm call before each
+  summary, or the D69 forwarder for every Ollama call.
+- Pick: **the forwarder for every Ollama call.** `ollama_proxy::route_ollama` now starts it
+  whenever the summary engine is Ollama, not only when thinking is off. It adds
+  `"keep_alive": "30m"` to `/api/generate` and `/api/chat`, and `"think": false` only while
+  *Answer without thinking first* is on. A key that the caller sets stays.
+- Why 30 minutes: one meeting makes up to three calls within minutes (summary, title, a
+  Summarize click), and meetings of a normal day often follow each other within half an
+  hour. A longer value holds several GB of memory through an idle afternoon. Core's 10
+  minutes runs out between two meetings.
+- One choice: Settings → Summaries → *Ollama* and its model write `summarization.engine`
+  and `summarization.ollama_model`, which every Ollama call reads (summary and title). Ask
+  has no local mode (`chat.rs` runs only the `claude` CLI), so there is nothing else to
+  write.
+- State: a *Model* row shows *Not downloaded*, *Ready* or *Loaded*, from Ollama's
+  `/api/tags` and `/api/ps` (`brain.rs`), and checks again every 15 seconds while
+  Settings is open. *Download* calls `/api/pull` for the model shown. Nothing downloads
+  without that click. A name that is not an Ollama library name is refused before the call.
+- The knowledge engine stays `"none"`. Core accepts `"ollama"` there, but
+  `knowledge.rs` `write_authorized_meeting` has only a comment for that path ("Phase 2 …
+  Not implemented yet"), so a model choice would change nothing. D70's reason holds too:
+  a model would write facts that nobody can check against the transcript.
+- Gap: the Download button waits for the whole pull and shows no progress. Ollama's
+  streamed progress is not read.
+
+### D111. Margin reloads when another app changes a meeting file
+- New fact: the meetings folder is often a Google Drive or iCloud folder, and Obsidian and
+  the minutes CLI write the same files. Margin read a file again only at window focus, so
+  a change from a sync showed late, or never while the window kept focus.
+- Options: poll every few seconds, or watch the folder. Margin already has `notify` 8.2.2
+  in the lock, through minutes-core, so watching adds no new code to the build.
+- Pick: **watch the folder** (`fswatch.rs`), recursively, and report a meeting file (a
+  visible `.md` file at the depth the library reads) once it has been quiet for 600 ms, or
+  after 3 s for a file that never goes quiet. The page gets `meetings-changed` with the
+  changed and removed paths. The library reads again. The open meeting reads again, or,
+  with unsaved notes, shows *Changed on disk. Reload?* and holds the autosave until you
+  answer: *Reload* drops the unsaved notes, *Keep mine* saves them over the file's notes
+  section. During processing or a summary the view leaves the change to those, which
+  reload it themselves. A removed open meeting closes.
+- Margin's own saves: `fsutil::write_atomic` records a hash of each file it writes, and a
+  summary records the file that core wrote. A change whose file still has that hash is
+  dropped. A hash, not a time window, so a sync client that rewrites the file a second
+  after Margin's save still reaches the page. Temp files are hidden names and never count.
+- The watcher checks every 5 seconds that it watches the folder in the settings, and moves
+  when the folder changes.
+- `notify` goes into Margin's Cargo.toml at "8.2", the release minutes-core already locks.
+- Not measured: how a large Drive folder behaves with FSEvents. The library list cache
+  (by size and time) keeps the reread cheap.
+
+### D112. Sync conflict copies: a badge, a compare, and keep one
+- New fact: Google Drive keeps both versions when a meeting file changes on two computers:
+  `<name>.md` and `<name> (1).md`, then ` (2)`. Margin listed both with the same title,
+  and nothing said which was which.
+- Pick (`conflicts.rs`): a file is a conflict copy when its name ends in ` (N).md`, N from 1
+  to 99 with no leading zero, and `<name>.md` is beside it. A numbered name with no
+  original is a real name ("Plan (2)"). The check runs at each read of the library and the
+  meeting, not from the list cache, because the original can go.
+- The library row says *conflict copy*. The meeting view says *Conflict copy* and offers
+  *Compare*: both files in full, side by side, with their change times, and the parts that
+  differ (the frontmatter, and each section by heading).
+- *Keep the original* moves the copy to the Trash. *Keep this copy* moves the original
+  `.md` to the Trash and renames the copy to the original's name, so the audio, the job
+  record and links still find the meeting. Only the `.md` goes: the audio belongs to the
+  meeting that stays. Each asks first. The Trash step comes before the rename, so a failed
+  rename leaves both texts: one in the Trash, one under the numbered name. Nothing is
+  deleted for good (D10).
+- Not done: iCloud's `<name> 2.md` form. Its rule differs, and no copy was seen to check it.
+
+### D113. Audio can stay on this Mac while transcripts go to Drive
+- New fact (owner, 6 Dec 2026): audio stays local, transcripts go to Drive. Core writes the
+  audio beside the meeting file (`<meeting>.wav` or `.mov`, and its voice and system
+  stems, `capture::meeting_audio_artifact_paths`), so a synced meetings folder uploads
+  every recording, about 100 MB an hour.
+- Options: a second output folder in core (a patch to every place that finds audio beside
+  the file), a link instead of a move (a synced folder follows some links), or a move after
+  the meeting is ready, with the new place in the frontmatter.
+- Pick: **a move after the meeting is ready** (`localaudio.rs`), behind *Keep audio on this
+  Mac* in Settings → General, off by default and kept in prefs.json.
+  - When a job that this Margin just finished is complete, the recording and its stems
+    move to `<Margin>/audio/<same relative path>`, and the meeting's frontmatter gets
+    `local_audio: "<path>"` as its last key, under the file lock. The other keys keep
+    their bytes, and a summary keeps the key (D24, unknown keys). A move across volumes
+    copies, keeps the change time, checks the length and then removes the source.
+  - The meeting plays the moved file, and Move to Trash takes it with the meeting. A
+    `local_audio` path outside Margin's audio folder is ignored, so a synced file cannot
+    make Margin play or delete anything else.
+  - *Keep audio* applies to the moved files with the same switch and days as core's
+    cleanup (`auto_cleanup`, `successful_audio_days`), by each file's change time. A
+    meeting with `audio_retention: pinned` keeps its audio, as in core.
+  - The voice embeddings sidecar stays beside the meeting: *Remember this voice* reads it
+    there, and it is a few KB.
+- Not done: meetings recorded before the switch was turned on keep their audio where it
+  is. Reprocessing a meeting from its moved audio is not tested. Another computer that
+  syncs the folder sees the `local_audio` key and no audio, and plays nothing.
+
+### D114. Settings → Knowledge → Review: Accept, Edit or Reject, and merges on a click
+- New fact: core counts the facts below `min_confidence` ("strong") and drops them, for
+  example "Mentioned in meeting" for a person who was discussed. Its name clustering
+  (`entity_cluster`) finds likely duplicates but is private, and core has no merge.
+- Options: keep a review list in Margin and write the wiki itself (a second writer beside
+  core's provenance manifest, which would retract Margin's lines as unowned), or a core
+  patch that keeps the list and applies decisions inside core's own authorized write.
+- Pick: **the core patch** (UPSTREAM-PATCHES #38). Margin sets `knowledge.review` with the
+  wiki switch, and only calls core: `pending`, `decide`, `suggest_person_merges` and
+  `merge_people`.
+  - Settings → Knowledge shows *Review* while the wiki is on: each fact with its person and
+    date, and *Accept*, *Edit* (then Accept with the new text, one line) and *Reject*.
+    Accept writes the fact at Explicit, because a person confirmed it.
+  - *Maybe one person* lists names from the library's attendees that core finds alike.
+    *Merge <name>* files that person's facts under the first name and refreshes the
+    meetings that name them. Nothing merges without the click.
+- Gaps: a merge cannot be undone from the app. A merge matches people by core's slug of
+  the name, so a name that core resolves to another slug is not merged. Decisions are kept
+  by a hash of the source, the person and the fact text, so a fact whose text changes
+  comes back for review.
+
+### D115. Search by meaning: core's embed worker as a helper, off until you turn it on
+- New fact: core has semantic search (`semantic`, `semantic_search`) that runs
+  EmbeddingGemma through a separate helper, `minutes-embed-worker`. The helper is upstream's
+  `crates/embed-worker`. Its build downloads and builds a pinned llama.cpp (tag b11889)
+  with cmake. A release build here took 2 m 34 s and gives a 10.7 MB binary. The model is
+  309,855,520 bytes, and core checks its sha256 when it installs it.
+- Options: bundle the helper through tauri's `externalBin` now, or ship the code with the
+  helper found through `MINUTES_EMBED_WORKER` or beside the app binary, and ask first.
+- Pick: **ship the code, ask before bundling.** C5 needs the maintainer's approval,
+  because bundling adds a native llama.cpp build (cmake and the network at build time) to
+  every release and about 11 MB to the app.
+  - `scripts/build-embed-worker.sh` builds the helper from the upstream commit that
+    `vendor/minutes-core/Cargo.toml` names, into `src-tauri/binaries/` under the sidecar
+    name. `tauri.conf.json` does not list it, because tauri then needs the file for every
+    build (INFERENCE from the two Swift sidecars, which are listed and always built).
+    Approval means one more `externalBin` line and a step in the release build.
+  - Settings → Knowledge → *Search by meaning* is off by default. The model downloads only
+    from its Download button, and a good download turns the switch on. The switch refuses
+    to turn on without the helper and the model, and says which is missing.
+  - With the switch on, Margin brings core's index up to date at start, after each meeting
+    is ready and after another app changes a meeting file (D111). Core keeps one helper
+    process warm for all searches. The index and the model stay on this computer.
+- Tested: core's two real-worker tests pass with the helper built here and the downloaded
+  model (`real_worker_ranks_the_meant_document_first`,
+  `real_sync_and_search_follow_content_and_sensitivity`). Margin's own path from the
+  switch to a fused result is tested with a fake meaning list, not with the real helper.
+- No new dependency in Margin's Cargo.lock: `semantic` and `semantic_search` are already in
+  the vendored core.
+
+### D116. Hybrid search: word hits and meaning hits by reciprocal rank fusion
+- New fact: Margin's word search is a substring search over whole files (D79, D93), not
+  core's FTS5 index. Core's semantic search gives a list ranked by cosine similarity.
+- Pick: **reciprocal rank fusion** with k = 60: score = sum of 1 / (k + rank) over the
+  lists that hold the meeting (Cormack, Clarke and Büttcher, "Reciprocal Rank Fusion
+  outperforms Condorcet and individual Rank Learning Methods", SIGIR 2009). Ties keep the
+  word list's order. RRF needs only ranks, so the two scores never have to be on one scale.
+  - The word side is Margin's substring search, with the typo search and the *Showing
+    results for* line unchanged. A meeting found only by meaning shows *by meaning*, and
+    the sidebar then shows one *Best matches* group in fused order in place of the date
+    groups. Word hits keep their excerpts.
+  - Meaning hits are the top 10 above a cosine floor of 0.3. The floor is not measured on
+    real meetings. It only keeps unrelated meetings out of a short library.
+  - With the switch off, or with no helper or model, search is word search only, as before.

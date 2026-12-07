@@ -172,6 +172,7 @@ pub mod interaction;
 pub mod jobs;
 pub mod knowledge;
 pub mod knowledge_extract;
+pub mod knowledge_review;
 #[cfg(any(test, all(feature = "streaming", feature = "whisper")))]
 mod live_activity;
 mod live_input_progress;

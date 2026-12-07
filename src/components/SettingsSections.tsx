@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, errorText, type Settings, type SettingsOptions } from "../api";
+import { api, errorText, type BrainView, type Settings, type SettingsOptions } from "../api";
 import { tildify } from "../util";
 import { DownloadProgress, MODEL_CHOICES, useLocalModel } from "./Models";
 import { HINGLISH, localModelLine } from "../localModel";
 import { SummaryChoice } from "./SummaryChoice";
+import { KnowledgeReview } from "./KnowledgeReview";
+import { MeaningSearch } from "./MeaningSearch";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
@@ -43,6 +45,12 @@ export function GeneralSection({ s, save, options }: SettingsView) {
           value={s.keep_audio_days ?? 0}
           choices={(options?.keep_audio_days ?? [0]).map((d) => ({ value: d, label: d === 0 ? "Forever" : `For ${d} days` }))}
           onChange={(d) => save({ keep_audio_days: d })}
+        />
+        <ToggleRow
+          title={`Keep audio on this ${DEVICE}`}
+          help="When a meeting is ready, its audio moves out of the meetings folder into Margin's own folder, so a synced folder gets only the transcript and notes. The meeting still plays its audio here. Keep audio applies to it too."
+          checked={s.local_audio ?? false}
+          onChange={(on) => save({ local_audio: on })}
         />
       </Card>
       <Card title="Privacy">
@@ -284,6 +292,7 @@ export function SummariesSection({ s, save, options, backends }: SettingsView) {
 function SummaryOptions({ s, options, save }: { s: Settings; options: SettingsOptions | null; save: Save }) {
   return (
     <Card>
+      {s.summary_engine === "ollama" && <BrainRow model={s.ollama_model} />}
       {s.summary_engine === "ollama" && (
         <ToggleRow
           title="Answer without thinking first"
@@ -359,6 +368,8 @@ export function KnowledgeSection({ s, save, notify }: SettingsView) {
           onChange={(on) => save({ knowledge_enabled: on })}
         />
       </Card>
+      {s.knowledge_enabled && <KnowledgeReview notify={notify} />}
+      <MeaningSearch />
       <Card title="After each meeting">
         <TextRow
           id="set-post-record"
@@ -373,5 +384,51 @@ export function KnowledgeSection({ s, save, notify }: SettingsView) {
         </Row>
       </Card>
     </>
+  );
+}
+
+const BRAIN_LINES: Record<BrainView["state"], string> = {
+  no_ollama: "Ollama isn't running.",
+  not_installed: "Not downloaded.",
+  ready: "Ready. It loads at the next summary.",
+  loaded: "Loaded and ready.",
+};
+
+/** The one Ollama model that writes summaries and titles (D110). A download starts only from the button. */
+function BrainRow({ model }: { model: string }) {
+  const [view, setView] = useState<BrainView | null>(null);
+  const [pulling, setPulling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => api.brainState(model).then((v) => live && setView(v)).catch(() => {});
+    read();
+    // Ollama loads and unloads the model on its own, so the line follows it.
+    const timer = window.setInterval(read, 15000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [model]);
+  const pull = async () => {
+    setPulling(true);
+    setError(null);
+    try {
+      setView(await api.pullBrainModel(model));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPulling(false);
+    }
+  };
+  if (!model) return null;
+  const line = view ? BRAIN_LINES[view.state] : "Checking…";
+  const kept = view && (view.state === "ready" || view.state === "loaded") ? ` Stays in memory for ${view.keep_alive.replace("m", " minutes")} after each use.` : "";
+  return (
+    <Row title={<>Model <span className="mono">{model}</span></>} help={<span className={error ? "download-error" : undefined}>{error ?? line + kept}</span>}>
+      {view?.state === "not_installed" && (
+        <button className="btn btn-quiet" disabled={pulling} onClick={pull}>{pulling ? "Downloading…" : "Download"}</button>
+      )}
+    </Row>
   );
 }

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Turn } from "../api";
+import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type MeetingsChanged, type Turn } from "../api";
 import { copyText, isRawSpeaker, speakerNames, useDebounced } from "../util";
 import { factRows } from "../facts";
 import { readyText, whenParts } from "../times";
@@ -11,6 +11,7 @@ import { ActionItems } from "./ActionItems";
 import { AudioPlayer, type AudioHandle } from "./AudioPlayer";
 import { MoreMenu } from "./MoreMenu";
 import { CopyMenu } from "./CopyMenu";
+import { ConflictPanel } from "./ConflictPanel";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
@@ -26,12 +27,14 @@ interface Props {
   job: Job | null;
   /** Show the meetings this person was in. */
   onPerson?: (name: string) => void;
+  /** Open another meeting: the one that stays after a conflict copy is resolved (D112). */
+  onOpen?: (path: string) => void;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, onOpen }: Props) {
   const processing = !!job;
   const [m, setM] = useState<MeetingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +107,43 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     window.addEventListener("focus", f);
     return () => window.removeEventListener("focus", f);
   }, [load]);
+  // Another app changed this file while it is open (D111). Unsaved notes are never
+  // overwritten: the view asks first. A job or a summary rewrites the file itself and
+  // reloads the view, so those changes are left to them.
+  // While the question shows, autosave waits, so the answer decides what the file gets.
+  const [diskChanged, setDiskChanged] = useState(false);
+  const diskChangedRef = useRef(false);
+  diskChangedRef.current = diskChanged;
+  const busyRef = useRef(false);
+  busyRef.current = processing || writing || summarizing;
+  useEffect(() => setDiskChanged(false), [path]);
+  useEffect(() => {
+    const sub = on<MeetingsChanged>("meetings-changed", ({ changed }) => {
+      if (!changed.includes(path) || busyRef.current) return;
+      if (unsaved()) setDiskChanged(true);
+      else load();
+    });
+    return () => { sub.then((u) => u()); };
+  }, [path, load]);
+  const reloadFromDisk = () => {
+    setDiskChanged(false);
+    // Waits for a save already under way, then drops the edits that are not saved.
+    queue.current = queue.current.then(() => {
+      saved.current = edits.current;
+      setSave("idle");
+      lastRead.current = "";
+      load();
+    });
+  };
+  const keepMine = () => {
+    diskChangedRef.current = false;
+    setDiskChanged(false);
+    saveNotes(notesNow.current);
+  };
   useDebounced(notes, 600, (v) => {
+    if (!diskChangedRef.current) saveNotes(v);
+  });
+  function saveNotes(v: string) {
     if (!unsaved()) return;
     const upTo = edits.current;
     setSave("saving");
@@ -121,7 +160,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           notify(`Notes not saved: ${errorText(e)}`, "error");
         }),
     );
-  });
+  }
 
   // One display name per label, used by chips and transcript rows alike: a name from
   // speaker_map wins, then "You" / "Them" / "Speaker n".
@@ -301,6 +340,18 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             <span><strong>{finishingLabel(job.state)}</strong> You can read and add notes now. Renaming unlocks when it's done.</span>
           </p>
         )}
+
+        {diskChanged && (
+          <div className="callout" role="alert">
+            <p>
+              <strong>Changed on disk. Reload?</strong> Another app changed this meeting while you typed. Reload drops your unsaved notes. Keep mine saves your notes over the notes in the file.{" "}
+              <button className="link-btn" onClick={reloadFromDisk}>Reload</button>{" "}
+              <button className="link-btn" onClick={keepMine}>Keep mine</button>
+            </p>
+          </div>
+        )}
+
+        {m.conflict_of && !processing && <ConflictPanel path={path} notify={notify} onKept={(kept) => (onOpen ? onOpen(kept) : onDeleted())} />}
 
         {m.capture_notice && (
           <div className="callout">

@@ -31,6 +31,7 @@ pub fn fill(mut s: AppSettings) -> AppSettings {
     s.open_at_login = Some(open_at_login());
     s.rolling_transcription = Some(crate::rolling::pref());
     s.ollama_fast = Some(!crate::prefs::load().ollama_thinking);
+    s.local_audio = Some(crate::prefs::load().local_audio);
     s
 }
 
@@ -47,6 +48,11 @@ pub fn apply(s: &AppSettings) -> Result<(), String> {
     }
     if let Some(on) = s.rolling_transcription {
         crate::rolling::set_pref(on)?;
+    }
+    if let Some(on) = s.local_audio {
+        let mut p = crate::prefs::load();
+        p.local_audio = on;
+        crate::prefs::save(&p)?;
     }
     if let Some(fast) = s.ollama_fast {
         let mut p = crate::prefs::load();

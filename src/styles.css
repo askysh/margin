@@ -92,6 +92,7 @@ button { cursor: default; }
 .row-meta { font-size: 11.5px; color: var(--pencil); display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
 .row-hit { font-size: 11.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
 .row-live .row-meta { color: var(--tally); }
+.row-conflict { color: var(--tally); }
 .row-job { margin-bottom: 2px; }
 .list-empty { color: var(--pencil); padding: 12px 8px; }
 .spinner { width: 10px; height: 10px; border: 1.5px solid var(--hair-strong); border-top-color: var(--rule); border-radius: 50%; display: inline-block; margin-right: 6px; animation: spin 0.9s linear infinite; flex: none; }
@@ -222,6 +223,10 @@ button { cursor: default; }
 .callout p { margin: 0; }
 .callout-actions { display: flex; gap: 8px; }
 .callout-error { border-color: color-mix(in srgb, var(--danger) 40%, var(--hair)); }
+.callout.conflict { max-width: none; justify-items: stretch; }
+.conflict-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
+.conflict-side { min-width: 0; display: grid; gap: 4px; align-content: start; }
+.conflict-text { margin: 0; max-height: 320px; overflow: auto; font-family: var(--f-note); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); background: var(--rule-wash); border-radius: 6px; padding: 8px; user-select: text; -webkit-user-select: text; }
 .row-actions { display: flex; gap: 8px; }
 
 .page-home { overflow-y: auto; }
