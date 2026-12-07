@@ -612,3 +612,21 @@ names.
   this commit: #34's doc says a padded chunk may pass 45 s by up to twice the padding, and
   its test asserts that bound. The `write_rttm` doc names the real file,
   `<meeting>.diarization.rttm`.
+
+## 38. A review list for knowledge facts, and person merges on request
+- **In Margin's vendored core** (v0.34.2). New module `knowledge_review.rs`, a
+  `knowledge.review` key (default `false`) and one call in `knowledge.rs`
+  `write_authorized_meeting`.
+- **Why:** a fact below `knowledge.min_confidence` (a person only mentioned, for example)
+  is counted in `facts_skipped` and then lost. A host has no way to let a person confirm
+  it. `entity_cluster` can tell that two names may be one person, but it is
+  `pub(crate)` and nothing can act on it.
+- **Patch:** with `knowledge.review = true`, each fact below the threshold is kept in
+  `<minutes_dir>/knowledge-review.json` (file-locked, written by rename). `pending`,
+  `decide` (accept with text, or reject) and `merge_people` are public. A decision and a
+  merge take effect through `refresh_after_source_change`, so the normal authorized write
+  retracts and rewrites the meeting's derivatives. An accepted fact is written at
+  `Explicit`. `suggest_person_merges` wraps the clustering and never merges. With the key
+  off, nothing is stored and the write is as upstream.
+- **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
+  through the wiki adapter.

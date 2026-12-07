@@ -10326,6 +10326,9 @@ fn write_authorized_meeting(
         }
     }
 
+    // Merges and review decisions, and facts below the threshold kept for review.
+    crate::knowledge_review::apply(config, &authorized.path, &source_key, &mut person_facts, min_confidence);
+
     // Phase 2 (future): Optional LLM extraction from transcript body
     // Only runs when engine != "none". Not implemented yet — structured-first is safer.
 
