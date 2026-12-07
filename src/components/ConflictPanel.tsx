@@ -81,12 +81,22 @@ export function ConflictPanel({ path, notify, onKept }: Props) {
           <p>{pair.differs.length ? `Different: ${pair.differs.join(", ")}.` : "The two files are the same."}</p>
           <div className="conflict-sides">
             {[{ s: pair.original, label: "Original" }, { s: pair.copy, label: "This copy" }].map(({ s, label }) => (
-              <section key={s.path} className="conflict-side">
+              <section key={s.path} className="conflict-side" aria-label={label}>
                 <h3 className="eyebrow">{label}</h3>
                 <p className="path">{sideLabel(s)}</p>
-                <pre className="conflict-text">{s.text}</pre>
               </section>
             ))}
+            {/* Only what differs, part by part, so the change is not lost in two whole files. */}
+            {pair.differs.map((heading, i) =>
+              [pair.original, pair.copy].map((s, side) => (
+                <section key={`${heading}-${side}`} className="conflict-side" aria-label={`${heading}, ${side ? "this copy" : "original"}`}>
+                  <h4 className="conflict-part">{heading}</h4>
+                  {s.parts[i]?.text == null
+                    ? <p className="path">Not in this file.</p>
+                    : <pre className="conflict-text">{s.parts[i].text}</pre>}
+                </section>
+              )),
+            )}
           </div>
           <p>
             <button className="btn btn-quiet" disabled={busy} onClick={() => keep(false)}>Keep the original</button>{" "}

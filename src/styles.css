@@ -228,6 +228,7 @@ button { cursor: default; }
 .callout.conflict { max-width: none; justify-items: stretch; }
 .conflict-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
 .conflict-side { min-width: 0; display: grid; gap: 4px; align-content: start; }
+.conflict-part { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--ink); }
 .conflict-text { margin: 0; max-height: 320px; overflow: auto; font-family: var(--f-note); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); background: var(--rule-wash); border-radius: 6px; padding: 8px; user-select: text; -webkit-user-select: text; }
 .row-actions { display: flex; gap: 8px; }
 

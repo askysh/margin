@@ -37,6 +37,15 @@ pub struct Side {
     /// Last change, RFC 3339, local time.
     pub modified: Option<String>,
     pub bytes: u64,
+    /// This file's text of each part that differs (`Pair::differs`), in that order, so the
+    /// compare view shows only what changed. None when the file has no such section.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Part {
+    pub heading: String,
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,8 +68,26 @@ fn side(path: &Path) -> Result<Side, String> {
             .and_then(|m| m.modified().ok())
             .map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
         bytes: meta.map_or(text.len() as u64, |m| m.len()),
+        parts: Vec::new(),
         text,
     })
+}
+
+/// The text of each part named in `differs`, cut with the same section reader as the view.
+fn parts_of(text: &str, differs: &[String]) -> Vec<Part> {
+    let (fm, body) = minutes_core::markdown::split_frontmatter(text);
+    let sections = crate::library::sections(body);
+    differs
+        .iter()
+        .map(|heading| Part {
+            heading: heading.clone(),
+            text: if heading == "Frontmatter" {
+                Some(fm.trim_matches(['\n', '\r']).to_string())
+            } else {
+                sections.iter().find(|s| &s.heading == heading).map(|s| s.body.clone())
+            },
+        })
+        .collect()
 }
 
 /// Which parts of two meeting files differ.
@@ -85,8 +112,10 @@ pub fn differing_parts(a: &str, b: &str) -> Vec<String> {
 pub fn pair(copy: &Path) -> Result<Pair, String> {
     crate::library::ensure_inside_output(copy)?;
     let original = original_of(copy).ok_or("This file is not a conflict copy, or its original is gone.")?;
-    let (original, copy) = (side(&original)?, side(copy)?);
+    let (mut original, mut copy) = (side(&original)?, side(copy)?);
     let differs = differing_parts(&original.text, &copy.text);
+    original.parts = parts_of(&original.text, &differs);
+    copy.parts = parts_of(&copy.text, &differs);
     Ok(Pair { original, copy, differs })
 }
 
@@ -155,6 +184,16 @@ mod tests {
         assert!(differing_parts(a, a).is_empty());
         let c = a.replace("title: A", "title: B").replace("## Summary\n\nS\n\n", "");
         assert_eq!(differing_parts(a, &c), vec!["Frontmatter".to_string(), "Summary".to_string()]);
+    }
+
+    #[test]
+    fn the_compare_view_gets_only_the_parts_that_differ() {
+        let a = "---\ntitle: A\n---\n\n## Summary\n\nS\n\n## Notes\n\n- one\n\n## Transcript\n\n[A 0:00] hi\n";
+        let c = a.replace("title: A", "title: B").replace("## Summary\n\nS\n\n", "");
+        let differs = differing_parts(a, &c);
+        let parts = |t: &str| parts_of(t, &differs).into_iter().map(|p| (p.heading, p.text)).collect::<Vec<_>>();
+        assert_eq!(parts(a), vec![("Frontmatter".into(), Some("title: A".into())), ("Summary".into(), Some("S".into()))]);
+        assert_eq!(parts(&c), vec![("Frontmatter".into(), Some("title: B".into())), ("Summary".into(), None)], "a missing section is None");
     }
 
     #[test]

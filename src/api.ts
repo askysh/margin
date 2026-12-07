@@ -296,6 +296,8 @@ export interface ConflictSide {
   text: string;
   modified: string | null;
   bytes: number;
+  /** This file's text of each part in `ConflictPair.differs`, in that order. null: the file has no such section. */
+  parts: { heading: string; text: string | null }[];
 }
 
 export interface ConflictPair {
