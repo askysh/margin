@@ -100,3 +100,4 @@ The state column uses only what the decisions, the issue texts and the field log
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+| D80 | A meeting can come out with no speaker labels (`worker_busy`): core's diarization lease is process-wide, and a diarization still finishing in the worker refuses the next job's. | Open. Seen once in the e2e pass on 2026-12-07 (check 34, a second meeting right after a voice was saved). The same build passed the check on the next run. Not traced: the run's logs were cleared by the Reset check. |
