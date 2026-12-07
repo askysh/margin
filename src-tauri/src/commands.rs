@@ -451,6 +451,21 @@ pub mod ops {
         Ok(())
     }
 
+    /// Both files of a sync conflict copy, for the compare view (D112).
+    pub fn conflict_pair(path: String) -> Res<crate::conflicts::Pair> {
+        crate::conflicts::pair(Path::new(&path))
+    }
+
+    /// Keeps one file of a conflict pair. The other goes to the Trash. Returns the path the
+    /// kept meeting has now.
+    pub fn keep_conflict(path: String, keep_copy: bool) -> Res<String> {
+        let copy = PathBuf::from(&path);
+        if let Some(original) = crate::conflicts::original_of(&copy) {
+            processing::ensure_not_processing(&original)?;
+        }
+        crate::conflicts::keep(&copy, keep_copy)
+    }
+
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
@@ -719,6 +734,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
+        "conflict_pair" => out(ops::conflict_pair(arg(a, "path")?)),
+        "keep_conflict" => out(ops::keep_conflict(arg(a, "path")?, arg(a, "keepCopy")?)),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
@@ -809,6 +826,8 @@ pub mod tauri_cmds {
     cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
+    cmd!(conflict_pair(path: String) -> crate::conflicts::Pair);
+    cmd!(keep_conflict(path: String, keep_copy: bool) -> String);
     cmd!(reveal_in_finder(path: String) -> ());
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);

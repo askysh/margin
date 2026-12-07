@@ -16,6 +16,7 @@ mod chip;
 #[path = "chip_off.rs"]
 mod chip;
 mod commands;
+mod conflicts;
 mod corecfg;
 #[cfg(test)]
 mod coresrc;
@@ -219,6 +220,8 @@ fn main() {
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
+            commands::tauri_cmds::conflict_pair,
+            commands::tauri_cmds::keep_conflict,
             commands::tauri_cmds::reveal_in_finder,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,

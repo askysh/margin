@@ -24,6 +24,9 @@ pub struct MeetingSummary {
     pub snippet: String,
     /// Attendees from the frontmatter, for the library's people filter.
     pub people: Vec<String>,
+    /// The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md`
+    /// (conflicts.rs, D112). Worked out at each read, not cached: the original can go.
+    pub conflict_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +90,9 @@ pub fn list() -> Vec<MeetingSummary> {
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
     let mut out = cached_summaries(files);
+    for m in &mut out {
+        m.conflict_of = crate::conflicts::original_of(Path::new(&m.path)).map(|p| p.display().to_string());
+    }
     // Dates carry different UTC offsets, so compare instants, not strings.
     let instant = |m: &MeetingSummary| {
         m.date
@@ -228,6 +234,7 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         status: str_field(&fm, "status"),
         snippet,
         people: string_list(&fm, "attendees"),
+        conflict_of: None,
     })
 }
 
@@ -409,7 +416,8 @@ pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
     let content = std::fs::read_to_string(path).map_err(|e| format!("Could not open meeting: {e}"))?;
-    let summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    let mut summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    summary.conflict_of = crate::conflicts::original_of(path).map(|p| p.display().to_string());
     let (fm, body) = frontmatter(&content);
     let all = sections(body);
     let notes = all.iter().find(|s| s.heading == "Notes").map(|s| s.body.clone()).unwrap_or_default();

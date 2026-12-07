@@ -97,12 +97,12 @@ pub fn pair(copy: &Path) -> Result<Pair, String> {
 /// The Trash step comes first. If the rename after it fails, both texts still exist: the
 /// original in the Trash and the copy under its numbered name.
 pub fn keep(copy: &Path, keep_copy: bool) -> Result<String, String> {
+    crate::library::ensure_inside_output(copy)?;
     keep_with(copy, keep_copy, &|p| trash::delete(p).map_err(|e| e.to_string()))
 }
 
 /// `keep`, with the move to the Trash given, so a test can stand in for the real Trash.
 fn keep_with(copy: &Path, keep_copy: bool, to_trash: &dyn Fn(&Path) -> Result<(), String>) -> Result<String, String> {
-    crate::library::ensure_inside_output(copy)?;
     let original = original_of(copy).ok_or("This file is not a conflict copy, or its original is gone.")?;
     crate::fsutil::with_file_lock(&original, || {
         if keep_copy {
@@ -157,21 +157,13 @@ mod tests {
         assert_eq!(differing_parts(a, &c), vec!["Frontmatter".to_string(), "Summary".to_string()]);
     }
 
-    /// `keep` goes through the Trash, so it runs here only on files inside a sandbox
-    /// meetings folder (MARGIN_HOME), never the person's own.
-    fn sandbox_meetings() -> Option<PathBuf> {
-        let home = std::env::var_os("MARGIN_HOME")?;
-        let out = crate::library::output_dir();
-        out.starts_with(&home).then_some(out)
-    }
-
     #[test]
     fn keeping_one_file_trashes_the_other_and_never_deletes() {
-        let Some(out) = sandbox_meetings() else {
-            eprintln!("skipped: MARGIN_HOME is not set, so the meetings folder may be real");
-            return;
-        };
-        std::fs::create_dir_all(&out).unwrap();
+        let out = folder("keep");
+        let bin = out.join(".test-trash");
+        std::fs::create_dir_all(&bin).unwrap();
+        // Stands in for the Trash: the file moves there, whole.
+        let to_trash = |p: &Path| std::fs::rename(p, bin.join(p.file_name().unwrap())).map_err(|e| e.to_string());
         let tag = std::process::id();
         let original = out.join(format!("Sync {tag}.md"));
         let copy = out.join(format!("Sync {tag} (1).md"));
@@ -179,20 +171,25 @@ mod tests {
         std::fs::write(&original, "---\ntitle: o\n---\n\n## Notes\n\nold\n").unwrap();
         std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnew\n").unwrap();
         std::fs::write(&audio, b"RIFF").unwrap();
-        let p = pair(&copy).unwrap();
-        assert_eq!(p.differs, vec!["Notes".to_string()]);
-        assert_eq!(keep(&copy, true).unwrap(), original.display().to_string());
+        assert_eq!(keep_with(&copy, true, &to_trash).unwrap(), original.display().to_string());
         assert!(!copy.exists());
         assert!(std::fs::read_to_string(&original).unwrap().contains("new"), "the copy took the original's name");
+        assert!(std::fs::read_to_string(bin.join(original.file_name().unwrap())).unwrap().contains("old"), "the original is in the Trash");
         assert!(audio.exists(), "the meeting's audio stays");
 
         std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnewer\n").unwrap();
-        keep(&copy, false).unwrap();
+        keep_with(&copy, false, &to_trash).unwrap();
         assert!(!copy.exists());
+        assert!(std::fs::read_to_string(bin.join(copy.file_name().unwrap())).unwrap().contains("newer"), "the copy is in the Trash");
         assert!(std::fs::read_to_string(&original).unwrap().contains("new"));
-        assert!(keep(&copy, false).is_err(), "no copy left");
-        for f in [&original, &audio] {
-            let _ = trash::delete(f);
+        assert!(keep_with(&copy, false, &to_trash).is_err(), "no copy left");
+
+        // A Trash that refuses changes nothing.
+        std::fs::write(&copy, "x").unwrap();
+        assert!(keep_with(&copy, true, &|_| Err("no Trash".into())).is_err());
+        assert!(copy.exists() && original.exists());
+        for f in [&original, &copy, &audio] {
+            let _ = std::fs::remove_file(f);
         }
     }
 }
