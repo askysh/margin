@@ -137,8 +137,12 @@ async function check(name, fn) {
     results.push({ id, name, ok: true });
     console.log(`ok   ${id} ${name}`);
   } catch (e) {
-    results.push({ id, name, ok: false, error: String(e?.message ?? e).split("\n")[0] });
-    console.log(`FAIL ${id} ${name}: ${String(e?.message ?? e).split("\n")[0]}`);
+    // A timeout's first line says only "Timeout exceeded". The call log names the locator.
+    const lines = String(e?.message ?? e).split("\n");
+    const waited = lines.find((l) => /waiting for /.test(l));
+    const error = waited ? `${lines[0]} (${waited.trim().replace(/^- /, "")})` : lines[0];
+    results.push({ id, name, ok: false, error });
+    console.log(`FAIL ${id} ${name}: ${error}`);
   }
   await page.screenshot({ path: path.join(out, `${id}-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`), animations: "disabled" }).catch(() => {});
 }
