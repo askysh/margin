@@ -289,6 +289,15 @@ export default function App() {
     }
   };
 
+  const holdOrResume = () =>
+    api.holdRecording(!recorder?.held).then(setRecorder).catch((e) => notify(errorText(e), "error"));
+  const muteOrUnmute = () =>
+    api.setMicMuted(!recorder?.muted).then(setRecorder).catch((e) => notify(errorText(e), "error"));
+  const snap = () =>
+    api.snapScreen()
+      .then((s) => notify(`Snapped ${s.app || "the screen"}. It goes in the note under Screens.`))
+      .catch((e) => notify(errorText(e), "error"));
+
   if (bootError) return <div className="fatal">Margin couldn't start: {bootError}</div>;
   if (!boot) return <div className="splash" />;
   if (!boot.onboarded) {
@@ -382,10 +391,55 @@ export default function App() {
           )}
           <UpdateBanner recording={recording} notify={notify} />
           {recording ? (
-            <div className="rec-control">
+            <div className={`rec-control${recorder?.held ? " held" : ""}`}>
               <span className="rec-dot" aria-hidden />
-              {settings && <span className="rec-label">Recording</span>}
+              {recorder?.held
+                ? <span className="rec-label" role="status">On hold</span>
+                : settings && <span className="rec-label">Recording</span>}
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
+              {!recorder?.stopping && (
+                <>
+                  <button
+                    className="icon-btn"
+                    aria-label={recorder?.held ? "Resume recording" : "Hold recording"}
+                    aria-pressed={!!recorder?.held}
+                    title={recorder?.held ? "Resume. Margin records again." : "Hold. Nothing is recorded until you resume."}
+                    onClick={holdOrResume}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                      {recorder?.held
+                        ? <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
+                        : <path d="M7 4.5v11M13 4.5v11" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />}
+                    </svg>
+                  </button>
+                  {recorder?.kind === "call" && (
+                    <button
+                      className={`icon-btn${recorder.muted ? " muted" : ""}`}
+                      aria-label={recorder.muted ? "Unmute your microphone" : "Mute your microphone"}
+                      aria-pressed={recorder.muted}
+                      title={recorder.muted ? "Unmute. Your microphone is muted." : "Mute your microphone. The call audio is still recorded."}
+                      onClick={muteOrUnmute}
+                    >
+                      <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                        <path d="M10 2.5a2.8 2.8 0 0 0-2.8 2.8v4.4a2.8 2.8 0 0 0 5.6 0V5.3A2.8 2.8 0 0 0 10 2.5Z M4.8 9.6a5.2 5.2 0 0 0 10.4 0 M10 14.8v2.7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        {recorder.muted && <path d="M3 3l14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
+                      </svg>
+                    </button>
+                  )}
+                  <button
+                    className="icon-btn"
+                    aria-label="Snap the shared screen"
+                    title={recorder?.held ? "Resume to snap the screen" : "Snap the shared screen into the note"}
+                    disabled={!!recorder?.held}
+                    onClick={snap}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                      <path d="M3 6.5h2.8l1.5-2.2h5.4l1.5 2.2H17v9H3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                      <circle cx="10" cy="10.8" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    </svg>
+                  </button>
+                </>
+              )}
               {hasRecordingChip && boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
                   className="icon-btn shrink-btn"

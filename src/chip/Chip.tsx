@@ -9,7 +9,7 @@ const PAD = 20;
 /** The pill runs this far past the right edge of the window, which is the screen edge. */
 const PAST_EDGE = 16;
 /** The window width before the controls slide out. It shrinks to fit when they settle. */
-const WIDE = 260;
+const WIDE = 340;
 /** Seconds with no sound before the chip says so, and how long the words then show. */
 const SILENT_AFTER = 20;
 const SILENT_SAYS = 8;
@@ -32,6 +32,8 @@ export function Chip() {
   const [shown, setShown] = useState(false);
   const [entering, setEntering] = useState(false);
   const [rec, setRec] = useState({ recording: false, stopping: false });
+  const [ctl, setCtl] = useState({ held: false, muted: false, call: false });
+  const [snapping, setSnapping] = useState(false);
   const [tick, setTick] = useState<Tick>({ elapsed_secs: 0, level: 0 });
   const [silentFor, setSilentFor] = useState(0);
   const zeroFrom = useRef<number | null>(null);
@@ -79,6 +81,7 @@ export function Chip() {
       on<boolean>("chip-pointer", setHoverNative),
       on<RecorderView>("recorder", (v) => {
         setRec({ recording: v.recording, stopping: v.stopping });
+        setCtl(controlsOf(v));
         setAlert(v.recording ? v.capture_alert ?? null : null);
         setRolling(v.recording ? v.rolling ?? null : null);
       }),
@@ -90,6 +93,7 @@ export function Chip() {
       chipApi.hello().then(setShown).catch(() => {});
       api.recorderView().then((v) => {
         setRec({ recording: v.recording, stopping: v.stopping });
+        setCtl(controlsOf(v));
         setAlert(v.recording ? v.capture_alert ?? null : null);
         setRolling(v.recording ? v.rolling ?? null : null);
         setTick((t) => (t.elapsed_secs ? t : { elapsed_secs: v.elapsed_secs, level: v.level }));
@@ -110,7 +114,8 @@ export function Chip() {
   }, [rec.recording, rec.stopping]);
 
   const saving = stopClicked || rec.stopping || (!rec.recording && shown);
-  const silent = !saving && silentFor >= SILENT_AFTER;
+  const held = !saving && ctl.held;
+  const silent = !saving && !held && silentFor >= SILENT_AFTER;
   const announce = silent && silentFor < SILENT_AFTER + SILENT_SAYS;
   const minutes = Math.floor(tick.elapsed_secs / 60);
   const alerted = !saving && !!alert;
@@ -150,6 +155,17 @@ export function Chip() {
   useEffect(() => {
     if (saving && shown) setSaid("Recording stopped. Saving.");
   }, [saving, shown]);
+  const firstCtl = useRef(true);
+  useEffect(() => {
+    if (firstCtl.current) {
+      firstCtl.current = false;
+      return;
+    }
+    setSaid(ctl.held ? "On hold. Nothing is recorded." : "Recording again.");
+  }, [ctl.held]);
+  useEffect(() => {
+    if (ctl.muted) setSaid("Your microphone is muted.");
+  }, [ctl.muted]);
 
   // The window must be wide before the controls slide out, so they are never cut off.
   const want = !saving && !dragging && (hoverDom || hoverNative || keyFocus || armed);
@@ -203,7 +219,7 @@ export function Chip() {
     if (open) width.current = Math.max(width.current, WIDE);
     const t = window.setTimeout(fit, 320);
     return () => window.clearTimeout(t);
-  }, [open, armed, saving, silent, announce, alerted, alertNew, fit]);
+  }, [open, armed, saving, silent, announce, alerted, alertNew, held, muted, ctl.call, fit]);
 
   const openNotes = () => {
     if (saving || justDragged.current) return;
@@ -221,6 +237,23 @@ export function Chip() {
       // The backend also sends a notification, since the window is away.
       setSaid(`The recording was not saved. ${errorText(e)}`);
     });
+  };
+
+  const hold = () => {
+    if (saving) return;
+    api.holdRecording(!ctl.held).then((v) => setCtl(controlsOf(v))).catch((e) => setSaid(errorText(e)));
+  };
+  const mute = () => {
+    if (saving) return;
+    api.setMicMuted(!ctl.muted).then((v) => setCtl(controlsOf(v))).catch((e) => setSaid(errorText(e)));
+  };
+  const snap = () => {
+    if (saving || held || snapping) return;
+    setSnapping(true);
+    api.snapScreen()
+      .then((s) => setSaid(`Snapped ${s.app || "the screen"}.`))
+      .catch((e) => setSaid(errorText(e)))
+      .finally(() => setSnapping(false));
   };
 
   // Drag along the edge: y only. Under 4 points of travel it is a click. The pointer is
@@ -273,7 +306,9 @@ export function Chip() {
     }
   };
 
-  const msg = saving ? "Saving" : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
+  const muted = !saving && ctl.call && ctl.muted;
+  // On hold stays in words for as long as it lasts: nothing is recorded, and that must not be missed.
+  const msg = saving ? "Saving" : held ? "On hold" : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
   const classes = [
     "chip",
     !shown && "off",
@@ -283,13 +318,21 @@ export function Chip() {
     (silent || alerted) && "silent",
     msg && "has-msg",
     saving && "saving",
+    held && "held",
+    muted && "muted",
   ].filter(Boolean).join(" ");
-  const lv = saving || silent ? 0 : Math.min(1, Math.sqrt(Math.max(0, tick.level) / 60));
+  const lv = saving || silent || held ? 0 : Math.min(1, Math.sqrt(Math.max(0, tick.level) / 60));
   const faceLabel = saving
     ? "Saving the recording"
-    : `Margin is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
+    : held
+      ? `Margin is on hold, ${spoken(minutes)} recorded. Open notes`
+      : `Margin is recording, ${spoken(minutes)}${muted ? ". Your microphone is muted" : ""}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
   // The chip has no room for a sentence, so the tooltip says it.
-  const faceTitle = saving ? "Saving" : [alert, behind].filter(Boolean).join(" ") || "Open notes";
+  const faceTitle = saving
+    ? "Saving"
+    : held
+      ? "On hold. Nothing is recorded."
+      : [muted && "Your microphone is muted.", alert, behind].filter(Boolean).join(" ") || "Open notes";
 
   return (
     // A right-click must not open the web view's menu (Reload, Inspect Element) on the chip.
@@ -318,6 +361,45 @@ export function Chip() {
             >
               {armed ? <span>Stop?</span> : <i />}
             </button>
+            <button
+              type="button"
+              className={`cbtn hold${ctl.held ? " on" : ""}`}
+              aria-label={ctl.held ? "Resume recording" : "Hold recording"}
+              aria-pressed={ctl.held}
+              title={ctl.held ? "Resume" : "Hold"}
+              onClick={hold}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden>
+                {ctl.held
+                  ? <path d="M5 3.5v9l7.5-4.5z" fill="currentColor" />
+                  : <path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}
+              </svg>
+            </button>
+            {ctl.call && (
+              <button
+                type="button"
+                className={`cbtn mute${ctl.muted ? " on" : ""}`}
+                aria-label={ctl.muted ? "Unmute your microphone" : "Mute your microphone"}
+                aria-pressed={ctl.muted}
+                title={ctl.muted ? "Unmute" : "Mute"}
+                onClick={mute}
+              >
+                <MicGlyph off={ctl.muted} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="cbtn snap"
+              aria-label="Snap the shared screen"
+              title={held ? "Resume to snap" : "Snap the screen"}
+              disabled={held || snapping}
+              onClick={snap}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden>
+                <path d="M2.5 5.5h2.2l1.2-1.8h4.2l1.2 1.8h2.2v7h-11z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                <circle cx="8" cy="8.8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+            </button>
             <button type="button" className="cbtn notes" aria-label="Open notes" title="Open notes" onClick={openNotes}>
               <Logo size={16} />
             </button>
@@ -331,12 +413,26 @@ export function Chip() {
           <svg className="warn" viewBox="0 0 16 16" aria-hidden>
             <path d="M8 1.8a2.3 2.3 0 0 0-2.3 2.3v3.7a2.3 2.3 0 0 0 4.6 0V4.1A2.3 2.3 0 0 0 8 1.8Z M3.8 7.6a4.2 4.2 0 0 0 8.4 0 M8 11.9v2.3 M2 2l12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
+          {muted && <span className="muted-mark" aria-hidden><MicGlyph off /></span>}
           <span className="dot" aria-hidden />
           <span className="time" aria-hidden>{clock(tick.elapsed_secs)}</span>
         </button>
         <span className="sr" role="status" aria-live="polite">{said}</span>
       </div>
     </div>
+  );
+}
+
+function controlsOf(v: RecorderView) {
+  return { held: !!v.held, muted: !!v.muted, call: v.kind === "call" };
+}
+
+function MicGlyph({ off }: { off?: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden>
+      <path d="M8 1.8a2.3 2.3 0 0 0-2.3 2.3v3.7a2.3 2.3 0 0 0 4.6 0V4.1A2.3 2.3 0 0 0 8 1.8Z M3.8 7.6a4.2 4.2 0 0 0 8.4 0 M8 11.9v2.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      {off && <path d="M2 2l12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
+    </svg>
   );
 }
 
