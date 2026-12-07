@@ -355,10 +355,12 @@ pub fn section_spans(body: &str) -> Vec<SectionSpan> {
 
 /// Split a body into `## ` sections (see `section_spans`). Text before the first heading
 /// is dropped (core writes none).
+/// Bodies come with LF line endings whatever the file uses: the view and its notes check
+/// (`src/notes.ts sameNotes`) work in LF, and writes go through the spans, not these bodies.
 pub fn sections(body: &str) -> Vec<Section> {
     section_spans(body)
         .into_iter()
-        .map(|s| Section { heading: s.heading, body: body[s.content_start..s.end].trim_matches(['\n', '\r']).to_string() })
+        .map(|s| Section { heading: s.heading, body: body[s.content_start..s.end].trim_matches(['\n', '\r']).replace("\r\n", "\n") })
         .collect()
 }
 
@@ -682,6 +684,9 @@ pub fn notes_section(path: &Path) -> Option<String> {
 pub fn splice_notes(content: &str, notes: &str) -> String {
     let (_, body) = split_frontmatter(content);
     let head = &content[..content.len() - body.len()];
+    // A file saved with CRLF (Windows, some sync apps) keeps CRLF: the section is written in
+    // the file's own line ending, so a notes save does not leave the file with mixed endings.
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
     // A level-2 heading typed into notes would split the section on the next read.
     // src/notes.ts `storedNotes` repeats these rules: keep the two in step.
     let notes: String = notes
@@ -692,8 +697,8 @@ pub fn splice_notes(content: &str, notes: &str) -> String {
             None => l.to_string(),
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    let new_section = if notes.is_empty() { String::new() } else { format!("## Notes\n\n{notes}\n\n") };
+        .join(eol);
+    let new_section = if notes.is_empty() { String::new() } else { format!("## Notes{eol}{eol}{notes}{eol}{eol}") };
 
     let spans = section_spans(body);
     let mut out = String::from(head);
@@ -706,8 +711,8 @@ pub fn splice_notes(content: &str, notes: &str) -> String {
         None => {
             let at = spans.iter().find(|s| s.heading == "Transcript").map_or(body.len(), |s| s.start);
             out.push_str(&body[..at]);
-            if at == body.len() && !out.ends_with("\n\n") && !new_section.is_empty() {
-                out.push('\n');
+            if at == body.len() && !out.ends_with(&format!("{eol}{eol}")) && !new_section.is_empty() {
+                out.push_str(eol);
             }
             out.push_str(&new_section);
             out.push_str(&body[at..]);
@@ -1047,6 +1052,17 @@ mod tests {
         let out = splice_notes(FILE, "- new\n## Big");
         assert!(out.starts_with("---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- new\n### Big\n\n## Transcript"));
         assert!(out.ends_with("[Alice Smith 1:02] yo\n"));
+    }
+
+    #[test]
+    fn a_crlf_file_keeps_crlf_after_a_notes_save() {
+        let crlf = FILE.replace('\n', "\r\n");
+        let out = splice_notes(&crlf, "- new\nsecond line");
+        assert!(!out.replace("\r\n", "").contains('\n'), "a bare LF crept in: {out:?}");
+        assert!(out.contains("## Notes\r\n\r\n- new\r\nsecond line\r\n\r\n## Transcript"), "{out:?}");
+        assert!(only_notes_changed(&crlf, &out).is_ok());
+        let added = splice_notes("---\r\ntitle: T\r\n---\r\n\r\n## Transcript\r\n\r\n[0:00] hi\r\n", "x");
+        assert_eq!(added, "---\r\ntitle: T\r\n---\r\n\r\n## Notes\r\n\r\nx\r\n\r\n## Transcript\r\n\r\n[0:00] hi\r\n");
     }
 
     #[test]
