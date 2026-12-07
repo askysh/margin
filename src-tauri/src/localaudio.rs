@@ -46,8 +46,12 @@ pub fn meeting_for(output: &Path, local: &Path, audio: &Path) -> Option<PathBuf>
 
 /// Moves a file, also across volumes. A copy keeps the change time, so *Keep audio*
 /// counts from the recording, not from the move. The source goes only after the copy has
-/// its full length on disk.
+/// its full length on disk. A file already at `to` is never replaced: `rename` would
+/// overwrite the recording of another meeting that had the same name before.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} is already there", to.display())));
+    }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -99,14 +103,55 @@ fn linked_in(content: &str, local: &Path) -> Option<PathBuf> {
     (real.starts_with(&local) && real.is_file()).then_some(real)
 }
 
-/// Every local audio file of the meeting (the recording and its stems), for the Trash.
-pub fn linked_files(meeting: &Path) -> Vec<PathBuf> {
-    let Some(audio) = linked(meeting) else { return vec![] };
-    let mut files = vec![audio.clone()];
-    if let Some(stems) = minutes_core::capture::stem_paths_for(&audio) {
+/// The recording and its stems that exist.
+fn files_of(audio: &Path) -> Vec<PathBuf> {
+    let mut files = vec![audio.to_path_buf()];
+    if let Some(stems) = minutes_core::capture::stem_paths_for(audio) {
         files.extend([stems.voice, stems.system].into_iter().filter(|p| p.is_file()));
     }
     files
+}
+
+/// Every meeting file under `output` that links a recording inside `local`, with that
+/// recording.
+fn links(output: &Path, local: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut files = Vec::new();
+    walk(output, &mut files);
+    files
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .filter_map(|meeting| {
+            let audio = linked_in(&std::fs::read_to_string(&meeting).ok()?, local)?;
+            Some((meeting, audio))
+        })
+        .collect()
+}
+
+/// The local audio files of the meeting, for the Trash. None when another meeting links
+/// the same recording: a Drive conflict copy or a Finder duplicate carries the original's
+/// link, and its delete must not take the original's recording.
+pub fn owned_files(meeting: &Path) -> Vec<PathBuf> {
+    owned_files_in(meeting, &crate::library::output_dir(), &local_dir())
+}
+
+fn owned_files_in(meeting: &Path, output: &Path, local: &Path) -> Vec<PathBuf> {
+    let Some(audio) = std::fs::read_to_string(meeting).ok().and_then(|c| linked_in(&c, local)) else { return vec![] };
+    let me = meeting.canonicalize().unwrap_or_else(|_| meeting.to_path_buf());
+    let shared = links(output, local).into_iter().any(|(other, a)| a == audio && other.canonicalize().unwrap_or(other) != me);
+    if shared {
+        vec![]
+    } else {
+        files_of(&audio)
+    }
+}
+
+/// Puts moved files back where they were, newest first, after a move that could not finish.
+fn put_back(moved: &[(PathBuf, PathBuf)]) {
+    for (from, to) in moved.iter().rev() {
+        if let Err(error) = move_file(to, from) {
+            tracing::warn!(%error, file = %to.display(), "could not put the audio back beside the meeting");
+        }
+    }
 }
 
 /// Moves the meeting's audio into `local` and links it. Returns the moved recording, or
@@ -121,11 +166,22 @@ pub fn move_to(meeting: &Path, output: &Path, local: &Path) -> Result<Option<Pat
         let content = std::fs::read_to_string(meeting).map_err(|e| e.to_string())?;
         let main_target = target(output, local, &main).ok_or("the audio is not inside the meetings folder")?;
         let linked = with_link(&content, &main_target).ok_or("the meeting file has no frontmatter")?;
-        for file in &files {
-            let to = target(output, local, file).ok_or("the audio is not inside the meetings folder")?;
-            move_file(file, &to).map_err(|e| format!("could not move {}: {e}", file.display()))?;
+        // A recording moved without its link is lost to the meeting, so a failure at any
+        // step puts back every file that already moved.
+        let mut moved = Vec::new();
+        let finished = files
+            .iter()
+            .try_for_each(|file| {
+                let to = target(output, local, file).ok_or_else(|| "the audio is not inside the meetings folder".to_string())?;
+                move_file(file, &to).map_err(|e| format!("could not move {}: {e}", file.display()))?;
+                moved.push((file.clone(), to));
+                Ok::<(), String>(())
+            })
+            .and_then(|()| crate::fsutil::write_atomic(meeting, linked.as_bytes(), None).map_err(|e| e.to_string()));
+        if let Err(error) = finished {
+            put_back(&moved);
+            return Err(error);
         }
-        crate::fsutil::write_atomic(meeting, linked.as_bytes(), None).map_err(|e| e.to_string())?;
         Ok(Some(main_target))
     })
 }
@@ -153,14 +209,16 @@ pub fn expired(files: &[(PathBuf, SystemTime, bool)], now: SystemTime, days: u32
         .collect()
 }
 
+/// Symbolic links are not followed: a meetings folder can be an Obsidian vault with a link
+/// that loops back.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            walk(&path, out);
-        } else {
-            out.push(path);
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            walk(&entry.path(), out);
+        } else if kind.is_file() {
+            out.push(entry.path());
         }
     }
 }
@@ -171,23 +229,35 @@ fn pinned(meeting: &Path) -> bool {
     serde_yaml::from_str::<serde_yaml::Value>(fm).ok().and_then(|v| v.get("audio_retention")?.as_str().map(|s| s == "pinned")).unwrap_or(false)
 }
 
+/// Every file in `local` with its last change, and whether a pinned meeting links it. The
+/// pin is read through the meetings' links, not from the file's name: a meeting renamed in
+/// Obsidian keeps its link but no longer matches the name of its audio.
+fn listed_for_cleanup(output: &Path, local: &Path) -> Vec<(PathBuf, SystemTime, bool)> {
+    let keep: std::collections::HashSet<PathBuf> = links(output, local)
+        .into_iter()
+        .filter(|(meeting, _)| pinned(meeting))
+        .flat_map(|(_, audio)| files_of(&audio))
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+    let mut files = Vec::new();
+    walk(local, &mut files);
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let modified = std::fs::metadata(&p).ok()?.modified().ok()?;
+            let pin = p.canonicalize().is_ok_and(|real| keep.contains(&real));
+            Some((p, modified, pin))
+        })
+        .collect()
+}
+
 /// *Keep audio* for the moved files: deletes those older than `successful_audio_days`,
 /// with the same switch as core's cleanup of the meetings folder (`auto_cleanup`).
 pub fn cleanup(cfg: &minutes_core::config::Config) -> usize {
     if !cfg.retention.auto_cleanup {
         return 0;
     }
-    let (output, local) = (cfg.output_dir.clone(), local_dir());
-    let mut files = Vec::new();
-    walk(&local, &mut files);
-    let listed: Vec<(PathBuf, SystemTime, bool)> = files
-        .into_iter()
-        .filter_map(|p| {
-            let modified = std::fs::metadata(&p).ok()?.modified().ok()?;
-            let pin = meeting_for(&output, &local, &p).is_some_and(|m| pinned(&m));
-            Some((p, modified, pin))
-        })
-        .collect();
+    let listed = listed_for_cleanup(&cfg.output_dir, &local_dir());
     let mut removed = 0;
     for path in expired(&listed, SystemTime::now(), cfg.retention.successful_audio_days) {
         match std::fs::remove_file(&path) {
@@ -264,6 +334,74 @@ mod tests {
         assert_eq!(linked_in(&std::fs::read_to_string(&meeting).unwrap(), &local), Some(moved.clone()));
         assert!(std::fs::read_to_string(&meeting).unwrap().contains("audio_retention: pinned"), "other keys keep their bytes");
         assert_eq!(move_to(&meeting, &out, &local).unwrap(), None, "nothing left to move");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A meeting `<name>.md` with a recording and one stem in `out`.
+    fn recorded(out: &Path, name: &str, fm: &str) -> PathBuf {
+        let meeting = out.join(format!("{name}.md"));
+        std::fs::write(&meeting, fm).unwrap();
+        let wav = out.join(format!("{name}.wav"));
+        std::fs::write(&wav, b"RIFFdata").unwrap();
+        if let Some(stems) = minutes_core::capture::stem_paths_for(&wav) {
+            std::fs::write(stems.voice, b"stem").unwrap();
+        }
+        meeting
+    }
+
+    #[test]
+    fn a_file_already_in_place_is_never_replaced_and_the_move_is_undone() {
+        let root = folder("collide");
+        let (out, local) = (root.join("Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&out).unwrap();
+        let meeting = recorded(&out, "Standup", FM);
+        let older = minutes_core::capture::stem_paths_for(&local.join("Standup.wav")).unwrap().voice;
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(&older, b"older meeting").unwrap();
+
+        assert!(move_to(&meeting, &out, &local).is_err());
+        assert_eq!(std::fs::read(&older).unwrap(), b"older meeting", "the other recording stays");
+        assert_eq!(std::fs::read(out.join("Standup.wav")).unwrap(), b"RIFFdata", "the moved file came back");
+        assert!(!local.join("Standup.wav").exists());
+        assert_eq!(std::fs::read_to_string(&meeting).unwrap(), FM, "no link to a file that is not there");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_conflict_copy_does_not_own_the_original_recording() {
+        let root = folder("copy");
+        let (out, local) = (root.join("Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&out).unwrap();
+        let meeting = recorded(&out, "Plan", FM);
+        move_to(&meeting, &out, &local).unwrap().unwrap();
+        let copy = out.join("Plan (1).md");
+        std::fs::copy(&meeting, &copy).unwrap();
+
+        assert!(owned_files_in(&copy, &out, &local).is_empty(), "the copy's delete leaves the audio");
+        assert!(owned_files_in(&meeting, &out, &local).is_empty(), "while the copy exists, neither owns it");
+        std::fs::remove_file(&copy).unwrap();
+        let owned = owned_files_in(&meeting, &out, &local);
+        assert!(owned.contains(&local.join("Plan.wav").canonicalize().unwrap()), "{owned:?}");
+        assert_eq!(owned.len(), 2, "the recording and its stem");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_renamed_pinned_meeting_keeps_its_audio() {
+        let root = folder("pin");
+        let (out, local) = (root.join("Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&out).unwrap();
+        let meeting = recorded(&out, "Standup", FM);
+        move_to(&meeting, &out, &local).unwrap().unwrap();
+        std::fs::rename(&meeting, out.join("Standup with Asha.md")).unwrap();
+        let other = recorded(&out, "Retro", "---\ntitle: Retro\n---\n");
+        move_to(&other, &out, &local).unwrap().unwrap();
+
+        let listed = listed_for_cleanup(&out, &local);
+        let pin_of = |name: &str| listed.iter().find(|(p, _, _)| p.file_name().unwrap() == name).map(|(_, _, pin)| *pin);
+        assert_eq!(pin_of("Standup.wav"), Some(true));
+        assert_eq!(listed.iter().filter(|(_, _, pin)| *pin).count(), 2, "the recording and its stem");
+        assert_eq!(pin_of("Retro.wav"), Some(false));
         let _ = std::fs::remove_dir_all(&root);
     }
 

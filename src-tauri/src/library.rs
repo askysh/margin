@@ -1013,7 +1013,7 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
     items.extend(Some(crate::capturelog::screens_dir_for(path)).filter(|p| p.is_dir()));
     // Audio that Margin moved to this Mac goes with the meeting (D113).
-    items.extend(crate::localaudio::linked_files(path));
+    items.extend(crate::localaudio::owned_files(path));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
