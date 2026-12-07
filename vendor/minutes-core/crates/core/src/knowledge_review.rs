@@ -210,13 +210,27 @@ pub fn decide(config: &Config, id: &str, decision: Decision) -> Result<(), Strin
         },
         Decision::Rejected => Decision::Rejected,
     };
-    let meeting = with_store(|store| {
-        store.items.get_mut(id).map(|item| {
-            item.decision = Some(decision);
-            item.meeting_path.clone()
-        })
-    })?
-    .ok_or("That fact is no longer in the review list.")?;
+    let meeting = with_store(|store| store.items.get(id).map(|item| item.meeting_path.clone()))?
+        .ok_or("That fact is no longer in the review list.")?;
+    // A fact's id holds its text, and its text can hold the meeting title, so a renamed or
+    // edited meeting no longer makes that fact. A decision on it would be stored and never
+    // written, while the list drops it. Such an item goes, and the person is told.
+    let current = crate::knowledge::current_facts_for_review(Path::new(&meeting), config).ok();
+    let still_there = with_store(|store| {
+        let Some((source_key, mut person_facts)) = current else { return false };
+        apply_merges(&store.merges, &mut person_facts);
+        let found = person_facts.iter().any(|pf| pf.facts.iter().any(|f| item_id(&source_key, &pf.slug, &f.text) == id));
+        match store.items.get_mut(id) {
+            Some(item) if found => item.decision = Some(decision),
+            _ => {
+                store.items.remove(id);
+            }
+        }
+        found
+    })?;
+    if !still_there {
+        return Err("That fact is no longer in its meeting. The meeting changed since Margin listed it.".into());
+    }
     crate::knowledge::refresh_after_source_change(Path::new(&meeting), config).map_err(|e| e.to_string())
 }
 
@@ -429,5 +443,43 @@ mod tests {
         assert!(kept.contains("Send the deck"), "the merged person's facts moved");
         let old = kb.join("people").join("alex-kim.md");
         assert!(!old.exists() || !std::fs::read_to_string(&old).unwrap().contains("Send the deck"), "and left the old page");
+    }
+
+    #[test]
+    fn a_decision_on_a_fact_the_meeting_no_longer_makes_is_refused_and_the_item_goes() {
+        let _home = TempHome::new();
+        let meetings = TempDir::new().unwrap();
+        let knowledge = TempDir::new().unwrap();
+        let kb = knowledge.path().join("kb");
+        std::fs::create_dir_all(&kb).unwrap();
+        let cfg = config(meetings.path(), &kb, true);
+        let path = meetings.path().join("plan.md");
+        std::fs::write(&path, meeting("Plan", "Alex Kim", "Priya Raman")).unwrap();
+        crate::knowledge::ingest_file(&path, &cfg).unwrap();
+        let item = pending(&cfg).unwrap().into_iter().find(|i| i.person_slug == "priya-raman").expect("listed for review");
+
+        // The fact reads "Mentioned in meeting: Plan": a new title makes it a different fact.
+        std::fs::write(&path, meeting("Launch plan", "Alex Kim", "Priya Raman")).unwrap();
+        let refused = decide(&cfg, &item.id, Decision::Accepted { text: "Owns the plan".into() });
+        assert!(refused.is_err(), "a decision that cannot take effect is not stored as done");
+        assert!(with_store(|s| !s.items.contains_key(&item.id)).unwrap(), "the stale item is gone");
+
+        with_store(|s| {
+            s.items.insert("a1".into(), ReviewItem {
+                id: "a1".into(),
+                meeting_path: path.display().to_string(),
+                source: "hiring".into(),
+                person_slug: "priya-raman".into(),
+                person_name: "Priya Raman".into(),
+                text: "Hand-written".into(),
+                category: "mention".into(),
+                confidence: "inferred".into(),
+                source_date: "2026-06-10".into(),
+                decision: None,
+            })
+        })
+        .unwrap();
+        assert!(decide(&cfg, "a1", Decision::Rejected).is_err(), "an item no fact matches is refused too");
+        assert!(with_store(|s| !s.items.contains_key("a1")).unwrap());
     }
 }

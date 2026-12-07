@@ -666,5 +666,10 @@ names.
   retracts and rewrites the meeting's derivatives. An accepted fact is written at
   `Explicit`. `suggest_person_merges` wraps the clustering and never merges. With the key
   off, nothing is stored and the write is as upstream.
+- **Stale items:** a fact's id holds its text, and the text can hold the meeting title, so
+  a renamed or edited meeting no longer makes the fact. `decide` first re-extracts the
+  meeting's facts (`knowledge::current_facts_for_review`, the same extraction and source
+  key as the authorized write) and refuses a decision on an id that no current fact has.
+  It removes that item, so a decision is never stored without taking effect.
 - **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
   through the wiki adapter.

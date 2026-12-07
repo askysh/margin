@@ -10406,6 +10406,21 @@ pub fn ingest_file(
     update_path_transaction_locked(meeting_path, config, true, &mut |_| {})
 }
 
+/// The meeting's facts as the authorized write extracts them now, with the source key they
+/// are filed under (Margin patch #38). A review decision takes effect only on a fact that
+/// is still there.
+pub(crate) fn current_facts_for_review(
+    meeting_path: &Path,
+    config: &Config,
+) -> Result<(String, Vec<PersonFacts>), Box<dyn std::error::Error>> {
+    let authorized = authorized_meeting(meeting_path, config)?;
+    let person_facts = crate::knowledge_extract::extract_from_frontmatter(
+        &authorized.frontmatter,
+        &authorized.path.display().to_string(),
+    );
+    Ok((preferred_source_key(&authorized.path, config)?, person_facts))
+}
+
 /// Descriptor-bound, strict preview for `minutes ingest --dry-run`.
 pub fn preview_ingest_file(
     meeting_path: &Path,

@@ -23,6 +23,8 @@ export function KnowledgeReview({ notify }: { notify: (t: string, tone?: "info" 
       notify(done);
     } catch (e) {
       notify(errorText(e), "error");
+      // A refused decision can drop its fact from the list (the meeting changed): show the list as it is now.
+      api.knowledgeReview().then(setReview).catch(() => {});
     } finally {
       setBusy(null);
     }
