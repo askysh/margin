@@ -5,10 +5,33 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg-bin=margin=-Wl,-rpath,/usr/lib/swift");
         build_speech_helper();
+        build_screens_helper();
         build_calendar_helper();
         build_calendar_access_bridge();
     }
     tauri_build::build()
+}
+
+/// Compiles `margin-screens`, the screen snapshot helper (screens.rs, D107), to
+/// `binaries/margin-screens-<target>`, the way `margin-speech` is built. Tauri bundles and
+/// signs it (`bundle.externalBin`) and copies it next to the `margin` binary in a dev build.
+/// ScreenCaptureKit's one-shot capture needs macOS 14, Margin's lowest version.
+/// `screens/screens-tests.swift` tests the pure part with swiftc alone.
+fn build_screens_helper() {
+    let sources = ["screens/screens-core.swift", "screens/margin-screens.swift"];
+    for source in sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
+    let target = std::env::var("TARGET").expect("TARGET");
+    std::fs::create_dir_all("binaries").expect("create binaries/");
+    let out = format!("binaries/margin-screens-{target}");
+    let status = std::process::Command::new("xcrun")
+        .args(["swiftc", "-O", "-parse-as-library", "-target", &format!("{}-apple-macos14.4", swift_arch(&target))])
+        .args(sources)
+        .args(["-o", &out])
+        .status()
+        .expect("run xcrun swiftc for margin-screens");
+    assert!(status.success(), "swiftc failed for margin-screens");
 }
 
 /// Compiles `margin-speech`, the Apple Speech live transcript helper (applespeech.rs, D56),

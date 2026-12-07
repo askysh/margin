@@ -25,14 +25,21 @@ pub struct PermissionState {
     /// "granted" | "denied" | "not-determined" | "unknown"
     pub microphone: &'static str,
     pub system_audio: &'static str,
+    /// Screen Recording, for screen snapshots only (D107). A call does not need it (D5).
+    pub screen_recording: &'static str,
 }
 
 /// Windows: the microphone switches from the registry. "unknown" when Windows has no
 /// value there. The System Audio permission does not exist, so it is "unknown" too, and
-/// the UI does not show it.
+/// the UI does not show it. Nor does Screen Recording.
 #[cfg(not(target_os = "macos"))]
 pub fn state() -> PermissionState {
-    PermissionState { microphone: microphone(), system_audio: "unknown" }
+    PermissionState { microphone: microphone(), system_audio: "unknown", screen_recording: "unknown" }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_screen_recording() -> &'static str {
+    "unknown"
 }
 
 #[cfg(windows)]
@@ -98,6 +105,37 @@ pub fn state() -> PermissionState {
             Some(_) => "not-determined",
             None => "unknown",
         },
+        screen_recording: screen_recording(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// The TCC answer has three states. CoreGraphics' public check, the fallback, has two.
+#[cfg(target_os = "macos")]
+fn screen_recording() -> &'static str {
+    match tcc::preflight("kTCCServiceScreenCapture") {
+        Some(0) => "granted",
+        Some(1) => "denied",
+        Some(_) => "not-determined",
+        None if unsafe { CGPreflightScreenCaptureAccess() } => "granted",
+        None => "unknown",
+    }
+}
+
+/// Shows the macOS prompt the first time, from Margin's process, so it names Margin. macOS
+/// answers at once and applies a new grant only after Margin restarts.
+#[cfg(target_os = "macos")]
+pub fn request_screen_recording() -> &'static str {
+    if unsafe { CGRequestScreenCaptureAccess() } {
+        "granted"
+    } else {
+        screen_recording()
     }
 }
 

@@ -108,6 +108,7 @@ struct Active {
     /// Screen snapshots of this recording (D107), and the folder their images wait in.
     snaps: Vec<crate::capturelog::Snap>,
     screens_dir: PathBuf,
+    snap_policy: crate::screens::AutoPolicy,
 }
 
 impl Active {
@@ -329,6 +330,42 @@ impl Recorder {
         Ok(view)
     }
 
+    /// True while recording `session` runs and is not stopping.
+    pub fn is_session(&self, session: u64) -> bool {
+        self.active.lock().unwrap().as_ref().is_some_and(|a| a.session == session && !a.stopping)
+    }
+
+    /// Where a snapshot goes now, and the recorded time it sits at (D107). Not while held:
+    /// the break is not part of the meeting.
+    pub fn snap_target(&self) -> Result<(PathBuf, u64), String> {
+        let guard = self.active.lock().unwrap();
+        let a = guard.as_ref().ok_or("Not recording.")?;
+        if a.stopping {
+            return Err(ALREADY_STOPPING.into());
+        }
+        if a.held_since.is_some() {
+            return Err("The recording is on hold. Resume it to snap the screen.".into());
+        }
+        Ok((a.screens_dir.clone(), a.recorded_secs(Local::now())))
+    }
+
+    /// Auto-capture asks whether a screen with this hash is worth keeping.
+    pub fn snap_due(&self, hash: u64, now: Instant) -> bool {
+        let guard = self.active.lock().unwrap();
+        guard.as_ref().is_some_and(|a| !a.stopping && a.held_since.is_none() && a.snap_policy.due(now, hash))
+    }
+
+    pub fn add_snap(&self, snap: crate::capturelog::Snap, hash: Option<u64>, now: Instant) {
+        {
+            let mut guard = self.active.lock().unwrap();
+            // A snapshot that lands after Stop took the log stays in the folder, unlisted.
+            let Some(a) = guard.as_mut().filter(|a| !a.stopping) else { return };
+            a.snap_policy.kept(now, hash);
+            a.snaps.push(snap);
+        }
+        events::emit("recorder", self.view());
+    }
+
     pub fn start(&self, kind: Kind, title: Option<String>) -> Result<RecorderView, String> {
         if self.is_recording() {
             return Err("Already recording.".into());
@@ -470,10 +507,12 @@ impl Recorder {
             muted: false,
             snaps: Vec::new(),
             screens_dir: paths::drafts_dir().join(format!("screens-{}", started_at.format("%Y%m%d-%H%M%S"))),
+            snap_policy: Default::default(),
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
+        crate::screens::spawn_auto(session);
         let view = self.view();
         events::emit("recorder", &view);
         events::refresh_tray();

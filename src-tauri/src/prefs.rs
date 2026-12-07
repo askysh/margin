@@ -35,6 +35,9 @@ pub struct Prefs {
     /// Ollama summaries: let the model think before it answers. Off unless you turn it on,
     /// so a missing key sends `"think": false` through ollama_proxy.rs.
     pub ollama_thinking: bool,
+    /// Snap the meeting window when its content changes (screens.rs, D107). Off unless you
+    /// turn it on.
+    pub screen_auto_capture: bool,
 }
 
 /// The preferences the UI can change.
@@ -53,6 +56,9 @@ pub struct AppPrefs {
     /// Windows: Whisper runs on the graphics card. Off sends it to the CPU.
     #[serde(default = "yes")]
     pub use_gpu: bool,
+    /// Snap the meeting window when its content changes (D107).
+    #[serde(default)]
+    pub screen_auto_capture: bool,
 }
 
 fn whisper() -> String {
@@ -77,6 +83,7 @@ impl Prefs {
             recording_chip: !self.no_recording_chip,
             live_transcript: self.live_transcript.clone().unwrap_or_else(whisper),
             use_gpu: !self.no_gpu,
+            screen_auto_capture: self.screen_auto_capture,
         }
     }
 }

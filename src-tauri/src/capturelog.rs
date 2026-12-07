@@ -58,6 +58,18 @@ pub fn screens_dir_for(meeting: &Path) -> PathBuf {
     meeting.with_extension("screens")
 }
 
+/// The snapshot folders to delete with audio that "Keep audio" removed: the folder of each
+/// meeting whose recording (`<name>.wav` or `<name>.mov`) went. A stem
+/// (`<name>.voice.wav`) names no folder of its own.
+pub fn screens_of_removed_audio(removed: &[PathBuf]) -> Vec<PathBuf> {
+    removed
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "wav" || e == "mov"))
+        .map(|p| screens_dir_for(&p.with_extension("md")))
+        .filter(|d| d.is_dir())
+        .collect()
+}
+
 pub fn save(job_id: &str, log: &CaptureLog) {
     if let Err(error) = save_in(&paths::drafts_dir(), job_id, log) {
         tracing::warn!(%error, job = job_id, "could not keep the holds and snapshots of the recording");
@@ -339,5 +351,9 @@ mod tests {
         // An empty log is never saved.
         save_in(&drafts, "job2", &CaptureLog::default()).unwrap();
         assert!(!log_path(&drafts, "job2").exists());
+        // When "Keep audio" removes the recording, the snapshots go with it. A stem names
+        // no folder, and a meeting without snapshots has none to delete.
+        let removed = [tmp.path().join("meeting.wav"), tmp.path().join("meeting.voice.wav"), tmp.path().join("other.wav")];
+        assert_eq!(screens_of_removed_audio(&removed), vec![tmp.path().join("meeting.screens")]);
     }
 }

@@ -46,6 +46,7 @@ mod processing;
 mod recorder;
 mod reset;
 mod rolling;
+mod screens;
 mod screenshare;
 mod scrub;
 mod shortcut;
@@ -189,6 +190,7 @@ fn main() {
             commands::tauri_cmds::recorder_view,
             commands::tauri_cmds::hold_recording,
             commands::tauri_cmds::set_mic_muted,
+            commands::tauri_cmds::snap_screen,
             commands::tauri_cmds::shrink_to_chip,
             commands::tauri_cmds::toggle_notepad,
             commands::tauri_cmds::chip_open_notes,

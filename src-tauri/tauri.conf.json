@@ -44,6 +44,7 @@
     "category": "public.app-category.productivity",
     "externalBin": [
       "binaries/margin-speech",
+      "binaries/margin-screens",
       "binaries/calendar-events"
     ],
     "shortDescription": "Local-first meeting notes",
