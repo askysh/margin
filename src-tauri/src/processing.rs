@@ -562,6 +562,11 @@ fn finish(job: &JobView, announce: bool) {
     // every archived job here, and the scrub must never rewrite a meeting that was done.
     let fresh = std::fs::remove_file(clean_marker(&job.id)).is_ok();
     let no_speech = fresh && clean_transcript(Path::new(output), untitled);
+    // Only a meeting that just finished: the first poll at launch passes every archived job.
+    if fresh || announce {
+        let meeting = output.to_string();
+        std::thread::spawn(move || crate::localaudio::after_ready(Path::new(&meeting)));
+    }
     // A meeting that finished while Margin was closed is fresh but not announced. It still
     // needs its summary, which also updates the wiki (D70).
     if fresh && !announce {

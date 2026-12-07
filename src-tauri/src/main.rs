@@ -29,6 +29,7 @@ mod fsutil;
 mod fswatch;
 mod jobfacts;
 mod library;
+mod localaudio;
 mod logs;
 mod models;
 #[cfg(target_os = "macos")]

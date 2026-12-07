@@ -452,7 +452,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         transcript,
         speakers,
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
-        has_audio: path.with_extension("wav").exists(),
+        has_audio: path.with_extension("wav").exists() || crate::localaudio::linked(path).is_some(),
         action_items,
         summarizing: false,
         times: None,
@@ -595,6 +595,9 @@ pub fn audio_path(path: &Path) -> Result<PathBuf, String> {
     let wav = path.with_extension("wav");
     if wav.is_file() {
         Ok(wav)
+    } else if let Some(local) = crate::localaudio::linked(path) {
+        // Moved to this Mac (D113).
+        Ok(local)
     } else {
         Err("This meeting has no recording.".into())
     }
@@ -978,6 +981,8 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
+    // Audio that Margin moved to this Mac goes with the meeting (D113).
+    items.extend(crate::localaudio::linked_files(path));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {

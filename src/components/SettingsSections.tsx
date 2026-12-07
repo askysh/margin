@@ -44,6 +44,12 @@ export function GeneralSection({ s, save, options }: SettingsView) {
           choices={(options?.keep_audio_days ?? [0]).map((d) => ({ value: d, label: d === 0 ? "Forever" : `For ${d} days` }))}
           onChange={(d) => save({ keep_audio_days: d })}
         />
+        <ToggleRow
+          title={`Keep audio on this ${DEVICE}`}
+          help="When a meeting is ready, its audio moves out of the meetings folder into Margin's own folder, so a synced folder gets only the transcript and notes. The meeting still plays its audio here. Keep audio applies to it too."
+          checked={s.local_audio ?? false}
+          onChange={(on) => save({ local_audio: on })}
+        />
       </Card>
       <Card title="Privacy">
         <ToggleRow

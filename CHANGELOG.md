@@ -9,6 +9,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Keep audio on this Mac* in Settings → General: when a meeting is ready, its audio moves
+  out of the meetings folder, so Google Drive or iCloud gets only the transcript and
+  notes. The meeting still plays it, and *Keep audio* still applies. Off by default (D113).
 - A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
   library. The meeting compares both versions and keeps the one you pick. The other goes
   to the Trash (D112).

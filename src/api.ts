@@ -29,6 +29,8 @@ export interface Settings {
   rolling_transcription?: boolean;
   /** Ollama summaries answer without thinking first. On by default (D69). */
   ollama_fast?: boolean;
+  /** Move meeting audio out of the meetings folder to this Mac once it is ready. Off by default (D113). */
+  local_audio?: boolean;
   /** Core's speaker model set: Standard or Better (D72). */
   speaker_model?: "legacy" | "community-1";
   /** Core's knowledge wiki after each meeting, facts from the frontmatter only (D70). */

@@ -2369,3 +2369,30 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   rename leaves both texts: one in the Trash, one under the numbered name. Nothing is
   deleted for good (D10).
 - Not done: iCloud's `<name> 2.md` form. Its rule differs, and no copy was seen to check it.
+
+### D113. Audio can stay on this Mac while transcripts go to Drive
+- New fact (owner, 6 Dec 2026): audio stays local, transcripts go to Drive. Core writes the
+  audio beside the meeting file (`<meeting>.wav` or `.mov`, and its voice and system
+  stems, `capture::meeting_audio_artifact_paths`), so a synced meetings folder uploads
+  every recording, about 100 MB an hour.
+- Options: a second output folder in core (a patch to every place that finds audio beside
+  the file), a link instead of a move (a synced folder follows some links), or a move after
+  the meeting is ready, with the new place in the frontmatter.
+- Pick: **a move after the meeting is ready** (`localaudio.rs`), behind *Keep audio on this
+  Mac* in Settings → General, off by default and kept in prefs.json.
+  - When a job that this Margin just finished is complete, the recording and its stems
+    move to `<Margin>/audio/<same relative path>`, and the meeting's frontmatter gets
+    `local_audio: "<path>"` as its last key, under the file lock. The other keys keep
+    their bytes, and a summary keeps the key (D24, unknown keys). A move across volumes
+    copies, keeps the change time, checks the length and then removes the source.
+  - The meeting plays the moved file, and Move to Trash takes it with the meeting. A
+    `local_audio` path outside Margin's audio folder is ignored, so a synced file cannot
+    make Margin play or delete anything else.
+  - *Keep audio* applies to the moved files with the same switch and days as core's
+    cleanup (`auto_cleanup`, `successful_audio_days`), by each file's change time. A
+    meeting with `audio_retention: pinned` keeps its audio, as in core.
+  - The voice embeddings sidecar stays beside the meeting: *Remember this voice* reads it
+    there, and it is a few KB.
+- Not done: meetings recorded before the switch was turned on keep their audio where it
+  is. Reprocessing a meeting from its moved audio is not tested. Another computer that
+  syncs the folder sees the `local_audio` key and no audio, and plays nothing.

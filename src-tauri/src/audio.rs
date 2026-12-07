@@ -19,7 +19,10 @@ pub fn meeting_wav(wav: &Path) -> Result<PathBuf, String> {
     if wav.extension().is_none_or(|e| e != "wav") {
         return Err("Not a recording.".into());
     }
-    library::audio_path(&wav.with_extension("md"))
+    // A recording that Margin moved to this Mac belongs to the meeting it came from (D113).
+    let local = crate::localaudio::local_dir();
+    let meeting = if wav.starts_with(&local) { crate::localaudio::meeting_for(&library::output_dir(), &local, wav) } else { None };
+    library::audio_path(&meeting.unwrap_or_else(|| wav.with_extension("md")))
 }
 
 /// Read the bytes a `Range: bytes=a-b` header asks for (at most 4 MB at a time, which is

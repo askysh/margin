@@ -115,6 +115,10 @@ pub struct AppSettings {
     /// Ollama summaries answer without thinking first (ollama_proxy.rs). Kept in prefs.json.
     #[serde(default)]
     pub ollama_fast: Option<bool>,
+    /// Keep meeting audio on this Mac, out of the synced meetings folder (localaudio.rs,
+    /// D113). Kept in prefs.json.
+    #[serde(default)]
+    pub local_audio: Option<bool>,
     /// Core's speaker model set: "legacy" or "community-1" (D72).
     #[serde(default)]
     pub speaker_model: Option<String>,
@@ -341,6 +345,7 @@ pub fn settings(cfg: &Config) -> AppSettings {
         open_at_login: None,
         rolling_transcription: None,
         ollama_fast: None,
+        local_audio: None,
         speaker_model: Some(cfg.diarization.model.clone()),
         calendar: Some(cfg.calendar.enabled),
         knowledge_enabled: Some(cfg.knowledge.enabled),
@@ -584,7 +589,8 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
     if !removal.removed.is_empty() {
         tracing::info!(count = removal.removed.len(), "deleted old meeting audio");
     }
-    removal.removed.len()
+    // The audio that Margin moved out of the meetings folder follows the same setting (D113).
+    removal.removed.len() + crate::localaudio::cleanup(cfg)
 }
 
 pub fn expand_tilde(path: &str) -> String {

@@ -35,6 +35,9 @@ pub struct Prefs {
     /// Ollama summaries: let the model think before it answers. Off unless you turn it on,
     /// so a missing key sends `"think": false` through ollama_proxy.rs.
     pub ollama_thinking: bool,
+    /// Move meeting audio out of the meetings folder into `<Margin>/audio` once the meeting
+    /// is ready (localaudio.rs, D113). Off unless you turn it on.
+    pub local_audio: bool,
 }
 
 /// The preferences the UI can change.
