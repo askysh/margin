@@ -2,6 +2,7 @@
 
 mod applespeech;
 mod audio;
+mod brain;
 mod calendar_access;
 mod calendar_watch;
 mod calldetect;
@@ -183,6 +184,8 @@ fn main() {
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::brain_state,
+            commands::tauri_cmds::pull_brain_model,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,

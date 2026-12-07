@@ -248,6 +248,13 @@ export interface Backends {
   ollama_models: string[];
 }
 
+/** The brain model (D110): from Ollama's downloaded list and its in-memory list. */
+export interface BrainView {
+  model: string;
+  state: "no_ollama" | "not_installed" | "ready" | "loaded";
+  keep_alive: string;
+}
+
 export interface ResetPreview {
   output_dir: string;
   meeting_count: number;
@@ -404,6 +411,8 @@ export const api = {
   requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
+  brainState: (model: string) => invoke<BrainView>("brain_state", { model }),
+  pullBrainModel: (model: string) => invoke<BrainView>("pull_brain_model", { model }),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
   deskCommand: () => invoke<string | null>("desk_command"),

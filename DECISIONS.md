@@ -2296,3 +2296,33 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Cost: a 1 GB copy uses that much disk again when the source is on another volume. APFS
   clones it on the same volume. A file with the right header but a broken body still
   passes, and core's fallback (D83) catches it at load.
+
+### D110. One resident Ollama brain model, kept in memory by the forwarder
+- New fact (owner, 6 Dec 2026): the brain is a resident Ollama model, not Apple's on-device
+  model. Core's summary calls (`summarize.rs` `/api/generate`, three places) send no
+  `keep_alive`, so Ollama unloads the model 5 minutes after each call. Core's prewarm
+  (`ollama.rs`) sends `"10m"`, and Margin does not call it.
+- Options: a core patch for a `keep_alive` key, Margin's own prewarm call before each
+  summary, or the D69 forwarder for every Ollama call.
+- Pick: **the forwarder for every Ollama call.** `ollama_proxy::route_ollama` now starts it
+  whenever the summary engine is Ollama, not only when thinking is off. It adds
+  `"keep_alive": "30m"` to `/api/generate` and `/api/chat`, and `"think": false` only while
+  *Answer without thinking first* is on. A key that the caller sets stays.
+- Why 30 minutes: one meeting makes up to three calls within minutes (summary, title, a
+  Summarize click), and meetings of a normal day often follow each other within half an
+  hour. A longer value holds several GB of memory through an idle afternoon. Core's 10
+  minutes runs out between two meetings.
+- One choice: Settings → Summaries → *Ollama* and its model write `summarization.engine`
+  and `summarization.ollama_model`, which every Ollama call reads (summary and title). Ask
+  has no local mode (`chat.rs` runs only the `claude` CLI), so there is nothing else to
+  write.
+- State: a *Model* row shows *Not downloaded*, *Ready* or *Loaded*, from Ollama's
+  `/api/tags` and `/api/ps` (`brain.rs`), and checks again every 15 seconds while
+  Settings is open. *Download* calls `/api/pull` for the model shown. Nothing downloads
+  without that click. A name that is not an Ollama library name is refused before the call.
+- The knowledge engine stays `"none"`. Core accepts `"ollama"` there, but
+  `knowledge.rs` `write_authorized_meeting` has only a comment for that path ("Phase 2 …
+  Not implemented yet"), so a model choice would change nothing. D70's reason holds too:
+  a model would write facts that nobody can check against the transcript.
+- Gap: the Download button waits for the whole pull and shows no progress. Ollama's
+  streamed progress is not read.

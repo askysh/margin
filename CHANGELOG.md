@@ -9,6 +9,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
+  downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
+  after each use, so the next summary starts at once (D110).
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
   qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
 - *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a

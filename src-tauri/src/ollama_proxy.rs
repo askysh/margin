@@ -1,18 +1,28 @@
-//! A local forwarder that asks Ollama to answer without thinking first.
+//! A local forwarder for every Ollama call core makes.
 //!
-//! Models that think first, such as qwen3, spend most of core's 2-minute summary limit on
-//! hidden reasoning, so the summary fails. Ollama turns this off with `"think": false` in
-//! the request body, but core's Ollama calls do not send it, and an Ollama Modelfile cannot
-//! set it. So for the length of one summary call Margin points core's `ollama_url` at this
-//! forwarder. It adds `"think": false` to the JSON body of `/api/generate` and `/api/chat`
-//! and passes every other request through unchanged. UPSTREAM-PATCHES.md asks core for an
-//! `ollama_think` key. This module goes away when core has one.
+//! Core's Ollama calls set neither `keep_alive` nor `think`. Without `keep_alive`, Ollama
+//! unloads the model 5 minutes after the last call, so the next summary first waits for the
+//! model to load again (D110). Models that think first, such as qwen3, spend most of core's
+//! 2-minute summary limit on hidden reasoning, so the summary fails. Ollama turns this off
+//! with `"think": false` in the request body, and an Ollama Modelfile cannot set it. So for
+//! the length of one call Margin points core's `ollama_url` at this forwarder. It adds
+//! `keep_alive` and, when "Answer without thinking first" is on, `"think": false` to the
+//! JSON body of `/api/generate` and `/api/chat`, and passes every other request through
+//! unchanged. UPSTREAM-PATCHES.md asks core for `ollama_think` and `ollama_keep_alive`
+//! keys. This module goes away when core has them.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Paths whose JSON body gets `"think": false`.
-const THINKING_PATHS: &[&str] = &["/api/generate", "/api/chat"];
+/// Paths whose JSON body gets `keep_alive` and, when asked, `"think": false`.
+const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
+
+/// How long Ollama keeps the brain model in memory after a call (D110). One meeting makes
+/// up to three calls within minutes (summary, title, a Summarize click), and meetings
+/// often follow each other within half an hour. Longer would hold several GB of memory
+/// through a whole idle afternoon. Core's own prewarm uses "10m" (ollama.rs), which runs
+/// out between two meetings of a normal day.
+pub const KEEP_ALIVE: &str = "30m";
 
 /// Core gives up on an Ollama call after 2 minutes. Ollama stops generating only when its
 /// client disconnects, so the forwarder gives up a little earlier, and a timed-out summary
@@ -42,35 +52,44 @@ impl Drop for Forwarder {
     }
 }
 
-/// Point `cfg` at a forwarder when it summarizes with Ollama and "Answer without thinking
-/// first" is on. Keep the returned guard alive for the whole call. The forwarder stops when
-/// it drops. With the switch off, another engine, or no free port, `cfg` stays as it is.
-pub fn fast_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder> {
-    if cfg.summarization.engine != "ollama" || crate::prefs::load().ollama_thinking {
+/// Point `cfg` at a forwarder when it uses Ollama. Keep the returned guard alive for the
+/// whole call. The forwarder stops when it drops. With another engine, or no free port,
+/// `cfg` stays as it is.
+pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder> {
+    if cfg.summarization.engine != "ollama" {
         return None;
     }
-    match start(&cfg.summarization.ollama_url) {
+    let think_off = !crate::prefs::load().ollama_thinking;
+    match start(&cfg.summarization.ollama_url, think_off) {
         Ok(forwarder) => {
             cfg.summarization.ollama_url = forwarder.url().to_string();
             Some(forwarder)
         }
         Err(error) => {
-            tracing::warn!(%error, "Ollama forwarder not started; the model may think first");
+            tracing::warn!(%error, "Ollama forwarder not started; the model may think first and unload after 5 minutes");
             None
         }
     }
 }
 
-/// The request body with `"think": false` added, for a thinking path and a JSON object
-/// body that does not set `think` itself. Any other body comes back unchanged.
-pub fn rewrite(path: &str, body: &[u8]) -> Vec<u8> {
+/// The request body for a model path and a JSON object body, with `keep_alive` added and,
+/// with `think_off`, `"think": false` added. A key the caller set stays as it is. Any other
+/// body comes back unchanged.
+pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
     let path = path.split('?').next().unwrap_or(path);
-    if !THINKING_PATHS.contains(&path) {
+    if !MODEL_PATHS.contains(&path) {
         return body.to_vec();
     }
     match serde_json::from_slice::<serde_json::Value>(body) {
-        Ok(serde_json::Value::Object(mut map)) if !map.contains_key("think") => {
-            map.insert("think".into(), serde_json::Value::Bool(false));
+        Ok(serde_json::Value::Object(mut map)) => {
+            let before = map.len();
+            map.entry("keep_alive").or_insert_with(|| KEEP_ALIVE.into());
+            if think_off {
+                map.entry("think").or_insert(serde_json::Value::Bool(false));
+            }
+            if map.len() == before {
+                return body.to_vec();
+            }
             serde_json::to_vec(&map).unwrap_or_else(|_| body.to_vec())
         }
         _ => body.to_vec(),
@@ -79,7 +98,7 @@ pub fn rewrite(path: &str, body: &[u8]) -> Vec<u8> {
 
 /// Start a forwarder to `upstream` (an Ollama base URL such as `http://localhost:11434`) on
 /// a free local port.
-pub fn start(upstream: &str) -> Result<Forwarder, String> {
+pub fn start(upstream: &str, think_off: bool) -> Result<Forwarder, String> {
     let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Could not start the Ollama forwarder: {e}"))?);
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("The Ollama forwarder has no port")?;
     let upstream = upstream.trim_end_matches('/').to_string();
@@ -97,14 +116,14 @@ pub fn start(upstream: &str) -> Result<Forwarder, String> {
                 let upstream = upstream.clone();
                 // One thread per request: core sends one chunk at a time, and a slow answer
                 // must not block a second caller.
-                std::thread::spawn(move || forward(&agent, &upstream, request));
+                std::thread::spawn(move || forward(&agent, &upstream, think_off, request));
             }
         })
         .map_err(|e| e.to_string())?;
     Ok(Forwarder { url: format!("http://127.0.0.1:{port}"), server, thread: Some(thread) })
 }
 
-fn forward(agent: &ureq::Agent, upstream: &str, mut request: tiny_http::Request) {
+fn forward(agent: &ureq::Agent, upstream: &str, think_off: bool, mut request: tiny_http::Request) {
     let path = request.url().to_string();
     let mut body = Vec::new();
     if let Err(error) = request.as_reader().read_to_end(&mut body) {
@@ -114,7 +133,7 @@ fn forward(agent: &ureq::Agent, upstream: &str, mut request: tiny_http::Request)
     let url = format!("{upstream}{path}");
     let result = match request.method() {
         tiny_http::Method::Get => agent.get(&url).call(),
-        _ => agent.post(&url).header("Content-Type", "application/json").send(&rewrite(&path, &body)[..]),
+        _ => agent.post(&url).header("Content-Type", "application/json").send(&rewrite(&path, &body, think_off)[..]),
     };
     let response = match result {
         Ok(mut answer) => {
@@ -135,19 +154,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rewrite_adds_think_false_only_where_it_belongs() {
-        let generate = rewrite("/api/generate", br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#);
+    fn rewrite_adds_keep_alive_and_think_false_only_where_they_belong() {
+        let generate = rewrite("/api/generate", br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#, true);
         let v: serde_json::Value = serde_json::from_slice(&generate).unwrap();
         assert_eq!(v["think"], false);
+        assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["model"], "qwen3.5:4b");
-        let chat: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat?x=1", br#"{"model":"m","messages":[]}"#)).unwrap();
+        let chat: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat?x=1", br#"{"model":"m","messages":[]}"#, true)).unwrap();
         assert_eq!(chat["think"], false);
-        assert_eq!(rewrite("/api/tags", b"{}"), b"{}".to_vec());
-        assert_eq!(rewrite("/api/embed", br#"{"model":"e"}"#), br#"{"model":"e"}"#.to_vec());
-        let kept: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"think":true}"#)).unwrap();
+        assert_eq!(chat["keep_alive"], KEEP_ALIVE);
+        assert_eq!(rewrite("/api/tags", b"{}", true), b"{}".to_vec());
+        assert_eq!(rewrite("/api/embed", br#"{"model":"e"}"#, true), br#"{"model":"e"}"#.to_vec());
+        let kept: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"think":true,"keep_alive":"1m"}"#, true)).unwrap();
         assert_eq!(kept["think"], true, "a caller's own choice stays");
-        assert_eq!(rewrite("/api/generate", b"not json"), b"not json".to_vec());
-        assert_eq!(rewrite("/api/generate", b"[1,2]"), b"[1,2]".to_vec());
+        assert_eq!(kept["keep_alive"], "1m", "a caller's own choice stays");
+        assert_eq!(rewrite("/api/generate", b"not json", true), b"not json".to_vec());
+        assert_eq!(rewrite("/api/generate", b"[1,2]", true), b"[1,2]".to_vec());
+    }
+
+    #[test]
+    fn with_thinking_allowed_only_keep_alive_is_added() {
+        let v: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"model":"m"}"#, false)).unwrap();
+        assert_eq!(v["keep_alive"], KEEP_ALIVE);
+        assert!(v.get("think").is_none(), "the model may think first");
+        let body = br#"{"model":"m","keep_alive":"5m"}"#;
+        assert_eq!(rewrite("/api/generate", body, false), body.to_vec(), "nothing to add leaves the bytes as they were");
     }
 
     /// A stand-in for Ollama that answers with the body it received.
@@ -170,7 +201,7 @@ mod tests {
     #[test]
     fn forwarder_injects_think_and_passes_the_rest_through() {
         let (upstream, handle, server) = echo_server();
-        let fwd = start(&upstream).unwrap();
+        let fwd = start(&upstream, true).unwrap();
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
         let echoed: serde_json::Value = agent
             .post(&format!("{}/api/generate", fwd.url()))
@@ -180,6 +211,7 @@ mod tests {
             .read_json()
             .unwrap();
         assert_eq!(echoed["think"], false);
+        assert_eq!(echoed["keep_alive"], KEEP_ALIVE);
         assert_eq!(echoed["prompt"], "hi");
         let tags: serde_json::Value = agent.get(&format!("{}/api/tags", fwd.url())).call().unwrap().body_mut().read_json().unwrap();
         assert_eq!(tags["models"][0]["name"], "qwen3.5:4b");
@@ -196,7 +228,7 @@ mod tests {
             let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
             format!("http://127.0.0.1:{}", s.server_addr().to_ip().unwrap().port())
         };
-        let fwd = start(&closed).unwrap();
+        let fwd = start(&closed, true).unwrap();
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
         let answer = agent.post(&format!("{}/api/generate", fwd.url())).send(&b"{}"[..]).unwrap();
         assert_eq!(answer.status().as_u16(), 502);

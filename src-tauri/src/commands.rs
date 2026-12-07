@@ -248,6 +248,18 @@ pub mod ops {
         Ok(summaries::detect(&corecfg::load().summarization.ollama_url))
     }
 
+    /// The brain model's state (D110). `model` is the one Settings shows, saved or not.
+    pub fn brain_state(model: String) -> Res<crate::brain::BrainView> {
+        Ok(crate::brain::view(&corecfg::load().summarization.ollama_url, model.trim()))
+    }
+
+    /// Download the brain model. Only the Download button calls this.
+    pub fn pull_brain_model(model: String) -> Res<crate::brain::BrainView> {
+        let url = corecfg::load().summarization.ollama_url;
+        crate::brain::pull(&url, model.trim())?;
+        Ok(crate::brain::view(&url, model.trim()))
+    }
+
     pub fn start_recording(kind: Kind, title: Option<String>) -> Res<RecorderView> {
         let cfg = corecfg::load();
         let mut fallback_notice = None;
@@ -512,7 +524,7 @@ pub mod ops {
             return Err(summaries::ALREADY_WRITING.into());
         };
         let mut cfg = cfg;
-        let _forwarder = crate::ollama_proxy::fast_ollama(&mut cfg);
+        let _forwarder = crate::ollama_proxy::route_ollama(&mut cfg);
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
         let report = crate::fsutil::with_file_lock(&p, || {
@@ -673,6 +685,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
         "open_privacy_settings" => Ok(serde_json::Value::Null),
         "summary_backends" => out(ops::summary_backends()),
+        "brain_state" => out(ops::brain_state(arg(a, "model")?)),
+        "pull_brain_model" => out(ops::pull_brain_model(arg(a, "model")?)),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
         // The bridge has no calendar, and it never opens a link in a browser.
@@ -766,6 +780,8 @@ pub mod tauri_cmds {
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
+    cmd!(brain_state(model: String) -> crate::brain::BrainView);
+    cmd!(pull_brain_model(model: String) -> crate::brain::BrainView);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);

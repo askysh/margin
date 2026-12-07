@@ -43,6 +43,10 @@ names.
   Add `summarization.ollama_timeout_secs`, defaulting to the current 120.
 - **Workaround:** Margin's error message names the cause and suggests a non-thinking model
   or Claude.
+- **Also:** send `"keep_alive"` from a new `summarization.ollama_keep_alive` key. Without it,
+  Ollama unloads the model 5 minutes after a call, and the next meeting's summary waits for
+  the load. Core's own prewarm (`ollama.rs`) sends `"10m"`, but the summary calls send
+  nothing.
 
 ## 4. Rename a speaker in the Markdown itself
 - **Where:** `crates/core/src/overlays.rs` (`write_speaker_confirmation`) and the CLI's
