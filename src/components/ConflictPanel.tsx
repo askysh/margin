@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, type ConflictPair, type ConflictSide } from "../api";
+import { api, errorText, on, type ConflictPair, type ConflictSide, type MeetingsChanged } from "../api";
 import { whenParts } from "../times";
 
 interface Props {
@@ -27,6 +27,18 @@ export function ConflictPanel({ path, notify, onKept }: Props) {
       notify(errorText(e), "error");
     }
   };
+
+  // An open Compare shows the files as they are now: a sync app or another editor can change
+  // either side while it is open (D111 sends the event).
+  useEffect(() => {
+    if (!pair) return;
+    const sides = [pair.original.path, pair.copy.path];
+    const sub = on<MeetingsChanged>("meetings-changed", ({ changed, removed }) => {
+      if (![...changed, ...removed].some((p) => sides.includes(p))) return;
+      api.conflictPair(path).then(setPair).catch(() => setPair(null));
+    });
+    return () => { sub.then((u) => u()); };
+  }, [pair, path]);
 
   const keep = async (keepCopy: boolean) => {
     const sure = await ask(
