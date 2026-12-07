@@ -252,6 +252,23 @@ export interface Backends {
   ollama_models: string[];
 }
 
+/** A fact below the wiki's confidence threshold, waiting for Accept, Edit or Reject (D114). */
+export interface ReviewFact {
+  id: string;
+  meeting_path: string;
+  person_name: string;
+  text: string;
+  category: string;
+  confidence: string;
+  source_date: string;
+}
+
+export interface KnowledgeReview {
+  facts: ReviewFact[];
+  /** Groups of names from the library that may be one person. */
+  people: string[][];
+}
+
 /** One file of a sync conflict pair (D112). */
 export interface ConflictSide {
   path: string;
@@ -466,6 +483,9 @@ export const api = {
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   conflictPair: (path: string) => invoke<ConflictPair>("conflict_pair", { path }),
   keepConflict: (path: string, keepCopy: boolean) => invoke<string>("keep_conflict", { path, keepCopy }),
+  knowledgeReview: () => invoke<KnowledgeReview>("knowledge_review"),
+  knowledgeDecide: (id: string, accept: boolean, text: string | null) => invoke<KnowledgeReview>("knowledge_decide", { id, accept, text }),
+  knowledgeMerge: (from: string, into: string) => invoke<KnowledgeReview>("knowledge_merge", { from, into }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
   renameSpeaker: (path: string, label: string, name: string, rememberVoice: boolean) =>

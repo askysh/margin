@@ -248,6 +248,9 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // says `true`, so the file cannot tell a choice from a default.
     cfg.privacy.hide_from_screen_share = prefs.hide_from_screen_share;
     cfg.transcription.model_path = paths::models_dir();
+    // With the wiki on, facts below the threshold wait in Settings → Knowledge → Review
+    // instead of being only counted (D114, UPSTREAM-PATCHES #38).
+    cfg.knowledge.review = cfg.knowledge.enabled;
     // A local-only model's file can go missing. Core then transcribes with the first of these
     // that loads (UPSTREAM-PATCHES #33), and Start says so (commands.rs). With any other
     // model the list is empty, and core behaves as upstream.

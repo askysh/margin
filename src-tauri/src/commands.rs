@@ -466,6 +466,40 @@ pub mod ops {
         crate::conflicts::keep(&copy, keep_copy)
     }
 
+    #[derive(Serialize)]
+    pub struct KnowledgeReview {
+        /// Facts below the confidence threshold that wait for Accept, Edit or Reject.
+        facts: Vec<minutes_core::knowledge_review::ReviewItem>,
+        /// Names from the library that may be one person. Nothing merges without a click.
+        people: Vec<Vec<String>>,
+    }
+
+    /// Settings → Knowledge → Review (D114). Reads core's review list.
+    pub fn knowledge_review() -> Res<KnowledgeReview> {
+        let cfg = corecfg::load();
+        let mut names: Vec<String> = library::list().into_iter().flat_map(|m| m.people).collect();
+        names.sort();
+        names.dedup();
+        Ok(KnowledgeReview {
+            facts: minutes_core::knowledge_review::pending(&cfg)?,
+            people: minutes_core::knowledge_review::suggest_person_merges(&names),
+        })
+    }
+
+    /// Accept (with the text shown, edited or not) or reject one fact, through core.
+    pub fn knowledge_decide(id: String, accept: bool, text: Option<String>) -> Res<KnowledgeReview> {
+        use minutes_core::knowledge_review::Decision;
+        let decision = if accept { Decision::Accepted { text: text.unwrap_or_default() } } else { Decision::Rejected };
+        minutes_core::knowledge_review::decide(&corecfg::load(), &id, decision)?;
+        knowledge_review()
+    }
+
+    /// Files one person's facts under another, through core. Only a click calls this.
+    pub fn knowledge_merge(from: String, into: String) -> Res<KnowledgeReview> {
+        minutes_core::knowledge_review::merge_people(&corecfg::load(), &from, &into)?;
+        knowledge_review()
+    }
+
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
@@ -736,6 +770,9 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
         "conflict_pair" => out(ops::conflict_pair(arg(a, "path")?)),
         "keep_conflict" => out(ops::keep_conflict(arg(a, "path")?, arg(a, "keepCopy")?)),
+        "knowledge_review" => out(ops::knowledge_review()),
+        "knowledge_decide" => out(ops::knowledge_decide(arg(a, "id")?, arg(a, "accept")?, arg(a, "text")?)),
+        "knowledge_merge" => out(ops::knowledge_merge(arg(a, "from")?, arg(a, "into")?)),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
@@ -828,6 +865,9 @@ pub mod tauri_cmds {
     cmd!(trash_meeting(path: String) -> ());
     cmd!(conflict_pair(path: String) -> crate::conflicts::Pair);
     cmd!(keep_conflict(path: String, keep_copy: bool) -> String);
+    cmd!(knowledge_review() -> ops::KnowledgeReview);
+    cmd!(knowledge_decide(id: String, accept: bool, text: Option<String>) -> ops::KnowledgeReview);
+    cmd!(knowledge_merge(from: String, into: String) -> ops::KnowledgeReview);
     cmd!(reveal_in_finder(path: String) -> ());
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);

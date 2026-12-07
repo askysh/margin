@@ -9,6 +9,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- Settings → Knowledge → Review: facts that Margin is not sure of wait for Accept, Edit or
+  Reject before they go into the wiki, and names that may be one person can be merged on a
+  click (D114).
 - *Keep audio on this Mac* in Settings → General: when a meeting is ready, its audio moves
   out of the meetings folder, so Google Drive or iCloud gets only the transcript and
   notes. The meeting still plays it, and *Keep audio* still applies. Off by default (D113).

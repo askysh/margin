@@ -2396,3 +2396,24 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Not done: meetings recorded before the switch was turned on keep their audio where it
   is. Reprocessing a meeting from its moved audio is not tested. Another computer that
   syncs the folder sees the `local_audio` key and no audio, and plays nothing.
+
+### D114. Settings → Knowledge → Review: Accept, Edit or Reject, and merges on a click
+- New fact: core counts the facts below `min_confidence` ("strong") and drops them, for
+  example "Mentioned in meeting" for a person who was discussed. Its name clustering
+  (`entity_cluster`) finds likely duplicates but is private, and core has no merge.
+- Options: keep a review list in Margin and write the wiki itself (a second writer beside
+  core's provenance manifest, which would retract Margin's lines as unowned), or a core
+  patch that keeps the list and applies decisions inside core's own authorized write.
+- Pick: **the core patch** (UPSTREAM-PATCHES #38). Margin sets `knowledge.review` with the
+  wiki switch, and only calls core: `pending`, `decide`, `suggest_person_merges` and
+  `merge_people`.
+  - Settings → Knowledge shows *Review* while the wiki is on: each fact with its person and
+    date, and *Accept*, *Edit* (then Accept with the new text, one line) and *Reject*.
+    Accept writes the fact at Explicit, because a person confirmed it.
+  - *Maybe one person* lists names from the library's attendees that core finds alike.
+    *Merge <name>* files that person's facts under the first name and refreshes the
+    meetings that name them. Nothing merges without the click.
+- Gaps: a merge cannot be undone from the app. A merge matches people by core's slug of
+  the name, so a name that core resolves to another slug is not merged. Decisions are kept
+  by a hash of the source, the person and the fact text, so a fact whose text changes
+  comes back for review.
