@@ -131,13 +131,20 @@ fn links(output: &Path, local: &Path) -> Vec<(PathBuf, PathBuf)> {
 /// the same recording: a Drive conflict copy or a Finder duplicate carries the original's
 /// link, and its delete must not take the original's recording.
 pub fn owned_files(meeting: &Path) -> Vec<PathBuf> {
-    owned_files_in(meeting, &crate::library::output_dir(), &local_dir())
+    owned_files_in(meeting, &local_dir())
 }
 
-fn owned_files_in(meeting: &Path, output: &Path, local: &Path) -> Vec<PathBuf> {
+/// Only the meeting's own folder is read: a conflict copy and a Finder duplicate sit beside
+/// the original, and Reset asks this once for every meeting, where a walk of a synced
+/// meetings folder each time would read every file once per meeting.
+fn owned_files_in(meeting: &Path, local: &Path) -> Vec<PathBuf> {
     let Some(audio) = std::fs::read_to_string(meeting).ok().and_then(|c| linked_in(&c, local)) else { return vec![] };
     let me = meeting.canonicalize().unwrap_or_else(|_| meeting.to_path_buf());
-    let shared = links(output, local).into_iter().any(|(other, a)| a == audio && other.canonicalize().unwrap_or(other) != me);
+    let siblings = meeting.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|e| e.path());
+    let shared = siblings
+        .filter(|p| p.extension().is_some_and(|e| e == "md") && p.is_file())
+        .filter(|p| p.canonicalize().map_or(true, |real| real != me))
+        .any(|p| std::fs::read_to_string(&p).ok().and_then(|c| linked_in(&c, local)).is_some_and(|a| a == audio));
     if shared {
         vec![]
     } else {
@@ -395,10 +402,10 @@ mod tests {
         let copy = out.join("Plan (1).md");
         std::fs::copy(&meeting, &copy).unwrap();
 
-        assert!(owned_files_in(&copy, &out, &local).is_empty(), "the copy's delete leaves the audio");
-        assert!(owned_files_in(&meeting, &out, &local).is_empty(), "while the copy exists, neither owns it");
+        assert!(owned_files_in(&copy, &local).is_empty(), "the copy's delete leaves the audio");
+        assert!(owned_files_in(&meeting, &local).is_empty(), "while the copy exists, neither owns it");
         std::fs::remove_file(&copy).unwrap();
-        let owned = owned_files_in(&meeting, &out, &local);
+        let owned = owned_files_in(&meeting, &local);
         assert!(owned.contains(&local.join("Plan.wav").canonicalize().unwrap()), "{owned:?}");
         assert_eq!(owned.len(), 2, "the recording and its stem");
         let _ = std::fs::remove_dir_all(&root);
