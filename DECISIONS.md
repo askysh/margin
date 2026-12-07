@@ -2271,6 +2271,20 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   pieces. With core's defaults it accepts all of them. Before padding goes on, the span
   check of UPSTREAM-PATCHES #34 must be measured on real recordings, or rolling work is
   thrown away at Stop.
+- Measurement attempt (7 Dec 2026): not run. The first run died when the Mac slept, and the
+  retry started at 05:01 IST, after its 04:00 deadline. None of the variants ran on either
+  meeting, so there are no WER or RTTM DER numbers.
+
+  | Variant | ES2004a | TS3003a |
+  |---|---|---|
+  | base (4.0 / 0 ms / conditioning on) | not run | not run |
+  | c25p300 (2.5 / 300 ms) | not run | not run |
+  | ctx0 (`n_max_text_ctx = 0`) | not run | not run |
+
+  Decision: no change, the values stay at 4.0 / 0 ms / off. The rule for changing them is
+  fixed ahead of the next run: WER must improve on both meetings, RTTM strict DER may get no
+  more than 1 point worse on either, and turning padding on also needs a live rolling check
+  that shows no loss.
 - To do: measure on AMI with v0.34.2, set the pair and the switch from the result, and add
   the line under *Names and words to spell right* that the word list turns conditioning
   back on.
