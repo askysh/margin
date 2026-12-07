@@ -115,6 +115,7 @@ export function Chip() {
 
   const saving = stopClicked || rec.stopping || (!rec.recording && shown);
   const held = !saving && ctl.held;
+  const muted = !saving && ctl.call && ctl.muted;
   const silent = !saving && !held && silentFor >= SILENT_AFTER;
   const announce = silent && silentFor < SILENT_AFTER + SILENT_SAYS;
   const minutes = Math.floor(tick.elapsed_secs / 60);
@@ -306,7 +307,6 @@ export function Chip() {
     }
   };
 
-  const muted = !saving && ctl.call && ctl.muted;
   // On hold stays in words for as long as it lasts: nothing is recorded, and that must not be missed.
   const msg = saving ? "Saving" : held ? "On hold" : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
   const classes = [
