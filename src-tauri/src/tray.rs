@@ -31,6 +31,10 @@ const RECENT_PREFIX: &str = "recent:";
 #[derive(Default)]
 struct MenuState {
     recording: bool,
+    stopping: bool,
+    held: bool,
+    /// `Some` on a call: the microphone is muted or not (D106).
+    muted: Option<bool>,
     title: Option<String>,
     onboarded: bool,
     /// A downloaded update waiting for a restart.
@@ -52,7 +56,16 @@ fn gather() -> MenuState {
     } else {
         vec![]
     };
-    MenuState { recording: view.recording, title: view.title, onboarded, update: crate::updater::ready_version(), recent }
+    MenuState {
+        recording: view.recording,
+        stopping: view.stopping,
+        held: view.held,
+        muted: (view.kind == Some(crate::recorder::Kind::Call)).then_some(view.muted),
+        title: view.title,
+        onboarded,
+        update: crate::updater::ready_version(),
+        recent,
+    }
 }
 
 fn recent_label(title: &str, date: Option<&str>) -> String {
@@ -67,8 +80,19 @@ fn menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
     let can_start = state.onboarded && !state.recording;
     let menu = Menu::new(app)?;
     if state.recording {
-        let label = format!("Recording: {}", state.title.as_deref().unwrap_or("Untitled meeting"));
+        let doing = if state.held { "On hold" } else { "Recording" };
+        let label = format!("{doing}: {}", state.title.as_deref().unwrap_or("Untitled meeting"));
         menu.append(&MenuItem::with_id(app, "now", label, false, None::<&str>)?)?;
+        let live = !state.stopping;
+        if state.held {
+            menu.append(&MenuItem::with_id(app, "resume", "Resume recording", live, None::<&str>)?)?;
+        } else {
+            menu.append(&MenuItem::with_id(app, "hold", "Hold recording", live, None::<&str>)?)?;
+        }
+        if let Some(muted) = state.muted {
+            let label = if muted { "Unmute microphone" } else { "Mute microphone" };
+            menu.append(&MenuItem::with_id(app, if muted { "unmute" } else { "mute" }, label, live, None::<&str>)?)?;
+        }
         menu.append(&MenuItem::with_id(app, "stop", "Stop recording", true, None::<&str>)?)?;
     } else {
         // Windows cannot record a call yet (D61), so the menu does not offer it.
@@ -253,6 +277,23 @@ fn handle(app: &AppHandle, id: &str) {
     match id {
         "start-call" | "start-in-person" => {
             start_outside(app, if id == "start-call" { Kind::Call } else { Kind::InPerson });
+        }
+        "hold" | "resume" => {
+            let held = id == "hold";
+            std::thread::spawn(move || {
+                let result = if held { recorder().hold() } else { recorder().resume() };
+                if let Err(error) = result {
+                    events::emit("error-toast", error);
+                }
+            });
+        }
+        "mute" | "unmute" => {
+            let muted = id == "mute";
+            std::thread::spawn(move || {
+                if let Err(error) = recorder().set_mic_muted(muted) {
+                    events::emit("error-toast", error);
+                }
+            });
         }
         "stop" => {
             std::thread::spawn(|| {

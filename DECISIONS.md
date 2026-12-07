@@ -2310,3 +2310,132 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Cost: a 1 GB copy uses that much disk again when the source is on another volume. APFS
   clones it on the same volume. A file with the right header but a broken body still
   passes, and core's fallback (D83) catches it at load.
+
+### D105. Hold skips the held time: the recording and its times leave out the gap
+- New need (owner, 6 Dec 2026): pause a recording during a private stretch of a meeting and
+  go on after it, from the chip, the live view and the menu bar.
+- Options: keep wall-clock time (write silence for the held span, so every time in the
+  transcript is a real clock time), or skip the held span (write nothing, so the recording
+  is the recorded time only).
+- Pick: skip the held span, and say so in the note.
+  - EVIDENCE (read): core's meeting duration is the audio duration (`pipeline.rs`
+    `format_duration_secs(audio_duration_secs)`), and rolling transcription measures
+    `recorded_secs` from the samples in the file. Writing silence would make a 15-minute
+    hold 15 minutes of audio that Whisper decodes, that rolling work transcribes, and that
+    counts in the duration. Skipping keeps all three true with no change to them.
+  - Core (UPSTREAM-PATCHES #36): `set_capture_held(true)` makes the writer drop the
+    samples it gets. In the dual-source mixer the held slots are not written for either
+    stem, so voice and call audio stay aligned. The silence and call-ended checks of the
+    safety guard do not count held time, and the time and disk limits still apply.
+  - The capture streams stay open while held, so Resume is instant and no device is
+    reopened. The level shows 0 and the call audio alerts are hidden while held.
+  - Margin's clock (`recorded_secs`) is wall time minus the held time, so the chip, the
+    live view and the tray show recorded time, which matches the file. The capture watch
+    gets `resumed`, so a long hold is never taken as a stall.
+  - The note gets a *## Held* section before the transcript, one line per hold: "10:32 to
+    10:47 (15 min). Not recorded. The transcript goes on at 12:30." The wall times and the
+    recording time where it goes on are written by `capturelog.rs` when the job finishes.
+  - Snap is refused while held.
+- Test: `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
+  `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`,
+  `recorder::tests::the_clock_skips_the_time_on_hold`,
+  `capturewatch::tests::a_resume_after_a_long_hold_is_not_a_stall`, and the capturelog
+  tests of the Held section.
+- Cost: a transcript time is recording time, not clock time, after a hold. The Held section
+  is the map back. A stop while held closes the hold at the stop.
+
+### D106. Mute the microphone of a call, without the silent-microphone warning
+- New need (owner, 6 Dec 2026): mute only my side of a call mid-call, flippable.
+- Pick: reuse core's mute. Core already had it: `streaming::set_mic_muted_with_sentinel`
+  writes `~/.minutes/mic_mute`, and the dual-source mixer zero-fills the voice stem while
+  the sentinel is there, so the mic stem gets digital silence and the call audio goes on.
+  Margin clears the sentinel at every Start, so a mute never carries into the next meeting.
+  - Calls only. In the room there is one stem, so a mute would be a hold with worse
+    wording. The command says "Mute works on a call. To pause a meeting in the room, use
+    Hold."
+  - The D68 check (`capturewatch.rs`) asks for no mic peak while muted, and muting takes
+    back a warning already shown. After Unmute it waits its full 30 s window again before it
+    can warn, so the mic gets time to deliver.
+  - The core watchdog of D109 counts digital zeros before the mute fill, so a mute never
+    restarts the mic.
+  - Shown clearly: a struck mic on the chip face and a pressed Mute button, a red Unmute
+    in the toolbar, *Unmute* in the menu bar.
+- Test: `capturewatch::tests::a_muted_microphone_never_warns`.
+
+### D107. Screen snapshots: a Swift helper with ScreenCaptureKit and Vision
+- New need (owner, 6 Dec 2026): keep what was on the shared screen, with its text, in the
+  note.
+- Pick: `margin-screens`, a Swift helper built by `build.rs` like `calendar-events`, shipped
+  as an `externalBin`. New dependency: none beyond Apple's own frameworks
+  (ScreenCaptureKit, Vision, CoreGraphics), and the helper is allowed by the brief.
+  - It picks the frontmost normal window not owned by Margin (`--exclude-pid`), larger than
+    a toolbar, optionally only of the call apps (`--apps`). It captures it with
+    `SCScreenshotManager.captureImage`, writes a PNG, runs `VNRecognizeTextRequest` at the
+    accurate level, and prints one JSON line (sorted keys). `--hash-only` returns only a
+    64-bit difference hash of a small thumbnail and writes nothing.
+  - Snap on the chip and the toolbar takes one now. The images go to
+    `drafts/screens-<start>` during the recording and move to `<meeting>.screens/` beside
+    the meeting file when it is written. The note gets a *## Screens* section before the
+    transcript: time, app and window title, "At m:ss in the recording.", the image, and the
+    recognized text quoted.
+  - Snapshots follow the meeting's audio retention: `audio_cleanup` removes the screens
+    folder with the audio, and a meeting's files (`library::meeting_files`) include it, so
+    Move to Trash takes it.
+  - The QA bridge refuses `snap_screen`, since a snap can raise the Screen Recording
+    prompt. screenshare.rs (hiding Margin's own windows from a share) is unchanged, and the
+    helper never picks a Margin window.
+- Test: `screens::tests` (JSON answer and hash parsing, the auto policy, image names),
+  `capturelog::tests` (the Screens section, links, insert and replace, moving the images),
+  `screens-tests.swift` with swiftc (window choice, the difference hash, argument parsing,
+  the JSON answer, reading order). The OCR and capture themselves were not run: that would
+  capture this Mac's real screen.
+- Cost: a browser-based call (Meet in Chrome) matches auto-capture only when the browser is
+  in the call apps list. Snap works on any window.
+
+### D108. Screen Recording is asked for only when needed, and auto-capture is off by default
+- Pick: Margin asks macOS for Screen Recording on the first Snap, or when *Snap the shared
+  screen when it changes* is turned on in Settings, never at setup or Start. Settings →
+  Permissions shows the state with a Screen Recording row.
+  - `CGPreflightScreenCaptureAccess` first. When it says no, `CGRequestScreenCaptureAccess`
+    runs once, and Margin says to allow it in System Settings and reopen Margin, since macOS
+    applies the grant at the next launch.
+- Auto-capture: off by default. Every 10 s the helper hashes the frontmost call window. A
+  snapshot is kept only when at least 20 s passed since the last kept one and at least 10 of
+  the 64 hash bits changed, so a moving cursor or a talking-head video does not fill the
+  folder. Turning it on or off mid-call takes effect within 10 s.
+- Test: `screens::tests::auto_capture_keeps_a_changed_screen_at_most_every_20_seconds`,
+  `the_errors_say_what_to_do`.
+
+### D109. B7: a Bluetooth headset left the mic stem silent for a whole call
+- Report (owner, Sony WH-CH720N, 75-minute call): the mic stem was silent throughout and the
+  D68 warning showed.
+- EVIDENCE (read and measured):
+  - D68's facts: the mic stem peaked at 0.002 for the whole call. That is a faint signal,
+    not digital zeros, so the stream was delivering.
+  - cpal 0.18.2 on macOS pauses the stream and reports `StreamInvalidated` when the
+    device's nominal sample rate changes (what a headset does when it switches from A2DP to
+    HFP for a call), and `DeviceNotAvailable` when the device goes. Core's `resample.rs`
+    takes those as fatal, sets `has_error()`, and the dual loop restarts the streams.
+  - A pinned voice device (Margin passes the mic from Settings as `sources.voice`) ignores
+    default-device changes, so the device monitor never moves it.
+  - A voice stream that stops delivering freezes `safe_slot` (the minimum of the two
+    sources), so no file grows. Before this change nothing restarted it.
+- INFERENCE: the headset's HFP route, or macOS voice processing on it, left an open stream
+  delivering a near-silent floor. A rate change would have restarted core's streams, so it
+  was not one of the error cases above.
+- UNKNOWN: the actual cause. To check in the owner's capture log: `voice_source_restarted`,
+  the "stopped delivering audio" warning, and "zero-stuffed".
+- Fixes the code can make:
+  - Core (UPSTREAM-PATCHES #37): a voice watchdog in the dual loop restarts the capture
+    streams when the mic source lags 8 s behind the call audio (stalled) or delivers 10 s of
+    digital zeros. It waits 30 s after a restart, doubles up to 10 min, and resets after
+    60 s healthy. Each restart is logged as `voice_source_restarted`.
+  - Margin: when D68 warns about a silent mic during a call, it asks core for one restart
+    (`capture::request_source_restart`). That covers the faint-floor case, which neither
+    digital-zero nor stall checks see.
+- Test: `capture::tests::the_slots_measure_a_stalled_and_a_zeroed_voice_source`,
+  `the_voice_watchdog_restarts_and_backs_off`.
+- Not done: a restart reopens the same pinned device, so it cannot fix a headset whose mic
+  route macOS gives only a floor. If the log shows restarts with no change, the next step
+  is to offer the built-in mic in the warning, which D68's *Change microphone* already
+  points to.

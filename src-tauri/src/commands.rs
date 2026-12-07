@@ -141,6 +141,12 @@ pub mod ops {
         p.no_auto_update = !prefs.auto_update;
         p.no_recording_chip = !prefs.recording_chip;
         p.no_gpu = !prefs.use_gpu;
+        // Turning auto-capture on is the moment to ask for Screen Recording (D107). The
+        // Settings row explains why first.
+        if prefs.screen_auto_capture && !p.screen_auto_capture {
+            crate::screens::ensure_access_or_explain();
+        }
+        p.screen_auto_capture = prefs.screen_auto_capture;
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
         p.live_transcript = locale.clone();
@@ -235,6 +241,7 @@ pub mod ops {
     pub fn request_permission(which: String) -> Res<&'static str> {
         Ok(match which.as_str() {
             "microphone" => permissions::request_microphone(),
+            "screen-recording" => permissions::request_screen_recording(),
             _ => permissions::request_system_audio(),
         })
     }
@@ -328,6 +335,24 @@ pub mod ops {
 
     pub fn recorder_view() -> Res<RecorderView> {
         Ok(recorder().view())
+    }
+
+    /// Hold (`held` true) or Resume, from the chip, the live view or the menu bar (D105).
+    pub fn hold_recording(held: bool) -> Res<RecorderView> {
+        if held {
+            recorder().hold()
+        } else {
+            recorder().resume()
+        }
+    }
+
+    pub fn set_mic_muted(muted: bool) -> Res<RecorderView> {
+        recorder().set_mic_muted(muted)
+    }
+
+    /// Snap the shared screen now (D107). The first snap asks for Screen Recording.
+    pub fn snap_screen() -> Res<crate::capturelog::Snap> {
+        crate::screens::snap_now()
     }
 
     pub fn set_draft_notes(text: String) -> Res<()> {
@@ -678,6 +703,10 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         // The bridge has no calendar, and it never opens a link in a browser.
         "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
         "recorder_view" => out(ops::recorder_view()),
+        "hold_recording" => out(ops::hold_recording(arg(a, "held")?)),
+        "set_mic_muted" => out(ops::set_mic_muted(arg(a, "muted")?)),
+        // A snap can raise the Screen Recording prompt, which the QA bridge must never do.
+        "snap_screen" => Err("Screen snapshots work only in the app.".into()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
         "chip_open_notes" => out(ops::chip_open_notes()),
@@ -770,6 +799,9 @@ pub mod tauri_cmds {
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
+    cmd!(hold_recording(held: bool) -> RecorderView);
+    cmd!(set_mic_muted(muted: bool) -> RecorderView);
+    cmd!(snap_screen() -> crate::capturelog::Snap);
     cmd!(shrink_to_chip() -> ());
     cmd!(toggle_notepad() -> ());
     cmd!(chip_open_notes() -> ());

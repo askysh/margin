@@ -81,6 +81,22 @@ export interface RecorderView {
   capture_alert: string | null;
   /** The alert is about a silent microphone: the live view offers Change microphone. */
   capture_alert_mic?: boolean;
+  /** On Hold: nothing is recorded until Resume (D105). */
+  held: boolean;
+  /** The microphone of a call is muted (D106). */
+  muted: boolean;
+  /** Screen snapshots taken so far (D107). */
+  snaps: number;
+}
+
+/** One screen snapshot of a recording (capturelog.rs `Snap`, D107). */
+export interface Snap {
+  at: string;
+  at_secs: number;
+  file: string;
+  app: string;
+  title: string;
+  text: string;
 }
 
 /** Transcribing during the meeting, as rolling.rs reports it. */
@@ -108,6 +124,8 @@ export interface AppPrefs {
   live_transcript: string;
   /** Windows: Whisper runs on the graphics card. Off sends it to the CPU (D63). */
   use_gpu: boolean;
+  /** Snap the meeting window when its content changes (D107). */
+  screen_auto_capture: boolean;
 }
 
 /** The updater's state. `ready` is a newer version that is downloaded. */
@@ -240,6 +258,8 @@ export type PermState = "granted" | "denied" | "not-determined" | "unknown";
 export interface Permissions {
   microphone: PermState;
   system_audio: PermState;
+  /** For screen snapshots only (D107). */
+  screen_recording: PermState;
 }
 
 export interface Backends {
@@ -401,8 +421,8 @@ export const api = {
   /** Checks the chosen file and copies it into the models folder (D104). */
   addLocalModel: (id: string, path: string) => invoke<LocalModelStatus>("add_local_model", { id, path }),
   permissions: () => invoke<Permissions>("permissions_state"),
-  requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
-  openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
+  requestPermission: (which: "microphone" | "system-audio" | "screen-recording") => invoke<PermState>("request_permission", { which }),
+  openPrivacySettings: (pane: "microphone" | "system-audio" | "screen-recording") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
@@ -411,6 +431,12 @@ export const api = {
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),
   recorderView: () => invoke<RecorderView>("recorder_view"),
+  /** Hold (true) or Resume (false) the recording, in the same meeting file (D105). */
+  holdRecording: (held: boolean) => invoke<RecorderView>("hold_recording", { held }),
+  /** Mute the microphone of a call: its stem gets digital silence (D106). */
+  setMicMuted: (muted: boolean) => invoke<RecorderView>("set_mic_muted", { muted }),
+  /** Snap the frontmost window that is not Margin's. The first snap asks for Screen Recording (D107). */
+  snapScreen: () => invoke<Snap>("snap_screen"),
   /** Hide the window during a recording, so only the recording chip shows. */
   shrinkToChip: () => invoke<void>("shrink_to_chip"),
   /** Enter or leave the notepad view: the window goes narrow, or back to its last wide frame (D57). */

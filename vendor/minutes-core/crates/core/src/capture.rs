@@ -26,6 +26,53 @@ pub fn audio_level() -> u32 {
     AUDIO_LEVEL.load(Ordering::Relaxed)
 }
 
+/// Hold (Margin patch #36): while set, the recording keeps its devices open and writes
+/// nothing. The audio of the held span is dropped, so the WAV, the stems and the live
+/// sidecar continue with the first sample after Resume. Each recording starts unheld.
+static CAPTURE_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Hold or resume the running recording of this process. A held recording does not count
+/// silence toward the silence nudge or auto-stop. The time cap and the disk check still run.
+pub fn set_capture_held(held: bool) {
+    CAPTURE_HELD.store(held, Ordering::Release);
+    if held {
+        AUDIO_LEVEL.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn capture_held() -> bool {
+    CAPTURE_HELD.load(Ordering::Acquire)
+}
+
+/// Asks the dual-source recording to reopen its streams once (Margin patch #37), as on a
+/// device change. A caller that sees a dead microphone track uses it.
+static SOURCE_RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub fn request_source_restart() {
+    SOURCE_RESTART_REQUESTED.store(true, Ordering::Release);
+}
+
+fn take_source_restart_request() -> bool {
+    SOURCE_RESTART_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+/// The safety check for one loop turn. A held recording writes nothing, so its silence is
+/// no reason to nudge or stop: the silence timers restart, and only the time cap and the
+/// disk check run.
+fn safety_check_for_turn(
+    guard: &mut RecordingSafetyGuard,
+    held: bool,
+    level: impl FnOnce() -> u32,
+    call_app_active: impl FnOnce() -> bool,
+) -> SafetyAction {
+    if held {
+        guard.extend();
+        guard.check_time_and_disk()
+    } else {
+        guard.check(level(), call_app_active())
+    }
+}
+
 // ──────────────────────────────────────────────────────────────
 // Recording Safety Guard — protects against forgotten recordings
 // ──────────────────────────────────────────────────────────────
@@ -1022,6 +1069,7 @@ impl CaptureWriterPump {
         sample_count: Arc<std::sync::atomic::AtomicU64>,
         storage_failed: Arc<AtomicBool>,
         live_tx: Option<crate::live_audio_coverage::LiveAudioSender>,
+        held: fn() -> bool,
     ) -> Self {
         let queue = Arc::new(CaptureWriteQueue::new(CAPTURE_WRITE_QUEUE_SAMPLES));
         let worker_queue = Arc::clone(&queue);
@@ -1035,6 +1083,11 @@ impl CaptureWriterPump {
                     };
                     batch[count] = sample;
                     count += 1;
+                }
+                // Held (#36): the queue still drains, so the callback never overruns it,
+                // and the samples go nowhere.
+                if count > 0 && held() {
+                    continue;
                 }
                 if count > 0 {
                     write_capture_samples(
@@ -1646,11 +1699,19 @@ struct DualSourceSlots {
     next_slot: Option<u64>,
     voice: PendingSourceSlots,
     system: PendingSourceSlots,
+    /// Consecutive voice chunks of exact zeros, as the device delivered them (#37). A
+    /// muted chunk counts by what the device sent, before the mute zeroes it.
+    voice_zero_run: u64,
 }
 
 #[cfg(feature = "streaming")]
 impl DualSourceSlots {
     fn queue_voice(&mut self, mut chunk: AudioChunk, mic_muted: bool) {
+        if chunk.samples.iter().all(|sample| *sample == 0.0) {
+            self.voice_zero_run += 1;
+        } else {
+            self.voice_zero_run = 0;
+        }
         // Muting preserves the slot and frame count of voice audio.
         if mic_muted {
             chunk.samples.fill(0.0);
@@ -1696,6 +1757,7 @@ impl DualSourceSlots {
         if let Some(last) = self.last_slot() {
             self.slot_base = last.saturating_add(1);
         }
+        self.voice_zero_run = 0;
         // The new producer starts its chunk index at zero. It gets its own
         // channel, just as the replacement microphone stream does.
         crossbeam_channel::bounded(DUAL_SYSTEM_QUEUE_CAPACITY)
@@ -1703,6 +1765,17 @@ impl DualSourceSlots {
 
     fn last_slot(&self) -> Option<u64> {
         self.voice.last.max(self.system.last)
+    }
+
+    /// How many slots the system source is ahead of the voice source (#37). The mixer
+    /// writes nothing past the voice source, so a voice stream that stopped delivering
+    /// holds back every file.
+    fn voice_lag(&self) -> u64 {
+        match (self.voice.last, self.system.last) {
+            (Some(voice), Some(system)) => system.saturating_sub(voice),
+            (None, Some(system)) => system.saturating_sub(self.slot_base).saturating_add(1),
+            _ => 0,
+        }
     }
 
     fn safe_slot(&self) -> Option<u64> {
@@ -1716,6 +1789,7 @@ impl DualSourceSlots {
         writers: &mut DualCaptureWriters,
         live_tx: &Option<crate::live_audio_coverage::LiveAudioSender>,
         slot_stats: &mut DualSlotStats,
+        held: bool,
     ) -> Result<(), CaptureError> {
         let (Some(mut slot), Some(last_slot)) = (self.next_slot, last_slot) else {
             return Ok(());
@@ -1725,12 +1799,117 @@ impl DualSourceSlots {
             let system = self.system.samples.remove(&slot);
             // A slot with neither source pads both stems.
             slot_stats.record(voice.is_some(), system.is_some());
-            writers.write_slot(&padded_slot(voice), &padded_slot(system), live_tx)?;
+            // Held (#36): the slot is consumed and written nowhere, so the stems stay
+            // aligned and continue with the first slot after Resume.
+            if !held {
+                writers.write_slot(&padded_slot(voice), &padded_slot(system), live_tx)?;
+            }
             slot += 1;
         }
         self.next_slot = Some(slot);
         Ok(())
     }
+}
+
+/// The voice source delivered nothing while the system source ran ahead by this many slots
+/// (8 s). A Bluetooth headset can take a few seconds to switch to its microphone profile, so
+/// this waits longer than that switch.
+#[cfg(feature = "streaming")]
+const VOICE_STALL_SLOTS: u64 = 80;
+
+/// The voice source delivered exact zeros for this many slots (10 s). A live microphone
+/// always has a noise floor, so a run of exact zeros is a dead route, not a quiet room.
+#[cfg(feature = "streaming")]
+const VOICE_ZERO_SLOTS: u64 = 100;
+
+#[cfg(feature = "streaming")]
+const VOICE_RESTART_FIRST_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(feature = "streaming")]
+const VOICE_RESTART_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// A source that stays healthy this long after a restart resets the wait.
+#[cfg(feature = "streaming")]
+const VOICE_HEALTHY_RESET: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Why the voice watchdog reopens the streams (#37).
+#[cfg(feature = "streaming")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoiceFault {
+    /// No voice chunks arrived while system audio did. The mixer writes nothing then.
+    Stalled,
+    /// Voice chunks arrived, and every sample was exactly zero.
+    DigitalSilence,
+}
+
+#[cfg(feature = "streaming")]
+impl VoiceFault {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stalled => "stalled",
+            Self::DigitalSilence => "digital_silence",
+        }
+    }
+}
+
+/// Reopens a voice stream that stopped delivering audio, or that delivers only exact zeros,
+/// without ending the recording (#37). Core restarts the streams on a stream error and on a
+/// default-device change. A Bluetooth route change can also leave a stream that reports no
+/// error and delivers nothing or zeros. Restarts back off from 30 s to 10 min, so a device
+/// that stays dead is not reopened in a loop. The clock is an argument, for tests.
+#[cfg(feature = "streaming")]
+struct VoiceWatchdog {
+    wait: std::time::Duration,
+    last_restart: Option<Instant>,
+    healthy_since: Option<Instant>,
+}
+
+#[cfg(feature = "streaming")]
+impl VoiceWatchdog {
+    fn new() -> Self {
+        Self { wait: VOICE_RESTART_FIRST_WAIT, last_restart: None, healthy_since: None }
+    }
+
+    /// `lag_slots` is `DualSourceSlots::voice_lag`, `zero_run_slots` its `voice_zero_run`.
+    /// Returns the fault when the streams must reopen now. The caller then restarts them.
+    fn check(&mut self, lag_slots: u64, zero_run_slots: u64, now: Instant) -> Option<VoiceFault> {
+        let fault = if lag_slots >= VOICE_STALL_SLOTS {
+            Some(VoiceFault::Stalled)
+        } else if zero_run_slots >= VOICE_ZERO_SLOTS {
+            Some(VoiceFault::DigitalSilence)
+        } else {
+            None
+        };
+        let Some(fault) = fault else {
+            let since = *self.healthy_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= VOICE_HEALTHY_RESET {
+                self.wait = VOICE_RESTART_FIRST_WAIT;
+            }
+            return None;
+        };
+        self.healthy_since = None;
+        if let Some(last) = self.last_restart {
+            if now.saturating_duration_since(last) < self.wait {
+                return None;
+            }
+            self.wait = (self.wait * 2).min(VOICE_RESTART_MAX_WAIT);
+        }
+        self.last_restart = Some(now);
+        Some(fault)
+    }
+}
+
+#[cfg(feature = "streaming")]
+fn log_voice_restart(reason: &str) {
+    tracing::warn!(reason, "reopening the voice stream without ending the recording");
+    // The desktop app has no tracing subscriber, so the log file keeps it.
+    crate::logging::append_log(&serde_json::json!({
+        "ts": chrono::Local::now().to_rfc3339(),
+        "level": "warn",
+        "step": "voice_source_restarted",
+        "file": "",
+        "message": "reopened the microphone stream during a call recording",
+        "extra": {"reason": reason},
+    }))
+    .ok();
 }
 
 #[cfg(feature = "streaming")]
@@ -1819,6 +1998,7 @@ fn record_to_wav_dual_source(
     }
 
     let mut slots = DualSourceSlots::default();
+    let mut voice_watchdog = VoiceWatchdog::new();
     // Mixer stats for diagnosing dual-source issues
     let mut slot_stats = DualSlotStats::default();
     let mut peak_level: u32 = 0;
@@ -1845,8 +2025,10 @@ fn record_to_wav_dual_source(
         // another process are picked up by this recording loop.
         crate::streaming::refresh_mic_mute_from_sentinel();
 
-        let call_app_active = detect_active_call_app(config).is_some();
-        match safety_guard.check(audio_level(), call_app_active) {
+        let held = capture_held();
+        match safety_check_for_turn(&mut safety_guard, held, audio_level, || {
+            detect_active_call_app(config).is_some()
+        }) {
             SafetyAction::None => {}
             SafetyAction::Nudge(msg) => {
                 tracing::info!("{}", msg);
@@ -1863,6 +2045,15 @@ fn record_to_wav_dual_source(
             }
         }
 
+        let voice_fault = voice_watchdog.check(slots.voice_lag(), slots.voice_zero_run, Instant::now());
+        if let Some(fault) = voice_fault {
+            log_voice_restart(fault.as_str());
+        }
+        let restart_requested = take_source_restart_request();
+        if restart_requested {
+            log_voice_restart("requested");
+        }
+
         if voice_stream
             .as_ref()
             .is_some_and(crate::streaming::AudioStream::has_error)
@@ -1870,6 +2061,8 @@ fn record_to_wav_dual_source(
                 .as_ref()
                 .is_some_and(|stream| stream.has_error())
             || device_monitor.check_changes().is_some()
+            || voice_fault.is_some()
+            || restart_requested
         {
             tracing::warn!("dual-source stream issue detected — attempting restart");
             let retired_voice_rx = voice_stream
@@ -1954,11 +2147,11 @@ fn record_to_wav_dual_source(
             peak_level = current_level;
         }
 
-        slots.flush_through(slots.safe_slot(), &mut writers, &live_tx, &mut slot_stats)?;
+        slots.flush_through(slots.safe_slot(), &mut writers, &live_tx, &mut slot_stats, held)?;
     }
 
     // Final flush: write any remaining slots (pad with silence for missing sources)
-    slots.flush_through(slots.last_slot(), &mut writers, &live_tx, &mut slot_stats)?;
+    slots.flush_through(slots.last_slot(), &mut writers, &live_tx, &mut slot_stats, capture_held())?;
 
     // Stop optional recognition before publication. Keep OS teardown after
     // mixed WAV/stem sealing, just as in the single-source capture path.
@@ -2089,6 +2282,9 @@ pub fn record_to_wav_with_lifecycle(
     if INPUT_SHUTDOWNS.load(Ordering::Acquire) != 0 {
         return Err(CaptureError::CaptureOwnerBusy);
     }
+    // A hold or a restart request from the recording before never carries over (#36, #37).
+    set_capture_held(false);
+    take_source_restart_request();
     let capture_plan = resolve_capture_plan(config)?;
     // The capture owner exposes finalized evidence plus one replaceable,
     // in-memory current-speech draft over a transient local relay. The draft
@@ -2197,6 +2393,7 @@ pub fn record_to_wav_with_lifecycle(
         Arc::clone(&sample_count),
         Arc::clone(&storage_failed),
         live_tx.clone(),
+        capture_held,
     );
 
     // Screen context is independent of microphone readiness. Start it before
@@ -2278,10 +2475,11 @@ pub fn record_to_wav_with_lifecycle(
         }
 
         // Safety guard check (silence, time cap, disk space)
-        let call_app_active = detect_active_call_app(config).is_some();
         let current_level = audio_level();
         peak_level = peak_level.max(current_level);
-        match safety_guard.check(current_level, call_app_active) {
+        match safety_check_for_turn(&mut safety_guard, capture_held(), || current_level, || {
+            detect_active_call_app(config).is_some()
+        }) {
             SafetyAction::None => {}
             SafetyAction::Nudge(msg) => {
                 tracing::info!("{}", msg);
@@ -3573,6 +3771,7 @@ mod tests {
                 Arc::clone(&count),
                 Arc::clone(&failed),
                 live_tx,
+                || false,
             );
             pump.queue.push_samples(&samples);
             // This checks WAV integrity, not stop latency. Hosted Windows file
@@ -3809,7 +4008,7 @@ mod tests {
         let count = Arc::new(AtomicU64::new(0));
         let failed = Arc::new(AtomicBool::new(false));
         let mut pump =
-            CaptureWriterPump::start(writer, Arc::clone(&count), Arc::clone(&failed), None);
+            CaptureWriterPump::start(writer, Arc::clone(&count), Arc::clone(&failed), None, || false);
         let samples = vec![0.25_f32; 32_137];
         pump.queue.push_samples(&samples);
         let finish_started = Instant::now();
@@ -3845,7 +4044,7 @@ mod tests {
         let samples = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let failed = Arc::new(AtomicBool::new(false));
         let mut pump =
-            CaptureWriterPump::start(create_wav_writer(&path).unwrap(), samples, failed, None);
+            CaptureWriterPump::start(create_wav_writer(&path).unwrap(), samples, failed, None, || false);
         pump.queue.push_samples(&vec![0.25; 1600]);
         pump.finish().unwrap();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -3942,6 +4141,7 @@ mod tests {
             Arc::new(AtomicU64::new(0)),
             Arc::new(AtomicBool::new(false)),
             None,
+            || false,
         );
         pump.queue.finished.store(true, Ordering::Release);
         entered_rx
@@ -4651,6 +4851,158 @@ mod tests {
     }
 
     #[cfg(feature = "streaming")]
+    fn slot_chunk(index: u64, value: f32, source: crate::streaming::SourceRole) -> AudioChunk {
+        AudioChunk {
+            samples: vec![value; DUAL_SOURCE_SLOT_SAMPLES],
+            rms: value.abs(),
+            timestamp: Instant::now(),
+            index,
+            source,
+        }
+    }
+
+    /// #36: slots that pass while the capture is held are consumed and written nowhere.
+    /// Both stems and the mixed file continue with the first slot after Resume, so they
+    /// stay the same length and in step.
+    #[cfg(feature = "streaming")]
+    #[test]
+    fn a_held_capture_writes_no_slots_and_keeps_the_stems_aligned() {
+        use crate::streaming::SourceRole;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.wav");
+        let mut writers = DualCaptureWriters::new(&path).unwrap();
+        let mut stats = DualSlotStats::default();
+        let mut slots = DualSourceSlots::default();
+        // Slots 0-3 before the hold, 4-8 held, 9-11 after it. The value names the slot.
+        for index in 0..12u64 {
+            let held = (4..9).contains(&index);
+            let value = (index + 1) as f32 / 64.0;
+            slots.queue_voice(slot_chunk(index, value, SourceRole::Voice), false);
+            slots.queue_system(slot_chunk(index, -value, SourceRole::Call));
+            slots.flush_through(Some(index), &mut writers, &None, &mut stats, held).unwrap();
+        }
+        let (written, _) = writers.finalize().unwrap();
+        assert_eq!(written, 7 * DUAL_SOURCE_SLOT_SAMPLES as u64);
+        let paths = stem_paths_for(&path).unwrap();
+        let first_of_each_slot = |p: &Path| -> Vec<i16> {
+            let samples: Vec<i16> = hound::WavReader::open(p).unwrap().samples::<i16>().map(Result::unwrap).collect();
+            assert_eq!(samples.len(), 7 * DUAL_SOURCE_SLOT_SAMPLES);
+            samples.chunks(DUAL_SOURCE_SLOT_SAMPLES).map(|slot| slot[0]).collect()
+        };
+        let to_i16 = |value: f32| (value * 32767.0) as i16;
+        let kept: Vec<u64> = vec![0, 1, 2, 3, 9, 10, 11];
+        let voice = first_of_each_slot(&paths.voice);
+        let system = first_of_each_slot(&paths.system);
+        for (i, slot) in kept.iter().enumerate() {
+            let value = (*slot + 1) as f32 / 64.0;
+            assert!((voice[i] - to_i16(value)).abs() <= 1, "voice slot {slot}: {}", voice[i]);
+            assert!((system[i] - to_i16(-value)).abs() <= 1, "system slot {slot}: {}", system[i]);
+        }
+    }
+
+    /// #36: the single-source writer drains its queue while held and writes nothing.
+    #[test]
+    fn the_writer_pump_writes_nothing_while_held() {
+        let dir = tempfile::tempdir().unwrap();
+        for (held, expected) in [(true, 0u64), (false, 4800)] {
+            let path = dir.path().join(format!("held-{held}.wav"));
+            let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let failed = Arc::new(AtomicBool::new(false));
+            let held_fn: fn() -> bool = if held { || true } else { || false };
+            let mut pump = CaptureWriterPump::start(create_wav_writer(&path).unwrap(), Arc::clone(&count), failed, None, held_fn);
+            pump.queue.push_samples(&[0.25; 4800]);
+            pump.finish_with_timeout(std::time::Duration::from_secs(15)).unwrap();
+            assert_eq!(count.load(Ordering::Relaxed), expected);
+            assert!(!pump.queue.overrun.load(Ordering::Acquire));
+        }
+    }
+
+    /// #36: a held turn does not count silence. The silence timers restart and only the time
+    /// cap and the disk check run, so a long break never auto-stops the recording.
+    #[test]
+    fn a_held_turn_counts_no_silence() {
+        let config = test_config();
+        let mut guard = RecordingSafetyGuard::new(&config, Path::new("/tmp/test.wav"));
+        guard.silence_start = Some(Instant::now() - std::time::Duration::from_secs(31));
+        let action = safety_check_for_turn(&mut guard, true, || unreachable!("a held turn reads no level"), || false);
+        assert!(matches!(action, SafetyAction::None), "{action:?}");
+        assert!(guard.silence_start.is_none());
+        guard.silence_start = Some(Instant::now() - std::time::Duration::from_secs(31));
+        let action = safety_check_for_turn(&mut guard, false, || 0, || false);
+        assert!(!matches!(action, SafetyAction::None), "the same silence unheld acts: {action:?}");
+        // The time cap still holds while held.
+        let mut capped = RecordingSafetyGuard::new(&config, Path::new("/tmp/test.wav"));
+        capped.recording_start = Instant::now() - std::time::Duration::from_secs(61);
+        let action = safety_check_for_turn(&mut capped, true, || 0, || false);
+        assert!(matches!(action, SafetyAction::Stop(StopReason::TimeCapReached, _)), "{action:?}");
+    }
+
+    /// #37: the lag and the zero run that the voice watchdog reads.
+    #[cfg(feature = "streaming")]
+    #[test]
+    fn the_slots_measure_a_stalled_and_a_zeroed_voice_source() {
+        use crate::streaming::SourceRole;
+        let mut slots = DualSourceSlots::default();
+        for index in 0..5 {
+            slots.queue_system(slot_chunk(index, 0.1, SourceRole::Call));
+        }
+        assert_eq!(slots.voice_lag(), 5, "no voice at all");
+        slots.queue_voice(slot_chunk(0, 0.1, SourceRole::Voice), false);
+        assert_eq!(slots.voice_lag(), 4);
+        for index in 1..4 {
+            slots.queue_voice(slot_chunk(index, 0.0, SourceRole::Voice), false);
+        }
+        assert_eq!(slots.voice_zero_run, 3);
+        // A muted chunk counts by what the device sent: real audio ends the run.
+        slots.queue_voice(slot_chunk(4, 0.1, SourceRole::Voice), true);
+        assert_eq!(slots.voice_zero_run, 0);
+        assert_eq!(slots.voice_lag(), 0);
+        // After a restart the old voice slots count against the new base until the new
+        // stream delivers.
+        slots.queue_voice(slot_chunk(5, 0.0, SourceRole::Voice), false);
+        let (voice_rx, system_rx) = (crossbeam_channel::bounded(1).1, crossbeam_channel::bounded(1).1);
+        let _ = slots.begin_next_generation(voice_rx, system_rx, || false);
+        assert_eq!(slots.voice_zero_run, 0);
+        for index in 0..3 {
+            slots.queue_system(slot_chunk(index, 0.1, SourceRole::Call));
+        }
+        assert_eq!(slots.voice_lag(), 3);
+    }
+
+    /// #37: a stall restarts after 8 s, a run of exact zeros after 10 s, and repeats back off
+    /// from 30 s, doubling to 10 min. A minute without a fault resets the wait.
+    #[cfg(feature = "streaming")]
+    #[test]
+    fn the_voice_watchdog_restarts_and_backs_off() {
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + std::time::Duration::from_secs(secs);
+        let mut dog = VoiceWatchdog::new();
+        assert_eq!(dog.check(VOICE_STALL_SLOTS - 1, 0, at(0)), None);
+        assert_eq!(dog.check(0, VOICE_ZERO_SLOTS - 1, at(1)), None);
+        assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(2)), Some(VoiceFault::Stalled));
+        // Within 30 s of that restart: no second one.
+        assert_eq!(dog.check(0, VOICE_ZERO_SLOTS, at(20)), None);
+        assert_eq!(dog.check(0, VOICE_ZERO_SLOTS, at(32)), Some(VoiceFault::DigitalSilence));
+        // The wait is now 60 s.
+        assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(80)), None);
+        assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(92)), Some(VoiceFault::Stalled));
+        // A long dead device: the wait doubles to its cap.
+        let mut last = 92;
+        for _ in 0..10 {
+            let wait = dog.wait.as_secs();
+            assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(last + wait)), Some(VoiceFault::Stalled));
+            last += wait;
+        }
+        assert_eq!(dog.wait, VOICE_RESTART_MAX_WAIT);
+        // Healthy for a minute: the wait starts again at 30 s.
+        assert_eq!(dog.check(0, 0, at(last + 1)), None);
+        assert_eq!(dog.check(0, 0, at(last + 61)), None);
+        assert_eq!(dog.wait, VOICE_RESTART_FIRST_WAIT);
+        assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(last + 62)), Some(VoiceFault::Stalled));
+        assert_eq!(dog.check(VOICE_STALL_SLOTS, 0, at(last + 62 + 31)), None, "the wait is 60 s again, not 600 s");
+    }
+
+    #[cfg(feature = "streaming")]
     fn assert_dual_source_restart_preserves_stems(generation_lengths: &[u64]) {
         use crate::streaming::SourceRole;
         use std::time::Duration;
@@ -4704,7 +5056,7 @@ mod tests {
                     assert!(slots.drain(&voice_rx, &system_rx, || false));
                 }
                 slots
-                    .flush_through(slots.safe_slot(), &mut writers, &None, &mut stats)
+                    .flush_through(slots.safe_slot(), &mut writers, &None, &mut stats, false)
                     .unwrap();
             }
             elapsed += length;
@@ -4721,7 +5073,7 @@ mod tests {
         }
 
         slots
-            .flush_through(slots.last_slot(), &mut writers, &None, &mut stats)
+            .flush_through(slots.last_slot(), &mut writers, &None, &mut stats, false)
             .unwrap();
         let (written, _) = writers.finalize().unwrap();
         let expected = elapsed * DUAL_SOURCE_SLOT_SAMPLES as u64;

@@ -965,11 +965,13 @@ pub fn trash(path: &Path) -> Result<(), String> {
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
 /// stems, the voice embeddings, and the hidden backups that core's "summarize again" keeps
 /// (`.<name>.md.pre-resummarize.<time>.bak`), and the lines the scrub removed
-/// (`scrub::scrubbed_path`). Each holds meeting text, so a delete must take them too (D10).
+/// (`scrub::scrubbed_path`), and the folder of screen snapshots (D107). Each holds meeting
+/// text, so a delete must take them too (D10).
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
+    items.extend(Some(crate::capturelog::screens_dir_for(path)).filter(|p| p.is_dir()));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
@@ -1500,10 +1502,13 @@ mod tests {
         for f in mine.iter().chain(&others) {
             std::fs::write(dir.join(f), "x").unwrap();
         }
+        // The snapshot folder of this meeting goes too (D107), and another meeting's stays.
+        std::fs::create_dir_all(dir.join("2026-11-10-call.screens")).unwrap();
+        std::fs::create_dir_all(dir.join("2026-11-10-call-2.screens")).unwrap();
         let mut got: Vec<String> =
             meeting_files(&md).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         got.sort();
-        let mut want: Vec<String> = mine.iter().map(|s| s.to_string()).collect();
+        let mut want: Vec<String> = mine.iter().map(|s| s.to_string()).chain(["2026-11-10-call.screens".to_string()]).collect();
         want.sort();
         assert_eq!(got, want);
         let _ = std::fs::remove_dir_all(&dir);
