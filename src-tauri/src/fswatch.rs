@@ -223,6 +223,7 @@ fn run() {
         if !change.is_empty() {
             tracing::info!(changed = change.changed.len(), removed = change.removed.len(), "meeting files changed on disk");
             crate::events::emit(MEETINGS_CHANGED, &change);
+            crate::meaning::index_in_background();
         }
         if checked.elapsed() >= FOLDER_CHECK {
             checked = Instant::now();

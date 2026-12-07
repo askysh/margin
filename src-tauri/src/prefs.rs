@@ -38,6 +38,8 @@ pub struct Prefs {
     /// Move meeting audio out of the meetings folder into `<Margin>/audio` once the meeting
     /// is ready (localaudio.rs, D113). Off unless you turn it on.
     pub local_audio: bool,
+    /// Search by meaning (meaning.rs, D115). Off unless you turn it on.
+    pub meaning_search: bool,
 }
 
 /// The preferences the UI can change.

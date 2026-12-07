@@ -500,6 +500,20 @@ pub mod ops {
         knowledge_review()
     }
 
+    /// Search by meaning: the switch, the helper, the model and the index (D115).
+    pub fn meaning_state() -> Res<crate::meaning::MeaningView> {
+        Ok(crate::meaning::view())
+    }
+
+    pub fn set_meaning_search(on: bool) -> Res<crate::meaning::MeaningView> {
+        crate::meaning::set_on(on)
+    }
+
+    /// Downloads the meaning model. Only the Download button calls this.
+    pub fn download_meaning_model() -> Res<crate::meaning::MeaningView> {
+        crate::meaning::download()
+    }
+
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
@@ -773,6 +787,9 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "knowledge_review" => out(ops::knowledge_review()),
         "knowledge_decide" => out(ops::knowledge_decide(arg(a, "id")?, arg(a, "accept")?, arg(a, "text")?)),
         "knowledge_merge" => out(ops::knowledge_merge(arg(a, "from")?, arg(a, "into")?)),
+        "meaning_state" => out(ops::meaning_state()),
+        "set_meaning_search" => out(ops::set_meaning_search(arg(a, "on")?)),
+        "download_meaning_model" => out(ops::download_meaning_model()),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
@@ -868,6 +885,9 @@ pub mod tauri_cmds {
     cmd!(knowledge_review() -> ops::KnowledgeReview);
     cmd!(knowledge_decide(id: String, accept: bool, text: Option<String>) -> ops::KnowledgeReview);
     cmd!(knowledge_merge(from: String, into: String) -> ops::KnowledgeReview);
+    cmd!(meaning_state() -> crate::meaning::MeaningView);
+    cmd!(set_meaning_search(on: bool) -> crate::meaning::MeaningView);
+    cmd!(download_meaning_model() -> crate::meaning::MeaningView);
     cmd!(reveal_in_finder(path: String) -> ());
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);

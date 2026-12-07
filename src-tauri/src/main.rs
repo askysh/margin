@@ -30,6 +30,7 @@ mod fswatch;
 mod jobfacts;
 mod library;
 mod localaudio;
+mod meaning;
 mod logs;
 mod models;
 #[cfg(target_os = "macos")]
@@ -136,6 +137,8 @@ fn main() {
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
             fswatch::start();
+            // The meaning index catches up with meetings changed while Margin was closed.
+            meaning::index_in_background();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
@@ -226,6 +229,9 @@ fn main() {
             commands::tauri_cmds::knowledge_review,
             commands::tauri_cmds::knowledge_decide,
             commands::tauri_cmds::knowledge_merge,
+            commands::tauri_cmds::meaning_state,
+            commands::tauri_cmds::set_meaning_search,
+            commands::tauri_cmds::download_meaning_model,
             commands::tauri_cmds::reveal_in_finder,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,

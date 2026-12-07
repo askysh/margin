@@ -565,7 +565,10 @@ fn finish(job: &JobView, announce: bool) {
     // Only a meeting that just finished: the first poll at launch passes every archived job.
     if fresh || announce {
         let meeting = output.to_string();
-        std::thread::spawn(move || crate::localaudio::after_ready(Path::new(&meeting)));
+        std::thread::spawn(move || {
+            crate::localaudio::after_ready(Path::new(&meeting));
+            crate::meaning::index_in_background();
+        });
     }
     // A meeting that finished while Margin was closed is fresh but not announced. It still
     // needs its summary, which also updates the wiki (D70).
