@@ -1070,18 +1070,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("m.md");
         crate::fsutil::write_atomic(&file, FILE.as_bytes(), None).unwrap();
-        replace_notes_locked(&file, "- first").unwrap();
-        assert!(crate::fswatch::classify(vec![file.clone()]).changed.is_empty(), "Margin's own save is not a change");
+        assert!(!replace_notes_locked(&file, "- first").unwrap(), "Margin's own first save took in nothing");
 
         let edited = std::fs::read_to_string(&file).unwrap().replace("] yo", "] yo, edited elsewhere");
         std::fs::write(&file, &edited).unwrap();
-        replace_notes_locked(&file, "- second").unwrap();
+        assert!(replace_notes_locked(&file, "- second").unwrap(), "the save took in the outside edit and says so");
         let disk = std::fs::read_to_string(&file).unwrap();
         assert!(disk.contains("edited elsewhere") && disk.contains("- second"), "both changes are on disk: {disk}");
-        assert_eq!(crate::fswatch::classify(vec![file.clone()]).changed, vec![file.display().to_string()], "the view hears of it");
-
-        replace_notes_locked(&file, "- third").unwrap();
-        assert!(crate::fswatch::classify(vec![file.clone()]).changed.is_empty(), "the next plain save is Margin's own again");
+        assert!(!replace_notes_locked(&file, "- third").unwrap(), "the next plain save is Margin's own again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
