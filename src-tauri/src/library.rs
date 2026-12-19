@@ -619,24 +619,31 @@ pub fn ensure_inside_output(path: &Path) -> Result<(), String> {
 /// Replace the body of `## Notes` (or insert the section before `## Transcript`). Every
 /// other byte of the file is kept, including the frontmatter.
 pub fn replace_notes(path: &Path, notes: &str) -> Result<(), String> {
-    crate::fsutil::with_file_lock(path, || replace_notes_locked(path, notes))
+    // The save keeps a change another app made a moment before it, and the watcher drops
+    // that file's event because the file now holds Margin's write: say it here (D111).
+    if crate::fsutil::with_file_lock(path, || replace_notes_locked(path, notes))? {
+        crate::fswatch::announce_outside_change(path);
+    }
+    Ok(())
 }
 
-fn replace_notes_locked(path: &Path, notes: &str) -> Result<(), String> {
+/// True when the file had changed since Margin last wrote it, so the save took in that change.
+fn replace_notes_locked(path: &Path, notes: &str) -> Result<bool, String> {
     let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let updated = splice_notes(&content, notes);
     if updated == content {
-        return Ok(());
+        return Ok(false);
     }
     // The last defence: never write a file where a save changed more than the notes.
     if let Err(reason) = only_notes_changed(&content, &updated) {
         tracing::warn!(reason, old_bytes = content.len(), new_bytes = updated.len(), "notes save refused: it would change other parts of the meeting file");
         return Err("Margin did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.".into());
     }
+    let took_in_outside_change = !crate::fswatch::is_own_write(path, content.as_bytes());
     crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
     let cfg = corecfg::load();
     let _ = minutes_core::derived::refresh_derived_views(path, &cfg, &Default::default());
-    Ok(())
+    Ok(took_in_outside_change)
 }
 
 /// Compare the old and the new file. The frontmatter bytes must be the same, and so must
@@ -1052,6 +1059,30 @@ mod tests {
         let out = splice_notes(FILE, "- new\n## Big");
         assert!(out.starts_with("---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- new\n### Big\n\n## Transcript"));
         assert!(out.ends_with("[Alice Smith 1:02] yo\n"));
+    }
+
+    /// QA-FLAKY: another app edits the file a moment before Margin's notes save. The save
+    /// keeps the edit, and the watcher must not take the result for Margin's own write, or
+    /// the open view never shows the edit.
+    #[test]
+    fn a_notes_save_that_takes_in_an_outside_edit_still_reports_the_file() {
+        let dir = std::env::temp_dir().join(format!("margin-notes-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("m.md");
+        crate::fsutil::write_atomic(&file, FILE.as_bytes(), None).unwrap();
+        replace_notes_locked(&file, "- first").unwrap();
+        assert!(crate::fswatch::classify(vec![file.clone()]).changed.is_empty(), "Margin's own save is not a change");
+
+        let edited = std::fs::read_to_string(&file).unwrap().replace("] yo", "] yo, edited elsewhere");
+        std::fs::write(&file, &edited).unwrap();
+        replace_notes_locked(&file, "- second").unwrap();
+        let disk = std::fs::read_to_string(&file).unwrap();
+        assert!(disk.contains("edited elsewhere") && disk.contains("- second"), "both changes are on disk: {disk}");
+        assert_eq!(crate::fswatch::classify(vec![file.clone()]).changed, vec![file.display().to_string()], "the view hears of it");
+
+        replace_notes_locked(&file, "- third").unwrap();
+        assert!(crate::fswatch::classify(vec![file.clone()]).changed.is_empty(), "the next plain save is Margin's own again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

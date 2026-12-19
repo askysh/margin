@@ -144,9 +144,17 @@ pub fn note_written_file(path: &Path) {
 }
 
 /// True when the file holds exactly what Margin wrote last.
-fn is_own_write(path: &Path, bytes: &[u8]) -> bool {
+pub(crate) fn is_own_write(path: &Path, bytes: &[u8]) -> bool {
     let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     written().lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&hash_bytes(bytes))
+}
+
+/// Margin's write to `path` took in a change another app made just before it. The watcher
+/// drops that file's event, because the file now holds Margin's own write, so the open view
+/// would never show the other change. Margin says it itself.
+pub(crate) fn announce_outside_change(path: &Path) {
+    let change = MeetingsChanged { changed: vec![path.display().to_string()], removed: Vec::new() };
+    crate::events::emit(MEETINGS_CHANGED, &change);
 }
 
 /// Sorts due paths into the event, dropping Margin's own writes.
