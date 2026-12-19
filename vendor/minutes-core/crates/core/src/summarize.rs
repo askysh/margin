@@ -3034,6 +3034,30 @@ fn summarize_with_apple_fm(
     Ok(parse_concatenated_chunk_summaries(&all_text, chunks.len()))
 }
 
+/// A chunk that timed out, met a 5xx or lost the connection is asked for again. One lost
+/// chunk used to lose the whole summary, and a meeting of an hour has six of them.
+const OLLAMA_CHUNK_ATTEMPTS: usize = 3;
+const OLLAMA_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn with_retries<T>(
+    attempts: usize,
+    pause: std::time::Duration,
+    mut call: impl FnMut() -> Result<T, Box<dyn std::error::Error>>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let mut attempt = 1;
+    loop {
+        match call() {
+            Ok(value) => return Ok(value),
+            Err(error) if attempt >= attempts => return Err(error),
+            Err(error) => {
+                tracing::warn!(attempt, attempts, %error, "Ollama request failed; asking again");
+                std::thread::sleep(pause);
+                attempt += 1;
+            }
+        }
+    }
+}
+
 fn summarize_with_ollama(
     transcript: &str,
     config: &Config,
@@ -3050,7 +3074,10 @@ fn summarize_with_ollama(
         });
 
         let url = format!("{}/api/generate", config.summarization.ollama_url);
-        let response = http_post(&url, &body, &[("Content-Type", "application/json")])?;
+        let timeout = std::time::Duration::from_secs(config.summarization.ollama_timeout_secs.max(10));
+        let response = with_retries(OLLAMA_CHUNK_ATTEMPTS, OLLAMA_RETRY_PAUSE, || {
+            http_post_within(&url, &body, &[("Content-Type", "application/json")], timeout)
+        })?;
 
         let text = response["response"]
             .as_str()
@@ -3069,9 +3096,13 @@ fn summarize_with_ollama(
 const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn http_agent() -> ureq::Agent {
+    http_agent_within(HTTP_TIMEOUT)
+}
+
+fn http_agent_within(timeout: std::time::Duration) -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::config::Config::builder()
-            .timeout_global(Some(HTTP_TIMEOUT))
+            .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .build(),
     )
@@ -3082,7 +3113,16 @@ fn http_post(
     body: &serde_json::Value,
     headers: &[(&str, &str)],
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let agent = http_agent();
+    http_post_within(url, body, headers, HTTP_TIMEOUT)
+}
+
+fn http_post_within(
+    url: &str,
+    body: &serde_json::Value,
+    headers: &[(&str, &str)],
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let agent = http_agent_within(timeout);
     let mut request = agent.post(url);
 
     for (key, value) in headers {
@@ -6020,5 +6060,68 @@ EOF
             start.elapsed() < std::time::Duration::from_secs(30),
             "stdin pipe regression: file-arg agent blocked waiting for EOF"
         );
+    }
+
+    #[test]
+    fn with_retries_asks_again_and_stops_at_the_limit() {
+        let mut calls = 0;
+        let out: Result<u32, _> = with_retries(3, std::time::Duration::ZERO, || {
+            calls += 1;
+            if calls < 3 { Err("down".into()) } else { Ok(7) }
+        });
+        assert_eq!((out.unwrap(), calls), (7, 3));
+
+        let mut calls = 0;
+        let out: Result<u32, Box<dyn std::error::Error>> = with_retries(3, std::time::Duration::ZERO, || {
+            calls += 1;
+            Err("still down".into())
+        });
+        assert_eq!((out.unwrap_err().to_string(), calls), ("still down".to_string(), 3));
+    }
+
+    /// Margin patch: a 500 on one chunk used to lose the whole summary.
+    #[test]
+    fn an_ollama_chunk_that_fails_once_is_asked_again() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for status_and_body in [
+                ("500 Internal Server Error", r#"{"error":"timeout: global"}"#),
+                ("200 OK", r#"{"response":"- Said hello."}"#),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let wanted = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    if body.len() >= wanted || n == 0 {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status_and_body.0,
+                    status_and_body.1.len(),
+                    status_and_body.1
+                )
+                .unwrap();
+            }
+        });
+        let mut config = Config::default();
+        config.summarization.ollama_url = format!("http://{address}");
+        config.summarization.ollama_model = "m".into();
+        config.summarization.ollama_timeout_secs = 5;
+        let summary = summarize_with_ollama("[SPEAKER 0:00] hello there", &config, None);
+        assert!(summary.is_ok(), "the second ask answered: {:?}", summary.err().map(|e| e.to_string()));
+        server.join().unwrap();
     }
 }

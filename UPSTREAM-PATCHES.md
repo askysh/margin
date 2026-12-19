@@ -673,3 +673,22 @@ names.
   It removes that item, so a decision is never stored without taking effect.
 - **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
   through the wiki adapter.
+
+## 39. A summary request for Ollama has its own time limit, and a lost chunk is asked for again
+- **In Margin's vendored core** (v0.34.2). `config.rs` `SummarizationConfig::ollama_timeout_secs`
+  (default `120`, the old fixed limit) and `summarize.rs` `summarize_with_ollama`
+  (`http_post_within`, `with_retries`).
+- **Why:** core sends each chunk of a long transcript as one non-streaming request with a
+  fixed 120 s limit, and one failed chunk drops the whole summary. A local model writes a
+  chunk's summary at about 12 tokens per second, so one chunk took 67 to 71 s with nothing
+  else running (6000 and 16000 characters: 67 s and 71 s, so the time is the summary being
+  written, not the transcript being read) and passed 120 s when the model was shared.
+  Margin recorded 66 Ollama summaries from 24 Nov to 19 Dec, and 9 finished. A meeting of
+  an hour has about 6 chunks.
+- **Patch:** the Ollama request uses `ollama_timeout_secs` (at least 10), and a chunk that
+  fails for any reason is asked for up to 3 times, 3 s apart, before the summary fails. With
+  the default, a first try behaves as upstream.
+- **Margin:** `corecfg` pins `ollama_timeout_secs` to at least 600 and the forwarder
+  (`ollama_proxy.rs`) gives up 5 s before core does.
+- **Tests:** `summarize::tests::with_retries_asks_again_and_stops_at_the_limit` and
+  `an_ollama_chunk_that_fails_once_is_asked_again` (a local server that answers 500 once).

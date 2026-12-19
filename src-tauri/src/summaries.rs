@@ -104,6 +104,11 @@ pub fn is_running(path: &str) -> bool {
     RUNNING.lock().unwrap().iter().any(|p| p == path)
 }
 
+/// True while any meeting's summary is being written.
+pub fn any_running() -> bool {
+    !RUNNING.lock().unwrap().is_empty()
+}
+
 /// Marks a meeting as summarizing for as long as the guard lives. `None` when a summary
 /// for it is already being written.
 pub fn start(path: &str) -> Option<RunningGuard> {
@@ -220,6 +225,7 @@ pub fn summarize_in_background(path: String, untitled: bool) {
             );
             if let Err(error) = &result {
                 tracing::warn!(%error, path, "summary after processing failed");
+                crate::summary_queue::note_failure(&path, error);
             }
             crate::events::emit(
                 "summary-status",

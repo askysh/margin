@@ -516,6 +516,10 @@ pub struct SummarizationConfig {
     pub chunk_max_tokens: usize,
     pub ollama_url: String,
     pub ollama_model: String,
+    /// Seconds one Ollama request may take. A local model writes a chunk's summary at about
+    /// 12 tokens per second, so a chunk takes 70 s on an idle laptop and longer when the model
+    /// is shared with another app. Default 120, the earlier fixed limit.
+    pub ollama_timeout_secs: u64,
     pub openai_compatible_base_url: String,
     pub openai_compatible_model: String,
     pub openai_compatible_api_key_env: String,
@@ -1939,6 +1943,7 @@ impl Default for SummarizationConfig {
             chunk_max_tokens: 4000,
             ollama_url: "http://localhost:11434".into(),
             ollama_model: "llama3.2".into(),
+            ollama_timeout_secs: 120,
             openai_compatible_base_url: "http://localhost:11434/v1".into(),
             openai_compatible_model: "llama3.2".into(),
             openai_compatible_api_key_env: String::new(),

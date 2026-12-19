@@ -57,6 +57,7 @@ mod scrub;
 mod shortcut;
 mod speakers;
 mod summaries;
+mod summary_queue;
 mod syncfolder;
 mod tray;
 mod updater;
@@ -141,6 +142,8 @@ fn main() {
             fswatch::start();
             // The meaning index catches up with meetings changed while Margin was closed.
             meaning::index_in_background();
+            // Meetings whose summary failed or never ran get one now (D118).
+            summary_queue::start();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {

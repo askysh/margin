@@ -267,6 +267,10 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // Summaries run after the meeting is shown (D40), so a long one can take its time:
     // core's 5-minute default cut off Claude on an 80-minute meeting.
     cfg.summarization.agent_timeout_secs = cfg.summarization.agent_timeout_secs.max(900);
+    // One Ollama request may take 10 minutes (D118). A chunk is 70 s alone on an idle Mac and
+    // longer when Margin Desk asks the same model at the same moment; core's 2 minutes lost
+    // 34 of 42 meetings' summaries.
+    cfg.summarization.ollama_timeout_secs = cfg.summarization.ollama_timeout_secs.max(OLLAMA_REQUEST_SECS);
     // The vendored core's prompt rule (UPSTREAM-PATCHES #31): no "Here is a summary" lead-in
     // and no closing offer. Margin still strips such lines afterwards (D94).
     cfg.summarization.no_lead_in = true;
@@ -274,6 +278,9 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
         cfg.summarization.engine = "none".into();
     }
 }
+
+/// Seconds one Ollama summary request may take (UPSTREAM-PATCHES #39).
+pub const OLLAMA_REQUEST_SECS: u64 = 600;
 
 /// Margin's meeting chunk settings (UPSTREAM-PATCHES #34): the noise multiplier above which
 /// a 100 ms window is speech, and the padding on each side of a chunk. They stay at core's

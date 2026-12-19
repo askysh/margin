@@ -25,10 +25,12 @@ const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
 /// out between two meetings of a normal day.
 pub const KEEP_ALIVE: &str = "30m";
 
-/// Core gives up on an Ollama call after 2 minutes. Ollama stops generating only when its
-/// client disconnects, so the forwarder gives up a little earlier, and a timed-out summary
-/// does not leave the model busy for the next try.
-const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(115);
+/// Core gives up on an Ollama call after `summarization.ollama_timeout_secs`. Ollama stops
+/// generating only when its client disconnects, so the forwarder gives up a little earlier,
+/// and a timed-out summary does not leave the model busy for the next try.
+pub fn upstream_timeout(core_secs: u64) -> Duration {
+    Duration::from_secs(core_secs.saturating_sub(5).max(5))
+}
 
 /// The context window asked of Ollama (D117). Core sends no `num_ctx`, so Ollama ran
 /// qwen3.5:4b at 4096 tokens and cut each summary chunk to about 2050 evaluated tokens.
@@ -68,7 +70,7 @@ pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder>
         return None;
     }
     let think_off = !crate::prefs::load().ollama_thinking;
-    match start(&cfg.summarization.ollama_url, think_off) {
+    match start(&cfg.summarization.ollama_url, think_off, upstream_timeout(cfg.summarization.ollama_timeout_secs)) {
         Ok(forwarder) => {
             cfg.summarization.ollama_url = forwarder.url().to_string();
             Some(forwarder)
@@ -117,12 +119,12 @@ pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
 
 /// Start a forwarder to `upstream` (an Ollama base URL such as `http://localhost:11434`) on
 /// a free local port.
-pub fn start(upstream: &str, think_off: bool) -> Result<Forwarder, String> {
+pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwarder, String> {
     let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Could not start the Ollama forwarder: {e}"))?);
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("The Ollama forwarder has no port")?;
     let upstream = upstream.trim_end_matches('/').to_string();
     let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(UPSTREAM_TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .new_agent();
@@ -231,7 +233,7 @@ mod tests {
     #[test]
     fn forwarder_injects_think_and_passes_the_rest_through() {
         let (upstream, handle, server) = echo_server();
-        let fwd = start(&upstream, true).unwrap();
+        let fwd = start(&upstream, true, Duration::from_secs(5)).unwrap();
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
         let echoed: serde_json::Value = agent
             .post(&format!("{}/api/generate", fwd.url()))
@@ -258,7 +260,7 @@ mod tests {
             let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
             format!("http://127.0.0.1:{}", s.server_addr().to_ip().unwrap().port())
         };
-        let fwd = start(&closed, true).unwrap();
+        let fwd = start(&closed, true, Duration::from_secs(5)).unwrap();
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
         let answer = agent.post(&format!("{}/api/generate", fwd.url())).send(&b"{}"[..]).unwrap();
         assert_eq!(answer.status().as_u16(), 502);
