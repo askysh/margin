@@ -9,6 +9,13 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Summaries finish by themselves.* A meeting whose summary failed, or never ran, gets one in
+  the background: Margin tries again 10 minutes later and an hour after that, one meeting at
+  a time, only while it is not recording or transcribing (D118).
+- *Screenshots of a call are on by default.* During a call, Margin saves a picture of the
+  call or browser window when its content changes and reads its text into the meeting, as
+  Granola does. macOS asks for Screen Recording at your first call. Turn it off in Settings
+  (D119).
 - *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
   thing in other words, ranked together with word matches. Off by default. The model
   (about 310 MB) downloads only when you click Download. It needs a helper that release
@@ -89,6 +96,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A long meeting's summary with Ollama no longer fails when one part takes longer than 2
+  minutes: each part may take 10 minutes and is asked for again up to 3 times (D118).
 - Summaries made with Ollama no longer lose part of a long meeting: Margin asks Ollama for
   a 16384-token window instead of its default 4096, which cut each part of the transcript
   short without saying so (D117).

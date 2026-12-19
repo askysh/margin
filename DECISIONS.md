@@ -2711,3 +2711,85 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   keeps a caller's own `num_ctx` and other options. Unit tests pass (EVIDENCE). Not yet
   re-run on a real meeting with `ollama ps` (UNKNOWN whether the 16384 window costs more
   time or memory on this Mac). The 60-minute measurement is still open.
+
+### D118. A summary is tried again, in the background, until it is written
+- Report (owner, 19 Dec 2026): "look at all the meetings recorded on Margin, see how many
+  failed summary creation, have summary creation automatic after the meeting end".
+- EVIDENCE, the meetings folder on 19 Dec: 42 meetings Margin recorded since 24 Nov (the 15
+  `-granola.md` notes are imports). **8 have a summary, 34 do not**: 30 `transcript-only`
+  and 4 `degraded`. 32 of the 34 have 300 words or more, most of them meetings of 20 to 98 minutes. The other 2
+  have under 300 words. Margin's log lists 66 Ollama summary runs from 24 Nov to 19 Dec and 9
+  `summarization complete`. So the summary already ran by itself after every meeting
+  (`summaries::summarize_in_background`); it had one try, and it failed.
+- Why it failed (EVIDENCE: core's source, Ollama's log, one measured chunk):
+  - Core sends each chunk as one request with a fixed 120 s limit (`HTTP_TIMEOUT`), and one
+    failed chunk drops the whole summary (`summarize_with_ollama`, `?` in the loop). The
+    forwarder gave up at 115 s. The error was "HTTP 502: timeout: global".
+  - One chunk, `qwen3.5:4b`, `num_ctx` 16384, idle Mac: 6000 characters 67 s, 16000
+    characters 71 s. About 55 s of that is writing about 700 tokens at 12 tokens per
+    second. So a smaller chunk does not help; it only makes more chunks. A meeting of 75
+    minutes has about 6.
+  - Margin Desk starts at the same moment (the `post_record` hook) and asks the same
+    Ollama model, with `num_ctx` 12288 where Margin asked 16384. Ollama runs one request
+    at a time (`OLLAMA_NUM_PARALLEL` 1) and loaded the model again at each change of
+    context: 14 loads on 19 Dec, about 18 s each, and a summary chunk waited behind each
+    Desk request. Ollama's log shows chunks at 1m29s to 1m55s and 500 at 1m55s.
+- Pick:
+  - **Time and retry** (UPSTREAM-PATCHES #39): one Ollama request may take 600 s, and a
+    chunk is asked for up to 3 times. The forwarder follows the limit.
+  - **A queue** (`summary_queue.rs`): at launch and every 2 minutes, the newest meeting
+    that is `transcript-only` or `degraded`, has no `## Summary` and has at least 150 words
+    gets the same call as the Summarize button, one at a time. It waits while a recording, a
+    transcription or a summary runs, and while Ollama does not answer with the model. A
+    failure counts: the second try is 10 minutes later, the third an hour later, then the
+    Summarize button is left. The tries are in `state/summary-queue.json`. A failed
+    automatic summary after a meeting is the first try. This writes the 34 meetings' summaries
+    without a click, and also names an untitled one from its summary (D92, only the
+    frontmatter title changes, never the file name, so links and Desk keep working).
+  - Desk's `numCtx` in `~/.margin-desk/config.json` is 16384 now, so the two stop
+    unloading each other. Not a code change; the old file is `config.json.bak-2026-12-19`.
+- Cost: the 34 meetings are about 258000 words, so about 110 chunks (a 16000 character chunk is
+  about 2300 spoken words) at 70 s, two hours of the model, one meeting at a time, only while Margin is idle. With the knowledge wiki on
+  (it is off here), a meeting whose first try failed was already put in the wiki without a
+  summary (D70), and a queue success adds one more log line for it.
+- UNKNOWN: whether Margin Desk waiting on the model still pushes a chunk past 600 s. It
+  would take a Desk call of more than 9 minutes. Not measured with a live meeting.
+- Test: `summary_queue::tests`, `summarize::tests::an_ollama_chunk_that_fails_once_is_asked_again`.
+  The queue's loop and the real summaries were not run here (they would write to the
+  meetings folder on Drive).
+
+### D119. Screenshots of a call are on by default, and Google Meet in Chrome counts
+- Report (owner, 19 Dec 2026): "the screenshots should be taken automatically, look at the
+  Granola feature where it takes screenshots automatically".
+- EVIDENCE, Granola's own record of one call (25 Nov, 79 minutes, someone sharing ERPNext):
+  16 screenshots in about 6.5 minutes, 10 to 60 seconds apart, only while a screen was
+  shared. Each has a time (minutes and seconds after the first) and a machine-written
+  description of the visible text. Nothing is clicked.
+- What Margin already had (D107, D108): the helper, the change test (10 of 64 hash bits,
+  20 s apart) and the `## Screens` section with the text. What kept it from behaving like
+  Granola's:
+  1. It was off by default and macOS was asked only when the user found the setting.
+  2. It looked only at the apps in `call_detection.apps`. This Mac's list is Zoom, Teams
+     and Webex, so a Google Meet call in Chrome, the common call here, never matched.
+  3. It ran in in-person recordings too, where no screen is shared.
+- Pick:
+  - On by default, stored inverted (`no_screen_auto_capture`, a missing key is on, like
+    the recording chip), so an existing prefs file gets it. Turning it off in Settings
+    works as before.
+  - Call recordings only.
+  - The windows it may snap are the call apps and `BROWSER_APPS` (Chrome, Safari, Arc, Edge,
+    Brave, Firefox, "Google Meet" app windows). The change test stays, so a browser the
+    owner reads alone during a call keeps a snapshot only when its content changes.
+  - The first call recording asks macOS for Screen Recording once (`screen_access_asked`).
+    This reverses D108's "never at Start". macOS applies a new grant at the next launch, so
+    the first call may have no snapshots, and Margin says so in the toast.
+- Cost: Margin cannot tell a shared tab from a private one, and Granola can. With Chrome in
+  the list, a snapshot may hold a browser window that was not shared. It stays on this Mac
+  and in the meeting's folder on Drive, and Settings turns it off. A shared-screen signal
+  (the call app's "you are sharing" window) would narrow this; it was not built because it
+  cannot be tried without a live share.
+- UNKNOWN: the capture itself. D107's OCR and capture were never run on a real call, and
+  this change did not run them either (a test would snap this Mac's real screen). It needs
+  one call with a screen shared, Screen Recording allowed and Margin reopened.
+- Test: `screens::tests::auto_capture_looks_at_the_call_apps_and_the_browsers_once_each`,
+  `access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off`.
