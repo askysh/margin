@@ -35,9 +35,12 @@ pub struct Prefs {
     /// Ollama summaries: let the model think before it answers. Off unless you turn it on,
     /// so a missing key sends `"think": false` through ollama_proxy.rs.
     pub ollama_thinking: bool,
-    /// Snap the meeting window when its content changes (screens.rs, D107). Off unless you
-    /// turn it on.
-    pub screen_auto_capture: bool,
+    /// Do not snap the meeting window when its content changes (screens.rs, D107, D119).
+    /// Stored inverted so a missing key is on.
+    pub no_screen_auto_capture: bool,
+    /// Margin has asked macOS for Screen Recording at a first call recording (D119). macOS
+    /// shows its prompt once per app, so Margin does not ask again.
+    pub screen_access_asked: bool,
     /// Move meeting audio out of the meetings folder into `<Margin>/audio` once the meeting
     /// is ready (localaudio.rs, D113). Off unless you turn it on.
     pub local_audio: bool,
@@ -61,8 +64,8 @@ pub struct AppPrefs {
     /// Windows: Whisper runs on the graphics card. Off sends it to the CPU.
     #[serde(default = "yes")]
     pub use_gpu: bool,
-    /// Snap the meeting window when its content changes (D107).
-    #[serde(default)]
+    /// Snap the meeting window during a call when its content changes (D107). On unless turned off.
+    #[serde(default = "yes")]
     pub screen_auto_capture: bool,
 }
 
@@ -88,7 +91,7 @@ impl Prefs {
             recording_chip: !self.no_recording_chip,
             live_transcript: self.live_transcript.clone().unwrap_or_else(whisper),
             use_gpu: !self.no_gpu,
-            screen_auto_capture: self.screen_auto_capture,
+            screen_auto_capture: !self.no_screen_auto_capture,
         }
     }
 }

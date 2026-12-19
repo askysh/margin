@@ -7,9 +7,9 @@
 //!
 //! - The snap button (chip, live view) takes one now. The first snap asks macOS for Screen
 //!   Recording, with the reason in the error when access is missing.
-//! - Auto-capture (Settings, off by default) checks the frontmost meeting window every
-//!   10 s with a hash-only capture, and keeps a snapshot when its content changed
-//!   (`AutoPolicy`). It never asks for access: turning the setting on does that.
+//! - Auto-capture (Settings, on by default, calls only, D119) checks the frontmost call or
+//!   browser window every 10 s with a hash-only capture, and keeps a snapshot when its
+//!   content changed (`AutoPolicy`). The first call recording asks macOS for access once.
 //!
 //! The images wait in the recording's folder in the drafts until the meeting file exists.
 //! Then capturelog.rs moves them beside it and writes the `## Screens` section.
@@ -30,6 +30,21 @@ pub const MIN_GAP: Duration = Duration::from_secs(20);
 pub const MIN_CHANGED_BITS: u32 = 10;
 /// The helper gets this long before it is stopped.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Browsers a Meet or Teams call and a shared tab run in. A call app list that names only
+/// Zoom, Teams and Webex never matches a Google Meet call in Chrome (D119).
+pub const BROWSER_APPS: &[&str] = &["Google Chrome", "Safari", "Arc", "Microsoft Edge", "Brave Browser", "Firefox", "Google Meet"];
+
+/// The windows auto-capture may look at: the call apps in the settings and the browsers.
+fn auto_apps(call_apps: &[String]) -> Vec<String> {
+    let mut apps = call_apps.to_vec();
+    for browser in BROWSER_APPS {
+        if !apps.iter().any(|a| a.eq_ignore_ascii_case(browser)) {
+            apps.push((*browser).to_string());
+        }
+    }
+    apps
+}
 
 pub const ACCESS_TEXT: &str = "To snap the shared screen, Margin needs Screen Recording. Allow Margin in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Margin.";
 
@@ -176,6 +191,24 @@ fn has_access() -> bool {
     permissions::state().screen_recording == "granted"
 }
 
+/// The first call recording with auto-capture on asks macOS for Screen Recording, once (D119).
+/// macOS applies a new grant at the next launch, so the first call may have no snapshots.
+fn should_ask_access(auto_capture_off: bool, already_asked: bool, has_access: bool) -> bool {
+    !auto_capture_off && !already_asked && !has_access
+}
+
+fn ask_access_once() {
+    let mut p = prefs::load();
+    if !should_ask_access(p.no_screen_auto_capture, p.screen_access_asked, has_access()) {
+        return;
+    }
+    p.screen_access_asked = true;
+    if let Err(error) = prefs::save(&p) {
+        tracing::warn!(%error, "could not remember that Screen Recording was asked for");
+    }
+    ensure_access_or_explain();
+}
+
 /// Settings turned auto-capture on: ask macOS now, and say what to do when access is missing.
 pub fn ensure_access_or_explain() {
     if !has_access() && permissions::request_screen_recording() != "granted" {
@@ -221,15 +254,25 @@ fn take(apps: &[String]) -> Result<Snap, SnapError> {
 /// Auto-capture for the recording `session`, while it runs. The setting is read each turn,
 /// so turning it on or off during a call takes effect within `AUTO_EVERY`.
 pub fn spawn_auto(session: u64) {
-    let spawned = std::thread::Builder::new().name("margin-screens-auto".into()).spawn(move || loop {
+    let spawned = std::thread::Builder::new().name("margin-screens-auto".into()).spawn(move || {
+        ask_access_once();
+        auto_loop(session);
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start auto-capture");
+    }
+}
+
+fn auto_loop(session: u64) {
+    loop {
         std::thread::sleep(AUTO_EVERY);
         if !recorder().is_session(session) {
             return;
         }
-        if !prefs::load().screen_auto_capture || !has_access() || helper().is_none() {
+        if prefs::load().no_screen_auto_capture || !has_access() || helper().is_none() {
             continue;
         }
-        let apps = corecfg::load().call_detection.apps;
+        let apps = auto_apps(&corecfg::load().call_detection.apps);
         let probe = match run_helper(&helper_args(None, &apps)) {
             Ok(probe) => probe,
             Err(SnapError::NoWindow) => continue,
@@ -246,9 +289,6 @@ pub fn spawn_auto(session: u64) {
             Ok(_) => tracing::info!("auto-capture kept a snapshot of the meeting window"),
             Err(error) => tracing::info!(?error, "auto-capture could not keep a snapshot"),
         }
-    });
-    if let Err(error) = spawned {
-        tracing::warn!(%error, "could not start auto-capture");
     }
 }
 
@@ -317,5 +357,23 @@ mod tests {
         assert_eq!(helper_args(Some(Path::new("/t/a b.png")), &[]), ["snap", "--exclude-pid", &pid, "--out", "/t/a b.png"]);
         let apps = vec!["zoom.us".to_string(), "Microsoft Teams".to_string()];
         assert_eq!(helper_args(None, &apps), ["snap", "--exclude-pid", &pid, "--hash-only", "--apps", "zoom.us,Microsoft Teams"]);
+    }
+
+    #[test]
+    fn auto_capture_looks_at_the_call_apps_and_the_browsers_once_each() {
+        let apps = auto_apps(&["zoom.us".to_string(), "google chrome".to_string()]);
+        assert_eq!(apps[..2], ["zoom.us", "google chrome"]);
+        assert_eq!(apps.iter().filter(|a| a.eq_ignore_ascii_case("Google Chrome")).count(), 1, "Chrome is not added twice");
+        for browser in ["Safari", "Arc", "Google Meet"] {
+            assert!(apps.iter().any(|a| a == browser), "{browser}");
+        }
+    }
+
+    #[test]
+    fn access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off() {
+        assert!(should_ask_access(false, false, false));
+        assert!(!should_ask_access(true, false, false), "turned off in Settings");
+        assert!(!should_ask_access(false, true, false), "asked before; macOS asks once");
+        assert!(!should_ask_access(false, false, true), "already granted");
     }
 }

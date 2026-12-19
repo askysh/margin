@@ -515,7 +515,10 @@ impl Recorder {
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
-        crate::screens::spawn_auto(session);
+        // A shared screen is a call's (D119); an in-person meeting has none to snap.
+        if kind == Kind::Call {
+            crate::screens::spawn_auto(session);
+        }
         let view = self.view();
         events::emit("recorder", &view);
         events::refresh_tray();

@@ -143,10 +143,10 @@ pub mod ops {
         p.no_gpu = !prefs.use_gpu;
         // Turning auto-capture on is the moment to ask for Screen Recording (D107). The
         // Settings row explains why first.
-        if prefs.screen_auto_capture && !p.screen_auto_capture {
+        if prefs.screen_auto_capture && p.no_screen_auto_capture {
             crate::screens::ensure_access_or_explain();
         }
-        p.screen_auto_capture = prefs.screen_auto_capture;
+        p.no_screen_auto_capture = !prefs.screen_auto_capture;
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
         p.live_transcript = locale.clone();
@@ -654,8 +654,9 @@ pub mod ops {
                 } else {
                     "Try"
                 };
+                let minutes = cfg.summarization.ollama_timeout_secs / 60;
                 format!(
-                    "Ollama didn't finish the summary. Summaries must finish within 2 minutes, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({e})"
+                    "Ollama didn't finish the summary. Margin waits up to {minutes} minutes for each part of the meeting, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({e})"
                 )
             } else {
                 format!("Summary failed: {e}")

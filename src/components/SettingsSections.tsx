@@ -167,7 +167,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         {hasRecordingChip && (
           <ToggleRow
             title="Snap the shared screen when it changes"
-            help="During a call, Margin saves a picture of the meeting window when its content changes, at most every 20 seconds, and reads its text into the meeting. Margin's own windows are never in it. macOS asks for Screen Recording when you turn this on."
+            help="During a call, Margin saves a picture of the call or browser window when its content changes, at most every 20 seconds, and reads its text into the meeting. Margin's own windows are never in it. macOS asks for Screen Recording at your first call."
             checked={prefs.screen_auto_capture}
             onChange={(on) => changePrefs({ ...prefs, screen_auto_capture: on })}
           />
