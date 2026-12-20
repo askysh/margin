@@ -692,3 +692,13 @@ names.
   (`ollama_proxy.rs`) gives up 5 s before core does.
 - **Tests:** `summarize::tests::with_retries_asks_again_and_stops_at_the_limit` and
   `an_ollama_chunk_that_fails_once_is_asked_again` (a local server that answers 500 once).
+
+## 40. Calendar "access not granted" warning at most once an hour
+
+- **File:** `crates/core/src/calendar.rs`.
+- **Why:** the reminder poll runs every 30 s, and the helper's "access not granted" answer
+  logged a warning each time: 12,428 lines of about 13,000 warnings in Margin's log, 6 Nov
+  to 20 Dec, with Calendars access off.
+- **Patch:** the warning repeats at most once an hour (`warn_access_not_granted`); in between
+  it is logged at debug. Behaviour is unchanged (an empty list, no second prompt).
+- **Test:** `calendar::access_warning_tests::the_access_warning_repeats_at_most_once_an_hour`.

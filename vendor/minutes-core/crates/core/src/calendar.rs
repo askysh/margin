@@ -698,6 +698,32 @@ pub fn dedup_occurrences(events: Vec<CalendarEvent>) -> Vec<CalendarEvent> {
 }
 
 /// Query via compiled Swift EventKit helper (if available and permitted).
+/// How often the "access not granted" warning may repeat (Margin patch #40). The reminder
+/// poll runs every 30 s, so an unthrottled warning filled the log with ~2,900 lines a day.
+#[cfg(target_os = "macos")]
+const ACCESS_WARN_EVERY_SECS: u64 = 3600;
+
+#[cfg(target_os = "macos")]
+fn warn_access_not_granted() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_WARN: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if access_warning_due(LAST_WARN.load(Ordering::Relaxed), now) {
+        LAST_WARN.store(now, Ordering::Relaxed);
+        tracing::warn!("calendar read access not granted; meeting reminders are off");
+    } else {
+        tracing::debug!("calendar read access not granted; meeting reminders are off");
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn access_warning_due(last_warn: u64, now: u64) -> bool {
+    last_warn == 0 || now.saturating_sub(last_warn) >= 3600
+}
+
 #[cfg(target_os = "macos")]
 fn query_via_eventkit(lookahead_minutes: u32) -> Option<Vec<CalendarEvent>> {
     query_via_eventkit_window(0, lookahead_minutes)
@@ -723,7 +749,7 @@ fn query_via_eventkit_window(
         if output.status.code() == Some(2) {
             // Helper signals access-not-granted distinctly so dead reminders
             // are observable instead of reading as "no events" (#300).
-            tracing::warn!("calendar read access not granted; meeting reminders are off");
+            warn_access_not_granted();
             // The helper is available, but Calendar access was withheld.
             // Avoid a second permission request through AppleScript.
             return Some(Vec::new());
@@ -1416,5 +1442,18 @@ mod calendar_access_tests {
         ] {
             assert!(!state.can_read());
         }
+    }
+}
+
+#[cfg(test)]
+mod access_warning_tests {
+    use super::access_warning_due;
+
+    #[test]
+    fn the_access_warning_repeats_at_most_once_an_hour() {
+        assert!(access_warning_due(0, 1_000), "the first one is always logged");
+        assert!(!access_warning_due(1_000, 1_030), "30 s later is quiet");
+        assert!(!access_warning_due(1_000, 4_599));
+        assert!(access_warning_due(1_000, 4_600), "an hour later it says so again");
     }
 }

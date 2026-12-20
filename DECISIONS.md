@@ -2793,3 +2793,18 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   one call with a screen shared, Screen Recording allowed and Margin reopened.
 - Test: `screens::tests::auto_capture_looks_at_the_call_apps_and_the_browsers_once_each`,
   `access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off`.
+
+## D120 - A meeting has at most 10 speakers, and fewer when the calendar says so
+
+- Found in the log: clustering split three real meetings into 15, 28 and 35 speakers.
+- `corecfg` sets `diarization.max_speakers` to 10 when the config has none, so a hand-edited
+  limit stays, and turns on `max_speakers_from_attendees` (the smaller of that and the cap
+  wins when the matched event lists attendees). Both diarizers honour it: they merge the
+  closest clusters until the cap is met.
+- Cost: a meeting of more than 10 people has some voices merged. Raise it in `config.yaml`
+  (`diarization.max_speakers`).
+- Not changed: live-transcript drops (324 warnings) lose lines only in the live view, because
+  the final transcript is built from the recording; they come from the live model keeping up
+  with the call. Silent or empty stems (14 recordings) are already reported to the person by
+  `capturenotice`; they come from the audio setup (a Bluetooth headset, system audio).
+- Test: `corecfg::tests::speakers_are_capped_unless_a_hand_edit_sets_another_limit`.

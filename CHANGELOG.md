@@ -96,6 +96,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- Fixed: a meeting is split into at most 10 speakers (fewer when the calendar lists fewer
+  attendees); three meetings had been split into 15, 28 and 35 (D120).
+- Fixed: the log no longer fills with the "calendar access not granted" warning; it says so
+  once an hour (core patch #40).
 - A long meeting's summary with Ollama no longer fails when one part takes longer than 2
   minutes: each part may take 10 minutes and is asked for again up to 3 times (D118).
 - Summaries made with Ollama no longer lose part of a long meeting: Margin asks Ollama for
