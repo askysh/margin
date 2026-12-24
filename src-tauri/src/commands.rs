@@ -376,7 +376,11 @@ pub mod ops {
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
-        detail.added_from = processing::job_for(&p).and_then(|j| crate::added::desk().ledger().for_job(&j.id).map(|e| e.name.clone()));
+        let added = processing::job_for(&p).and_then(|j| crate::added::desk().ledger().for_job(&j.id).cloned());
+        if let Some(missing) = added.as_ref().and_then(|e| e.missing.as_ref().map(|m| format!("The file “{}” {m}", e.name))) {
+            detail.capture_notice.get_or_insert(missing);
+        }
+        detail.added_from = added.map(|e| e.name);
         if let Some(title) = processing::typed_title_for(&p) {
             detail.summary.title = title;
         }

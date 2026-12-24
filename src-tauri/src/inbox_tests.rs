@@ -45,6 +45,7 @@ impl Phone {
     /// many files wait.
     fn look(&mut self) -> (Vec<String>, usize) {
         let files = self.files();
+        self.saved.forget_changed(&files);
         let ledger = self.desk(|d| d.ledger());
         let (ready, waiting) = self.memory.look(&files, &ledger, &self.saved);
         let mut names = Vec::new();
@@ -189,6 +190,26 @@ fn a_folder_inside_the_meetings_folder_is_not_allowed() {
     assert!(holds_meetings(&meetings, &meetings) && holds_meetings(&meetings.join("memos"), &meetings));
     assert!(!holds_meetings(&root.join("Phone"), &meetings));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A file that was only in the cloud at the switch has no print. Margin does not guess.
+#[test]
+fn a_file_that_cannot_be_compared_is_named_and_not_added() {
+    let mut phone = Phone::new("inbox-unsure");
+    write_wav(&phone.file("old.wav"), 2.0, 1);
+    phone.turn_on(Some(false));
+    phone.saved.skipped[0].print = None;
+    assert_eq!(phone.looks(3), Vec::<String>::new());
+    assert!(phone.memory.problems().is_empty(), "nothing changed");
+    std::fs::File::options().write(true).open(phone.file("old.wav")).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(5)).unwrap();
+    assert_eq!(phone.looks(3), Vec::<String>::new());
+    let problems = phone.memory.problems();
+    assert_eq!((problems.len(), problems[0].name.as_str(), problems[0].reason.as_str()), (1, "old.wav", UNSURE));
+    assert_eq!(phone.look().1, 0, "it does not wait");
+    // Another size is another recording.
+    write_wav(&phone.file("old.wav"), 3.0, 1);
+    assert_eq!(phone.looks(3), ["old.wav"]);
+    assert!(phone.memory.problems().is_empty());
 }
 
 /// The attacks of the independent review of D108.

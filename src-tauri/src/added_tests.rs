@@ -74,7 +74,7 @@ fn a_recording_is_copied_and_queued_with_its_own_date_and_title() {
     // Real audio, two seconds of a tone. A compressed file is decoded to a WAV.
     std::fs::write(room.source("Budget review.m4a"), include_bytes!("../testdata/tone.m4a")).unwrap();
     let outcome = room.add("Budget review.m4a");
-    assert_eq!(outcome, Outcome::Added { name: "Budget review.m4a".into(), job_id: "job-0".into(), note: true });
+    assert_eq!(outcome, Outcome::Added { name: "Budget review.m4a".into(), job_id: "job-0".into(), note: true, missing: None });
     let entry = &room.queued.borrow()[0];
     assert_eq!(entry.title.as_deref(), Some("Budget review"));
     assert_eq!(entry.recorded_at.timestamp(), 1_798_106_400, "the date of the recording, not of today");
@@ -170,7 +170,7 @@ fn the_same_recording_twice_leads_to_the_first_one() {
     // Both files are known now by size and time, so nothing has to read them again.
     let ledger = room.with(false, |d| d.ledger());
     for name in ["a.wav", "copy of a.wav"] {
-        assert!(ledger.knows(Stamp::of(&std::fs::metadata(room.source(name)).unwrap())), "{name}");
+        assert!(ledger.knows(name, Stamp::of(&std::fs::metadata(room.source(name)).unwrap())), "{name}");
     }
 }
 
@@ -278,8 +278,10 @@ fn a_quit_in_the_middle_ends_in_one_job_or_in_none() {
 fn the_outcomes_have_the_shape_that_the_page_reads() {
     let json = serde_json::to_value(Outcome::NotNow { name: "a.m4a".into(), reason: "x".into() }).unwrap();
     assert_eq!(json, serde_json::json!({ "result": "not-now", "name": "a.m4a", "reason": "x" }));
-    let json = serde_json::to_value(Outcome::Added { name: "a.m4a".into(), job_id: "j".into(), note: true }).unwrap();
+    let json = serde_json::to_value(Outcome::Added { name: "a.m4a".into(), job_id: "j".into(), note: true, missing: None }).unwrap();
     assert_eq!(json, serde_json::json!({ "result": "added", "name": "a.m4a", "job_id": "j", "note": true }));
+    let json = serde_json::to_value(Outcome::Added { name: "a.m4a".into(), job_id: "j".into(), note: true, missing: Some("is damaged".into()) }).unwrap();
+    assert_eq!(json["missing"], "is damaged");
 }
 
 /// The attacks of the independent review of D108.

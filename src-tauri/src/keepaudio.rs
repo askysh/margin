@@ -1,24 +1,39 @@
 //! "Keep audio" for recordings that the user added (DECISIONS.md D108). Core's cleanup does
-//! the work for the recordings that Margin makes, and it has two gaps for added ones:
+//! the work for the recordings that Margin makes, and it has gaps for added ones:
 //!
-//! - It knows WAV and MOV only. The m4a beside an added meeting would stay for ever, also
-//!   when Settings says 7 days.
+//! - It knows WAV and MOV only. An m4a that Margin stored beside a meeting would stay for
+//!   ever, also when Settings says 7 days.
 //! - It counts from the date of the recording. A recording of last month would lose its
 //!   audio in the second that its transcript is ready.
+//! - It does not look at the jobs. A Note that becomes a meeting needs its audio again.
 //!
-//! So for an added recording the days count from the date, and from the moment that the file
-//! came to Margin. The later one decides.
+//! What is not certain stays:
 //!
-//! Only added recordings. The time of a file changes when a folder is copied or synced again,
-//! and a recording that Margin made must still go on its day. An m4a that another program put
-//! beside its note is not Margin's to delete.
+//! - The days count from the date only when a job record says that Margin made the recording.
+//!   For every other meeting they count from the date and from the time of the audio file, and
+//!   the later one decides. That also covers a meeting that the user renamed or moved, another
+//!   meetings folder, and a Reset that kept the meetings: then no record says where the audio
+//!   came from.
+//! - The audio of a job that is not complete stays.
+//! - Beside an added meeting, only the file that the list says Margin stored goes. Another
+//!   file with that name is not Margin's to delete.
+//! - When the list cannot be read, nothing goes.
 
-use crate::{added, audiofile, library};
+use crate::{added, library};
 use chrono::{DateTime, Local};
+use minutes_core::jobs::{self, JobState};
 use minutes_core::retention::{RetentionAction, RetentionAudioClass, RetentionPlan};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
+
+/// Held while a cleanup runs, and while a Note becomes a job again. Else the cleanup could
+/// read the jobs just before that job, and delete its audio just after.
+pub fn gate() -> MutexGuard<'static, ()> {
+    static GATE: Mutex<()> = Mutex::new(());
+    GATE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Core counts whole days, and deletes when more than `days` of them are over.
 fn is_over(since: SystemTime, days: u32, now: SystemTime) -> bool {
@@ -30,40 +45,78 @@ fn is_old_file(path: &Path, days: u32, now: SystemTime) -> bool {
     std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| is_over(t, days, now))
 }
 
-/// The meeting files of the recordings that the user added.
-pub fn added_meetings() -> HashSet<PathBuf> {
-    let ledger = added::desk().ledger();
-    ledger.job_ids().filter_map(|id| minutes_core::jobs::load_job(id)?.output_path.map(PathBuf::from)).collect()
+/// One spelling for each file, because a folder can be a link.
+fn real(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Take out of core's plan the added recordings that came to Margin less than their days ago.
-pub fn spare_new_files(plan: &mut RetentionPlan, days: u32, restricted_days: u32, added: &HashSet<PathBuf>) {
-    let now = SystemTime::now();
-    let days = |class: &RetentionAudioClass| if *class == RetentionAudioClass::Restricted { restricted_days } else { days };
-    plan.items.retain(|i| i.action != RetentionAction::DeleteCandidate || !is_spared(&i.path, days(&i.class), added, now));
+/// What the job records and the list of added recordings say about the meetings.
+#[derive(Default)]
+pub struct Records {
+    /// The meetings of added recordings, with the extension of the audio that Margin stored.
+    added: HashMap<PathBuf, String>,
+    /// The meetings that Margin recorded itself.
+    made_here: HashSet<PathBuf>,
+    /// The meetings and the audio files of jobs that are not complete.
+    busy: HashSet<PathBuf>,
 }
 
-/// An added recording that came to Margin less than its days ago.
-fn is_spared(audio: &Path, days: u32, added: &HashSet<PathBuf>, now: SystemTime) -> bool {
-    added.contains(&audio.with_extension("md")) && !is_old_file(audio, days, now)
-}
+impl Records {
+    /// None when the list of added recordings cannot be read.
+    pub fn load() -> Option<Self> {
+        let ledger = added::desk().list().read().ok()?;
+        let mut records = Records::default();
+        for job in jobs::display_jobs(None, true) {
+            let meeting = job.output_path.as_deref().map(real);
+            if job.state != JobState::Complete {
+                records.busy.insert(real(&job.audio_path));
+                records.busy.extend(meeting.clone());
+            }
+            let Some(meeting) = meeting else { continue };
+            if let Some(entry) = ledger.for_job(&job.id) {
+                records.added.insert(meeting, entry.stored_as());
+            } else if job.recording_finished_at.is_some() {
+                // Only a recording that Margin made has a moment of Stop.
+                records.made_here.insert(meeting);
+            }
+        }
+        Some(records)
+    }
 
-/// The added recordings that core's plan does not see and that are too old now.
-pub fn due(days: u32, restricted_days: u32, added: &HashSet<PathBuf>) -> Vec<PathBuf> {
-    let meetings = library::list().into_iter().map(|m| (PathBuf::from(m.path), m.date)).filter(|(path, _)| added.contains(path));
-    due_in(meetings, days, restricted_days, SystemTime::now())
-}
+    /// Take out of core's plan what must stay.
+    pub fn spare(&self, plan: &mut RetentionPlan, days: u32, restricted_days: u32) {
+        let now = SystemTime::now();
+        plan.items.retain(|i| {
+            let days = if i.class == RetentionAudioClass::Restricted { restricted_days } else { days };
+            let meeting = i.markdown_path.clone().unwrap_or_else(|| i.path.with_extension("md"));
+            i.action != RetentionAction::DeleteCandidate || !self.is_spared(&i.path, &meeting, days, now)
+        });
+    }
 
-fn due_in(meetings: impl Iterator<Item = (PathBuf, Option<String>)>, days: u32, restricted_days: u32, now: SystemTime) -> Vec<PathBuf> {
-    meetings.filter_map(|(meeting, date)| {
-        let audio = audiofile::STORED.iter().filter(|ext| **ext != "wav").map(|ext| meeting.with_extension(ext)).find(|p| p.is_file())?;
-        let date: DateTime<Local> = DateTime::parse_from_rfc3339(&date?).ok()?.into();
-        let days = if has(&meeting, "sensitivity", |v| is(v, "restricted")) { restricted_days } else { days };
-        let old = is_over(date.into(), days, now) && is_old_file(&audio, days, now);
-        let pinned = || has(&meeting, "audio_retention", |v| is(v, "pinned")) || has(&meeting, "keep_audio", |v| v.as_bool() == Some(true));
-        (old && !pinned()).then_some(audio)
-    })
-    .collect()
+    fn is_spared(&self, audio: &Path, meeting: &Path, days: u32, now: SystemTime) -> bool {
+        let (file, meeting) = (meeting, real(meeting));
+        let made_here = self.made_here.contains(&meeting) && !self.added.contains_key(&meeting);
+        let foreign = self.added.get(&meeting).is_some_and(|ext| audio != file.with_extension(ext));
+        self.busy.contains(&real(audio)) || self.busy.contains(&meeting) || foreign || !(made_here || is_old_file(audio, days, now))
+    }
+
+    /// The added recordings that core's plan does not see and that are too old now.
+    pub fn due(&self, days: u32, restricted_days: u32) -> Vec<PathBuf> {
+        self.due_in(library::list().into_iter().map(|m| (PathBuf::from(m.path), m.date)), days, restricted_days, SystemTime::now())
+    }
+
+    fn due_in(&self, meetings: impl Iterator<Item = (PathBuf, Option<String>)>, days: u32, restricted_days: u32, now: SystemTime) -> Vec<PathBuf> {
+        meetings.filter_map(|(meeting, date)| {
+            let audio = meeting.with_extension(self.added.get(&real(&meeting)).filter(|ext| *ext != "wav")?);
+            let date: DateTime<Local> = DateTime::parse_from_rfc3339(&date?).ok()?.into();
+            let days = if has(&meeting, "sensitivity", |v| is(v, "restricted")) { restricted_days } else { days };
+            let old = audio.is_file() && is_over(date.into(), days, now) && !self.is_spared(&audio, &meeting, days, now);
+            let pinned = || has(&meeting, "audio_retention", |v| is(v, "pinned")) || has(&meeting, "keep_audio", |v| v.as_bool() == Some(true));
+            (old && !pinned()).then_some(audio)
+        })
+        .collect()
+    }
 }
 
 fn is(value: &serde_yaml::Value, word: &str) -> bool {
@@ -81,25 +134,33 @@ fn has(meeting: &Path, key: &str, test: impl Fn(&serde_yaml::Value) -> bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audiofile::tests::temp_dir;
 
     #[test]
-    fn a_new_file_time_keeps_an_added_recording_only() {
-        let dir = audiofile::tests::temp_dir("keep-audio-new");
+    fn a_new_file_time_keeps_what_margin_did_not_record() {
+        let dir = real(temp_dir("keep-audio-new"));
         // Both files were written now, as after a copy or a sync of the meetings folder.
-        let (made, given) = (dir.join("made.wav"), dir.join("given.wav"));
-        for path in [&made, &given] {
+        let [made, given, unknown, stems, foreign] = ["made.wav", "given.wav", "unknown.wav", "stems.voice.wav", "given.m4a"].map(|n| dir.join(n));
+        for path in [&made, &given, &unknown, &stems, &foreign] {
             std::fs::write(path, b"x").unwrap();
         }
-        let added = HashSet::from([given.with_extension("md")]);
-        assert!(!is_spared(&made, 7, &added, SystemTime::now()), "a recording of Margin goes on its day");
-        assert!(is_spared(&given, 7, &added, SystemTime::now()));
-        assert!(!is_spared(&given, 7, &added, SystemTime::now() + Duration::from_secs(9 * 86_400)));
+        let md = |name: &str| dir.join(name);
+        let records = Records {
+            added: HashMap::from([(md("given.md"), "wav".into())]),
+            made_here: HashSet::from([md("made.md"), md("stems.md")]),
+            busy: HashSet::new(),
+        };
+        let spared = |audio: &Path, meeting: &str, later: u64| records.is_spared(audio, &md(meeting), 7, SystemTime::now() + Duration::from_secs(later * 86_400));
+        assert!(!spared(&made, "made.md", 0) && !spared(&stems, "stems.md", 0), "a recording of Margin goes on its day");
+        assert!(spared(&given, "given.md", 0) && !spared(&given, "given.md", 9));
+        assert!(spared(&unknown, "unknown.md", 0) && !spared(&unknown, "unknown.md", 9), "no record: count from the file");
+        assert!(spared(&foreign, "given.md", 9), "Margin stored a WAV there");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn an_added_recording_goes_after_its_days_in_margin_and_not_before() {
-        let dir = audiofile::tests::temp_dir("keep-audio");
+        let dir = temp_dir("keep-audio");
         let day = Duration::from_secs(86_400);
         let now = SystemTime::now();
         let make = |name: &str, recorded: u32, came: u32, extra: &str| {
@@ -117,7 +178,9 @@ mod tests {
             make("kept", 40, 40, "keep_audio: true\n"),
             make("restricted", 40, 3, "sensitivity: restricted\n"),
         ];
-        let names: Vec<_> = due_in(meetings.into_iter(), 7, 1, now).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        let added = meetings.iter().map(|(md, _)| (real(md), "m4a".to_string())).collect();
+        let records = Records { added, ..Default::default() };
+        let names: Vec<_> = records.due_in(meetings.into_iter(), 7, 1, now).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         assert_eq!(names, ["old.m4a", "restricted.m4a"]);
         std::fs::remove_dir_all(dir).unwrap();
     }

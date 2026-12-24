@@ -319,11 +319,15 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
         return 0;
     }
     let (days, restricted) = (cfg.retention.successful_audio_days, cfg.retention.restricted_audio_days);
+    let _no_new_job = crate::keepaudio::gate();
+    let Some(records) = crate::keepaudio::Records::load() else {
+        tracing::warn!("the list of added recordings cannot be read, so no audio is deleted");
+        return 0;
+    };
     let mut plan = minutes_core::retention::preview_audio_retention(cfg, chrono::Local::now());
-    let added = crate::keepaudio::added_meetings();
-    crate::keepaudio::spare_new_files(&mut plan, days, restricted, &added);
+    records.spare(&mut plan, days, restricted);
     let mut removal = minutes_core::retention::apply_audio_retention(&plan);
-    removal.removed.extend(crate::keepaudio::due(days, restricted, &added).into_iter().filter(|p| std::fs::remove_file(p).is_ok()));
+    removal.removed.extend(records.due(days, restricted).into_iter().filter(|p| std::fs::remove_file(p).is_ok()));
     for e in &removal.errors {
         tracing::warn!(path = %e.path.display(), error = %e.error, "audio cleanup");
     }

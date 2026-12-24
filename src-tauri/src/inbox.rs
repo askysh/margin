@@ -15,13 +15,21 @@
 //! need the same look as a safety net.
 //!
 //! A file is added when two looks in a row find the same size and time. Which files were
-//! added is in the ledger of `added.rs`. `state/added/inbox.json` holds the files that the
+//! added is in the list of `addedlist.rs`. `state/added/inbox.json` holds the files that the
 //! user did not want, and the ones that Margin could not take.
+//!
+//! A file is known by its name, size and time together. When one of the three differs, its
+//! content decides: a recorder can use a name again, and a sync can give two files one time.
+//! For an added file that is the SHA-256 in the list. For a file that the user did not want
+//! it is a print of some places in it, because a hash of a folder of recordings takes long.
+//! When Margin cannot tell, it says so in Settings.
 
 use crate::added::{self, Ledger, Outcome, Stamp};
 use crate::{audiofile, events, paths, prefs, processing};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
@@ -30,17 +38,59 @@ const LOOK_EVERY: Duration = Duration::from_secs(10);
 /// A file that could not be read is tried again after this many looks (5 minutes).
 const LATER_LOOKS: u32 = 30;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Known {
     name: String,
     stamp: Stamp,
+    /// The print of the content, for a file that the user did not want. None when the file was
+    /// only in the cloud at that time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    print: Option<String>,
 }
 
 impl Known {
-    /// Some sync services write a new time on a file that did not change.
+    /// The same file, and it did not change.
     fn is(&self, file: &Known) -> bool {
-        self.stamp == file.stamp || (self.name == file.name && self.stamp.bytes == file.stamp.bytes)
+        self.stamp == file.stamp && self.name == file.name
     }
+}
+
+/// The file is only in the cloud. To read it makes the service download it.
+fn is_only_in_cloud(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        const SF_DATALESS: u32 = 0x4000_0000;
+        std::os::macos::fs::MetadataExt::st_flags(meta) & SF_DATALESS != 0
+    }
+    #[cfg(windows)]
+    {
+        // Offline, recall on open, recall on data access.
+        std::os::windows::fs::MetadataExt::file_attributes(meta) & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// The hash of the size and of 16 parts of the file, from its start to its end. Two recordings
+/// that agree in all of them are the same one.
+fn print(path: &Path) -> std::io::Result<String> {
+    const PARTS: u64 = 16;
+    const PART: u64 = 16 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut hash = Sha256::new();
+    hash.update(len.to_le_bytes());
+    let mut part = Vec::new();
+    for i in 0..PARTS {
+        file.seek(SeekFrom::Start(len.saturating_sub(PART) / (PARTS - 1) * i))?;
+        part.clear();
+        (&mut file).take(PART).read_to_end(&mut part)?;
+        hash.update(&part);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,8 +113,14 @@ fn saved_path() -> PathBuf {
 }
 
 impl Saved {
-    fn load() -> Self {
-        std::fs::read(saved_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    /// A file that cannot be read is an error. An empty one would add the files that the user
+    /// did not want.
+    fn load() -> std::io::Result<Self> {
+        match std::fs::read(saved_path()) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -75,6 +131,28 @@ impl Saved {
         };
         write().map_err(|e| format!("Couldn't save the settings of the phone folder: {e}"))
     }
+
+    /// Is `file` one that the user did not want, after a rename or a new time from a sync? Only
+    /// a file of the same size can be one, so only that one is read.
+    fn has_skipped(&self, path: &Path, file: &Known) -> Skipped {
+        let same_size: Vec<&Known> = self.skipped.iter().filter(|k| k.stamp.bytes == file.stamp.bytes).collect();
+        if same_size.iter().any(|k| k.print.is_some()) {
+            // A file that cannot be read goes on, and the add says why.
+            let Ok(now) = print(path) else { return Skipped::No };
+            if same_size.iter().any(|k| k.print.as_ref() == Some(&now)) {
+                return Skipped::Yes;
+            }
+        }
+        let alike = |k: &&Known| k.print.is_none() && (k.name == file.name || k.stamp == file.stamp);
+        if same_size.iter().any(alike) { Skipped::Unsure } else { Skipped::No }
+    }
+
+    /// Forget the refusal of a file that changed or went away.
+    fn forget_changed(&mut self, files: &[(PathBuf, Known)]) -> bool {
+        let before = self.refused.len();
+        self.refused.retain(|p| files.iter().any(|(_, k)| p.file.is(k)));
+        self.refused.len() != before
+    }
 }
 
 /// What the looks remember while Margin runs.
@@ -83,7 +161,21 @@ struct Memory {
     last: HashMap<PathBuf, Stamp>,
     /// Files that could not be read, with the looks to wait and the reason.
     later: HashMap<PathBuf, (u32, String)>,
+    /// Files that the user did not want, under another name or with another time.
+    old: HashMap<PathBuf, Stamp>,
+    /// Files that can be old or new.
+    unsure: HashMap<PathBuf, Stamp>,
 }
+
+/// What the files that the user did not want say about a file.
+#[derive(Debug, PartialEq)]
+enum Skipped {
+    Yes,
+    No,
+    Unsure,
+}
+
+const UNSURE: &str = "has the size of a recording that was here before you turned this on, and Margin cannot compare them. If it is new, add it yourself.";
 
 /// The audio files directly in `folder`. Hidden files are partial downloads and iCloud's
 /// placeholders (`.name.m4a.icloud`). The real file comes later under its own name.
@@ -93,7 +185,7 @@ fn listing(folder: &Path) -> std::io::Result<Vec<(PathBuf, Known)>> {
         .filter_map(|entry| {
             let (path, name) = (entry.path(), entry.file_name().to_string_lossy().to_string());
             let meta = std::fs::metadata(&path).ok()?;
-            (meta.is_file() && !name.starts_with('.') && audiofile::is_audio(&path)).then(|| (path, Known { name, stamp: Stamp::of(&meta) }))
+            (meta.is_file() && !name.starts_with('.') && audiofile::is_audio(&path)).then(|| (path, Known { name, stamp: Stamp::of(&meta), print: None }))
         })
         .collect();
     files.sort_by_key(|(_, k)| k.stamp.modified_ms);
@@ -105,7 +197,10 @@ impl Memory {
     fn look(&mut self, files: &[(PathBuf, Known)], ledger: &Ledger, saved: &Saved) -> (Vec<(PathBuf, Known)>, usize) {
         let (mut ready, mut waiting) = (Vec::new(), 0);
         for (path, file) in files {
-            if ledger.knows(file.stamp) || saved.skipped.iter().any(|k| k.is(file)) || saved.refused.iter().any(|p| p.file.is(file)) {
+            if ledger.knows(&file.name, file.stamp) || saved.skipped.iter().any(|k| k.is(file)) || saved.refused.iter().any(|p| p.file.is(file)) {
+                continue;
+            }
+            if [&self.old, &self.unsure].iter().any(|known| known.get(path) == Some(&file.stamp)) {
                 continue;
             }
             let steady = file.stamp.bytes > 0 && self.last.get(path) == Some(&file.stamp);
@@ -113,15 +208,30 @@ impl Memory {
                 *looks = looks.saturating_sub(1);
                 *looks
             });
-            if steady && wait == 0 {
-                ready.push((path.clone(), file.clone()));
-            } else {
+            if !steady || wait > 0 {
                 waiting += 1;
+                continue;
+            }
+            match saved.has_skipped(path, file) {
+                Skipped::No => ready.push((path.clone(), file.clone())),
+                Skipped::Yes => drop(self.old.insert(path.clone(), file.stamp)),
+                Skipped::Unsure => drop(self.unsure.insert(path.clone(), file.stamp)),
             }
         }
         self.last = files.iter().map(|(p, k)| (p.clone(), k.stamp)).collect();
         self.later.retain(|p, _| self.last.contains_key(p));
+        self.old.retain(|p, _| self.last.contains_key(p));
+        self.unsure.retain(|p, stamp| self.last.get(p) == Some(stamp));
         (ready, waiting)
+    }
+
+    /// The files that wait for something, with the reason, for Settings.
+    fn problems(&self) -> Vec<ProblemView> {
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let later = self.later.iter().map(|(p, (_, reason))| ProblemView { name: name(p), reason: reason.clone() });
+        let mut all: Vec<_> = later.chain(self.unsure.keys().map(|p| ProblemView { name: name(p), reason: UNSURE.into() })).collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
     }
 }
 
@@ -224,7 +334,7 @@ pub fn status() -> Status {
     let shared = lock();
     let mut problems: Vec<ProblemView> = Vec::new();
     if p.phone_inbox {
-        problems.extend(Saved::load().refused.into_iter().map(|p| ProblemView { name: p.file.name, reason: p.reason }));
+        problems.extend(Saved::load().unwrap_or_default().refused.into_iter().map(|p| ProblemView { name: p.file.name, reason: p.reason }));
         problems.extend(shared.later.iter().cloned());
     }
     Status {
@@ -256,15 +366,33 @@ pub fn turn_on(folder: &Path, add_existing: Option<bool>) -> Result<Answer, Stri
 }
 
 fn before_the_switch(files: &[(PathBuf, Known)], known: &Ledger, add_existing: Option<bool>) -> (Option<usize>, Saved) {
-    let there: Vec<Known> = files.iter().filter(|(_, k)| !known.knows(k.stamp)).map(|(_, k)| k.clone()).collect();
-    let count = there.iter().filter(|k| audiofile::is_accepted(Path::new(&k.name))).count();
-    let skipped = if add_existing == Some(true) { Vec::new() } else { there };
-    ((count > 0 && add_existing.is_none()).then_some(count), Saved { skipped, refused: Vec::new() })
+    let there: Vec<&(PathBuf, Known)> = files.iter().filter(|(_, k)| !known.knows(&k.name, k.stamp)).collect();
+    let count = there.iter().filter(|(path, _)| audiofile::is_accepted(path)).count();
+    let with_print = |(path, file): &(PathBuf, Known)| {
+        let here = std::fs::metadata(path).is_ok_and(|m| !is_only_in_cloud(&m));
+        Known { print: here.then(|| print(path).ok()).flatten(), ..file.clone() }
+    };
+    let question = (count > 0 && add_existing.is_none()).then_some(count);
+    // With a question nothing is turned on, so nothing is read.
+    let skip = question.is_none() && add_existing != Some(true);
+    let skipped = if skip { there.into_iter().map(with_print).collect() } else { Vec::new() };
+    (question, Saved { skipped, refused: Vec::new() })
 }
 
 pub fn turn_off() -> Result<Status, String> {
     switch(false, None)?;
     Ok(status())
+}
+
+/// A list that says which files Margin has or leaves alone is lost. With the switch on,
+/// Margin would add each file of the folder. The next switch asks about them.
+pub fn turn_off_after_a_loss() -> Result<(), String> {
+    if active().is_none() {
+        return Ok(());
+    }
+    switch(false, None)?;
+    events::emit("phone-inbox", status());
+    Ok(())
 }
 
 fn switch(on: bool, folder: Option<&Path>) -> Result<(), String> {
@@ -298,7 +426,11 @@ pub fn spawn() {
             }
             drop(guard);
             if let Some(folder) = active() {
-                look_once(&folder, &mut memory, turn);
+                // While Settings says "on", this thread must run.
+                let look = std::panic::AssertUnwindSafe(|| look_once(&folder, &mut memory, turn));
+                if std::panic::catch_unwind(look).is_err() {
+                    tracing::error!("a look into the phone folder panicked");
+                }
             }
         }
     };
@@ -313,8 +445,26 @@ fn look_once(folder: &Path, memory: &mut Memory, turn: u64) {
     if !ready_for_work || trouble(folder).is_some() {
         return;
     }
+    {
+        let _one_at_a_time = added::hold();
+        added::mend_list();
+    }
+    if lock().turn != turn {
+        return;
+    }
     let Ok(files) = listing(folder) else { return };
-    let mut saved = Saved::load();
+    let mut saved = match Saved::load() {
+        Ok(saved) => saved,
+        Err(e) => {
+            // Damaged. Another error can pass, and the next look tries again.
+            let lost = matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof);
+            if lost && turn_off_after_a_loss().is_ok() {
+                added::tell("The phone folder is off", "Margin's list of the phone recordings to leave alone was damaged. Turn the phone folder on again in Settings → Phone recordings.");
+            }
+            return;
+        }
+    };
+    let forgot = saved.forget_changed(&files);
     let desk = added::Desk { once_only: true, ..added::desk() };
     let (ready, waiting) = memory.look(&files, &desk.ledger(), &saved);
     let mut outcomes = Vec::new();
@@ -339,15 +489,15 @@ fn look_once(folder: &Path, memory: &mut Memory, turn: u64) {
         outcomes.push(outcome);
     }
     added::log(&outcomes);
-    if outcomes.iter().any(|o| matches!(o, Outcome::Refused { .. })) {
+    if forgot || outcomes.iter().any(|o| matches!(o, Outcome::Refused { .. })) {
         if let Err(error) = saved.save() {
             tracing::warn!(%error, "phone folder");
         }
     }
     tell(&outcomes);
-    let later: Vec<ProblemView> = memory.later.iter().map(|(p, (_, reason))| ProblemView { name: p.file_name().unwrap_or_default().to_string_lossy().into(), reason: reason.clone() }).collect();
+    let later = memory.problems();
     let mut shared = lock();
-    let changed = shared.waiting != waiting || shared.later != later || !outcomes.is_empty();
+    let changed = shared.waiting != waiting || shared.later != later || forgot || !outcomes.is_empty();
     if shared.turn == turn {
         (shared.waiting, shared.later) = (waiting, later);
     }
@@ -357,20 +507,24 @@ fn look_once(folder: &Path, memory: &mut Memory, turn: u64) {
     }
 }
 
-/// A file that Margin cannot take is never silent: a notification, a message in the window,
-/// and a line in Settings that stays.
+/// A file that Margin cannot take, or not in full, is never silent: a notification, a message
+/// in the window, and a line in Settings or in the meeting that stays.
 fn tell(outcomes: &[Outcome]) {
-    let refused: Vec<String> = outcomes.iter().filter_map(|o| match o {
+    let say = |title: &str, lines: Vec<String>, many: &str| match lines.as_slice() {
+        [] => {}
+        [one] => added::tell(title, one),
+        lines => added::tell(title, &format!("{} phone recordings {many}", lines.len())),
+    };
+    let refused = |o: &Outcome| match o {
         Outcome::Refused { name, reason } => Some(format!("“{name}” {reason}")),
         _ => None,
-    }).collect();
-    let body = match refused.as_slice() {
-        [] => return,
-        [one] => one.clone(),
-        many => format!("{} phone recordings were not added. Settings → Phone recordings says why.", many.len()),
     };
-    events::emit("error-toast", &body);
-    events::notify(events::Notice { title: "A phone recording was not added".into(), body, meeting: None, call_app: None, job: None, calendar: None });
+    let in_part = |o: &Outcome| match o {
+        Outcome::Added { name, missing: Some(missing), .. } => Some(format!("“{name}” {missing}")),
+        _ => None,
+    };
+    say("A phone recording was not added", outcomes.iter().filter_map(refused).collect(), "were not added. Settings → Phone recordings says why.");
+    say("A part of a phone recording is missing", outcomes.iter().filter_map(in_part).collect(), "are damaged or not complete. Each meeting says how much is missing.");
 }
 
 #[cfg(test)]
