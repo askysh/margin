@@ -256,7 +256,8 @@ pub(crate) fn summarize_text(path: &Path, content: &str) -> Option<MeetingSummar
         .unwrap_or_default();
     Some(MeetingSummary {
         path: path.display().to_string(),
-        title: str_field(&fm, "title").unwrap_or_else(|| file_title(path)),
+        // A title that core cut in the middle of a word ends at a word (titles.rs, D124).
+        title: str_field(&fm, "title").map(crate::titles::shown).unwrap_or_else(|| file_title(path)),
         date: str_field(&fm, "date"),
         duration: str_field(&fm, "duration"),
         kind: str_field(&fm, "type").unwrap_or_else(|| "meeting".into()),

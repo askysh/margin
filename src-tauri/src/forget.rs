@@ -84,7 +84,9 @@ impl Meeting {
         let date = front.get("date").and_then(|v| v.as_str()).and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok());
         let mut people: Vec<String> = front.get("attendees").and_then(|v| v.as_sequence()).map(|s| s.iter().filter_map(text).collect()).unwrap_or_default();
         people.extend(library::speaker_map(&front).into_iter().map(|n| n.name));
-        let own_title = title.clone().filter(|t| !others.iter().any(|o| o.eq_ignore_ascii_case(t)));
+        // The title as the list and Ask have it: core's cut, with whole words (titles.rs).
+        let shown = |t: &str| crate::titles::shown(t.to_string()).trim_end_matches('…').to_string();
+        let own_title = title.as_deref().map(shown).filter(|t| !others.iter().any(|o| shown(o).eq_ignore_ascii_case(t)));
         let mut titles: Vec<String> = title.into_iter().collect();
         let mut jobs = Vec::new();
         for (file, record) in records(&places.jobs) {

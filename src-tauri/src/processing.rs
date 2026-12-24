@@ -229,6 +229,17 @@ fn shown_title(dir: &Path, job_id: &str, job_title: Option<String>) -> Option<St
     saved_title_in(dir, job_id).or(job_title)
 }
 
+/// Write the title of `out` with whole words, when core cut it (titles.rs). The file keeps
+/// its name.
+fn tidy_file_title(out: &Path, set: impl Fn(&Path, &str) -> Result<(), String>) {
+    let Ok(content) = std::fs::read_to_string(out) else { return };
+    let title = library::frontmatter(&content).0.get("title").and_then(|t| t.as_str()).and_then(crate::titles::tidied);
+    let Some(title) = title else { return };
+    if let Err(error) = set(out, &title) {
+        tracing::warn!(%error, "a cut title stays as core wrote it");
+    }
+}
+
 /// Put the saved title into the frontmatter of a meeting that is ready, and drop the
 /// marker. The file name stays, as D59 does, so Obsidian links, the job times (D58) and
 /// Ask's chat key keep working. A failed job keeps the marker, because a retry writes the
@@ -406,7 +417,7 @@ pub fn job_views() -> Vec<JobView> {
         .map(|j| JobView {
             times: JobTimes::of(&j),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
-            title: shown_title(&paths::drafts_dir(), &j.id, j.title),
+            title: shown_title(&paths::drafts_dir(), &j.id, j.title).map(crate::titles::shown),
             id: j.id,
             state: j.state,
             stage: j.stage,
@@ -565,6 +576,11 @@ fn finish(job: &JobView, announce: bool) {
     // A draft is still there when this job ended while Margin was closed.
     let fresh = announce || live_draft_path(&job.id).exists() || notes_draft_path(&job.id).exists();
     restore_notes(&job.id, Path::new(output));
+    // Core cut a long title in the middle of a word. The file of a new meeting gets the
+    // title with its whole words (D124). This comes before the summary, which can name it.
+    if announce {
+        tidy_file_title(Path::new(output), library::set_title);
+    }
     // The folder comes before the summary: it decides which Claude account may see the
     // meeting (D107).
     let output = &crate::placement::place(&job.id, Path::new(output), fresh).display().to_string();
@@ -705,6 +721,26 @@ mod tests {
             let configs = code.matches("worker_config(").count() - code.matches("fn worker_config(").count();
             assert!(configs >= runs, "{:?} runs the queue with another config", entry.file_name());
         }
+    }
+
+    #[test]
+    fn a_new_meeting_with_a_cut_title_gets_whole_words_in_its_file() {
+        let dir = temp_dir("tidy");
+        let out = dir.join("2026-01-01-we-should-move-the-beta-to-thursday-because-the-import.md");
+        let cut = "We Should Move the Beta to Thursday Because the Import Fi...";
+        std::fs::write(&out, format!("---\ntitle: {cut}\ntype: meeting\n---\n")).unwrap();
+        let set = std::cell::RefCell::new(Vec::new());
+        let record = |path: &Path, title: &str| {
+            set.borrow_mut().push((path.to_path_buf(), title.to_string()));
+            Ok(())
+        };
+        tidy_file_title(&out, record);
+        assert_eq!(*set.borrow(), vec![(out.clone(), "We Should Move the Beta to Thursday Because the Import…".to_string())]);
+        // A title that core did not cut is not written again.
+        std::fs::write(&out, "---\ntitle: Weekly sync\ntype: meeting\n---\n").unwrap();
+        tidy_file_title(&out, record);
+        assert_eq!(set.borrow().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

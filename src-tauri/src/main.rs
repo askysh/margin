@@ -65,6 +65,7 @@ mod shortcut;
 mod speakers;
 mod summaries;
 mod syncfolder;
+mod titles;
 mod tray;
 mod updater;
 mod wall;

@@ -94,8 +94,11 @@ button { cursor: default; }
    long title was cut with no ellipsis. */
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; min-width: 0; }
 .row-title .rec-dot { vertical-align: 1px; }
-.row-meta { font-size: 11.5px; color: var(--pencil); display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
-.row-hit { font-size: 11.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+/* Two lines, so a long title breaks between words and is not cut inside one (D124). The row of
+   a recording keeps one line, with its dot. */
+.row:not(.row-live) .row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: break-word; }
+.row-meta { font-size: 12px; color: var(--pencil); display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
+.row-hit { font-size: 12px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
 .row-live .row-meta { color: var(--tally); }
 .row-job { margin-bottom: 2px; }
 .list-empty { color: var(--pencil); padding: 12px 8px; }
@@ -282,7 +285,7 @@ button { cursor: default; }
 .home-open { border: none; background: none; color: var(--ink); cursor: default; }
 .home-open:hover, .home-open:focus-visible { background: var(--rule-wash); }
 .home-time { flex: none; min-width: 66px; color: var(--pencil); font-size: 12px; white-space: nowrap; }
-.home-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-name { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: break-word; }
 .home-length { flex: none; color: var(--pencil); font-size: 12px; }
 .home-folder { flex: none; display: inline-flex; }
 .home-state { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 56px; color: var(--pencil); font-size: 12px; white-space: nowrap; }
