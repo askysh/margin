@@ -1052,7 +1052,7 @@ The full comparison is in `docs/parity/app.md`.
   into its sandbox and stops when a real one exists (UPSTREAM-PATCHES.md #1).
 - The global shortcut is Ctrl+Alt+Shift+R. Windows keeps the shortcuts with the Windows
   key for itself.
-- Off on Windows, and hidden in the UI:
+- Off on Windows, and hidden in the UI (**changed by D104:** Record call works):
   - Record call. Core's call capture is for macOS only. Upstream tracks capture with
     WASAPI loopback in silverstein/minutes issue 253. Margin offered to contribute it
     there on 2026-11-17.
@@ -1226,6 +1226,63 @@ The full comparison is in `docs/parity/app.md`.
 - The installer has no code signing certificate. SmartScreen warns at the first install,
   not at an update.
 - Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner.
+
+### D104. Record call on Windows, on a pinned copy of minutes-core with two changes
+- New fact: on 2026-12-24 the owner put call recording on Windows in release 0.0.13, and
+  approved that Margin does not wait for upstream. Core v0.34.2 cannot record what a PC
+  plays (upstream issue 253).
+- New fact: core deletes every line in Hindi script when 70 % or more of the lines are in
+  Latin script. A call in Hindi and English lost its Hindi with no sign of it.
+- Where core comes from:
+  - (a) Wait until upstream has both changes.
+  - (b) Copy core into this repository.
+  - (c) Pin a commit of `askysh/minutes` that is `v0.34.2` plus the two changes.
+  - Pick: **(c)**. This is an exception to "Margin keeps no fork" (D48), for these two
+    changes only: the Windows call capture and the fix for Hindi lines
+    (UPSTREAM-PATCHES.md #25 and #26). Both go to upstream. The pin goes back to
+    `silverstein/minutes` when upstream has both.
+  - Cost: `scripts/bump-upstream.sh` and the weekly workflow (D64) move the pin to
+    upstream, and a ref without the two changes takes both away. The pull request of the
+    workflow says that the new ref does not contain the old pin. Check for the two changes
+    before you merge it.
+- How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
+  and no permission. It follows the default output of Windows, and the output for calls
+  when that is another one. The microphone and the call go to two files, as on macOS.
+- Loopback records all sound of the PC, not only the call. A video in another window is in
+  the recording too. The process tap on macOS does the same.
+- Loudness: on many devices loopback records after the volume control, and a muted PC gives
+  plain silence. Margin compared the two stems on one scale. At a low volume that gave
+  "You" for the words of the other side, and a false warning.
+  - You / Them on a live line (`loudness.rs`): Windows compares each stem with its own loud
+    seconds of the last two minutes. When both stems have sound and Margin does not know
+    their levels yet, the line gets no name. macOS keeps its rule.
+  - The warning that the other side is silent (D99): on Windows each real signal counts as
+    sound, down to -80 dBFS. Loopback has no noise of its own, so only silence raises the
+    warning. It still needs a minute, with 15 seconds of your speech in it.
+  - The text on Windows names the two causes that give silence with no error: the PC is
+    muted, or the call plays on another output than Windows.
+- New fact: a real recording on Windows never had rolling transcription, live names on the
+  lines or the checks of D68 and D99. Core locks each audio file while it records, and
+  Windows then refuses every other read (error 33), also for an in-person recording. The
+  tests did not see it, because a simulated recording has no lock. Margin now reads through
+  a mapped view (`growing.rs`), which Windows documents as free of such locks. The better
+  fix is in core (UPSTREAM-PATCHES.md #27), and it is not one of the two approved changes.
+- Suggest recording when a call starts stays off on Windows, and Settings does not show the
+  switch. Three ways were looked at:
+  - A list of processes. Zoom and Teams stay open all day, so it says nothing about a call.
+    Core's own check runs `ps`, which Windows does not have.
+  - The record that Windows keeps of which app used the microphone, in the registry. On the
+    owner's PC (Windows 11 build 26300) it had no entry after 18 October for a desktop app,
+    and desktop apps used the microphone after that.
+  - The audio sessions of the microphone, which name the process that records. Not tried.
+    This is the way to look at next.
+- Core keeps a recording through a long silence while a call app is open. It finds no call
+  app on Windows. So *Stop after silence* counts in a call there, and Settings says so.
+- The end-to-end pass runs on Windows, against the Windows page, and
+  `.github/workflows/windows-e2e.yml` runs it on each pull request. A runner has no real
+  `%USERPROFILE%\.minutes`, so the pass can link that folder into its sandbox there (D62).
+- Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real
+  speech.
 
 Decisions D67 to D94 belong to pull request #25. Release 0.0.12 ports some of its features
 by hand, and keeps their numbers: D67, D68, D73, D74, D76, D77, D78, D79, D93 and D94. They

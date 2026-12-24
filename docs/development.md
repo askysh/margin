@@ -187,9 +187,9 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 
 ## Windows
 
-The Windows build is on the `windows-port` branch (DECISIONS.md D61). It records a meeting
-in the room from the microphone, transcribes it and writes the meeting file. It does not
-record a call, and it has no recording chip, no Open at login and no Apple Speech. The
+The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
+transcribes it and writes the meeting file. It has no recording chip, no Open at login, no
+Apple Speech, no notes from the calendar and no call suggestions. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
 the PC has no usable one ([Whisper on the GPU](#whisper-on-the-gpu)).
@@ -302,10 +302,30 @@ Under `cargo test`, cargo puts every link folder of the build on the PATH. whisp
 has many, and the PATH goes past the length that `cmd.exe` searches. A test that starts
 a program through `cmd.exe` must give the full path of the program.
 
-The end-to-end pass runs on Windows as far as the build goes. The comment at the top of
-`scripts/e2e/run.mjs` says what differs. `scripts/e2e/make-fixtures.sh` needs the macOS
-voices, so make the test audio another way: the Windows voices (`System.Speech`) can
-write the same lines to 16 kHz mono WAV files.
+The end-to-end pass runs on Windows, against the Windows page. It leaves out the checks of
+what the Windows app does not have, and prints their names. It needs Python 3 and `rustc`
+for the stand-ins, and Git Bash for the fixtures. Get the models in a sandbox:
+
+```bash
+F=C:/margin-fixtures
+scripts/e2e/make-fixtures.sh "$F"                       # with the Windows voices
+HOME="$F/sandbox" MARGIN_HOME="$F/sandbox/margin" src-tauri/target/debug/margin.exe --dev models
+node scripts/e2e/run.mjs --audio $F/meeting.wav --simulate $F/call.wav \
+  --seed-models $F/sandbox/margin/state/models --summaries fake-ollama
+```
+
+`.github/workflows/windows-e2e.yml` runs the Rust tests and this pass on each pull request.
+On a PC with a real `.minutes` folder, that is the only place where the pass runs.
+
+### Record call
+
+Core records the sound that the PC plays with WASAPI loopback (`wasapi-loopback`), and the
+microphone with it. The two stems are beside the meeting, as on macOS. What differs:
+
+- Loopback on many devices records after the volume control. `loudness.rs` and
+  `capturewatch.rs` say how the live view handles that.
+- A muted PC gives plain silence and no error. So does a call that plays on an output that
+  Windows uses for nothing. Margin warns after a minute in which you speak.
 
 ### Where the files are
 
@@ -591,7 +611,11 @@ Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes). Rolling transcription needs
 the transcript checkpoint patch, which upstream merged in
 [PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
-`src-tauri/Cargo.toml` pins minutes-core by tag. The pin is `v0.34.2` (commit `1eeef6d`).
+`src-tauri/Cargo.toml` pins minutes-core by tag or commit. The pin now is a commit of
+`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the Windows call capture and the fix for
+Hindi lines (DECISIONS.md D104). The script and the workflow below move the pin to upstream.
+Before you use them, check that the new ref has both changes (UPSTREAM-PATCHES.md #25 and
+#26).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
@@ -652,8 +676,8 @@ Before you merge the pull request:
 The repository setting **Settings > Actions > General > Allow GitHub Actions to create and
 approve pull requests** must be on. Without it, the last job fails.
 
-A Windows check goes in this workflow as a job on `windows-latest`, next to the macOS job,
-when the Windows port is on `next-release`.
+The pull request also starts `.github/workflows/windows-e2e.yml`, after a person approves
+the workflows.
 
 ### The steps of a minutes-core bump
 

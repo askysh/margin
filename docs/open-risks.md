@@ -38,7 +38,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D55 | The cause of the worker stop 10 s after a Quit is not known. | Open. D100 adds an end line to the worker's log ("processing worker finished") and a panic hook, so a later case shows whether the worker ended on its own. Not tried on a real Quit. D55 asks core to resume a retry. The minutes-core pull request 1346 does this in v0.34, and Margin pins v0.34.2 since D102. Not tested in Margin. |
 | D97 | A closed lid, the Apple menu, a low battery and a thermal emergency still sleep the Mac, with the assertion held. | Known cost. Apple's header and QA1340 say so. The processing view says "Margin keeps your Mac awake until this is done. Closing the lid pauses it." It gives no estimate of the wait (issue #28 asked for one). Not seen on a real job. |
 | D97 | Not known: that the OS drops the assertion or the execution state when the process crashes or is killed. | One observation on macOS: after `kill -9` of a test process, `pmset -g assertions` did not list it. No document found. Windows: not tested. |
-| D97 | The Windows code (`SetThreadExecutionState`) is not compiled or run. | Open. Needs a Windows build and `powercfg /requests`. |
+| D97 | The Windows code (`SetThreadExecutionState`) is not checked with `powercfg /requests`. | Open. It compiles, and its unit test passes on Windows (2026-12-24). |
 | D97 | Not measured: the effect of the assertion on battery use and heat during a long job. | Open. |
 | D98 | Seconds asleep come from a gap between two clocks, checked every 5 s. A wall clock that is set forward counts as sleep. A gap under 2 s is ignored. | Open. Not compared with `pmset -g log` on a real sleep. |
 | D98 | Windows records no seconds asleep (`null`), and no power source or thermal state. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
@@ -93,10 +93,14 @@ The state column uses only what the decisions, the issue texts and the field log
 
 | Decision | Risk or open measurement | State today |
 |---|---|---|
-| D61 | Not known: how Windows records the other people on a call. Core's `core-audio-tap` backend is for macOS only. | Open. It needs its own decision. Upstream issue 253 is the open request. |
+| D61 | Not known: how Windows records the other people on a call. Core's `core-audio-tap` backend is for macOS only. | Settled by D104: WASAPI loopback. |
 | D62 | Not tested: a real microphone, a release build, a PC that never had the build tools, Ask, summaries and the tray. | Partly settled. D63 records that a real microphone works. D62 has no note that says so. The rest is open. |
 | D63 | Not known: if an update from the Store resets the microphone answer. | Open. |
 | D63 | Not measured: a mostly Hindi meeting, the live transcript on the GPU, a second PC, and a PC with no `vulkan-1.dll`. | Open. |
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+| D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without the two changes takes them away. | Open until upstream has both. Check each bump. |
+| D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
+| D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
+| D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |

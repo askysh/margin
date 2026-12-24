@@ -7,6 +7,22 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Added
+
+- Margin Notes for Windows records a call: your microphone and the other people, with no
+  extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
+  and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting
+  in the room. The recording has all the sound that the PC plays. Margin warns when it hears
+  nothing from the other side while you speak (D104).
+
+### Fixed
+
+- Windows: Margin transcribes during the meeting. Before, it could not read the audio while
+  it recorded, so all of the work was left until after Stop. The same fault turned off the
+  warning for a dead microphone (D104).
+- A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
+  lines were in English, and showed no sign of it (D104).
+
 ## [0.0.12] - 2026-11-30
 
 ### Added
