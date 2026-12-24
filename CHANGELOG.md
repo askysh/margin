@@ -60,6 +60,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - A message in Settings shows at the top, so it does not cover the setting that caused it.
 - In a narrow window, Settings keeps the names of its sections while there is room, and a
   click on a person opens the list of meetings.
+- After *Stop*, Margin finishes the piece that it transcribes at that moment, which takes a
+  few seconds, and says *Finishing the last minutes*. Before, *Stop* could wait 20 seconds
+  (D114).
+- When you record a new meeting while the last one is transcribed, the live view says so.
+  Margin transcribes the new meeting after that. The recording itself does not wait (D114).
 
 ### Fixed
 
@@ -71,6 +76,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   26 measured meetings it did that, with a median of 31 minutes of work against 4. The
   meeting now takes its title and people from the calendar as it was about 2 minutes after
   *Start* (D105).
+- Margin keeps one copy of the speech model in memory. With *Best*, a click on *Stop* or a
+  new recording during a transcription could load the model twice, about 2 GB more (D114).
+- `margin --version` and `margin --help` print and end. Before, they started a second copy of
+  Margin on your data. An unknown option ends with a message.
 - A meeting in one room that you record with *Record call* no longer shows everyone as "You"
   (D106).
 - A name that is only a guess stays on the voice that it was guessed for. Lines that Margin

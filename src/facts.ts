@@ -34,6 +34,7 @@ export function mainSecs(kind: JobFacts["kind"], s: SourceSecs): number | null {
 export function rollingNotice(p: RollingProgress | null | undefined): string | null {
   if (!p) return null;
   if (p.stopped) return "Transcribing during the meeting stopped. Margin transcribes the rest after Stop.";
+  if (p.waiting) return "Margin is still transcribing your last meeting. It catches up on this one after that.";
   if (p.behind_secs > BEHIND_SECS) {
     return `${minutes(p.behind_secs)} of the meeting are not transcribed yet. Margin does them after Stop.`;
   }
@@ -44,9 +45,13 @@ export function rollingNotice(p: RollingProgress | null | undefined): string | n
 export function rollingChipHint(p: RollingProgress | null | undefined): string | null {
   if (!p) return null;
   if (p.stopped) return "Transcribing during the meeting stopped. Margin does the rest after Stop.";
+  if (p.waiting) return "Margin catches up after your last meeting is transcribed.";
   if (p.behind_secs > BEHIND_SECS) return `${minutes(p.behind_secs)} are not transcribed yet. Margin does them after Stop.`;
   return null;
 }
+
+/** Said while Stop waits for the piece that rolling transcription is on (D114). */
+export const FINISHING = "Finishing the last minutes";
 
 /** The short words on the chip when the call audio has a problem. */
 export const CHIP_ALERT = "Call audio problem";

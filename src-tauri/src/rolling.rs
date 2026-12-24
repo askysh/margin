@@ -1,12 +1,15 @@
 //! Rolling transcription (DECISIONS.md "Rolling transcription", docs/research/live-transcription.md).
 //!
-//! While a meeting records, a background thread transcribes each source in pieces of
-//! about two minutes: the mic and call stems for a call, the recording itself in person.
+//! While a meeting records, a background thread transcribes each source: the mic and call
+//! stems for a call, the recording itself in person. It waits for about two minutes of audio,
+//! and then makes one piece for each decode group in it, at most about 30 s of speech each
+//! (DECISIONS.md D114).
 //! Each piece goes through core's `transcript_checkpoint::SpanTranscriber`, which uses the
 //! same chunking, model and settings as the final pass. One transcriber serves the whole
-//! meeting, both sources, so the model loads once. The worker owns it, and it is dropped
-//! when the thread ends, so the model is out of memory before the job's own worker loads
-//! it. A piece ends at a cut of core's decode plan (piece_cut.rs), so its decode groups,
+//! meeting, both sources, so the model loads once. The thread owns it, and drops it when it
+//! ends, or earlier when the processing worker wants the model. Two file locks make sure
+//! that the app and the worker never hold it at the same time (modellock.rs).
+//! A piece ends at a cut of core's decode plan (piece_cut.rs), so its decode groups,
 //! and so its words, are those of the final pass. Core accepts a piece only then.
 //! At Stop, the finished pieces go to the job as a transcript checkpoint, and core
 //! transcribes only what they don't cover, usually the last minute or two. Core checks
@@ -55,13 +58,14 @@ use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
 use minutes_core::transcript_checkpoint::{CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
 use chrono::{DateTime, Local};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Audio per piece. Shorter pieces leave less at Stop but load the model more often.
+/// Audio that a source waits for before the thread makes pieces of it.
 const PIECE_SECS: usize = 120;
 /// How often an idle thread reads the growing files.
 const READ_EVERY: Duration = Duration::from_secs(2);
@@ -69,8 +73,10 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 const IDLE_EMIT_EVERY: Duration = Duration::from_secs(30);
 /// This many failed pieces in a row mean that something is wrong, and the thread stops.
 const MAX_FAILURES_IN_A_ROW: u32 = 3;
-/// Stop waits this long for a piece that is being transcribed. Redoing it after Stop
-/// would take longer than waiting.
+/// Stop waits this long for the piece that is being transcribed, which is one decode group.
+/// The worker cannot load the model before that piece ends (modellock.rs), so waiting for it
+/// costs no time. The limit only says when Stop gives up and saves the job without it
+/// (DECISIONS.md D114).
 pub const STOP_WAIT: Duration = Duration::from_secs(20);
 
 /// The Settings switch "Transcribe during the meeting". On by default, for every model.
@@ -100,6 +106,9 @@ pub struct Progress {
     pub behind_secs: f64,
     /// Audio on disk for the longest source, in seconds, at the last update.
     pub recorded_secs: f64,
+    /// True while a piece is ready and the processing worker has the model, so rolling
+    /// transcription waits for it (D114).
+    pub waiting: bool,
 }
 
 /// What `Session::finish` hands over.
@@ -148,6 +157,8 @@ struct Inputs {
 /// One meeting's rolling transcription.
 pub struct Session {
     stop: Arc<AtomicBool>,
+    /// True while the thread transcribes a piece.
+    busy: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -186,18 +197,34 @@ pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime
     let shared: Arc<Mutex<Shared>> = Arc::new(Mutex::new(Shared { title, ..Default::default() }));
     let worker = Worker::new(cfg, piece_samples(), sources, real_env(), started_at, stop.clone(), shared.clone());
     tracing::info!(model = %worker.cfg.transcription.model, call, "rolling transcription on");
-    let handle = std::thread::Builder::new()
-        .name("margin-rolling".into())
-        .spawn(move || {
-            lower_priority();
-            worker.run();
-        })
-        .map_err(|error| tracing::warn!(%error, "could not start rolling transcription"))
-        .ok()?;
-    Some(Session { stop, shared, handle: Some(handle) })
+    Session::spawn(worker, stop, shared)
 }
 
 impl Session {
+    fn spawn(worker: Worker, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>) -> Option<Session> {
+        let busy = worker.busy.clone();
+        let handle = std::thread::Builder::new()
+            .name("margin-rolling".into())
+            .spawn(move || {
+                lower_priority();
+                worker.run();
+            })
+            .map_err(|error| tracing::warn!(%error, "could not start rolling transcription"))
+            .ok()?;
+        Some(Session { stop, busy, shared, handle: Some(handle) })
+    }
+
+    /// The thread makes no new piece after this. Stop calls it at the click, before it ends
+    /// the capture, so that `finish` waits for one piece at most.
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// True while a piece is being transcribed.
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
     /// A copy of the progress, for the recorder view.
     pub fn progress(&self) -> Progress {
         lock(&self.shared).progress.clone()
@@ -211,7 +238,8 @@ impl Session {
 
     /// Stop after the piece in progress, waiting at most `wait`, and return the pieces
     /// done. A piece still running after `wait` finishes in the background and is
-    /// dropped; the final pass transcribes that range.
+    /// dropped; the final pass transcribes that range. The thread keeps the model until that
+    /// piece ends, and the job's worker waits for it (modellock.rs).
     pub fn finish(mut self, wait: Duration) -> Finished {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + wait;
@@ -294,6 +322,11 @@ impl Drop for CoreTranscriber {
 /// What the worker needs from the machine. A test gives it fakes, so that no test reads
 /// the owner's config, vocabulary or models folder, or runs Whisper.
 struct Env {
+    /// The right to hold the model, or `None` while the processing worker has it or wants it
+    /// (modellock.rs).
+    claim_model: Box<dyn Fn() -> Option<crate::modellock::Hold> + Send>,
+    /// True while the processing worker waits for the model or has it.
+    model_wanted: Box<dyn Fn() -> bool + Send>,
     stamp: Box<dyn Fn() -> Stamp + Send>,
     load_config: Box<dyn Fn() -> Config + Send>,
     model_ready: Box<dyn Fn(&Config) -> bool + Send>,
@@ -309,6 +342,8 @@ fn real_env() -> Env {
     let modified = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let calendar = crate::calendar_lookup::Lookup::default();
     Env {
+        claim_model: Box::new(|| crate::modellock::try_rolling(&crate::paths::state_dir())),
+        model_wanted: Box::new(|| crate::modellock::worker_wants(&crate::paths::state_dir())),
         stamp: Box::new(move || (modified(crate::paths::config_path()), modified(minutes_core::vocabulary::default_path()))),
         load_config: Box::new(corecfg::load),
         model_ready: Box::new(|cfg| model_path(cfg).exists()),
@@ -351,6 +386,10 @@ struct Worker {
     /// The transcriber for `inputs`. Made before a piece, and dropped when `inputs` change.
     /// It lives here only, so it ends with the thread.
     transcriber: Option<Box<dyn PieceTranscriber>>,
+    /// Held from before the transcriber loads its model until after it is dropped. It is
+    /// declared after `transcriber`, so a drop of the worker releases the model first.
+    claim: Option<crate::modellock::Hold>,
+    busy: Arc<AtomicBool>,
     /// The most samples a source keeps in memory.
     max_window: usize,
     failures_in_a_row: u32,
@@ -375,6 +414,8 @@ impl Worker {
             shared,
             env,
             transcriber: None,
+            claim: None,
+            busy: Arc::default(),
             max_window: piece_cut::MAX_WINDOW,
             failures_in_a_row: 0,
             gave_up: false,
@@ -394,7 +435,13 @@ impl Worker {
             }
         }
         // The model goes out of memory here, before the thread ends and Stop goes on.
+        self.release_model();
+    }
+
+    /// Drops the transcriber, and with it the model, and then the right to hold one.
+    fn release_model(&mut self) {
         self.transcriber = None;
+        self.claim = None;
     }
 
     /// The transcriber for the current inputs. It is made the first time a piece needs it.
@@ -415,6 +462,11 @@ impl Worker {
         if self.gave_up {
             return Step::Stopped;
         }
+        // The processing worker goes first. Give up the model between two pieces.
+        if self.claim.is_some() && (self.env.model_wanted)() {
+            tracing::info!("rolling transcription gives the model to the processing worker");
+            self.release_model();
+        }
         self.refresh();
         let cap = self.window_cap();
         for tail in &mut self.sources {
@@ -426,13 +478,26 @@ impl Worker {
             self.give_up("the model file is gone".into());
             return Step::Stopped;
         }
+        if self.claim.is_none() {
+            self.claim = (self.env.claim_model)();
+            self.set_waiting(self.claim.is_none());
+            if self.claim.is_none() {
+                return Step::Idle;
+            }
+        }
         if matches!(unit, Unit::New { .. }) {
             self.fix_title();
         }
+        // Stop can come while the hints look up the calendar.
+        if self.stop.load(Ordering::SeqCst) {
+            return Step::Idle;
+        }
+        self.busy.store(true, Ordering::SeqCst);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match unit {
             Unit::New { i, cut } => self.transcribe_next(i, cut),
             Unit::Again { at } => self.transcribe_again(at),
         }));
+        self.busy.store(false, Ordering::SeqCst);
         let Ok(made) = outcome else {
             self.give_up("a piece crashed the transcriber".into());
             return Step::Stopped;
@@ -527,9 +592,10 @@ impl Worker {
         fresh.chain(again).min_by_key(|(key, _)| *key).map(|(_, unit)| unit)
     }
 
-    /// Transcribes the first `cut` samples of source `i`. False when the piece failed.
+    /// Transcribes the next piece of source `i`: the first decode group of its first `cut`
+    /// samples. False when the piece failed.
     fn transcribe_next(&mut self, i: usize, cut: usize) -> bool {
-        let (samples, start) = self.sources[i].take(cut);
+        let (samples, start) = self.sources[i].take_group(cut);
         let source = self.sources[i].source;
         let inputs = self.inputs.clone();
         let t = Instant::now();
@@ -591,6 +657,17 @@ impl Worker {
                 shared.progress.failed += 1;
                 false
             }
+        }
+    }
+
+    /// Says in the progress whether a piece waits for the model.
+    fn set_waiting(&mut self, waiting: bool) {
+        let changed = std::mem::replace(&mut lock(&self.shared).progress.waiting, waiting) != waiting;
+        if changed {
+            if waiting {
+                tracing::info!("rolling transcription waits: the processing worker has the model");
+            }
+            self.emit();
         }
     }
 
@@ -688,6 +765,9 @@ struct Tail {
     /// The source sample at which the next piece starts, and at which `window` starts.
     next_start: u64,
     window: Vec<f32>,
+    /// The lengths of the pieces that the audio up to the last cut still has, one for each
+    /// decode group, from `next_start` (`piece_cut::split`).
+    groups: VecDeque<usize>,
     /// The window length at the last look that gave no cut. Planning the VAD over a window
     /// of minutes costs time, so the tail plans again only after a second more audio.
     checked_len: std::cell::Cell<usize>,
@@ -696,7 +776,7 @@ struct Tail {
 
 impl Tail {
     fn new(source: CheckpointSource, path: PathBuf) -> Self {
-        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), checked_len: std::cell::Cell::new(0), unusable: false }
+        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), groups: VecDeque::new(), checked_len: std::cell::Cell::new(0), unusable: false }
     }
 
     /// Counts the samples in the file, and fills `window` up to `cap` samples.
@@ -730,6 +810,9 @@ impl Tail {
     /// Where the next piece ends, as a count of samples from `next_start`, or `None` when
     /// the window has no piece yet. `max_window` is the cap of the window.
     fn next_cut(&self, piece: usize, max_window: usize) -> Option<usize> {
+        if let Some(&next) = self.groups.front() {
+            return Some(next);
+        }
         let len = self.window.len();
         // A full window does not grow, so it must be planned once more, or the source waits forever.
         if len < piece || (len < max_window && len < self.checked_len.get() + SR) {
@@ -738,6 +821,16 @@ impl Tail {
         let cut = piece_cut::cut(&self.window, piece, max_window);
         self.checked_len.set(if cut.is_some() { 0 } else { len });
         cut
+    }
+
+    /// Takes the next piece: the first decode group of the first `cut` samples of the
+    /// window. Returns it with its start sample.
+    fn take_group(&mut self, cut: usize) -> (Vec<f32>, u64) {
+        if self.groups.is_empty() {
+            self.groups = piece_cut::split(&self.window[..cut]).into();
+        }
+        let len = self.groups.pop_front().unwrap_or(cut);
+        self.take(len)
     }
 
     /// Takes the first `cut` samples of the window as a piece. Returns them with their
@@ -1121,10 +1214,68 @@ mod tests {
         stop_after: Arc<AtomicUsize>,
         stop: Arc<AtomicBool>,
         events: Events,
+        models: Arc<Models>,
+        gate: Arc<Gate>,
+        loaded: bool,
+    }
+
+    /// The models in memory, in the fake app and in the fake worker together.
+    #[derive(Default)]
+    struct Models {
+        live: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    impl Models {
+        fn load(&self) {
+            let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+        }
+
+        fn unload(&self) {
+            self.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Holds a call of the fake transcriber until the test opens it, as a long piece does.
+    #[derive(Default)]
+    struct Gate {
+        closed: AtomicBool,
+        /// Hold the call while the model loads, not while the piece is transcribed.
+        at_load: AtomicBool,
+        /// A call waits at the gate now.
+        inside: AtomicBool,
+    }
+
+    impl Gate {
+        fn close(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+
+        fn open(&self) {
+            self.closed.store(false, Ordering::SeqCst);
+        }
+
+        fn pass(&self) {
+            while self.closed.load(Ordering::SeqCst) {
+                self.inside.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.inside.store(false, Ordering::SeqCst);
+        }
     }
 
     impl PieceTranscriber for FakeTranscriber {
         fn transcribe(&mut self, samples: &[f32], start: u64, source: CheckpointSource) -> Result<CheckpointSpan, String> {
+            if self.gate.at_load.load(Ordering::SeqCst) {
+                self.gate.pass();
+            }
+            if !std::mem::replace(&mut self.loaded, true) {
+                self.models.load();
+            }
+            if !self.gate.at_load.load(Ordering::SeqCst) {
+                self.gate.pass();
+            }
             let mut calls = self.calls.lock().unwrap();
             calls.push(Call { source, start });
             if calls.len() >= self.stop_after.load(Ordering::SeqCst) {
@@ -1147,6 +1298,9 @@ mod tests {
 
     impl Drop for FakeTranscriber {
         fn drop(&mut self) {
+            if self.loaded {
+                self.models.unload();
+            }
             self.events.lock().unwrap().push("drop".into());
         }
     }
@@ -1171,6 +1325,10 @@ mod tests {
         stop_after: Arc<AtomicUsize>,
         stop: Arc<AtomicBool>,
         shared: Arc<Mutex<Shared>>,
+        models: Arc<Models>,
+        gate: Arc<Gate>,
+        /// The folder of this rig's model lock, in place of the state folder.
+        lock_dir: PathBuf,
     }
 
     type HintsFor = Box<dyn Fn(Option<&str>, DateTime<Local>) -> DecodeHints + Send>;
@@ -1208,11 +1366,21 @@ mod tests {
                 stop_after: Arc::new(AtomicUsize::new(usize::MAX)),
                 stop: Arc::default(),
                 shared,
+                models: Arc::default(),
+                gate: Arc::default(),
+                lock_dir: {
+                    static RIGS: AtomicUsize = AtomicUsize::new(0);
+                    temp_dir(&format!("lock-{}", RIGS.fetch_add(1, Ordering::SeqCst)))
+                },
             };
             let (calls, script, stop_after, stop, events) = (rig.calls.clone(), rig.script.clone(), rig.stop_after.clone(), rig.stop.clone(), rig.events.clone());
             let (cfg, stamp, model_ok, titles) = (rig.cfg.clone(), rig.stamp.clone(), rig.model_ok.clone(), rig.hint_titles.clone());
             let (hint_calls, hints_for) = (rig.hint_calls.clone(), rig.hints_for.clone());
+            let (models, gate) = (rig.models.clone(), rig.gate.clone());
+            let (claim_dir, wanted_dir) = (rig.lock_dir.clone(), rig.lock_dir.clone());
             let env = Env {
+                claim_model: Box::new(move || crate::modellock::try_rolling(&claim_dir)),
+                model_wanted: Box::new(move || crate::modellock::worker_wants(&wanted_dir)),
                 stamp: Box::new(move || (Some(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp.load(Ordering::SeqCst) as u64)), None)),
                 load_config: Box::new(move || cfg.lock().unwrap().clone()),
                 model_ready: Box::new(move |_| model_ok.load(Ordering::SeqCst)),
@@ -1234,6 +1402,9 @@ mod tests {
                         stop_after: stop_after.clone(),
                         stop: stop.clone(),
                         events: events.clone(),
+                        models: models.clone(),
+                        gate: gate.clone(),
+                        loaded: false,
                     })
                 }),
             };
@@ -1402,7 +1573,7 @@ mod tests {
         rig.stop_after.store(2, Ordering::SeqCst);
         worker.run();
         assert_eq!(rig.calls.lock().unwrap().len(), 2, "run did not stop after the second piece");
-        let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: None };
+        let session = Session { stop: rig.stop.clone(), busy: Arc::default(), shared: rig.shared.clone(), handle: None };
         let finished = session.finish(Duration::ZERO);
         assert_eq!(finished.hints_title, Some(None));
         let checkpoint = finished.checkpoint.expect("two pieces");
@@ -1511,7 +1682,7 @@ mod tests {
     }
 
     fn session_of(rig: &Rig) -> Session {
-        Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: None }
+        Session { stop: rig.stop.clone(), busy: Arc::default(), shared: rig.shared.clone(), handle: None }
     }
 
     /// One transcriber serves many pieces of both sources: the model loads once.
@@ -1558,7 +1729,7 @@ mod tests {
         Growing::new(&path).add_periods(4);
         let (worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
         let handle = std::thread::spawn(move || worker.run());
-        let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: Some(handle) };
+        let session = Session { stop: rig.stop.clone(), busy: Arc::default(), shared: rig.shared.clone(), handle: Some(handle) };
         let until = Instant::now() + Duration::from_secs(20);
         while rig.progress().pieces < 2 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
@@ -1698,7 +1869,7 @@ mod tests {
         assert!(rig.hint_calls.lock().unwrap().is_empty(), "Worker::new (Start) made hints");
         let handle = std::thread::spawn(move || worker.run());
         let worker_thread = handle.thread().id();
-        let session = Session { stop: rig.stop.clone(), shared: rig.shared.clone(), handle: Some(handle) };
+        let session = Session { stop: rig.stop.clone(), busy: Arc::default(), shared: rig.shared.clone(), handle: Some(handle) };
         let until = Instant::now() + Duration::from_secs(20);
         while rig.progress().pieces < 2 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
@@ -1771,6 +1942,237 @@ mod tests {
         assert_eq!(rig.progress().redone, rig.spans().len(), "every earlier piece is made again");
         let want = fake_settings(&rig.cfg.lock().unwrap(), &(rig.hints_for.lock().unwrap())(Some("T"), rig.started_at));
         assert!(rig.spans().iter().all(|s| s.settings == want), "a piece kept the old hints");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    // The order of the two processes that load the model (D114).
+
+    /// The processing worker: it waits for the model, loads it, and keeps it until the test
+    /// lets it go.
+    struct FakeWorker {
+        got: Arc<AtomicBool>,
+        done: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FakeWorker {
+        fn start(rig: &Rig) -> Self {
+            let (got, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+            let (dir, models) = (rig.lock_dir.clone(), rig.models.clone());
+            let thread = {
+                let (got, done) = (got.clone(), done.clone());
+                std::thread::spawn(move || {
+                    let hold = crate::modellock::acquire_worker(&dir);
+                    models.load();
+                    got.store(true, Ordering::SeqCst);
+                    while !done.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    models.unload();
+                    drop(hold);
+                })
+            };
+            Self { got, done, thread: Some(thread) }
+        }
+
+        fn has_model(&self) -> bool {
+            self.got.load(Ordering::SeqCst)
+        }
+
+        fn finish(&mut self) {
+            self.done.store(true, Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                thread.join().unwrap();
+            }
+        }
+    }
+
+    impl Drop for FakeWorker {
+        fn drop(&mut self) {
+            self.done.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn wait_until(what: &str, ok: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < until, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A rig with a recording of `periods` periods, and pieces that are cut after `piece`
+    /// samples. A period is one decode group, so 60 s of audio are cut into two groups.
+    fn recording(name: &str, periods: usize, piece: usize) -> (PathBuf, Worker, Rig) {
+        let dir = temp_dir(name);
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(periods);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path)], Some("T"));
+        worker.piece = piece;
+        (dir, worker, rig)
+    }
+
+    #[test]
+    fn a_batch_of_audio_is_made_one_decode_group_at_a_time() {
+        let (dir, mut worker, rig) = recording("groups", 7, 60 * SR);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let spans = rig.spans();
+        assert!(spans.len() >= 4, "{} pieces", spans.len());
+        assert!(spans.iter().all(|s| s.end_sample - s.start_sample <= 30 * SR as u64), "a piece holds more than one group");
+        assert_eq!(rig.progress().pieces, spans.len());
+        assert_contiguous(&spans, CheckpointSource::Recording);
+        // Core's own check, on the whole recording.
+        let whole: Vec<f32> = read_i16(&dir.join("a.wav")).unwrap().iter().map(|&s| s as f32 / 32768.0).collect();
+        let target = piece_cut::group_target();
+        let plan = minutes_core::decode_groups::DecodePlan::for_source(&whole, target);
+        for span in &spans {
+            let (start, end) = (span.start_sample as usize, span.end_sample as usize);
+            assert!(plan.matches_span(&whole[start..end], start, target), "core rejects {start}..{end}");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_piece_that_ends_in_time_is_kept_and_no_new_one_starts_after_stop() {
+        let (dir, worker, rig) = recording("stop-in-time", 7, 60 * SR);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        session.request_stop();
+        assert!(session.busy(), "a piece runs");
+        let gate = rig.gate.clone();
+        let opener = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            gate.open();
+        });
+        let finished = session.finish(Duration::from_secs(20));
+        opener.join().unwrap();
+        assert_eq!(finished.checkpoint.expect("the piece is in the checkpoint").spans.len(), 1);
+        assert_eq!(rig.calls.lock().unwrap().len(), 1, "a second piece started after Stop");
+        assert_eq!(rig.models.live.load(Ordering::SeqCst), 0, "Stop went on with the model loaded");
+        let mut next = FakeWorker::start(&rig);
+        wait_until("the worker has the model", || next.has_model());
+        next.finish();
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_piece_that_does_not_end_in_time_keeps_the_worker_waiting() {
+        let (dir, worker, rig) = recording("stop-too-long", 4, PIECE);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        assert!(session.finish(Duration::from_millis(100)).checkpoint.is_none());
+        let mut next = FakeWorker::start(&rig);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!next.has_model(), "the app still holds its model");
+        rig.gate.open();
+        wait_until("the worker has the model", || next.has_model());
+        next.finish();
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stop_during_the_first_load_never_gives_two_models() {
+        let (dir, worker, rig) = recording("stop-load", 4, PIECE);
+        rig.gate.at_load.store(true, Ordering::SeqCst);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("the model loads", || rig.gate.inside.load(Ordering::SeqCst));
+        session.finish(Duration::from_millis(100));
+        let mut next = FakeWorker::start(&rig);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!next.has_model(), "the app still loads its model");
+        rig.gate.open();
+        wait_until("the worker has the model", || next.has_model());
+        next.finish();
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stop_with_no_piece_loads_no_model_and_leaves_it_free() {
+        let (dir, worker, rig) = recording("stop-nothing", 1, PIECE);
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!session.busy());
+        assert!(session.finish(Duration::from_secs(20)).checkpoint.is_none());
+        assert!(rig.events.lock().unwrap().is_empty());
+        assert!(crate::modellock::try_rolling(&rig.lock_dir).is_some());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A second recording starts while the worker transcribes the last meeting.
+    #[test]
+    fn a_recording_waits_for_the_worker_before_it_loads_the_model() {
+        let (dir, worker, rig) = recording("second", 5, PIECE);
+        let mut last_meeting = FakeWorker::start(&rig);
+        wait_until("the worker has the model", || last_meeting.has_model());
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("rolling says that it waits", || session.progress().waiting);
+        assert!(rig.events.lock().unwrap().is_empty(), "rolling made a transcriber");
+        assert!(rig.hint_titles.lock().unwrap().is_empty(), "no piece started, so no title is fixed yet");
+        assert!(session.progress().behind_secs > 0.0);
+        last_meeting.finish();
+        wait_until("rolling catches up", || session.progress().pieces >= 3);
+        assert!(!session.progress().waiting);
+        session.finish(Duration::from_secs(20));
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_worker_gets_the_model_at_the_next_piece_and_rolling_goes_on_after_it() {
+        let (dir, worker, rig) = recording("yield", 7, 60 * SR);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        let mut retry = FakeWorker::start(&rig);
+        wait_until("the worker asks", || crate::modellock::worker_wants(&rig.lock_dir));
+        rig.gate.open();
+        wait_until("the worker has the model", || retry.has_model());
+        assert_eq!(rig.calls.lock().unwrap().len(), 1, "the worker waited for more than the piece that ran");
+        retry.finish();
+        wait_until("rolling goes on", || session.progress().pieces >= 4);
+        let finished = session.finish(Duration::from_secs(20));
+        let spans = finished.checkpoint.unwrap().spans;
+        assert_contiguous(&spans, CheckpointSource::Recording);
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A thread that has nothing to do still holds the model, and gives it up for the worker.
+    #[test]
+    fn an_idle_thread_gives_the_model_to_the_worker() {
+        let (dir, worker, rig) = recording("idle-yield", 3, PIECE);
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("two pieces", || session.progress().pieces >= 2);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(rig.models.live.load(Ordering::SeqCst), 1, "the idle thread keeps the model");
+        let mut retry = FakeWorker::start(&rig);
+        wait_until("the worker has the model", || retry.has_model());
+        retry.finish();
+        session.finish(Duration::from_secs(20));
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Quit ends the process, and `modellock` tests that. A dropped session ends the same way
+    /// inside the process: after its piece, with the model released.
+    #[test]
+    fn a_dropped_session_releases_the_model_after_its_piece() {
+        let (dir, worker, rig) = recording("dropped", 4, PIECE);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        drop(session);
+        let mut next = FakeWorker::start(&rig);
+        rig.gate.open();
+        wait_until("the worker has the model", || next.has_model());
+        next.finish();
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
         std::fs::remove_dir_all(dir).ok();
     }
 }

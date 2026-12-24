@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, on, type LiveLine, type RecorderView, type RollingProgress } from "../api";
-import { rollingNotice } from "../facts";
+import { FINISHING, rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
 import { isEditable, keyGoesToNotes } from "../notesFocus";
 import { NotesEditor } from "./NotesEditor";
@@ -61,7 +61,7 @@ export function LiveView({ recorder, lines, level, active }: Props) {
     [recorder.started_at],
   );
   const rolling = useRolling(recorder);
-  const notice = rollingNotice(rolling);
+  const notice = recorder.finishing ? `${FINISHING}…` : recorder.stopping ? null : rollingNotice(rolling);
   const kindLabel = recorder.kind === "call" ? "Call" : "In person";
   const oneColumn = useOneColumn();
   const [side, setSide] = useState<Side>("notes");

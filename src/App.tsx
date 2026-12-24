@@ -10,6 +10,7 @@ import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "
 import { UpdateBanner } from "./components/Updates";
 import { eventTime } from "./times";
 import { clock, learnHome, meetingFileReady } from "./util";
+import { FINISHING } from "./facts";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
@@ -390,8 +391,8 @@ export default function App() {
                   <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><rect x="11" y="8.5" width="6.5" height="3.5" rx="1.75" fill="currentColor" /></svg>
                 </button>
               )}
-              <button className="btn btn-stop" onClick={stop} disabled={busy || recorder?.stopping}>
-                {busy || recorder?.stopping ? "Saving…" : "Stop"}
+              <button className="btn btn-stop" onClick={stop} disabled={busy || recorder?.stopping} title={recorder?.finishing ? FINISHING : undefined}>
+                {recorder?.finishing ? "Finishing…" : busy || recorder?.stopping ? "Saving…" : "Stop"}
               </button>
             </div>
           ) : (

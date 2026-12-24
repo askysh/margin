@@ -9,8 +9,11 @@ this page in the same commit.
 
 Names: "Margin" is the app. "Core" is minutes-core, the upstream library that Margin
 compiles in. A "job" is core's record of one recording that waits for or goes through
-processing. A "piece" is a span of about 2 minutes that rolling transcription makes during
-the meeting. It is longer when one side of a call speaks little. A "meeting file" is the Markdown file in the meetings folder.
+processing. A "piece" is one decode group that rolling transcription makes during the
+meeting: about 30 s of speech, or less (D114). The thread waits for about 2 minutes of audio,
+and then makes the pieces in it. It waits longer when one side of a call speaks little. "The
+model" is the Whisper model that rolling transcription and the worker use. A "meeting file" is
+the Markdown file in the meetings folder.
 
 ## 1. The processes
 
@@ -40,7 +43,7 @@ the meeting. It is longer when one side of a call speaks little. A "meeting file
 | **Window and chip** (`chip.rs`, `src/chip/`) | The app. The chip is a second webview (`chip.html`). | The chip hides when the main window is visible (D53). | Recorder events from the app. | Nothing on disk. |
 | **Capture thread** (`recorder.rs`) | The app, at Start. It runs core's `record_to_wav_with_lifecycle`. | At Stop. | The microphone, and for a call the Core Audio process tap. | `state/current.wav`, and for a call `current.voice.wav` and `current.system.wav`, `state/recording.pid`. The ticker watches these files while it records (section 4). |
 | **Core live transcript sidecar** | Core, inside the capture thread, as a thread. Off when Apple Speech is on. | At Stop. | The growing recording. | `state/live-transcript.jsonl`. |
-| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it gets at most 20 s to finish one piece). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
+| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it finishes the piece that it is on, and Stop waits for that at most 20 s). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs and no worker wants it, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
 | **Calendar watcher** (`calendar_watch.rs`) | The app, at launch, on macOS only. | Quit. | Every 30 s, when setup is done, nothing records and Settings → Recording → "Start notes from my calendar" is on, it asks core for the events that start within a minute or started up to 5 minutes ago (`schedule_events`). | One offer for each event: the `calendar-upcoming` event, and a notification with Start notes. It records nothing until the click (D67). |
 | **`calendar-events`** (core's helper) | Core, when the watcher, the first rolling piece or the worker asks for events. The helper is a short-lived child process. Core stops it after 3 s. | When it prints the events. | The calendar, through EventKit. When Margin gives it an event, only the file in `state/calendar-replay/` (D105). | JSON lines on stdout. It never asks for access. |
@@ -54,6 +57,10 @@ Facts that the table does not show:
 
 - The worker runs with summaries off (D40). Margin writes the summary later, in the app
   process, so a long meeting is readable as soon as the transcript is ready.
+- Only one process holds the model at a time (`modellock.rs`, D114). The locks are
+  `state/model.lock`, which the holder of the model holds, and `state/model.want`, which the
+  worker holds while it waits for the model or has it. The system frees a lock when its
+  process ends. The live transcript model is smaller and has no lock.
 - While a job runs, the worker holds a power assertion that stops idle sleep, and it lets
   the display sleep (`power.rs`, D97). A closed lid still sleeps the Mac and pauses the job.
 - The worker records the facts of each job (stages, time asleep, what core did with the
@@ -70,7 +77,7 @@ Facts that the table does not show:
 | Part | Owns | Where |
 |---|---|---|
 | **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `drafts/`, `state/`. |
-| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
+| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/model.lock` and `state/model.want` (D114), `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
 | **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
@@ -141,6 +148,10 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    keeps a window of at most 600 s in memory. One `SpanTranscriber` serves both sources and
    keeps the model loaded until the thread ends. It never stops for being behind (D95). It makes a piece again when the settings or the vocabulary
    file change (D60, D96).
+   The thread gives core one piece at a time. Before it loads the model, it takes the
+   model lock. While a worker wants the model, the thread gives the model up after its
+   piece, and waits. The recording does not wait. The live view then says that Margin catches
+   up after the last meeting (D114).
 4. The recorder gives each new title to the rolling session (`Session::set_title`). Before
    the first piece starts, the title is the title for the hints. After that, a new title
    does not change the hints. The recorder keeps it as the current title.
@@ -154,12 +165,15 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 
 ### Stop (`recorder::stop_session`)
 
-1. The capture thread is told to stop and joined. Notes and title from the UI replace the
-   last debounced values.
+1. The rolling thread is told to make no new piece. The capture thread is told to stop and
+   joined. Core joins its live transcript sidecar in that thread, so the live model is free
+   here. Notes and title from the UI replace the last debounced values. While a piece still
+   runs, the recorder view says `finishing`, and the app says "Finishing the last minutes".
 2. The `margin-speech` helpers get up to 10 s to deliver their last lines.
-3. The rolling thread finishes (at most 20 s for the piece in progress). It drops the
-   model, and logs "rolling transcription released the model". Its finished pieces become a
-   transcript checkpoint.
+3. The rolling thread finishes its piece. Stop waits at most
+   20 s. The thread drops the model, logs "rolling transcription released the model" and
+   gives up the model lock. Its finished pieces become a transcript checkpoint. When the 20 s
+   end first, the job goes on without that piece, and the worker waits for the lock.
 4. The last live lines are read. A recording under one second is discarded.
 5. Core's `queue_live_capture_with_transcript_checkpoint` makes the job. It moves the
    audio to `state/jobs/<job>.wav` (and the stems), writes `state/jobs/<job>.json` and the
@@ -179,7 +193,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 ### The worker (`processing::run_worker_mode`)
 
 1. The worker installs the panic hook, sets summaries off (D40), takes the power assertion
-   (D97) and calls core's `process_pending_jobs`. It records each stage in the job facts,
+   (D97) and calls core's `process_pending_jobs`. When core says that a job transcribes, the
+   worker takes the model lock before core loads the model. It gives the lock back when the
+   transcript is done or the job failed (`processing::follow_model`, D114). It records each stage in the job facts,
    and a thread of the worker counts the seconds that the Mac sleeps (D98).
 2. Core transcribes. It uses each piece of the checkpoint whose audio digest and settings
    match, and transcribes the rest. It transcribes any range whose piece does not match
