@@ -1,6 +1,6 @@
 // Run with `bun test`. The zone is fixed, so the results do not depend on the Mac.
 import { describe, expect, test } from "bun:test";
-import { eventTime, readyText, span, stoppedText, whenParts } from "./times";
+import { durationSecs, durationText, eventTime, playerSecs, readyText, span, stoppedText, whenParts } from "./times";
 
 const zone = { locale: "en-GB", timeZone: "Asia/Kolkata" };
 const times = (started: string | null, stopped: string | null, ready: string | null) => ({
@@ -80,12 +80,36 @@ describe("stoppedText", () => {
 
 describe("eventTime", () => {
   test("takes the clock time of a calendar event", () => {
-    expect(eventTime("2026-11-27 10:30")).toBe("10:30");
-    expect(eventTime("2026-11-27 09:05")).toBe("09:05");
+    expect(eventTime("2026-11-27 10:30", { locale: "en-GB" })).toBe("10:30");
+    expect(eventTime("2026-11-27 09:05", { locale: "en-US" }).replace(/\s/g, " ")).toBe("9:05 AM");
   });
   test("is empty when the text has no time", () => {
     expect(eventTime("")).toBe("");
     expect(eventTime("tomorrow")).toBe("");
     expect(eventTime("2026-11-27")).toBe("");
+  });
+});
+
+describe("a duration from the meeting file", () => {
+  test("reads the forms that core and the minutes CLI write", () => {
+    expect(durationSecs("35m 4s")).toBe(2104);
+    expect(durationSecs("1h 12m")).toBe(4320);
+    expect(durationSecs("18s")).toBe(18);
+    for (const other of ["", "  ", null, undefined, "about an hour", "35"]) expect(durationSecs(other)).toBeNull();
+  });
+
+  test("shows hours, and leaves other text as it is", () => {
+    expect(durationText("72m 4s")).toBe("1h 12m");
+    expect(durationText("35m 4s")).toBe("35m 4s");
+    expect(durationText("about an hour")).toBe("about an hour");
+    expect(durationText(null)).toBe("");
+  });
+
+  test("the player uses it until the audio gives a real length", () => {
+    expect(playerSecs(0, 2104)).toBe(2104);
+    expect(playerSecs(NaN, 2104)).toBe(2104);
+    expect(playerSecs(Infinity, 2104)).toBe(2104);
+    expect(playerSecs(2103.5, 2104)).toBe(2103.5);
+    expect(playerSecs(0, null)).toBe(0);
   });
 });

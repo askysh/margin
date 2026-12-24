@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "../api";
 import { clock } from "../util";
+import { playerSecs } from "../times";
 import { SHOW_IN_FILES } from "../platform";
 
 export interface AudioHandle {
@@ -11,18 +12,21 @@ export interface AudioHandle {
 
 interface Props {
   path: string;
+  /** The length from the meeting file, shown until the audio gives its own. */
+  knownSecs: number | null;
   /** Called as playback moves (a few times a second). */
   onTime: (secs: number) => void;
 }
 
 /** A slim player for the meeting's recording: play/pause, time and a scrubber. */
-export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({ path, onTime }, ref) {
+export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({ path, knownSecs, onTime }, ref) {
   const audio = useRef<HTMLAudioElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [media, setMedia] = useState(0);
+  const duration = playerSecs(media, knownSecs);
 
   useEffect(() => {
     let live = true;
@@ -76,21 +80,22 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
         className="scrub"
         type="range"
         min={0}
-        max={duration || 0}
+        max={duration}
         step={0.1}
-        value={Math.min(time, duration || 0)}
+        value={Math.min(time, duration)}
         onChange={(e) => {
           if (audio.current) audio.current.currentTime = Number(e.target.value);
           moved();
         }}
         aria-label="Position in recording"
-        style={{ ["--pos" as string]: duration ? `${(time / duration) * 100}%` : "0%" }}
+        style={{ ["--pos" as string]: duration ? `${Math.min(1, time / duration) * 100}%` : "0%" }}
       />
       <audio
         ref={audio}
         src={src}
         preload="metadata"
-        onLoadedMetadata={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onLoadedMetadata={(e) => setMedia(e.currentTarget.duration)}
+        onDurationChange={(e) => setMedia(e.currentTarget.duration)}
         onTimeUpdate={moved}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}

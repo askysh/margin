@@ -86,6 +86,11 @@ export function groupLabel(iso: string | null, now = new Date()): string {
   return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
+/** One line of text, for a title: a pasted line break becomes a space. */
+export function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
+}
+
 /** Display name for each label of the file. The backend decides who is who and what each
  * person is called (people.rs, D106). */
 export function speakerNames(speakers: Speaker[]): Map<string, string> {

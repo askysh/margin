@@ -6,6 +6,9 @@
 //! `[SYSTEM 1:09] text`. This module joins such labels when Margin reads the file. It never
 //! writes. The meeting view, the speaker rename, Copy and Ask all use this one rule.
 //!
+//! This module is about the speakers of a transcript. `src/people.ts` is about another thing:
+//! it makes a readable name from a calendar attendee's address.
+//!
 //! Two things make it careful. A "call" with almost nothing on the call side is a meeting in
 //! one room, so the microphone is not one person there. A name that is only a guess shows on
 //! the label that it was guessed for, and on no other.

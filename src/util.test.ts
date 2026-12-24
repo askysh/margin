@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MeetingDetail, Speaker } from "./api";
 import { meetingMarkdown, transcriptMarkdown } from "./meetingMarkdown";
-import { bySpeaker, hasJoined, isRawSpeaker, learnHome, rowTime, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
+import { bySpeaker, hasJoined, isRawSpeaker, learnHome, rowTime, searchResponse, singleLine, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -52,6 +52,13 @@ describe("speakers", () => {
     expect(m.speakers.map((s) => [s.display, s.labels, s.turns])).toEqual(["SPEAKER_0", "MICROPHONE", "SPEAKER_2", "SYSTEM"].map((l) => [l, [l], 1]));
     expect(m.transcript).toEqual(meeting.transcript);
     expect(hasJoined(m)).toBe(false);
+  });
+});
+
+describe("singleLine", () => {
+  test("a pasted title stays on one line", () => {
+    expect(singleLine("Weekly\r\n  sync\nand plan")).toBe("Weekly sync and plan");
+    expect(singleLine("Weekly  sync ")).toBe("Weekly  sync ");
   });
 });
 

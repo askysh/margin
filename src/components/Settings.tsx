@@ -100,11 +100,12 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const confirmed = useRef<Settings>(boot.settings);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pendingSaves = useRef(0);
-  const save = (patch: Partial<Settings>) => {
+  /** Answers with the reason of a refusal, or null when the change is saved. */
+  const save = (patch: Partial<Settings>): Promise<string | null> => {
     latest.current = { ...latest.current, ...patch };
     setS(latest.current);
     pendingSaves.current++;
-    queue.current = queue.current.then(async () => {
+    const result = queue.current.then(async () => {
       let saved: Settings;
       try {
         const payload: Settings = { ...latest.current };
@@ -117,7 +118,7 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
         latest.current = withoutPatch(latest.current, patch, confirmed.current);
         setS(latest.current);
         notify(errorText(e), "error");
-        return;
+        return errorText(e);
       }
       pendingSaves.current--;
       confirmed.current = saved;
@@ -135,7 +136,10 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
       } catch (e) {
         notify(errorText(e), "error");
       }
+      return null;
     });
+    queue.current = result.then(() => {});
+    return result;
   };
 
   // Recording sounds, the global shortcut and updates live in prefs.json, saved on their own.
