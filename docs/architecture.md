@@ -46,7 +46,8 @@ the meeting. It is longer when one side of a call speaks little. A "meeting file
 | **`calendar-events`** (core's helper) | Core, when the watcher, the first rolling piece or the worker asks for events. The helper is a short-lived child process. Core stops it after 3 s. | When it prints the events. | The calendar, through EventKit. | JSON lines on stdout. It never asks for access. |
 | **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
 | **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. The audio decode role runs on every platform. The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
-| **`claude` CLI** (`chat.rs`, core) | Ask runs `claude -p` with read-only tools in the meetings folder. Core runs the summary engine `claude` the same way for a summary. | When the answer or the summary ends, or when the user stops Ask. | The meeting files (Ask). | Nothing in the meetings folder. Ask keeps its own thread in `state/chat/`. |
+| **Claude job** (`claude_job.rs`) | The app, for a summary or a title as the Claude account of a folder (D107). The same binary with `--claude-job`, in `state/claude-run/`. Core runs in it and starts `claude`. Without folders, core runs in the app process. | When the summary ends, when the meeting moves, or when the app ends. | One meeting file, the summary instructions. | The meeting file (core's rewrite). |
+| **`claude` CLI** (`chat.rs`, core) | Ask runs `claude -p` with read-only tools in one folder, or in the meetings folder when there are no folders. Core runs the summary engine `claude` with no tools. Each start asks `wall.rs` for the folder and the account (D107). | When the answer or the summary ends, or when the user stops Ask. | The meeting files of the folder (Ask). | Nothing in the meetings folder. Ask keeps its own thread in `state/chat/`. |
 | **Ollama** | The user. Margin never starts it. | The user stops it. | Core calls `ollama_url` over HTTP for a summary. Margin also asks it for the model list. | Nothing. |
 | **`margin --dev`** (`devcli.rs`, `devserve.rs`) | A developer, or the e2e pass. | The command ends. | As the app, but with `MARGIN_HOME` and `HOME` set to a temporary folder. | The same files, in that folder. |
 
@@ -69,10 +70,10 @@ Facts that the table does not show:
 
 | Part | Owns | Where |
 |---|---|---|
-| **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `drafts/`, `state/`. |
+| **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `folders.json` (the folders with their rules and accounts, D107), `drafts/`, `state/`. |
 | **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
-| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
-| **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
+| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `<job>.folder` (a folder chosen while core still works), `summary-<hash>.json` (notes typed during a summary). |
+| **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, `<folder>/<meeting>.md`, `Hidden/<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
 | **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash. Margin does not use the Keychain. |
 | **`claude` CLI** | Its own sign-in and settings. | The user's `~/.claude` and its install path. Margin looks in a few places and then asks a login shell (`summaries::find_claude`). |
@@ -198,11 +199,15 @@ The watcher polls the job files once a second. For a job that ended, it does the
    removes the marker. The file name stays (D59, D96).
 2. `restore_notes` puts `drafts/<job>.md` into the `## Notes` section, unless the section
    changed outside Margin since core wrote it. Then it removes the draft.
-3. It removes `drafts/<job>.live.json` and `drafts/<job>.untitled`.
+3. `placement::place` moves the meeting to its folder: the one that the user chose while
+   core worked, or the one whose rules match the invite. Until then it is in Not sorted,
+   and no Claude account can read it (D107). Then it removes `drafts/<job>.live.json` and
+   `drafts/<job>.untitled`.
 4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`). A click on
    the notification opens the meeting.
 5. `summaries::summarize_in_background` writes the summary with the engine from Settings,
-   in the app process, through core's `resummarize`. With no title at Stop, the engine then
+   through core's `resummarize`, in the app process, or in a Claude job with the account of
+   the folder (D107). With no title at Stop, the engine then
    names the meeting in the frontmatter (D59). Notes typed during the summary wait in
    `drafts/summary-<hash>.json` (D40).
 6. The audio retention runs (`corecfg::audio_cleanup`).

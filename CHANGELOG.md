@@ -7,12 +7,33 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Added
+
+- Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
+  or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
+  folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
+- Each folder has its own Claude account, or none. Only that account writes its summaries
+  and answers in Ask. A new folder starts with *No Claude*, and meetings in no folder have
+  none. Nothing changes until you make your first folder (D107).
+- *Hide* takes a meeting out of the list, the search and the menu bar.
+- On a Mac, a folder can take meetings by who is invited, such as `@example.com`. With new
+  rules, Margin offers to sort the meetings that you already have.
+- Settings → Summaries shows the email of each Claude account on this computer.
+
 ### Changed
 
+- With folders, Ask is about a meeting or a folder, not about all meetings.
+- Search says which folder a meeting is in.
 - Search finds a meeting when it has all your words, in any order: in the title, the people
   or the text. Before, the words had to stand side by side, and people were not searched.
 - The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
   "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+
+### Fixed
+
+- When summaries were off, or written by Ollama, Margin could still send the start of a
+  transcript to Claude, to find the names of the speakers. This happened for a meeting with
+  a calendar event when Claude Code was installed. It does not happen any more (D107).
 
 ## [0.0.12] - 2026-11-30
 

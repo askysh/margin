@@ -89,6 +89,24 @@ The state column uses only what the decisions, the issue texts and the field log
 | D53 | Not checked: VoiceOver, reduced motion, a second display and a real call app. | Open. |
 | D54 | Screen-share hiding: not checked for the recording chip, macOS 14 and 15, and a real call app. | Open. |
 
+## Folders and Claude accounts
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D107 | Not tested: a real sign-in. The tests use a stand-in for `claude`. The names `email`, `orgId` and `orgName` in `claude auth status --json` are not in the documentation of Claude Code. A sign-in with no `email` stops with a message. | Open. Check with two real accounts, on macOS and on Windows. |
+| D107 | Not tested: `calendar-people.swift` and the rules with a real calendar. The code was written on Windows and never compiled there. | Open. Compile it on a Mac, then try an invite from each folder. |
+| D107 | Not tested on a Mac: a stop of a running summary. Core gives `claude` its own process group, so the child finds it with `pgrep`. | Open. |
+| D107 | The limit to one folder is the permission system of Claude Code (D27), not the operating system. A bug there could let a run read more. | Known. The run has no write tool and no shell. `sandbox-exec` on macOS could add a second limit. |
+| D107 | A summary that already runs when the user makes the first folder goes on with the old sign-in. An Ask answer is stopped. | Known. The meeting was sent before the folder existed. |
+| D107 | The account is checked right before a run. A sign-in that changes in the same second is not seen. | Known cost. |
+| D107 | A rule can be wrong: core matches a recording to an event by time. A private call during a work meeting can go to the work folder, and its summary then goes to that account. | Known. Two events of two folders at the same time give Not sorted. One event does not. A move stops the summary, but it cannot take back what was sent. |
+| D107 | A meeting that was in a folder when Claude read it stays in the history of that account, and in its Ask conversation about the folder. | Known. A move changes only what happens later. |
+| D107 | Your name, the vocabulary and the summary instructions from Settings are the same for every account. | Known. They hold no meeting text. |
+| D107 | An MCP entry from before folders still opens the whole meetings folder. Settings says to replace it. | Known. Margin cannot see or change it. |
+| D107 | `folders.json` is on one computer. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
+| D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
+| D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
+
 ## Windows
 
 | Decision | Risk or open measurement | State today |

@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 30 November 2026.
+Last change: 24 December 2026.
 
 ## The short version
 
@@ -33,6 +33,8 @@ Settings or in setup. macOS then asks for your permission. While the switch is o
 nothing records, Margin reads the events of the next minutes every 30 seconds. It also
 reads them at the first piece of a recording and when it processes the meeting. It uses
 them to offer to start notes, to name the meeting and to help the transcript spell names.
+When a folder has rules, Margin also reads the email addresses of the invited people, to
+put the meeting in its folder. It does not keep them.
 The events stay on your computer. To stop this, switch the setting off, or turn off
 Calendars for Margin in System Settings → Privacy & Security.
 
@@ -50,9 +52,16 @@ Settings.
   Anthropic under your own Anthropic account and Anthropic's terms. With **Ollama**,
   Margin sends them to the Ollama server at the address in Settings, which by default is
   on your own computer.
+  When you chose Claude and have no folders, Margin also gives it the first lines of the
+  transcript and the names of the invited people, to put names on the speakers.
 - **Ask.** Ask runs your own `claude` program. It can read the files in your meetings
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.
+- **Folders.** When you use folders, each folder has its own Claude account, or none. Only
+  the account of a folder gets the meetings in it, for summaries and for Ask. Meetings that
+  are in no folder, and hidden meetings, go to no Claude account. Margin asks the `claude`
+  program for the email of each account, to show you which one is which. The sign-in stays
+  in that program. Margin does not read it.
 
 - **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
   in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the

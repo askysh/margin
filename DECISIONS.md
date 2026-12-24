@@ -1916,3 +1916,78 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+### D107. Folders for meetings, and a wall between Claude accounts
+- New fact: the owner keeps work and personal meetings in one Margin, and has a Claude
+  account for each. Margin ran `claude` with one sign-in for every meeting, and Ask could
+  read the whole meetings folder. There was also no way to organize or hide a meeting.
+- **Storage.** Options: (a) real subfolders of the meetings folder, (b) a key in the
+  frontmatter of each meeting, (c) a list in Margin's own settings.
+  - Pick: **(a)**. The place of the file is the one answer to "which folder". Obsidian
+    shows the same folders. The working directory of a `claude` run is then the folder, so
+    a list cannot disagree with what a run can open. (b) changes the meeting format, and
+    (c) leaves all files in one directory, so Claude would have to be told what to skip.
+  - A meeting in the meetings folder itself, or in a subfolder that Margin does not know,
+    is in *Not sorted*. A meeting in the subfolder `Hidden` is hidden. Hidden has its own
+    directory, because a mark on a meeting in a folder would leave it readable there.
+  - The name of the folder is the name of the directory. Margin refuses a name that macOS
+    or Windows cannot store. A directory that is there already is used, with No Claude.
+  - The colour, the rules and the account are in `folders.json` in Margin's own folder.
+- **Moves** (`moves.rs`). A move takes the meeting file, the audio, the stems, the voice
+  data and the hidden backups (D10), or nothing. Margin writes a journal, reserves each
+  name, and renames file by file. An error puts back what moved. After a crash, the next
+  launch does. A name that is in use gives all files of the meeting the same new number.
+  - Core's job records, the speaker confirmations and the Ask conversation follow. An old
+    path still opens the meeting, so a notification or a late save of notes works.
+  - While core still finishes a meeting, core writes to its path. The move then waits in
+    `drafts/<job>.folder` until the job ends.
+- **The wall** (`wall.rs`). Each start of `claude` needs a grant: one directory and one
+  account, made from the place of the file at that moment. *Not sorted* and *Hidden* give
+  none.
+  - An account is a `CLAUDE_CONFIG_DIR` of the CLI. Claude Code documents it for more than
+    one account. The CLI keeps one sign-in for each directory, on macOS in a Keychain entry
+    for that directory. Margin starts the CLI without every `ANTHROPIC*` and `CLAUDE*`
+    variable, because a key there wins over the sign-in.
+  - The user picks an account by the email that `claude auth status --json` reports. Margin
+    asks again before each run. Another email, another organization, an API key, or no
+    answer stops the run with a message. Nothing falls back to another account.
+  - Ask runs in the directory of the folder with the flags of D27, and `--restricted` where
+    the CLI has it. A link that leads out of the folder stops the run. A conversation
+    belongs to one folder and one account. After a change, Claude gets no session and no
+    earlier turn, and the window says so.
+  - With folders there is no Ask about all meetings. The user picks a folder. Options were
+    a run for each account and one merged answer. That needs a third account to merge.
+  - Core starts `claude` for a summary itself, from the environment of the process. Options:
+    a wrapper script (quoting differs on each system), a change of the environment of the
+    app (it reaches every thread), or a second process. Pick: the Margin binary starts
+    again with `--claude-job`, with the account in its environment. Its directory holds only
+    the summary instructions. A move or a new account stops it, and the summary starts
+    again with the folder of that moment.
+- **A hidden start of `claude`.** With the engine "none", core still sends the first 3000
+  characters of a transcript and the attendees to `claude`, to match speakers to names
+  (`run_speaker_mapping_via_agent`). The worker always runs with "none" (D40). So a meeting
+  with a calendar event went to Claude although the user chose *No summaries*. The worker
+  now does this only when the user chose Claude for summaries and has no folders.
+- **Rules.** A folder can list domains and addresses. When a meeting is ready, Margin looks
+  at the people invited to its calendar event. One folder matches: the meeting goes there.
+  None or two match: *Not sorted*. A second event at the same time that belongs to another
+  folder also gives *Not sorted*, because core picks between two events by time alone.
+  Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
+- **Upgrade.** Options: (a) put every old meeting behind the wall at the update, (b) give
+  every folder the old account, (c) change nothing until the user makes a folder.
+  - Pick: **(c)**. A user with no folders keeps today's behaviour, byte for byte in the
+    command and its environment. The first folder, or the first hidden meeting, starts the
+    wall, and a dialog says what changes. The wall then stays, also when the last folder is
+    deleted: a delete must not open meetings to an account. A Reset that keeps the meetings
+    keeps the folders, with no account and no rule. A `folders.json` that cannot be read
+    counts as "wall on, no accounts".
+  - The first folder waits while the worker runs, because that worker started without the
+    wall.
+- Cost: with folders, core does not guess speaker names with Claude. A name that a voice
+  match or a two-person invite gives still works.
+- Not done on purpose: tags, folders in folders, and an MCP setup in one click. The MCP
+  snippet in Settings is for one folder when folders exist.
+- Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
+  records its account, arguments, directory and prompt, and reads all that it could read.
+  `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
+  part on a Mac ([open-risks.md](docs/open-risks.md)).

@@ -100,6 +100,9 @@ Margin, never during a recording. Settings → Updates turns the automatic check
 - **Library and search.** Meetings are grouped by Today, Yesterday, This week and month.
   Search covers titles, notes and transcripts. Click an attendee to list only the meetings
   with that person.
+- **Folders.** Drag a meeting to a folder, right-click it, or click the folder on the
+  meeting. Each folder has its own Claude account, or none, so work and personal meetings
+  stay apart. A folder is a real folder on disk. You can also hide a meeting.
 - **Ask.** Click the bar at the bottom or press ⌘J to ask Claude about one meeting or all
   of them. Ask uses your own `claude` CLI and can only read the meetings folder. Answers
   link to the meetings they used. Each meeting keeps its own conversation.
@@ -161,6 +164,8 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
   Mac.
+- **Folders.** With folders, only the Claude account of a folder gets its meetings.
+  Meetings in no folder, and hidden ones, go to no Claude account.
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
   the meetings folder only. It cannot write files or run commands.
 

@@ -60,7 +60,7 @@ The UI is React and TypeScript in `src/`, built by Vite. The backend is Rust in
 ## Tests
 
 ```bash
-(cd src-tauri && cargo test)      # Rust unit tests
+(cd src-tauri && cargo test)      # Rust unit tests and the Claude wall
 bun test                          # UI unit tests (src/*.test.ts)
 bunx tsc --noEmit                 # UI type check (CI runs this and `bun run build`)
 ```
@@ -141,6 +141,17 @@ node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/model
   refuse the pieces as `settings_or_hints`. It shows that the check can fail.
 - The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
   the options.
+
+### Folders and Claude accounts
+
+Two passes check the wall between Claude accounts (D107). Both use a stand-in for the
+`claude` CLI, `src-tauri/tests/fake/claude.rs`. It signs in nobody and sends nothing. It
+records what Margin gave it, and it reads all that Claude could read with those arguments.
+
+- `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
+  starts `claude`, moves a meeting file, or changes a prompt.
+- `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
+  needs no audio and no models. It runs on macOS and on Windows.
 
 ### README screenshots
 
