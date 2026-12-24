@@ -263,6 +263,34 @@ pub fn save_live_draft(job_id: &str, lines: &[LiveLine]) {
     }
 }
 
+fn lost_path(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.lost.json"))
+}
+
+/// The times at which the recording lost the call output (capturewatch.rs, D117). The
+/// meeting does not exist yet, so they wait with the job.
+pub fn save_call_lost(job_id: &str, parts: &[(u64, u64)]) {
+    if parts.is_empty() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_vec(parts) {
+        let _ = crate::fsutil::write_atomic(&lost_path(job_id), &json, Some(0o600));
+    }
+}
+
+/// Look for the missing parts of the meeting of a finished job. An old job of the archive
+/// has nothing to add, and its audio is read when the meeting is opened.
+fn record_missing(job_id: &str, output: &Path, announce: bool) {
+    let saved: Option<Vec<(u64, u64)>> = std::fs::read(lost_path(job_id)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    if !announce && saved.is_none() {
+        return;
+    }
+    if let Ok(meeting) = library::read_summary_date(output) {
+        crate::missingaudio::record(output, &meeting, saved.as_deref().unwrap_or_default());
+        let _ = std::fs::remove_file(lost_path(job_id));
+    }
+}
+
 pub fn live_draft(job_id: &str) -> Vec<LiveLine> {
     std::fs::read(live_draft_path(job_id))
         .ok()
@@ -532,6 +560,7 @@ fn finish(job: &JobView, announce: bool) {
         return;
     }
     restore_notes(job, Path::new(output));
+    record_missing(&job.id, Path::new(output), announce);
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {

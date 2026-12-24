@@ -14,6 +14,12 @@ const MIC_ONLY: &str = "The other side of this call was not recorded. The transc
 const OTHER_SIDE_ONLY: &str = "Your microphone was not recorded. The transcript has the other side of this call only.";
 const GAPS: &str = "Some of the audio stopped coming in during this recording. The transcript may have gaps.";
 
+/// True for the notice that names no side and no time. The missing parts of a meeting
+/// (missingaudio.rs) say more than it does.
+pub fn is_general(notice: &str) -> bool {
+    notice == GAPS
+}
+
 /// The notice for the `recording_health` of a meeting file, read from its frontmatter.
 pub fn of(frontmatter: &serde_yaml::Value) -> Option<String> {
     let health: RecordingHealth = serde_yaml::from_value(frontmatter.get("recording_health")?.clone()).ok()?;

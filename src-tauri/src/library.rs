@@ -62,6 +62,9 @@ pub struct MeetingDetail {
     /// One or two sentences when the audio of the meeting was not recorded in full, made
     /// from the `recording_health` frontmatter (capturenotice.rs, D99).
     pub capture_notice: Option<String>,
+    /// The parts of the meeting that were not recorded, from its audio (missingaudio.rs,
+    /// D117). Empty when nothing is missing, or when the audio was never looked at.
+    pub missing: Vec<crate::missingaudio::Part>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -426,6 +429,12 @@ fn name_source(label: &str, source: Option<&str>, confidence: Option<&str>) -> S
     }
 }
 
+/// The `date` of a meeting file, or an empty string.
+pub fn read_summary_date(path: &Path) -> Result<String, String> {
+    let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Could not open meeting: {e}"))?;
+    Ok(summarize_file(path, &content).and_then(|s| s.date).unwrap_or_default())
+}
+
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
     let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Could not open meeting: {e}"))?;
@@ -442,6 +451,9 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     let speakers = people::speakers(&transcript, &map);
     let attendees = string_list(&fm, "attendees");
     let action_items = action_items(&fm, body);
+    let missing = crate::missingaudio::of(path, summary.date.as_deref().unwrap_or_default());
+    // The parts say when, so the general line about gaps says nothing more.
+    let capture_notice = crate::capturenotice::of(&fm).filter(|n| missing.is_empty() || !crate::capturenotice::is_general(n));
     Ok(MeetingDetail {
         summary,
         attendees,
@@ -457,7 +469,8 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         action_items,
         summarizing: false,
         times: None,
-        capture_notice: crate::capturenotice::of(&fm),
+        capture_notice,
+        missing,
     })
 }
 

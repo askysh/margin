@@ -31,6 +31,7 @@ mod jobfacts;
 mod library;
 mod logs;
 mod loudness;
+mod missingaudio;
 mod models;
 #[cfg(target_os = "macos")]
 mod notepad;
