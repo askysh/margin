@@ -15,10 +15,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
   filled in. It never records by itself (D118).
 - A calendar can choose the folder of its meetings. When there is a doubt, the meeting stays in
   *Not sorted* (D118).
+- A meeting goes into a folder by itself only when you start it from Margin's message. When you
+  start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
+  the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
+  takes nothing from your calendar (D107, D118).
 - The same meeting in two calendars shows once. Two meetings at the same time are both offered
   (D118).
 - A calendar link and the key of an account are only in the Keychain or the Credential Manager.
-  *Remove* and *Reset Margin…* delete them (D118).
+  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
+  Google's page that ends the access everywhere (D118).
 - Setup has a calendar step that you can skip.
 - Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
   or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
