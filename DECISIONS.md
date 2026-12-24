@@ -3515,3 +3515,21 @@ one record, and after it Margin read all the records again, two times for each m
 | Move one meeting to the Trash | 0.73 s | 0.12 s |
 
 - Cost: about 1 kB of memory for each record.
+
+### D132. Each job that ended is finished, also with many jobs or a closed Margin
+New fact: Margin finished only the 30 jobs that the window shows. With more jobs, a meeting kept
+no notes, no title, no folder and no summary. A meeting that became ready while Margin was
+closed got its notes at the next start, and no summary and no message.
+- **The watcher has a list of its own**: the jobs that ended since its last look, and each ended
+  job that still has a file in the drafts folder. The window still shows 30.
+- **A mark says that a job is not over for Margin.** Each job in the queue has
+  `drafts/<job>.new`. Margin removes it when the meeting has its notes and its folder and the
+  summary has started. So a job with a mark at the start ended while Margin was closed. It gets
+  its summary and its message then.
+- **An update sends no old meeting to Claude.** An older version made no marks. For its jobs,
+  Margin writes a summary only when the job ended in the last day, left something in the drafts
+  folder, and the meeting has no summary. Every older job gets its notes and its folder only.
+- Options for a job with no mark were the time of the last Quit, or every job that left
+  something. Pick: **the last day**. The time of a Quit is not there after a crash.
+- Cost: when Margin ends while it writes a summary, that summary does not start again by itself.
+  *Summarize* in the meeting still writes it.

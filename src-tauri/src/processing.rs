@@ -178,6 +178,7 @@ fn stop_before_overwriting(job: &jobs::ProcessingJob, error: &std::io::Error) ->
 }
 
 pub fn spawn_worker() {
+    mark_new();
     if jobs::worker_active() {
         return;
     }
@@ -225,6 +226,37 @@ fn hold_for_tests() {
     while marker.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// What Margin keeps in the drafts folder for a job, by the end of the file name.
+const LEFT: [&str; 9] = [".md", ".live.json", ".title", ".untitled", ".folder", ".event", ".lost.json", ".restricted", NEW];
+
+/// The job is not over for Margin: its meeting has no summary and no notice yet. The mark is
+/// there from the queue until `finish` is done, so a job that ends while Margin is closed is
+/// finished at the next start (D132).
+const NEW: &str = ".new";
+
+/// Every job in the queue gets its mark. All the ways into the queue start the worker.
+fn mark_new() {
+    for job in jobs::active_jobs() {
+        let mark = paths::drafts_dir().join(format!("{}{NEW}", job.id));
+        if !mark.exists() {
+            let _ = std::fs::write(mark, b"");
+        }
+    }
+}
+
+/// The jobs that have something in the drafts folder, with the ends of those names.
+fn left_behind(drafts: &Path) -> HashMap<String, Vec<&'static str>> {
+    let mut out: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for entry in std::fs::read_dir(drafts).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if let Some((id, end)) = LEFT.iter().find_map(|end| Some((name.strip_suffix(end)?, *end))).filter(|(id, _)| *id != "current") {
+            out.entry(id.to_string()).or_default().push(end);
+        }
+    }
+    out.values_mut().for_each(|ends| ends.sort_unstable());
+    out
 }
 
 fn notes_draft_path(job_id: &str) -> PathBuf {
@@ -584,8 +616,8 @@ pub(crate) fn path_key(path: &str) -> String {
 /// finished meeting file.
 ///
 /// Each second it reads only the active job files (usually none) and the timestamps of the
-/// archive and drafts folders. The full listing, which reads every archived job, runs only
-/// when one of those changed (docs/perf.md).
+/// archive and drafts folders. It looks at the finished jobs only when one of those changed
+/// (docs/perf.md).
 pub fn spawn_watcher() {
     // Resume anything left from a previous run (crash, quit mid-processing).
     if !jobs::active_jobs().is_empty() {
@@ -594,9 +626,8 @@ pub fn spawn_watcher() {
     std::thread::Builder::new()
         .name("margin-jobs".into())
         .spawn(move || {
-            let mut last: HashMap<String, JobView> = HashMap::new();
+            let mut watch = Watch::default();
             let mut last_key = None;
-            let mut first = true;
             let mut idle_polls = 0u32;
             loop {
                 // list_jobs also re-queues jobs whose worker died, so it runs every poll.
@@ -604,32 +635,10 @@ pub fn spawn_watcher() {
                 let key = change_key(&active);
                 if last_key.as_ref() != Some(&key) {
                     last_key = Some(key);
-                    let views = job_views();
-                    let new_end = |v: &&JobView| v.state == JobState::Complete && last.get(&v.id) != Some(v);
-                    let waits = views.iter().filter(new_end).filter_map(|v| jobs::load_job(&v.id)).any(|j| audio_on_its_way(&j, &jobs::jobs_dir(), jobs::worker_active));
-                    if waits {
+                    if !watch.look(&active) {
                         last_key = None;
                         std::thread::sleep(Duration::from_millis(200));
                         continue;
-                    }
-                    let mut changed = false;
-                    for view in &views {
-                        let before = last.get(&view.id);
-                        if before != Some(view) {
-                            changed = true;
-                            if view.state.is_terminal() {
-                                // Announce a job once, when it ends. A later change of its view
-                                // (a draft or a title marker that `finish` removed) runs
-                                // `finish` again, with no second notice.
-                                let ended = before.map_or(true, |old| old.state != view.state);
-                                finish(view, !first && ended);
-                            }
-                        }
-                    }
-                    first = false;
-                    if changed || views.len() != last.len() {
-                        events::emit("jobs", &views);
-                        last = views.into_iter().map(|v| (v.id.clone(), v)).collect();
                     }
                 }
                 // A job queued just as the worker finished its loop would wait forever.
@@ -643,6 +652,70 @@ pub fn spawn_watcher() {
             }
         })
         .expect("spawn job watcher");
+}
+
+/// What the watcher knows from its last look.
+#[derive(Default)]
+struct Watch {
+    /// The state of every job. None before the first look.
+    states: Option<HashMap<String, JobState>>,
+    /// The jobs that have something left in the drafts folder, as they were when `finish` ran.
+    /// It runs again only when something changed, or a failed job would keep it busy.
+    done: HashMap<String, (JobView, Vec<&'static str>)>,
+    /// What the window has.
+    shown: Vec<JobView>,
+}
+
+impl Watch {
+    /// Finish each job that ended since the last look, and each ended job that still has
+    /// something in the drafts folder. The list of the window has only the newest jobs, and
+    /// more can end together or while Margin is closed (D132). False: core still brings the
+    /// audio of a job, so look again soon.
+    fn look(&mut self, active: &[jobs::ProcessingJob]) -> bool {
+        let finished = crate::records::finished();
+        let mut left = left_behind(&paths::drafts_dir());
+        let ended = |job: &jobs::ProcessingJob| self.states.as_ref().is_some_and(|all| all.get(&job.id) != Some(&job.state));
+        // The oldest first, so the notices come in the order of the meetings.
+        let over = finished.jobs.iter().rev().filter(|j| j.state.is_terminal() && !active.iter().any(|a| a.id == j.id));
+        let todo: Vec<_> = over.filter(|j| ended(j) || left.contains_key(&j.id)).map(|j| (jobs::ProcessingJob::clone(j), ended(j))).collect();
+        if todo.iter().any(|(j, _)| !self.done.contains_key(&j.id) && audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)) {
+            return false;
+        }
+        let views = job_views();
+        let mut done = HashMap::new();
+        for (job, ended) in todo {
+            let ends = left.remove(&job.id).unwrap_or_default();
+            let announce = ended || ends.contains(&NEW) || (self.states.is_none() && ended_while_closed(&job, &ends));
+            let Some(view) = views_of(vec![job]).pop() else { continue };
+            let now = (view, ends);
+            // A job is announced once, when it ends. A later change of what it left (notes that
+            // were typed in a failed job) runs `finish` again, with no second notice.
+            if (ended || self.done.get(&now.0.id) != Some(&now)) && finish(&now.0, announce) {
+                let _ = std::fs::remove_file(paths::drafts_dir().join(format!("{}{NEW}", now.0.id)));
+            }
+            if !now.1.is_empty() {
+                done.insert(now.0.id.clone(), now);
+            }
+        }
+        self.done = done;
+        // A job can end between the two lists. Then the next look sees the change.
+        self.states = Some(finished.jobs.iter().map(|j| (j.id.clone(), j.state)).chain(active.iter().map(|j| (j.id.clone(), j.state))).collect());
+        if self.shown != views {
+            events::emit("jobs", &views);
+            self.shown = views;
+        }
+        true
+    }
+}
+
+/// A job of a version that made no mark (`NEW`): it ended in the last day, it left something
+/// behind, and its meeting has no summary. An older job gets its notes and its folder, and no
+/// summary: an update must not send old meetings to Claude.
+fn ended_while_closed(job: &jobs::ProcessingJob, ends: &[&str]) -> bool {
+    let today = job.finished_at.is_some_and(|at| (0..24 * 3600).contains(&(chrono::Local::now() - at).num_seconds()));
+    let produced = matches!(job.state, JobState::Complete | JobState::NeedsReview);
+    let no_summary = || job.output_path.as_deref().is_some_and(|out| !library::has_summary(Path::new(out)));
+    today && produced && !ends.is_empty() && no_summary()
 }
 
 /// Changes whenever a job view can change: an active job file, a job moved into or out of
@@ -670,15 +743,14 @@ fn failure_notice(job_id: &str) -> events::Notice {
     }
 }
 
-/// `announce` is false on the first poll, so old jobs from the archive don't each fire
-/// "meeting-ready". Their leftover drafts are still restored.
-fn finish(job: &JobView, announce: bool) {
+/// Everything that Margin does with a job that ended. `announce` is false for a job that had
+/// its notice before, or that is old: what it left behind is still put right. False when the
+/// next start must do all of it again.
+fn finish(job: &JobView, announce: bool) -> bool {
     if announce && job.state == JobState::Failed {
         events::notify(failure_notice(&job.id));
     }
-    let Some(output) = job.output_path.as_deref() else {
-        return;
-    };
+    let Some(output) = job.output_path.as_deref() else { return true };
     settle_title(&paths::drafts_dir(), &job.id, job.state, Path::new(output), library::set_title);
     // Without its mark, the meeting goes to no folder and gets no summary. The next launch
     // tries again.
@@ -686,17 +758,17 @@ fn finish(job: &JobView, announce: bool) {
         if let Err(error) = crate::voicenote::settle_mark(&job.id, job.state, Path::new(output)) {
             tracing::error!(%error, job = %job.id, "a meeting from a restricted note has no mark");
             events::emit("error-toast", "Margin could not mark a new meeting “sensitivity: restricted”, as its note is. No Claude account reads it until the next start of Margin.");
-            return;
+            return false;
         }
     }
     // A failed job may be retried, and a retry rewrites the file. Keep the drafts until a
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
         copy_notes_to_failed(job, Path::new(output));
-        return;
+        return true;
     }
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
-        return;
+        return true;
     }
     restore_notes(&job.id, Path::new(output));
     // Core cut a long title in the middle of a word. The file of a new meeting gets the
@@ -727,6 +799,7 @@ fn finish(job: &JobView, announce: bool) {
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
     }
+    true
 }
 
 /// Before a meeting goes to the Trash: notes that still wait in a draft go into its file, so

@@ -1,6 +1,5 @@
-//! What goes wrong between the parts of a release, found in the review of the whole. Each test
-//! is an attack that succeeds today, so each one is ignored and says why. Remove the mark with
-//! the fix. The real binary runs in a sandbox, with a stand-in for `claude`.
+//! What went wrong between the parts of a release, found in the review of the whole. Each test
+//! was an attack that succeeded. The real binary runs in a sandbox, with a stand-in for `claude`.
 
 mod attack;
 use attack::*;
@@ -70,7 +69,6 @@ fn ten_jobs_that_end_together_all_get_their_notes() {
 }
 
 #[test]
-#[ignore = "fails: the watcher sees only the 30 records of `job_views`, so the other meetings never get their notes, folder, summary or notice"]
 fn forty_jobs_that_end_together_all_get_their_notes() {
     let s = Sandbox::new("whole-forty", "claude_attack.rs");
     assert_eq!(jobs_that_get_their_notes(&s, 40), 40);
@@ -120,4 +118,57 @@ fn a_move_does_not_wait_for_a_trash_that_waits_for_an_add() {
         trash.join().unwrap().unwrap();
         assert!(moved.is_ok() && took.as_secs() < 5, "{moved:?} after {took:?}");
     });
+}
+
+/// End Margin, change what is on the disk, and start it again.
+fn restart(s: &mut Sandbox, meanwhile: impl FnOnce(&Sandbox)) {
+    let _ = s.margin.server.kill();
+    let _ = s.margin.server.wait();
+    meanwhile(s);
+    s.margin = Margin::start(&s.base);
+}
+
+fn old_record(s: &Sandbox, id: &str, output: &str, hours: i64) {
+    record(s, id, "complete", output, Path::new("/none.wav"));
+    let file = s.base.join("margin/state/jobs/archive").join(format!("{id}.json"));
+    let mut job: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    job["finished_at"] = json!((chrono::Local::now() - chrono::Duration::hours(hours)).to_rfc3339());
+    std::fs::write(&file, job.to_string()).unwrap();
+}
+
+/// The worker outlives Margin. What it finishes meanwhile gets its summary at the next start,
+/// and a meeting from long before an update does not.
+#[test]
+fn a_meeting_that_ends_while_margin_is_closed_gets_its_summary() {
+    let mut s = Sandbox::new("whole-closed", "claude_attack.rs");
+    let put = |s: &Sandbox, name: &str, word: &str| s.put(&format!("{name}.md"), &meeting(name, word, "", false));
+    let (marked, fresh, old, done) = (put(&s, "marked", "zebramarked"), put(&s, "fresh", "zebrafresh"), put(&s, "old", "zebraold"), put(&s, "done", "zebradone"));
+    let mut with_summary = std::fs::read_to_string(&done).unwrap();
+    with_summary = with_summary.replace("## Notes", "## Summary\n\nMine.\n\n## Notes");
+    std::fs::write(&done, with_summary).unwrap();
+    restart(&mut s, |s| {
+        // This version queued it, and Margin was closed for two days.
+        old_record(s, "job-marked", &marked, 48);
+        std::fs::create_dir_all(s.base.join("margin/drafts")).unwrap();
+        std::fs::write(s.base.join("margin/drafts/job-marked.new"), "").unwrap();
+        for (id, path, hours) in [("job-fresh", &fresh, 1), ("job-old", &old, 48), ("job-done", &done, 1)] {
+            old_record(s, id, path, hours);
+            typed(s, id, "- typed words");
+        }
+    });
+    let text = |path: &str| std::fs::read_to_string(path).unwrap();
+    wait_for("the summaries", || [&marked, &fresh].iter().all(|p| text(p).contains("## Summary")).then_some(()));
+    wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| text(p).contains("typed words")).then_some(()));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!text(&old).contains("## Summary") && text(&done).contains("Mine."));
+    for account in [DEFAULT, WORK, HOME] {
+        s.never_saw(account, "zebraold");
+        s.never_saw(account, "zebradone");
+    }
+    assert_eq!(std::fs::read_dir(s.base.join("margin/drafts")).unwrap().count(), 0, "something is left behind");
+    // The next start does nothing again.
+    let calls = s.calls().len();
+    restart(&mut s, |_| ());
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(s.calls().len(), calls);
 }

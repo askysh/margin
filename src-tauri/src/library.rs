@@ -733,6 +733,10 @@ pub(crate) fn only_section_changed(old: &str, new: &str, heading: &str, reason: 
     }
 }
 
+pub fn has_summary(path: &Path) -> bool {
+    crate::fsutil::read_meeting(path).is_ok_and(|content| sections(split_frontmatter(&content).1).iter().any(|s| s.heading == "Summary" && !s.body.trim().is_empty()))
+}
+
 /// The body of the `## Notes` section as it is on disk now.
 pub fn notes_section(path: &Path) -> Option<String> {
     let content = crate::fsutil::read_meeting(path).ok()?;
