@@ -1,6 +1,6 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { isRawSpeaker, learnHome, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
+import { isRawSpeaker, learnHome, searchResponse, singleLine, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -17,10 +17,22 @@ describe("withoutPatch", () => {
 });
 
 describe("speakerNames", () => {
-  test("shows UNKNOWN as Unknown speaker and keeps the other numbers", () => {
+  test("shows UNKNOWN as Unknown speaker, and it takes no number", () => {
     const names = speakerNames(["SPEAKER_0", "UNKNOWN", "SPEAKER_2"]);
-    expect([...names.values()]).toEqual(["Speaker 1", "Unknown speaker", "Speaker 3"]);
+    expect([...names.values()]).toEqual(["Speaker 1", "Unknown speaker", "Speaker 2"]);
     expect(isRawSpeaker("UNKNOWN")).toBe(true);
+  });
+
+  test("a rename never renumbers the others, also not a rename of UNKNOWN", () => {
+    expect([...speakerNames(["Daniel", "UNKNOWN", "SPEAKER_2"]).values()]).toEqual(["Daniel", "Unknown speaker", "Speaker 2"]);
+    expect([...speakerNames(["SPEAKER_0", "Daniel", "SPEAKER_2"], ["Daniel"]).values()]).toEqual(["Speaker 1", "Daniel", "Speaker 2"]);
+  });
+});
+
+describe("singleLine", () => {
+  test("a pasted title stays on one line", () => {
+    expect(singleLine("Weekly\r\n  sync\nand plan")).toBe("Weekly sync and plan");
+    expect(singleLine("Weekly  sync ")).toBe("Weekly  sync ");
   });
 });
 

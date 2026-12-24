@@ -138,6 +138,8 @@ export interface Turn {
 export interface Speaker {
   label: string;
   name: string | null;
+  /** The raw label that a name replaced, such as `SPEAKER_2` or `UNKNOWN`. */
+  raw?: string | null;
   turns: number;
 }
 

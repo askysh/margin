@@ -73,22 +73,28 @@ export function groupLabel(iso: string | null, now = new Date()): string {
   return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
+/** One line of text, for a title: a pasted line break becomes a space. */
+export function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
+}
+
 /** Display names for a meeting's labels. Raw `SPEAKER_n` become "Speaker k", where k is
- * the speaker's order of first appearance among all speakers, named or not. Renaming one
- * speaker never renumbers the others. Names pass through. */
-export function speakerNames(order: string[]): Map<string, string> {
+ * the speaker's order of first appearance among all speakers, named or not. `UNKNOWN` is not
+ * one speaker, so it takes no number, and neither does a name given to it (`unnumbered`).
+ * So renaming one speaker never renumbers the others. Names pass through. */
+export function speakerNames(order: string[], unnumbered: string[] = []): Map<string, string> {
   const out = new Map<string, string>();
   let n = 0;
   for (const label of order) {
     if (out.has(label)) continue;
-    n++;
+    if (label !== UNKNOWN_SPEAKER && !unnumbered.includes(label)) n++;
     out.set(label, label === "MICROPHONE" ? "You" : label === "SYSTEM" ? "Them" : label === UNKNOWN_SPEAKER ? "Unknown speaker" : isRawSpeaker(label) ? `Speaker ${n}` : label);
   }
   return out;
 }
 
 /** The label core writes for a stretch that matched no speaker. The file keeps it. */
-const UNKNOWN_SPEAKER = "UNKNOWN";
+export const UNKNOWN_SPEAKER = "UNKNOWN";
 
 /** Labels core writes before anyone is named: diarized `SPEAKER_n`, `UNKNOWN`, or the capture
  * source (`MICROPHONE` = your mic, `SYSTEM` = the call) on call recordings. */

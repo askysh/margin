@@ -46,6 +46,9 @@ pub struct Speaker {
     pub label: String,
     /// Name from `speaker_map`, when the label is still a raw `SPEAKER_n`.
     pub name: Option<String>,
+    /// The raw label that this name replaced, from `speaker_map`. The page numbers the
+    /// speakers, and a name given to `UNKNOWN` takes no number.
+    pub raw: Option<String>,
     pub turns: usize,
 }
 
@@ -406,6 +409,14 @@ pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// The raw label behind a speaker's name. When one name replaced two labels, a real speaker
+/// wins over `UNKNOWN`.
+fn raw_label_of(map: &[(String, String)], name: &str) -> Option<String> {
+    let mut raws = map.iter().filter(|(raw, n)| n == name && raw != name).map(|(raw, _)| raw);
+    let first = raws.next()?;
+    Some(if first == "UNKNOWN" { raws.next().unwrap_or(first) } else { first }.clone())
+}
+
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
     let content = std::fs::read_to_string(path).map_err(|e| format!("Could not open meeting: {e}"))?;
@@ -427,6 +438,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
             None => speakers.push(Speaker {
                 label: label.clone(),
                 name: map.iter().find(|(l, n)| l == label && n != label).map(|(_, n)| n.clone()),
+                raw: raw_label_of(&map, label),
                 turns: 1,
             }),
         }
@@ -938,6 +950,16 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
+
+    #[test]
+    fn the_raw_label_behind_a_name() {
+        let map = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let m = map(&[("SPEAKER_0", "SPEAKER_0"), ("UNKNOWN", "Daniel"), ("SPEAKER_2", "Daniel"), ("UNKNOWN", "Maya")]);
+        assert_eq!(raw_label_of(&m, "Daniel").as_deref(), Some("SPEAKER_2"));
+        assert_eq!(raw_label_of(&m, "Maya").as_deref(), Some("UNKNOWN"));
+        assert_eq!(raw_label_of(&m, "SPEAKER_0"), None);
+        assert_eq!(raw_label_of(&m, "Nobody"), None);
+    }
 
     #[test]
     fn splice_replaces_notes_only() {
