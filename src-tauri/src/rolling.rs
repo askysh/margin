@@ -25,10 +25,11 @@
 //! With the calendar on, core's final pass also looks up the calendar event at the time
 //! that the recording started, and the event adds its title and attendees to the hints. The
 //! worker makes its hints the same way, with the same start time (`start`'s `started_at`
-//! is the one that the recorder gives the job). The lookup runs a helper for up to 3 s,
-//! so it runs only on the worker thread, in `fix_title` and `refresh`. Start, capture
-//! and Stop never make hints. If the calendar changes between the first piece and Stop,
-//! the hints differ, core rejects the pieces, and the final pass transcribes in full.
+//! is the one that the recorder gives the job). `calendar_lookup.rs` reads the calendar once and
+//! chooses the event. `Session::finish` reports it, and the job must be queued with it, so the
+//! final pass has the same event and does no lookup (D105). The lookup runs a helper for up
+//! to 3 s, so it runs only on the worker thread, in `fix_title` and `refresh`. Start, capture
+//! and Stop never make hints.
 //!
 //! The thread only reads the growing capture files and never blocks the capture. It runs
 //! at utility priority. A failed piece is dropped (the final pass covers that range).
@@ -48,9 +49,10 @@
 //! measured this design. It is kept below `Session`.
 
 use crate::{corecfg, events, piece_cut, prefs};
+use minutes_core::calendar::CalendarEvent;
 use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
-use minutes_core::transcript_checkpoint::{self as checkpoint, CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
+use minutes_core::transcript_checkpoint::{CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
 use chrono::{DateTime, Local};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,6 +111,9 @@ pub struct Finished {
     /// the first piece started, and it can be `None`: no title then. The job must use it
     /// only when `checkpoint` has pieces, because only then do the hints matter (D96).
     pub hints_title: Option<Option<String>>,
+    /// The calendar event that the decode hints of the pieces came from. Like `hints_title`, the
+    /// job must use it when `checkpoint` has pieces, and only then (D105).
+    pub event: Option<CalendarEvent>,
 }
 
 #[derive(Default)]
@@ -120,6 +125,8 @@ struct Shared {
     title: Option<String>,
     /// The title that the hints were made from. Set once, when the first piece starts.
     fixed_title: Option<Option<String>>,
+    /// The calendar event that the current hints were made from.
+    event: Option<CalendarEvent>,
 }
 
 /// A finished piece, with the inputs that made it. A piece whose inputs are not the
@@ -222,6 +229,7 @@ impl Session {
             checkpoint: (!spans.is_empty()).then(|| TranscriptCheckpoint { spans, ..Default::default() }),
             progress: shared.progress.clone(),
             hints_title: shared.fixed_title.clone(),
+            event: shared.event.clone(),
         }
     }
 }
@@ -289,23 +297,21 @@ struct Env {
     load_config: Box<dyn Fn() -> Config + Send>,
     model_ready: Box<dyn Fn(&Config) -> bool + Send>,
     /// The decode hints of a queued meeting with this title (the fixed title, never a later
-    /// one) and this recording start time. A calendar lookup may run inside, so the worker
-    /// thread calls it and no other thread does.
-    hints: Box<dyn Fn(Option<&str>, DateTime<Local>, &Config) -> DecodeHints + Send>,
+    /// one) and this recording start time, and the calendar event that they come from. A
+    /// calendar lookup may run inside, so the worker thread calls it and no other thread does.
+    hints: Box<dyn Fn(Option<&str>, DateTime<Local>, &Config) -> (DecodeHints, CalendarEvent) + Send>,
     /// Makes a transcriber for these settings and hints.
     new_transcriber: Box<dyn Fn(&Config, &DecodeHints) -> Box<dyn PieceTranscriber> + Send>,
 }
 
 fn real_env() -> Env {
     let modified = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let calendar = crate::calendar_lookup::Lookup::default();
     Env {
         stamp: Box::new(move || (modified(crate::paths::config_path()), modified(minutes_core::vocabulary::default_path()))),
         load_config: Box::new(corecfg::load),
         model_ready: Box::new(|cfg| model_path(cfg).exists()),
-        // The same call as core's final pass: the queued title, no context and the calendar at
-        // the recording start. With the calendar off, core finds no event and gives the same
-        // hints as `decode_hints_for_queued_meeting` (same vocabulary, same identity).
-        hints: Box::new(|title, recorded_at, cfg| checkpoint::decode_hints_for_queued_meeting_at(title, None, recorded_at, cfg)),
+        hints: Box::new(move |title, recorded_at, cfg| calendar.hints(title, recorded_at, cfg)),
         new_transcriber: Box::new(|cfg, hints| Box::new(CoreTranscriber { inner: Some(SpanTranscriber::new(cfg, hints)) })),
     }
 }
@@ -459,12 +465,19 @@ impl Worker {
         let title = shared.title.clone();
         shared.fixed_title = Some(title.clone());
         drop(shared);
-        let hints = (self.env.hints)(title.as_deref(), self.started_at, &self.cfg);
+        let hints = self.make_hints(title.as_deref(), &self.cfg);
         if hints != self.inputs.hints {
             // The old transcriber has the old hints. Release its model first.
             self.transcriber = None;
         }
         self.inputs.hints = hints;
+    }
+
+    /// Makes the hints, and keeps the event that they come from for the job.
+    fn make_hints(&self, title: Option<&str>, cfg: &Config) -> DecodeHints {
+        let (hints, event) = (self.env.hints)(title, self.started_at, cfg);
+        lock(&self.shared).event = Some(event);
+        hints
     }
 
     /// The title that the hints come from: the fixed one, or the one now before the first
@@ -488,7 +501,7 @@ impl Worker {
         if !(self.env.model_ready)(&cfg) {
             return;
         }
-        let inputs = Inputs { settings: settings_key(&cfg), hints: (self.env.hints)(self.hints_title().as_deref(), self.started_at, &cfg) };
+        let inputs = Inputs { settings: settings_key(&cfg), hints: self.make_hints(self.hints_title().as_deref(), &cfg) };
         if inputs != self.inputs {
             tracing::info!(model = %cfg.transcription.model, "rolling transcription: the settings changed; earlier pieces are done again");
             // The old transcriber has the old model. Drop it before a new one loads its own.
@@ -952,7 +965,9 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let stop = Instant::now();
     eprintln!("recording of {:.0}s played in {:.0}s", total as f64 / SR as f64, started.elapsed().as_secs_f64());
     let progress = session.as_ref().map(|s| s.progress());
-    let checkpoint = session.and_then(|s| s.finish(STOP_WAIT).checkpoint);
+    let finished = session.map(|s| s.finish(STOP_WAIT));
+    let checkpoint = finished.as_ref().and_then(|done| done.checkpoint.clone());
+    let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event);
     let waited = stop.elapsed().as_secs_f64();
     eprintln!("stop waited {waited:.1}s for the piece in progress; before Stop: {progress:?}");
     let job = jobs::queue_live_capture_with_transcript_checkpoint(
@@ -964,7 +979,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         Some(started_at),
         Some(chrono::Local::now()),
         None,
-        None,
+        event,
         None,
         None,
         None,
@@ -972,8 +987,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         checkpoint.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    let mut worker_cfg = cfg.clone();
-    worker_cfg.summarization.engine = "none".into();
+    let worker_cfg = crate::processing::worker_config(cfg.clone());
     let mut transcript_ready = None;
     jobs::process_pending_jobs(&worker_cfg, |j| {
         eprintln!("  {:>7.1}s {:?}", stop.elapsed().as_secs_f32(), j.state);
@@ -1209,7 +1223,10 @@ mod tests {
                 hints: Box::new(move |title, at, _| {
                     titles.lock().unwrap().push(title.map(str::to_string));
                     hint_calls.lock().unwrap().push((at, std::thread::current().id()));
-                    (hints_for.lock().unwrap())(title, at)
+                    let hints = (hints_for.lock().unwrap())(title, at);
+                    // The event names the hints that it belongs to.
+                    let event = serde_json::from_value(serde_json::json!({ "title": format!("{hints:?}"), "start": "", "minutes_until": 0 })).unwrap();
+                    (hints, event)
                 }),
                 new_transcriber: Box::new(move |cfg, hints| {
                     events.lock().unwrap().push(format!("new:{}", cfg.transcription.model));
@@ -1719,16 +1736,18 @@ mod tests {
         let spans = rig.spans();
         assert!(spans.len() >= 3);
         assert!(spans.iter().all(|s| s.settings == want), "a piece has other hints than the final pass");
+        // The job gets the event that these hints came from (D105).
+        assert_eq!(finished.event.unwrap().title, format!("{:?}", calendar_hints(queued_title.as_deref(), rig.started_at)));
         // A lookup at another time gives other hints, so the time matters.
         let other = calendar_hints(queued_title.as_deref(), rig.started_at + chrono::Duration::seconds(5));
         assert_ne!(fake_settings(&rig.cfg.lock().unwrap(), &other), want);
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// The calendar changes between the first piece and Stop (a moved event, a new
-    /// attendee). Nothing asks the lookup again until the config or the vocabulary changes.
-    /// Then the earlier pieces are made again, as in D60. If nothing else changes, the pieces
-    /// keep the old hints, and core rejects them at Stop and transcribes in full.
+    /// The hints change during the meeting, for example because the person switched the
+    /// calendar on. A calendar that only changes does not do that (`calendar_lookup.rs`). The
+    /// worker makes new hints when the config or the vocabulary changes. Then the earlier pieces
+    /// are made again, as in D60.
     #[test]
     fn a_calendar_change_marks_earlier_pieces_stale_at_the_next_refresh() {
         let dir = temp_dir("hints-calendar-edit");

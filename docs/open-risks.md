@@ -52,6 +52,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D102 | With decode groups, Whisper detects one language for each group. On audio that mixes Hindi and English sentences, more Hindi comes out as English text or in Latin letters. | Open. Measured on the synthetic call of D102: 19 lines with Devanagari text against 37 for 0.0.11. Not checked on a real call. |
 | D102 | A meeting that used rolling pieces no longer has exactly the words of a normal run. | Open. The e2e pass measures 185 of 188 words the same on a synthetic call. At 209265f it was 69 of 69 on a shorter call. |
 | D102 | Echo suppression is on by default in core (`transcription.cross_source_echo_suppression`). Not tested on a real call without headphones. | Open. From upstream (v0.33.2). Margin does not set the key. |
+| D105 | Not tested with a real calendar or a signed build. The time after Stop on real meetings is not measured. | Open. Tested with a fake calendar and synthetic speech on 2026-12-24. |
+| D105 | An event or an attendee that is added after the first piece is not in the meeting. | Open. Known cost. |
 
 ## Live checks while recording, and the logs
 
@@ -94,8 +96,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D107 | Not tested: a real sign-in. The tests use a stand-in for `claude`. The names `email`, `orgId` and `orgName` in `claude auth status --json` are not in the documentation of Claude Code. A sign-in with no `email` stops with a message. | Open. Check with two real accounts, on macOS and on Windows. |
-| D107 | Not tested: `calendar-people.swift` and the rules with a real calendar. The code was written on Windows and never compiled there. | Open. Compile it on a Mac, then try an invite from each folder. |
-| D107 | Not tested on a Mac: a stop of a running summary. Core gives `claude` its own process group, so the child finds it with `pgrep`. | Open. |
+| D107 | Not tested: the rules with a real calendar. `calendar-people.swift` compiles and links on macOS 26 (GitHub runner, 24 December 2026). No test reads a calendar with it. | Open. Try an invite from each folder on a Mac. |
+| D107 | A stop of a running summary on a Mac finds the child processes with `pgrep`, because core gives `claude` its own process group. | Tested with the stand-in on macOS 26 (GitHub runner, 24 December 2026, both wall suites five times). Not tested with the real `claude`. |
 | D107 | The limit to one folder is the restricted mode and the permission system of Claude Code (D27), not the operating system. A bug there could let a run read more. | Known. The run has no write tool and no shell. `sandbox-exec` on macOS could add a second limit. |
 | D107 | The first folder is refused while a summary is written or a job waits. A summary from before the wall could still send its next part. | Closed. `the_first_folder_stops_a_summary_that_still_sends` in `tests/wall_attacks.rs`. |
 | D107 | The account is checked before each part of a summary and before each question in Ask. A sign-in that changes in the time between the check and the start of `claude` (well under a second) is not seen. | Open. The CLI has no way to say "run only as this account". |
@@ -103,7 +105,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | Ollama on this computer can be something else behind the same address, such as a tunnel or a proxy program that sends the text on. Margin checks the address, the proxy variables and what Ollama says about the model. | Known. |
 | D107 | A folder with an account may use an Ollama on another computer, or a cloud model of Ollama, if the user set that. | Known. Settings names a cloud model. An address on another computer is only in `config.toml`. |
 | D107 | With folders, `[hooks] post_record` and core's knowledge base do not run. | Known cost. Only a hand-edited config has them. |
-| D107 | Not tested: a second start of the app on a Mac, and an update that starts the new Margin while the old one ends. The new one waits up to 5 s for the lock. | Open. |
+| D107 | Not tested: a second start of the app on a Mac, and an update that starts the new Margin while the old one ends. The new one waits up to 5 s for the lock. | Partly settled. On Windows a second start shows the first window, a start at login stays quiet, and a killed Margin frees the lock (24 December 2026, debug build). |
 | D107 | A disk with no file locks (some network drives) has only the locks inside one process. | Known. The data folder is on the local disk by default. |
 | D107 | A rule can be wrong: core matches a recording to an event by time. A private call during a work meeting can go to the work folder, and its summary then goes to that account. | Known. Two events of two folders at the same time give Not sorted. One event does not. A move stops the summary, but it cannot take back what was sent. |
 | D107 | A meeting that was in a folder when Claude read it stays in the history of that account, on this computer and at Anthropic. | Known. A move ends the Ask conversations of the folder, so Margin does not send it again. |
@@ -111,6 +113,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | An MCP entry from before folders still opens the whole meetings folder. | Margin now finds it in the Claude configs and offers to remove it (D113). |
 | D107 | The folders and the wall are on one computer. Someone who deletes both `folders.json` and `state/wall` opens it again. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
 | D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
+| D107 | The saved voices are one list for all folders. A voice match can write the name of a person from one folder into a meeting of another folder, and the account of that folder then reads the name. | Known. The name is there because Margin heard that voice in the meeting. A wrong match gives a wrong name. |
+| D107 | The start of the event in the job record chooses between two events with one title. | Tested with made-up events on Windows. Not tested with a real calendar. |
 | D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
 
 ## Windows
@@ -147,3 +151,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |
+| D106 | Not measured: the number of names per call on the 31 real calls, and how many voices core finds at the microphone in a room that was recorded as a call. With one voice, the whole room shows as "Speaker 1". | Open. Not measured. |
+| D109 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |
+| D112 | A confirm of a wrong name in a rename saves a voice sample under that name when *Recognize this voice* is on. A second rename does not remove it. | Known cost. Settings can forget the voice. |
+| D112 | A very small voice keeps its place in the colour order when its lines show as *Them*. A colour can be skipped, and two people six places apart share a colour. | Known cost. The name is always there. |

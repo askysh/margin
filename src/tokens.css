@@ -7,7 +7,7 @@
   --sheet: #f6f8f3;
   --ink: #1c2430;
   --ink-2: #445060;
-  --pencil: #67717c;
+  --pencil: #5e6873;
   --placeholder: #5e6873;
   --hair: #d5ddd2;
   --hair-strong: #c3cdc0;
@@ -15,6 +15,13 @@
   --rule-ink: #3b7660;
   --rule-soft: rgba(94, 148, 128, 0.42);
   --rule-wash: rgba(94, 148, 128, 0.12);
+  /* One for each speaker (D112). No green, which is you, and no red, which means live. */
+  --speaker-1: #2c5f8f;
+  --speaker-2: #7d540a;
+  --speaker-3: #883d72;
+  --speaker-4: #574b9c;
+  --speaker-5: #8a4a30;
+  --speaker-6: #9c2a9e;
   --tally: #d63f2a;
   --danger: #a5402e;
   --sidebar: rgba(226, 233, 222, 0.72);
@@ -50,6 +57,12 @@
     --rule-ink: #8cc2ac;
     --rule-soft: rgba(111, 168, 147, 0.4);
     --rule-wash: rgba(111, 168, 147, 0.12);
+    --speaker-1: #8fbce8;
+    --speaker-2: #d7b46c;
+    --speaker-3: #d99bc8;
+    --speaker-4: #b3abe9;
+    --speaker-5: #dca58e;
+    --speaker-6: #e58fee;
     --tally: #f05a43;
     --danger: #e07a64;
     --sidebar: rgba(24, 30, 35, 0.66);

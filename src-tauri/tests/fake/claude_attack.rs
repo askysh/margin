@@ -9,11 +9,14 @@
 //! - It does not end at SIGTERM while the file `stubborn` is beside it. The real CLI has a
 //!   handler for that signal and ends in its own time.
 //! - `auth status` waits for as many milliseconds as the file `slow-auth` says.
+//! - While the file `hold-auth` is there, an `auth status` that Margin's relay asks for waits.
+//!   It makes the file `auth-waits` first. So a test can act between two steps of the relay.
 //!
 //! Its account is the file `who` in the config directory: the email, then the organization.
 //! Each `-p` run writes a folder `calls/<n>`. `got` holds the time at which it had the whole
 //! prompt, in milliseconds, so a test can compare it with the time of a move. While the file
-//! `hold` is beside the program, a run waits with its answer.
+//! `hold` is beside the program, a run waits with its answer. `hold-title` does that for the
+//! runs that write a title only.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -50,6 +53,12 @@ fn main() {
         if let Ok(ms) = std::fs::read_to_string(here.join("slow-auth")) {
             std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap()));
         }
+        if std::env::var_os("MARGIN_RELAY_ORDER").is_some() && here.join("hold-auth").exists() {
+            std::fs::write(here.join("auth-waits"), "").unwrap();
+            while here.join("hold-auth").exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let signed_in = !email.is_empty();
         println!(r#"{{"loggedIn":{signed_in},"authMethod":"claude.ai","email":"{email}","orgId":"{org}"}}"#);
         std::process::exit(if signed_in { 0 } else { 1 });
@@ -81,7 +90,8 @@ fn main() {
     put("attached", &if on("CLAUDE_CODE_DISABLE_ATTACHMENTS") { String::new() } else { attached(&prompt, &cwd, restricted) });
     put("readable", &if after(&args, "--tools").as_deref() == Some("") { String::new() } else { below(&cwd) });
     put("ready", "");
-    while here.join("hold").exists() {
+    let title = !prompt.contains("<transcript>") && !prompt.contains("<partial_summary>");
+    while here.join("hold").exists() || (title && here.join("hold-title").exists()) {
         std::thread::sleep(Duration::from_millis(20));
     }
     put("finished", "");

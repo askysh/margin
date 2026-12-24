@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, type FoldersState, type MovedMeeting, type MoveReport } from "../api";
-import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, type Place } from "../folders";
+import { api, errorText, on, type FoldersState, type MeetingSummary, type MovedMeeting, type MoveReport } from "../api";
+import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, stillTrue, type Place } from "../folders";
 import { FolderDialog } from "./FolderDialog";
 import { MoveMenu } from "./MoveMenu";
 
@@ -30,7 +30,8 @@ type Menu = { paths: string[]; from: string; at: { x: number; y: number } };
 
 /** Holds the folders for the whole window, with the parts that any view can open: the
  * dialog of a folder, the move menu, and the message with Undo (D107). */
-export function FoldersProvider({ refresh, notify, children }: {
+export function FoldersProvider({ meetings, refresh, notify, children }: {
+  meetings: MeetingSummary[];
   /** Read the list of meetings again. */
   refresh: () => Promise<void> | void;
   notify: (t: string, tone?: "info" | "error") => void;
@@ -43,6 +44,8 @@ export function FoldersProvider({ refresh, notify, children }: {
   const [undo, setUndo] = useState<{ text: string; moved: MovedMeeting[]; bad: boolean } | null>(null);
   const folders = useRef(state.folders);
   folders.current = state.folders;
+  const list = useRef(meetings);
+  list.current = meetings;
   const started = useRef(state.started);
   started.current = state.started;
 
@@ -62,10 +65,18 @@ export function FoldersProvider({ refresh, notify, children }: {
     return () => window.clearTimeout(t);
   }, [undo]);
 
+  // The meeting can move again with no message: the rules, a folder with a new name, or
+  // another window.
+  useEffect(() => {
+    const sub = on<{ from: string; to: string }>("meeting-moved", ({ from, to }) => setUndo((u) => (u && !stillTrue(u.moved, from, to) ? null : u)));
+    return () => { sub.then((off) => off()); };
+  }, []);
+
   const say = useCallback((report: MoveReport, name: string) => {
     // A meeting that was in the folder already did not move.
     const moved = report.moved.filter((m) => m.path !== m.from_path);
-    const text = moveText({ ...report, moved }, name);
+    const title = moved.length === 1 ? list.current.find((m) => m.path === moved[0].from_path || m.path === moved[0].path)?.title : undefined;
+    const text = moveText({ ...report, moved }, name, title);
     if (text) setUndo({ text, moved, bad: moved.length === 0 && report.failed.length > 0 });
   }, []);
 
@@ -75,6 +86,7 @@ export function FoldersProvider({ refresh, notify, children }: {
       const sure = await ask(FIRST_FOLDER_TEXT, { title: "Hide this meeting?", kind: "info", okLabel: "Hide", cancelLabel: "Cancel" });
       if (!sure) return;
     }
+    setUndo(null);
     try {
       const report = await api.moveMeetings(paths, to);
       say(report, to === "back" ? "the list" : placeName(folders.current, to));
@@ -135,27 +147,30 @@ export function Dot({ color, open }: { color?: string; open?: boolean }) {
   return <i className={`folder-dot${open ? " open" : ""}`} style={color ? { background: colorVar(color) } : undefined} aria-hidden />;
 }
 
-/** The folder of the open meeting. A click opens the places. */
+/** The folder of the open meeting, as one part of the line with the facts. A small square has
+ * the colour, and the name is plain text: coloured text means a speaker (D112). A click opens
+ * the places. */
 export function FolderChip({ path, folder }: { path: string; folder: string }) {
   const { started, folders, openMenu } = useFolders();
   if (!started) return null;
   const own = folders.find((f) => f.id === folder);
   const name = placeName(folders, folder);
   return (
-    <button
-      className="chip folder-chip"
-      aria-haspopup="menu"
-      aria-label={`Folder: ${name}. Move this meeting`}
-      title="Move this meeting to another folder"
-      onClick={(e) => {
-        e.stopPropagation();
-        const r = e.currentTarget.getBoundingClientRect();
-        openMenu([path], folder, { x: r.left, y: r.bottom + 4 });
-      }}
-    >
-      <Dot color={own?.color} open={!own} />
-      <span className="folder-chip-name">{name}</span>
-      <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden><path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.5" fill="none" /></svg>
-    </button>
+    <span className="folder-part">
+      <button
+        className="folder-chip"
+        aria-haspopup="menu"
+        aria-label={`Folder: ${name}. Move this meeting`}
+        title="Move this meeting to another folder"
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          openMenu([path], folder, { x: r.left, y: r.bottom + 4 });
+        }}
+      >
+        <Dot color={own?.color} open={!own} />
+        <span className="folder-chip-name">{name}</span>
+      </button>
+    </span>
   );
 }

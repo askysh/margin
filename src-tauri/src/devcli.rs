@@ -78,7 +78,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
             eprintln!("queued job {}", job.id);
             let t = std::time::Instant::now();
-            minutes_core::jobs::process_pending_jobs(&cfg, |j| {
+            minutes_core::jobs::process_pending_jobs(&crate::processing::worker_config(cfg), |j| {
                 eprintln!("  {:>7.1}s {:?} {:?}", t.elapsed().as_secs_f32(), j.state, j.stage)
             })
             .map_err(|e| e.to_string())?;
@@ -156,7 +156,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         Some("rename") => {
             let [_, md, label, name, ..] = args else { return Err("usage: rename <md> <label> <name>".into()) };
             let remember = !args.iter().any(|a| a == "--no-voice");
-            let r = speakers::rename(&PathBuf::from(md), label, name, remember)?;
+            let r = speakers::rename(&PathBuf::from(md), std::slice::from_ref(label), name, remember)?;
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
             Ok(())
         }

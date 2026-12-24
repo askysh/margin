@@ -379,7 +379,8 @@ fn move_one(from: &Path, target: &Target, jobs: &Jobs) -> Result<Option<Moved>, 
 fn origin(store: &folders::Store, root: &Path, from: &Path) -> Option<String> {
     let direct = from.parent().is_some_and(|dir| fsutil::same_dir(dir, &root.join(folders::HIDDEN_DIR)));
     let (id, date) = store.hidden_from.get(&name_of(from))?.split_once('|')?;
-    (direct && date == library::date_of(from) && store.folder(id).is_ok()).then(|| id.to_string())
+    // With no date, nothing tells this meeting from another one that had the same file name.
+    (direct && !date.is_empty() && date == library::date_of(from) && store.folder(id).is_ok()).then(|| id.to_string())
 }
 
 /// The files, and all that knows them. The caller holds the gate.

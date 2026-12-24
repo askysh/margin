@@ -13,7 +13,7 @@ export function MoreMenu({ choices }: { choices: MoreChoice[] }) {
   return (
     <div className="copy-wrap">
       <button
-        className="link-btn"
+        className="btn btn-quiet btn-sm"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}

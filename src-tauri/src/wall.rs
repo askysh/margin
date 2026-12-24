@@ -134,12 +134,12 @@ fn check_files(dir: &Path) -> Result<(), String> {
                 }
             } else if meta.is_dir() {
                 stack.push(path);
-            } else if !is_audio(&path) {
-                match fsutil::names_of_file(&path) {
+            } else {
+                match fsutil::names_of_file(&path).and_then(|n| Ok(n > 1 && !is_audio(&path)?)) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(blind(&path, e)),
-                    Ok(n) if n > 1 => return Err(format!("“{}” is a hard link: the same file is also in another place. Replace it with a copy.", name(&path))),
-                    Ok(_) => {}
+                    Ok(true) => return Err(format!("“{}” is a hard link: the same file is also in another place. Replace it with a copy.", name(&path))),
+                    Ok(false) => {}
                 }
             }
         }
@@ -147,9 +147,28 @@ fn check_files(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Core makes a second name for a recording while it saves it. Claude cannot read audio.
-fn is_audio(path: &Path) -> bool {
-    path.extension().is_some_and(|e| ["wav", "mov"].iter().any(|a| e.eq_ignore_ascii_case(a)))
+/// Core makes a second name for a recording while it saves it, and audio holds no text to
+/// read. The content decides and not the name: a meeting can have the name of a recording.
+fn is_audio(path: &Path) -> std::io::Result<bool> {
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path)?, 32), &mut head)?;
+    Ok(starts_as_audio(&head))
+}
+
+/// The first bytes of the types that a recording can have: WAV, m4a and MOV, Ogg (Opus too),
+/// MP3 and raw AAC. Each test needs a byte that no text file has in that place.
+fn starts_as_audio(head: &[u8]) -> bool {
+    match head {
+        // The size of the chunk after "WAVE" has zeros in it.
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', rest @ ..] => rest.contains(&0),
+        // First the size of the box. It is under 16 MB, also for a long recording.
+        [0, _, _, _, b'f', b't', b'y', b'p', ..] | [0, _, _, _, b'm', b'o', b'o', b'v', ..] | [0, _, _, _, b'w', b'i', b'd', b'e', ..] => true,
+        [b'O', b'g', b'g', b'S', 0, ..] => true,
+        [b'I', b'D', b'3', 2..=4, 0, flags, size @ ..] => flags & 0x0f == 0 && size.len() >= 4 && size[..4].iter().all(|b| *b < 0x80),
+        // A frame of MP3 (layer III) or of AAC (ADTS). FF FE is the start of UTF-16 text.
+        [0xff, sync, ..] => sync & 0xe6 == 0xe2 || sync & 0xf6 == 0xf0,
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------- the summary engine
@@ -215,13 +234,20 @@ pub fn without_mentions(prompt: &str) -> String {
     for (i, c) in prompt.char_indices() {
         out.push(c);
         let starts = c == '@' && before.is_none_or(|b| !b.is_alphanumeric());
-        let word = prompt[i + c.len_utf8()..].split(char::is_whitespace).next().unwrap_or_default();
+        let word = prompt[i + c.len_utf8()..].split(ends_a_word).next().unwrap_or_default();
         if starts && (word.starts_with(['"', '\'', '~', '.']) || word.contains(['/', '\\', '.'])) {
             out.push(' ');
         }
         before = Some(c);
     }
     out
+}
+
+/// The white space of JavaScript, in which the CLI is written. Rust also counts U+0085, and
+/// there the CLI reads on. A character that only JavaScript counts makes a word longer here.
+/// The text then gets one space more, which does no harm.
+fn ends_a_word(c: char) -> bool {
+    c.is_whitespace() && c != '\u{85}'
 }
 
 // ---------------------------------------------------------------- the process
@@ -601,12 +627,34 @@ mod tests {
         let root = temp("hard-links");
         let s = store(&root);
         std::fs::write(root.join("Personal/a.md"), "x").unwrap();
-        std::fs::write(root.join("Work/w.wav"), "x").unwrap();
+        std::fs::write(root.join("Work/w.wav"), b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0").unwrap();
         std::fs::hard_link(root.join("Work/w.wav"), root.join("w.wav")).unwrap();
         assert!(for_folder_in(&s, &root, "w").is_ok(), "core does this with audio");
-        std::fs::hard_link(root.join("Personal/a.md"), root.join("Work/a.txt")).unwrap();
-        assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("hard link")));
+        for name in ["a.txt", "a.wav", "a.mov", "a.m4a"] {
+            std::fs::hard_link(root.join("Personal/a.md"), root.join("Work").join(name)).unwrap();
+            assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("hard link")), "{name}");
+            std::fs::remove_file(root.join("Work").join(name)).unwrap();
+        }
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn audio_is_known_by_its_content() {
+        for audio in [
+            &b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0"[..],
+            b"\0\0\0\x1cftypM4A \0\0\0\0",
+            b"\0\0\0\x14ftypqt  \0\0\0\0",
+            b"\0\0\0\x08wide\0\0\0\0mdat",
+            b"OggS\0\x02\0\0\0\0\0\0",
+            b"ID3\x04\0\0\0\0\x01\x23\0\0",
+            b"\xff\xfb\x90\x64\0\0\0\0\0\0\0\0",
+            b"\xff\xf1\x50\x80\x2e\x7f\xfc\0\0\0\0\0",
+        ] {
+            assert!(starts_as_audio(audio), "{audio:?}");
+        }
+        for text in [&b"---\ntitle: x"[..], b"RIFF 1234 WAVE", b"RIFFplanWAVE and more", b"OggS is a type", b"ID3 tags, and", b"    ftyp and more", b"\xff\xfe-\0-\0-\0\n\0t\0", b"\xef\xbb\xbf---\ntitle", b"RIFF", b""] {
+            assert!(!starts_as_audio(text), "{text:?}");
+        }
     }
 
     #[test]
@@ -630,6 +678,9 @@ mod tests {
             ("\u{915}\u{93f}@x", "\u{915}\u{93f}@x"),
             ("- [ ] @Maya: send it to maya@example.com", "- [ ] @Maya: send it to maya@example.com"),
             ("@", "@"),
+            // The CLI does not end a word there.
+            ("@x\u{85}/../p.md", "@ x\u{85}/../p.md"),
+            ("@x\u{a0}/../p.md", "@x\u{a0}/../p.md"),
         ] {
             assert_eq!(without_mentions(from), to);
         }

@@ -359,7 +359,26 @@ names.
   one after the key that came before it. Margin cannot fix the order of the keys that core
   knows: they stay in the order of core's new file.
 
-## 25. The engine "none" still sends the transcript to the agent CLI
+## 25. Make the decode hints of a queued meeting from a given calendar event
+- **Where:** `crates/core/src/transcript_checkpoint.rs`, beside
+  `decode_hints_for_queued_meeting_at` (~line 248 at v0.34.2), and
+  `queued_meeting_decode_hints_for_event` in `pipeline.rs` (~line 7901), which is
+  `pub(crate)`. `select_calendar_event` (~line 7644) is private.
+- **Why:** a host that makes pieces while it records calls `decode_hints_for_queued_meeting_at`.
+  Core then looks up the calendar again in the final pass. The calendar can give the attendees
+  in another order, and the settings fingerprint hashes them in the order received, so core refuses
+  every piece. On 14 of 26 real meetings the whole call was transcribed twice (D105).
+- **Patch:** a public function that does the lookup and the choice once, and returns the event
+  with the hints, for example `queued_meeting_calendar_hints(title, pre_context, recorded_at,
+  config) -> (Option<CalendarEvent>, DecodeHints)`. The host gives the event to
+  `queue_live_capture_with_transcript_checkpoint`, which takes one already. The job also needs a
+  way to say "the lookup found no event", because `None` makes core look again. Apart from
+  that, sort the attendees in `scripts/calendar-events.swift`.
+- **Workaround:** `src-tauri/src/calendar_lookup.rs` looks up the event, gives it to the job, and
+  gives it to core's public function through the helper that Margin builds
+  (`calendar/calendar-replay.swift`). For "no event" the job gets an event with no title.
+
+## 26. The engine "none" still sends the transcript to the agent CLI
 
 - **Where:** `map_speakers_with_pre_egress` in `crates/core/src/summarize.rs` (v0.34.2).
 - **Problem:** with `summarization.engine = "none"`, core calls
@@ -372,7 +391,7 @@ names.
 - **Workaround:** `worker_config` in `src-tauri/src/processing.rs` sets `agent_command` to a
   path that does not exist (D107).
 
-## 26. The addresses of the invited people
+## 27. The addresses of the invited people
 
 - **Where:** `scripts/calendar-events.swift` and `CalendarEvent` in
   `crates/core/src/calendar.rs`.
@@ -382,7 +401,7 @@ names.
   it is a `mailto:` link, with the organizer.
 - **Workaround:** `src-tauri/calendar/calendar-people.swift` reads them in Margin (D107).
 
-## 27. Check the caller's authority before each agent call
+## 28. Check the caller's authority before each agent call
 
 - **Where:** `summarize_agent_with_runner` in `crates/core/src/summarize.rs` (v0.34.2).
 - **Problem:** a long transcript goes to the agent CLI in parts. A caller that must know who

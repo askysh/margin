@@ -24,16 +24,15 @@ fn fake_claude() -> &'static Path {
     })
 }
 
-/// The variables of a sandbox. PATH has the stand-in and the system tools, so a real
-/// `claude` cannot be found.
+/// The variables of a sandbox. PATH has the stand-in and the system tools, on every system,
+/// so a real `claude` cannot be found.
 fn sandbox_env(command: &mut Command, base: &Path) {
     let home = base.join("home");
     for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")) {
         command.env_remove(name);
     }
     command.env("HOME", &home).env("USERPROFILE", &home).env("APPDATA", home.join("AppData/Roaming")).env("LOCALAPPDATA", home.join("AppData/Local"));
-    #[cfg(unix)]
-    command.env("PATH", format!("{}:/usr/bin:/bin", home.join(".local/bin").display()));
+    command.env("PATH", std::env::join_paths([home.join(".local/bin"), "/usr/bin".into(), "/bin".into()]).unwrap());
 }
 
 struct Sandbox {
@@ -89,6 +88,8 @@ impl Sandbox {
         let mut settings = s.call("boot", json!({}))["settings"].clone();
         settings["output_dir"] = json!(s.base.join("meetings").display().to_string());
         s.call("save_settings", json!({ "settings": settings }));
+        let found = s.call("summary_backends", json!({}))["claude_path"].as_str().map(PathBuf::from).expect("a claude");
+        assert!(found.starts_with(&s.base), "Margin found another claude than the stand-in: {found:?}");
         s.work = s.folder("Work", ".claude-work");
         s.personal = s.folder("Personal", ".claude-home");
         for (at, title) in [("Work/w.md", "Pricing review"), ("Personal/p.md", "Garden plan")] {

@@ -191,9 +191,21 @@ export interface Turn {
   source: "MICROPHONE" | "SYSTEM" | null;
 }
 
+/** One person of the transcript. A person can have more than one label in the file (people.rs). */
 export interface Speaker {
+  /** The label that stands for the person: the first of `labels`. */
   label: string;
+  /** Every label in the file that is this person. */
+  labels: string[];
   name: string | null;
+  /** What the app shows: the name, "You", "Them", "Speaker 2" or "Unknown speaker". */
+  display: string;
+  /** Lines that Margin cannot give to one person. They are not one more person. */
+  unsure: boolean;
+  /** The microphone's own person, the user. */
+  you: boolean;
+  /** The place of the voice among the voices of the file, for its colour. Null for you and for unsure lines. */
+  place: number | null;
   turns: number;
 }
 
@@ -488,8 +500,8 @@ export const api = {
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
-  renameSpeaker: (path: string, label: string, name: string, rememberVoice: boolean) =>
-    invoke<{ voice_saved: boolean; note: string | null }>("rename_speaker", { path, label, name, rememberVoice }),
+  renameSpeaker: (path: string, labels: string[], name: string, rememberVoice: boolean) =>
+    invoke<{ voice_saved: boolean; note: string | null }>("rename_speaker", { path, labels, name, rememberVoice }),
   summarize: (path: string) => invoke<void>("summarize_meeting", { path }),
   /** `task` is the item's text as shown. The backend refuses the tick when the item at
    * `index` has another text now, for example after a new summary. */

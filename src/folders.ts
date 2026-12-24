@@ -1,4 +1,4 @@
-import type { Folder, MeetingSummary, MoveReport } from "./api";
+import type { Folder, MeetingSummary, MovedMeeting, MoveReport } from "./api";
 
 /** Where the sidebar looks: every meeting, Not sorted (""), "hidden", or a folder's id. */
 export type Place = string;
@@ -44,14 +44,19 @@ export function parseRules(text: string): string[] {
 
 const meetingsText = (n: number) => (n === 1 ? "1 meeting" : `${n} meetings`);
 
-/** One line about a move, for the message with Undo. */
-export function moveText(report: MoveReport, name: string): string {
+/** One line about a move, for the message with Undo. One meeting shows its title, because
+ * the message stays when the user opens another meeting. */
+export function moveText(report: MoveReport, name: string, title?: string): string {
   const parts: string[] = [];
-  if (report.moved.length > 0) parts.push(`${report.moved.length === 1 ? "Moved" : `Moved ${meetingsText(report.moved.length)}`} to ${name}.`);
+  if (report.moved.length > 0) parts.push(`${report.moved.length === 1 ? (title ? `Moved “${title}”` : "Moved") : `Moved ${meetingsText(report.moved.length)}`} to ${name}.`);
   if (report.waiting > 0) parts.push(`${meetingsText(report.waiting)} will move to ${name} when Margin is done with ${report.waiting === 1 ? "it" : "them"}.`);
   if (report.failed.length > 0) parts.push(report.failed.length === 1 ? report.failed[0].error : `${meetingsText(report.failed.length)} stayed. ${report.failed[0].error}`);
   return parts.join(" ");
 }
+
+/** Is the message about these moves still true after a meeting moved from `from` to `to`? The
+ * event of a move can come after its report, so the move that the message tells is no news. */
+export const stillTrue = (moved: MovedMeeting[], from: string, to: string): boolean => !moved.some((m) => m.path === from && m.path !== to);
 
 /** The folder that Ask starts with: the one in the sidebar, else the one of the open
  * meeting, else the first. Only folders with a Claude account count. */

@@ -6,7 +6,7 @@
 
 use crate::library::{self, MeetingSummary};
 use crate::mcp_guard::{self, Listed, Shelf, NO_ACCESS, NO_MEETING};
-use crate::{connections, corecfg};
+use crate::{connections, corecfg, people};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
@@ -309,27 +309,9 @@ fn document(listed: &Listed, content: &str, transcript: bool) -> String {
     out
 }
 
-/// One name for each label, by the rules of the meeting view (`speakerNames` in util.ts and
-/// MeetingView.tsx): a name from `speaker_map` wins, then "You", "Them" and "Speaker n".
-fn speaker_names(turns: &[library::Turn], map: &[(String, String)]) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for label in turns.iter().filter_map(|t| t.speaker.as_deref()) {
-        if out.iter().any(|(l, _)| l == label) {
-            continue;
-        }
-        let number = out.len() + 1;
-        let raw = label.strip_prefix("SPEAKER_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        let name = match map.iter().find(|(l, n)| l == label && n != label) {
-            Some((_, name)) => name.clone(),
-            None if label == "MICROPHONE" => "You".into(),
-            None if label == "SYSTEM" => "Them".into(),
-            None if label == "UNKNOWN" => "Unknown speaker".into(),
-            None if raw => format!("Speaker {number}"),
-            None => label.into(),
-        };
-        out.push((label.to_string(), name));
-    }
-    out
+/// The name that the app shows for each label of the file (people.rs, D106).
+fn speaker_names(turns: &[library::Turn], map: &[people::Named]) -> Vec<(String, String)> {
+    people::speakers(turns, map).into_iter().flat_map(|s| s.labels.into_iter().map(move |label| (label, s.display.clone()))).collect()
 }
 
 /// Cut at the ends of lines into parts of at most `PART_CHARS` characters. A line that is
@@ -370,9 +352,12 @@ mod tests {
 
     #[test]
     fn speakers_have_the_names_of_the_meeting_view() {
-        let turns = library::parse_transcript("[SPEAKER_1 0:00] a\n[Daniel Okafor 0:01] b\n[MICROPHONE 0:02] c\n[SPEAKER_0 0:03] d\n[UNKNOWN 0:04] e\n[SYSTEM 0:05] f\n");
-        let names = speaker_names(&turns, &[("SPEAKER_0".into(), "Maya Chen".into())]);
-        assert_eq!(names.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["Speaker 1", "Daniel Okafor", "You", "Maya Chen", "Unknown speaker", "Them"]);
+        let call = "[SPEAKER_0 0:00] [MICROPHONE] we start with the plan\n[SPEAKER_2 0:05] [SYSTEM] yes, and the dates\n[SYSTEM 0:09] that is all\n[MICROPHONE 0:12] thanks\n";
+        let map = [people::Named { label: "SPEAKER_2".into(), name: "Daniel Okafor".into(), source: people::Source::User }];
+        let names = speaker_names(&library::parse_transcript(call), &map);
+        for (label, name) in [("SPEAKER_0", "You"), ("MICROPHONE", "You"), ("SPEAKER_2", "Daniel Okafor"), ("SYSTEM", "Daniel Okafor")] {
+            assert!(names.contains(&(label.into(), name.into())), "{label}: {names:?}");
+        }
     }
 
     #[test]

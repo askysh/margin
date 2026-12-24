@@ -79,7 +79,7 @@ fn store_path() -> PathBuf {
 }
 
 /// Says that the wall started, beside `folders.json` and not in it.
-fn marker_path() -> PathBuf {
+pub fn marker_path() -> PathBuf {
     paths::state_dir().join("wall")
 }
 
@@ -151,7 +151,8 @@ pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T
     Ok(out)
 }
 
-/// Reset. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
+/// Reset. Call it while the marker is still there: when `folders.json` is gone, only the
+/// marker says that the wall is on. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
 /// with no Claude account and no rule. A reset must not open a folder to an account.
 pub fn reset(keep_meetings: bool) {
     let _one = editing();
@@ -415,11 +416,17 @@ fn check_free(store: &Store, own_id: &str, name: &str) -> Result<(), String> {
 }
 
 /// A folder must be a real directory in the meetings folder. A link would put its meetings,
-/// and what an account can read, somewhere else.
+/// and what an account can read, somewhere else. Margin's own files are not in it: the job
+/// records there name the people of the meetings of every folder (D105).
 pub fn real_dir(dir: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("Couldn't open the folder “{}”: {e}", file_name(dir)))?;
     if !meta.is_dir() || crate::fsutil::is_link(&meta) {
         return Err(format!("“{}” in your meetings folder is not a normal folder.", file_name(dir)));
+    }
+    if let (Ok(own), Ok(dir)) = (paths::app_root().canonicalize(), dir.canonicalize()) {
+        if own.starts_with(&dir) || dir.starts_with(&own) {
+            return Err(format!("Margin keeps its own files in “{}”. Choose another name.", file_name(&dir)));
+        }
     }
     Ok(())
 }
@@ -429,7 +436,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn check_color(color: &str) -> Result<String, String> {
-    COLORS.contains(&color).then(|| color.to_string()).ok_or_else(|| format!("Unknown colour {color}"))
+    COLORS.contains(&color).then(|| color.to_string()).ok_or_else(|| format!("Unknown color {color}"))
 }
 
 /// Make a folder. A subfolder with this name that is already there is used as it is: after a

@@ -20,6 +20,7 @@
 use crate::connections::{self, Connection, Program};
 use crate::folders::{self, Place};
 use crate::library::{self, MeetingSummary};
+use crate::people::Source;
 use crate::{paths, placement, processing, wall};
 use std::collections::HashMap;
 use std::fs::{File, Metadata};
@@ -59,7 +60,7 @@ pub struct Listed {
     /// name of its file.
     pub id: String,
     pub summary: MeetingSummary,
-    /// The speakers with a name (`speaker_map`).
+    /// The speakers with a sure name in `speaker_map`. A guess is not one of the people.
     named: Vec<String>,
 }
 
@@ -195,7 +196,7 @@ impl Shelf {
             return None;
         }
         let summary = library::summarize_text(path, &head)?;
-        let named = library::speaker_map(&library::frontmatter(&head).0).into_iter().filter(|(label, name)| label != name).map(|(_, name)| name).collect();
+        let named = library::speaker_map(&library::frontmatter(&head).0).into_iter().filter(|n| n.label != n.name && n.source != Source::Guess).map(|n| n.name).collect();
         Some(Listed { id: self.id_of(path)?, summary, named })
     }
 
