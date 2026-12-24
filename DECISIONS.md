@@ -1693,6 +1693,38 @@ come after D102, in their own section. The other numbers stay reserved for pull 
     that core rejects, and core transcribes that range after Stop.
   - Margin copies the group target, because core keeps it `pub(crate)`.
 
+## The logo (0.0.13)
+
+### D103. The mark is "D3, Fading M": a margin line and a sound that becomes an M
+- New fact: the owner does not like the app icon and the menu bar icon, and asked for
+  better and simpler ones. The old mark had a waveform, a margin rule, loops of handwriting
+  and ruled lines. It lost its detail at small sizes.
+- Options: four directions, A to D. The owner chose the direction D and saw four versions
+  of it, D1 to D4.
+- Pick: **D3**. The green line is the margin. The stroke is a sound that becomes an M. It
+  keeps the idea of sound that meets the margin, reads as an M, and stays clear at 16 px.
+- The app icon shows the mark at 56 % of the width of its body, with no ruled lines. The
+  body, its shape and its shadow stay on the macOS icon grid.
+- `scripts/make-icons.swift` has three drawings of the mark: the master, a small one for
+  the menu bar and for icons with a body under 48 px, and one for the 16 px icon. The small
+  ones have a higher second arch, so the M keeps its legs. The margin line sits on whole
+  pixels.
+- The menu bar icon stays a template image, in both states. macOS then colours it for a
+  light, dark or tinted menu bar. The options for the red dot of a recording:
+  - (a) Draw it in the image. A template image has no colour, so the image must stop being
+    a template. Margin must then follow the colour of the menu bar by itself. That colour
+    depends on the wallpaper, not only on light or dark mode.
+  - (b) Draw a dot in the template. It works everywhere, but it is black or white.
+  - (c) Put the dot in the text next to the icon, before the time. AppKit lets one
+    character have its own colour.
+  - Pick: **(c)**. The dot is red on every menu bar, the mark keeps the system colour, and
+    the time keeps its text, font and colour.
+- The Windows tray shows the icon with its light body, so no dark stroke is on a dark
+  taskbar. Margin now takes the file drawn for the display scale (16, 20, 24, 32 or 48 px).
+  Before, Windows made one 32 px file smaller.
+- Not tested: the red dot in the real menu bar, and the new tray files on a Windows PC. The
+  images were examined on light, dark and tinted backgrounds.
+
 ## Ported from pull request 25 (0.0.12)
 
 Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
