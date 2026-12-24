@@ -30,6 +30,15 @@ pub struct JobView {
     /// When the recording started and stopped, and when processing ended (D58).
     #[serde(flatten)]
     pub times: JobTimes,
+    /// Set for a recording that the user added (added.rs), not for one that Margin made.
+    pub added: Option<AddedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AddedView {
+    /// The file name of the source. It stands in for the title until there is one.
+    pub name: String,
+    pub note: bool,
 }
 
 /// The times in core's job record that Margin shows (D58). RFC 3339, or None when the
@@ -371,10 +380,12 @@ fn quit_message(titles: &[Option<String>]) -> String {
 }
 
 pub fn job_views() -> Vec<JobView> {
+    let added = crate::added::desk().ledger();
     jobs::display_jobs(Some(30), true)
         .into_iter()
         .map(|j| JobView {
             times: JobTimes::of(&j),
+            added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
             title: shown_title(&paths::drafts_dir(), &j.id, j.title),
             id: j.id,
@@ -540,7 +551,7 @@ fn finish(job: &JobView, announce: bool) {
         // Settings → "Keep audio": a good moment to drop audio that is now too old.
         std::thread::spawn(|| corecfg::audio_cleanup(&corecfg::load()));
         events::notify(events::Notice {
-            title: "Meeting ready".into(),
+            title: if job.added.as_ref().is_some_and(|a| a.note) { "Note ready" } else { "Meeting ready" }.into(),
             body: format!("“{}” is transcribed and saved.", job.title.as_deref().unwrap_or("Your meeting")),
             meeting: Some(output.to_string()),
             call_app: None,

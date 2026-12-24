@@ -68,6 +68,8 @@ pub struct MeetingDetail {
     /// One or two sentences when the audio of the meeting was not recorded in full, made
     /// from the `recording_health` frontmatter (capturenotice.rs, D99).
     pub capture_notice: Option<String>,
+    /// The file name of a recording that the user added (set by the command, D108).
+    pub added_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -444,7 +446,8 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         transcript,
         speakers,
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
-        has_audio: path.with_extension("wav").exists(),
+        has_audio: recording_beside(path).is_some(),
+        added_from: None,
         action_items,
         summarizing: false,
         times: None,
@@ -584,12 +587,12 @@ fn task_at(fm: &serde_yaml::Value, body: &str, index: usize, task: &str) -> bool
 /// The recording next to a meeting file, if there is one.
 pub fn audio_path(path: &Path) -> Result<PathBuf, String> {
     ensure_inside_output(path)?;
-    let wav = path.with_extension("wav");
-    if wav.is_file() {
-        Ok(wav)
-    } else {
-        Err("This meeting has no recording.".into())
-    }
+    recording_beside(path).ok_or_else(|| "This meeting has no recording.".into())
+}
+
+/// A recording from Margin is a WAV. An added one keeps its own type (audiofile.rs).
+fn recording_beside(path: &Path) -> Option<PathBuf> {
+    crate::audiofile::STORED.iter().map(|ext| path.with_extension(ext)).find(|p| p.is_file())
 }
 
 /// Only touch files under the configured output folder.
@@ -911,6 +914,12 @@ pub fn trash(path: &Path) -> Result<(), String> {
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
+    // Core's list has WAV and MOV only.
+    for audio in crate::audiofile::STORED.iter().map(|ext| path.with_extension(ext)) {
+        if audio.is_file() && !items.contains(&audio) {
+            items.push(audio);
+        }
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
@@ -1396,6 +1405,8 @@ mod tests {
         let mine = [
             "2026-11-10-call.md",
             "2026-11-10-call.wav",
+            // An added recording keeps its own type (D108).
+            "2026-11-10-call.m4a",
             ".2026-11-10-call.md.pre-resummarize.1784000001.bak",
             ".2026-11-10-call.md.pre-resummarize.1784000002000000000.bak",
         ];
@@ -1403,6 +1414,7 @@ mod tests {
             ".2026-11-10-call-2.md.pre-resummarize.1784000001.bak",
             ".2026-11-10-call.md.pre-resummarize.x.bak",
             "2026-11-10-call-2.md",
+            "2026-11-10-call-2.m4a",
         ];
         for f in mine.iter().chain(&others) {
             std::fs::write(dir.join(f), "x").unwrap();

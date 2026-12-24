@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod added;
 mod applespeech;
 mod audio;
+mod audiofile;
 mod calendar_access;
 mod calendar_watch;
 mod calldetect;
@@ -25,6 +27,7 @@ mod extras;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;
+mod keepaudio;
 mod library;
 mod logs;
 mod models;
@@ -42,6 +45,7 @@ mod power;
 mod prefs;
 mod processing;
 mod recorder;
+mod recordingname;
 mod reset;
 mod rolling;
 mod screenshare;
@@ -128,6 +132,7 @@ fn main() {
             notify::init(&handle);
             shortcut::refresh(&handle);
             summaries::recover_notes_drafts();
+            added::recover();
             processing::spawn_watcher();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
@@ -206,6 +211,7 @@ fn main() {
             commands::tauri_cmds::diagnostics_text,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
+            commands::tauri_cmds::add_recordings,
             commands::tauri_cmds::save_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,

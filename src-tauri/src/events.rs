@@ -32,6 +32,9 @@ pub const OPEN_LIVE: &str = "open-live";
 /// itself sends it, so the person sees why while the chip is the only window.
 pub const SHOW_MAIN: &str = "__show-main";
 
+/// "Add a Recording…" in a menu: bring the window forward and open its file dialog.
+pub const ADD_RECORDING: &str = "add-recording";
+
 /// A system notification for the host to show (the QA bridge only queues it).
 pub const NOTIFY: &str = "notify";
 
