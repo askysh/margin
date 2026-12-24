@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 const PAGE: usize = 50;
 const SEARCH_PAGE: usize = 20;
+const MAX_QUERY: usize = 300;
 /// Characters in one part of a meeting.
 const PART_CHARS: usize = 20_000;
 
@@ -147,6 +148,10 @@ impl Tools {
 
     fn search(&mut self, shelf: &Shelf, arguments: &Value) -> Answer {
         let query = text(arguments, "query")?.map(str::trim).filter(|q| !q.is_empty()).ok_or("Give a query.")?;
+        // A typo pass compares each word with every word of the folder.
+        if query.chars().count() > MAX_QUERY {
+            return Err("The query is too long. Use a few words.".into());
+        }
         let listed = shelf.meetings(&mut self.cache);
         let meetings_only: Vec<MeetingSummary> = listed.iter().map(|m| m.summary.clone()).collect();
         let results = library::search_with(&meetings_only, query, &|m| shelf.text(&m.path));

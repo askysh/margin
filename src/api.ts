@@ -421,8 +421,8 @@ export interface ClaudeLink {
   /** The account of the folder at the click. */
   account: string;
   last_read: string | null;
-  /** False when the entry is gone from the program's settings. */
-  entry: boolean;
+  /** Why the program gets nothing, although Margin has the record. */
+  problem: string | null;
 }
 
 export interface ConnectState {

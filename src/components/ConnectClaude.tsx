@@ -79,7 +79,7 @@ export function ConnectClaude({ folder, hasAccount, unsaved, notify }: { folder:
                 <span>
                   <strong>Connected to {NAMES[program]}</strong> ({program === "code" ? link.account : "whoever is signed in there"})
                   <span className="folder-help">{lastRead(link.last_read)}</span>
-                  {!link.entry && <span className="folder-help folder-warn" role="alert">The entry is gone from the settings of {NAMES[program]}. Disconnect, then connect again.</span>}
+                  {link.problem && <span className="folder-help folder-warn" role="alert">{link.problem}</span>}
                 </span>
                 <button type="button" className="link-btn" onClick={() => disconnect(link.id)}>Disconnect</button>
               </div>

@@ -202,7 +202,7 @@ fn claude_code_gets_an_entry_for_one_folder_and_loses_it_with_the_account() {
     assert_eq!(s.entries(&s.base.join("home/.claude-home/.claude.json")), Value::Null, "the other account has nothing");
 
     let link = s.link(&s.work, "code");
-    assert!(link["account"].as_str().unwrap().contains(WORK) && link["last_read"].is_null() && link["entry"] == true, "{link}");
+    assert!(link["account"].as_str().unwrap().contains(WORK) && link["last_read"].is_null() && link["problem"].is_null(), "{link}");
     let entry = s.work_entries()["margin-work"].clone();
     let (error, text) = s.start(&entry);
     assert!(!error && text.contains("Pricing review") && !text.contains("Garden"), "{text}");
@@ -240,6 +240,35 @@ fn claude_code_gets_an_entry_for_one_folder_and_loses_it_with_the_account() {
         assert_eq!(s.work_entries(), json!({}), "{end}");
         assert!(s.connections().is_empty(), "{end}");
         assert!(s.start(&entry).0, "{end}");
+    }
+}
+
+/// A copy of the entry in the config of another account: a copied config folder, or an
+/// import from Claude Desktop. Margin then gives the connection nothing.
+#[test]
+fn a_copy_of_the_entry_in_another_config_closes_the_connection() {
+    let s = Sandbox::new("copy");
+    for program in ["code", "desktop"] {
+        s.connect(&s.work, program);
+        let file = if program == "code" { s.base.join("home/.claude-work/.claude.json") } else { s.desktop_file() };
+        let entry = s.entries(&file)["margin-work"].clone();
+        assert!(!s.start(&entry).0, "{program}");
+        for (at, settings) in [
+            ("home/.claude-home/.claude.json", json!({ "mcpServers": { "other-name": entry } })),
+            ("home/.claude.json", json!({ "projects": { "/somewhere": { "mcpServers": { "margin-work": entry } } } })),
+        ] {
+            let at = s.base.join(at);
+            let before = std::fs::read(&at).ok();
+            std::fs::write(&at, settings.to_string()).unwrap();
+            assert!(s.start(&entry).0, "{program}: {}", at.display());
+            assert!(s.link(&s.work, program)["problem"].as_str().is_some_and(|p| p.contains("another Claude config")), "{program}");
+            match before {
+                Some(bytes) => std::fs::write(&at, bytes).unwrap(),
+                None => std::fs::remove_file(&at).unwrap(),
+            }
+            assert!(!s.start(&entry).0, "{program}");
+        }
+        s.call("disconnect_claude", json!({ "connection": s.link(&s.work, program)["id"] }));
     }
 }
 

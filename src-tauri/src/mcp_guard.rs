@@ -103,33 +103,43 @@ pub fn open(connection_id: &str) -> Result<Shelf, &'static str> {
     if crate::fsutil::same_dir(&dir, &store.dir(&root, &Place::Hidden).map_err(|_| "no hidden folder")?) {
         return Err("the folder is the directory of the hidden meetings");
     }
-    if signed_in_elsewhere(&connection) {
-        return Err("Claude Code is signed in to another account in the config folder of this connection");
+    if let Some(doubt) = doubt(&store, &connection) {
+        return Err(doubt);
+    }
+    if runs_elsewhere(&connection) {
+        return Err("the entry runs under another config folder");
     }
     let leaving = placement::waiting().into_iter().filter(|(_, place)| *place != Place::Folder(folder.id.clone())).map(|(file, _)| file).collect();
     Ok(Shelf { folder: folder.name.clone(), connection, dir, leaving })
 }
 
+/// What the Claude settings files say against a connection. The app shows it too.
+///
 /// Claude Code writes who is signed in to `.claude.json` of its config folder. The field is
-/// not documented, so this only closes: when the file names another person, or when the
-/// entry runs under another config folder. The record and the account of the folder stay the
-/// wall.
-fn signed_in_elsewhere(connection: &Connection) -> bool {
-    if connection.program != Program::Code {
-        return false;
+/// not documented, so it only closes, when it names another person. The record and the
+/// account of the folder stay the wall.
+pub fn doubt(store: &folders::Store, connection: &Connection) -> Option<&'static str> {
+    if connections::entry_elsewhere(store, connection) {
+        return Some("The entry is also in another Claude config.");
     }
-    let own = connection.config_dir.as_deref().map(PathBuf::from);
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let ran_from = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty());
-    if ran_from.is_some_and(|used| real(Path::new(&used)) != real(&own.clone().unwrap_or_else(|| paths::home().join(".claude")))) {
-        return true;
+    if connection.program != Program::Code {
+        return None;
     }
     let file = connections::claude_json(connection.config_dir.as_deref());
-    let Some(json) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return false };
+    let json = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())?;
     let account = &json["oauthAccount"];
     let email = account["emailAddress"].as_str().is_some_and(|e| !e.eq_ignore_ascii_case(&connection.email));
     let org = matches!((account["organizationUuid"].as_str(), &connection.org_id), (Some(now), Some(then)) if now != then);
-    email || org
+    (email || org).then_some("Claude Code is signed in to another account there.")
+}
+
+/// Claude Code can hand its config folder to the programs it starts. When it does, it must
+/// be the one of the connection.
+fn runs_elsewhere(connection: &Connection) -> bool {
+    let Some(used) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty() && connection.program == Program::Code) else { return false };
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let own = connection.config_dir.as_deref().map_or_else(|| paths::home().join(".claude"), PathBuf::from);
+    real(Path::new(&used)) != real(&own)
 }
 
 /// A meeting file of the folder that passed the checks.

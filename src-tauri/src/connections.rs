@@ -12,7 +12,8 @@
 use crate::folders::{self, Folder, Store};
 use crate::paths;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -88,6 +89,50 @@ pub fn remove(id: &str) -> Result<(), String> {
 /// which keeps the file beside `~/.claude`, not in it.
 pub fn claude_json(config_dir: Option<&str>) -> PathBuf {
     config_dir.map_or_else(paths::home, PathBuf::from).join(".claude.json")
+}
+
+/// Every config folder of Claude Code that Margin knows: the default one (`None`),
+/// `~/.claude` when it has a file of its own, `~/.claude-*`, and those of the folders and the
+/// settings.
+pub fn claude_dirs(store: &Store) -> Vec<Option<String>> {
+    let mut dirs: Vec<String> = std::fs::read_dir(paths::home())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n == ".claude" || n.starts_with(".claude-")) && e.path().join(".claude.json").is_file())
+        .map(|e| e.path().display().to_string())
+        .collect();
+    dirs.extend(store.folders.iter().filter_map(|f| f.claude.as_ref()?.config_dir.clone()));
+    dirs.extend(store.claude_dirs.iter().cloned());
+    dirs.sort();
+    dirs.dedup();
+    std::iter::once(None).chain(dirs.into_iter().map(Some)).collect()
+}
+
+/// The MCP entries of a Claude Code settings file, of every scope: the project (`None` for
+/// the user scope), the name and the entry.
+pub fn entries(settings: &Value) -> Vec<(Option<&str>, &str, &Value)> {
+    fn of<'a>(project: Option<&'a str>, servers: &'a Value) -> impl Iterator<Item = (Option<&'a str>, &'a str, &'a Value)> {
+        servers.as_object().into_iter().flatten().map(move |(name, entry)| (project, name.as_str(), entry))
+    }
+    let projects = settings["projects"].as_object().into_iter().flatten();
+    of(None, &settings["mcpServers"]).chain(projects.flat_map(|(project, at)| of(Some(project.as_str()), &at["mcpServers"]))).collect()
+}
+
+/// True when an entry with this connection's id is in a Claude Code config that is not its
+/// own: a copy of a config folder, or an import from Claude Desktop. Another account could
+/// then read the folder.
+pub fn entry_elsewhere(store: &Store, connection: &Connection) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let own = (connection.program == Program::Code).then(|| real(&claude_json(connection.config_dir.as_deref())));
+    claude_dirs(store).iter().any(|dir| {
+        let file = claude_json(dir.as_deref());
+        if Some(real(&file)) == own {
+            return false;
+        }
+        let Some(settings) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return false };
+        entries(&settings).iter().any(|(_, _, entry)| entry["args"].as_array().is_some_and(|a| a.iter().any(|a| a.as_str() == Some(connection.id.as_str()))))
+    })
 }
 
 pub fn reads_dir() -> PathBuf {

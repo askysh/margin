@@ -15,7 +15,7 @@
 
 use crate::connections::{self, Connection, Program};
 use crate::folders::{self, ClaudeChoice};
-use crate::{fsutil, jsonedit, mcp, paths, wall};
+use crate::{fsutil, jsonedit, mcp, mcp_guard, paths, wall};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::io::Read;
@@ -36,8 +36,8 @@ pub struct Link {
     /// The account of the folder at the click.
     pub account: String,
     pub last_read: Option<String>,
-    /// False when the entry is gone from the program's settings.
-    pub entry: bool,
+    /// Why the program gets nothing, although the record is there.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,7 +62,10 @@ pub fn state(folder_id: &str) -> Result<State, String> {
             id: c.id.clone(),
             account: folder.claude.as_ref().map(|a| wall::label(&a.email, a.org_name.as_deref())).unwrap_or_default(),
             last_read: connections::last_read(&c.id),
-            entry: entry_of(c).is_some(),
+            problem: match mcp_guard::doubt(&store, c) {
+                Some(doubt) => Some(format!("{doubt} Margin gives it nothing. Disconnect, then connect again.")),
+                None => entry_of(c).is_none().then(|| "The entry is gone from Claude's settings. Disconnect, then connect again.".to_string()),
+            },
         });
         ProgramState { installed, link }
     };
@@ -392,45 +395,17 @@ fn is_minutes(name: &str, entry: &Value) -> bool {
     !margin && (name.eq_ignore_ascii_case("minutes") || words.iter().any(|w| w.contains("minutes-mcp")))
 }
 
-/// Every config folder of Claude Code that Margin knows: the default one, `~/.claude-*`, and
-/// the ones of folders and settings.
-fn code_dirs() -> Vec<Option<String>> {
-    let store = folders::load();
-    let mut dirs: Vec<String> = std::fs::read_dir(paths::home())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".claude-")) && e.path().join(".claude.json").is_file())
-        .map(|e| e.path().display().to_string())
-        .collect();
-    dirs.extend(store.folders.iter().filter_map(|f| f.claude.as_ref()?.config_dir.clone()));
-    dirs.extend(store.claude_dirs);
-    dirs.sort();
-    dirs.dedup();
-    std::iter::once(None).chain(dirs.into_iter().map(Some)).collect()
-}
-
 fn find_old() -> Vec<Found> {
     let mut found = Vec::new();
-    let add = |found: &mut Vec<Found>, servers: &Map<String, Value>, program, config_dir: &Option<String>, project: Option<&String>| {
-        for (name, _) in servers.iter().filter(|(name, entry)| is_minutes(name, entry)) {
-            found.push(Found { program, config_dir: config_dir.clone(), project: project.cloned(), name: name.clone() });
-        }
-    };
-    for dir in code_dirs() {
-        let Ok(Some(text)) = read_text(&connections::claude_json(dir.as_deref())) else { continue };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
-        if let Some(servers) = value["mcpServers"].as_object() {
-            add(&mut found, servers, Program::Code, &dir, None);
-        }
-        for (project, settings) in value["projects"].as_object().into_iter().flatten() {
-            if let Some(servers) = settings["mcpServers"].as_object() {
-                add(&mut found, servers, Program::Code, &dir, Some(project));
-            }
+    for config_dir in connections::claude_dirs(&folders::load()) {
+        let Ok(Some(text)) = read_text(&connections::claude_json(config_dir.as_deref())) else { continue };
+        let Ok(settings) = serde_json::from_str::<Value>(&text) else { continue };
+        for (project, name, _) in connections::entries(&settings).into_iter().filter(|(_, name, entry)| is_minutes(name, entry)) {
+            found.push(Found { program: Program::Code, config_dir: config_dir.clone(), project: project.map(String::from), name: name.to_string() });
         }
     }
-    if let Ok(servers) = desktop_servers() {
-        add(&mut found, &servers, Program::Desktop, &None, None);
+    for (name, _) in desktop_servers().unwrap_or_default().iter().filter(|(name, entry)| is_minutes(name, entry)) {
+        found.push(Found { program: Program::Desktop, config_dir: None, project: None, name: name.clone() });
     }
     found
 }
