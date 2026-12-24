@@ -757,16 +757,46 @@ await check("a calendar meeting: names from addresses, a long title, the length 
 await check("each speaker has a colour, and a rename offers the people of the meeting (D112)", async () => {
   const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
   const tones = async () => (await page.locator(".chip").evaluateAll((all) => all.map((c) => c.className.match(/tone-\w+/)?.[0]))).join(", ");
-  assert((await tones()) === "tone-1, tone-3, tone-unsure", `chip colours: ${await tones()}`);
+  // The UNKNOWN lines speak second and take no colour.
+  assert((await tones()) === "tone-1, tone-2, tone-unsure", `chip colours: ${await tones()}`);
+  const edge = (name) => page.locator(".chip", { hasText: name }).evaluate((c) => [getComputedStyle(c).borderTopStyle, getComputedStyle(c).cursor, c.title].join(" / "));
+  assert((await edge("Speaker 1")) === "solid / pointer / Name this speaker", `chip: ${await edge("Speaker 1")}`);
   await page.locator(".chip", { hasText: "Speaker 1" }).click();
   const choices = page.getByRole("group", { name: "People in this meeting" });
   assert((await choices.getByRole("button").first().innerText()) === "Daniel Okafor", `choices: ${await choices.innerText()}`);
   assert(!(await choices.innerText()).includes("@"), "a choice is an address");
   assert((await page.locator(".popover input:not([type])").inputValue()) === "", "a name was chosen for the user");
+  // A click on a person fills the box and moves the focus. It renames nothing.
+  const before = fs.readFileSync(fixture, "utf8");
+  const renames = () => page.evaluate(() => window.__E2E__.calls.filter((c) => c === "rename_speaker").length);
+  const calls = await renames();
+  const state = () => page.evaluate(() => `${document.querySelector(".popover input:not([type])")?.value} / ${document.activeElement?.textContent}`);
   await choices.getByRole("button", { name: "Daniel Okafor" }).click();
+  assert((await state()) === "Daniel Okafor / Rename everywhere", `after a click: ${await state()}`);
+  // The same with the keyboard: Return on a person must not go on to the confirm.
+  await page.locator(".popover input:not([type])").fill("");
+  await choices.getByRole("button", { name: "Daniel Okafor" }).focus();
+  await page.keyboard.press("Enter");
+  assert((await state()) === "Daniel Okafor / Rename everywhere", `after Return: ${await state()}`);
+  await page.waitForTimeout(500);
+  assert((await renames()) === calls && fs.readFileSync(fixture, "utf8") === before, "a choice renamed before the confirm");
+  await page.keyboard.press("Enter");
   await page.locator(".chip", { hasText: "Daniel Okafor" }).waitFor({ timeout: 8000 });
-  assert(fs.readFileSync(fixture, "utf8").includes("[Daniel Okafor 0:00] One."), "one click did not rename");
-  assert((await tones()) === "tone-1, tone-3, tone-unsure", `the rename moved a colour: ${await tones()}`);
+  assert((await renames()) === calls + 1 && fs.readFileSync(fixture, "utf8").includes("[Daniel Okafor 0:00] One."), "the confirm did not rename");
+  assert((await tones()) === "tone-1, tone-2, tone-unsure", `the rename moved a colour: ${await tones()}`);
+});
+await check("a click on the empty paper below the notes puts the caret at their end (D112)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
+  const notes = page.getByLabel("Your notes");
+  await notes.fill("first line");
+  await notes.evaluate((e) => (e.setSelectionRange(0, 0), e.blur()));
+  const box = await notes.boundingBox();
+  const col = await page.locator(".notes-col").boundingBox();
+  // Well below the last ruled line, above the Ask bar.
+  await page.mouse.click(col.x + 120, Math.min(box.y + box.height + 90, col.y + col.height - 90));
+  await page.keyboard.type(", and more");
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  assert(fs.readFileSync(fixture, "utf8").includes("first line, and more"), "the text did not go to the end of the notes");
 });
 await check("rename the meeting from its title", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
