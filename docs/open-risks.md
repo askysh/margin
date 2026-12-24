@@ -91,6 +91,15 @@ The state column uses only what the decisions, the issue texts and the field log
 | D53 | Not checked: VoiceOver, reduced motion, a second display and a real call app. | Open. |
 | D54 | Screen-share hiding: not checked for the recording chip, macOS 14 and 15, and a real call app. | Open. |
 
+## Added recordings
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D108 | The Opus decoder (`ropus`) is young and has one author. | Open. Its version is in the lock. The tests compare the sound, and damaged packets did not stop it. |
+| D108 | A voice note was not tried from a real messaging app, or on a Mac. | Open. The test files come from libopus. |
+| D108 | Not tested: a real iPhone and Android phone, a cloud folder with files that are not downloaded, and the drop in the real window. | Open. |
+| D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* corrects it. |
+
 ## Windows
 
 | Decision | Risk or open measurement | State today |

@@ -9,6 +9,19 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Add a recording*: drop audio files on the window, or choose them from Home, from the menu
+  of the Record button or from the menu bar. Margin takes m4a, mp3, wav, aac and Opus files
+  (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. It
+  copies the file and never changes the original. The meeting has the date of the recording,
+  and the file name as its title when a person wrote that name. The same recording again
+  opens the first one. Apple Lossless needs ffmpeg on the computer. Margin says so when it is
+  not there (D108).
+- An added recording under 3 minutes becomes a Note: the title, the words and the action
+  items, with no speakers. *More* → *Turn into a meeting* makes it again with speakers
+  (D108).
+- *Phone recordings*, in Settings, off by default. Choose a folder in iCloud Drive, Google
+  Drive, OneDrive or Dropbox. While Margin runs, it adds each new recording in that folder
+  once. The file stays in the folder. Settings has the steps for iPhone and Android (D108).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The

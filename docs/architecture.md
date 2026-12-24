@@ -43,6 +43,7 @@ the meeting. It is longer when one side of a call speaks little. A "meeting file
 | **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it gets at most 20 s to finish one piece). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
 | **Calendar watcher** (`calendar_watch.rs`) | The app, at launch, on macOS only. | Quit. | Every 30 s, when setup is done, nothing records and Settings → Recording → "Start notes from my calendar" is on, it asks core for the events that start within a minute or started up to 5 minutes ago (`schedule_events`). | One offer for each event: the `calendar-upcoming` event, and a notification with Start notes. It records nothing until the click (D67). |
+| **Phone folder thread** (`inbox.rs`) | The app, at launch. It sleeps while Settings → Phone recordings is off. | Quit. | Every 10 s, while nothing records: the names, sizes and times in the folder that the user chose. It opens a file only to add it (D108). | A copy of each new file, as in "An added recording" (section 4). Nothing in the folder. |
 | **`calendar-events`** (core's helper) | Core, when the watcher, the first rolling piece or the worker asks for events. The helper is a short-lived child process. Core stops it after 3 s. | When it prints the events. | The calendar, through EventKit. When Margin gives it an event, only the file in `state/calendar-replay/` (D105). | JSON lines on stdout. It never asks for access. |
 | **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
 | **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. The audio decode role runs on every platform. The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
@@ -70,7 +71,7 @@ Facts that the table does not show:
 | Part | Owns | Where |
 |---|---|---|
 | **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `drafts/`, `state/`. |
-| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
+| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/added/` (the added recordings by content, and the phone folder's list of files it leaves alone, D108), `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
 | **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
@@ -175,6 +176,26 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    transcript, shown as the draft transcript, D44), and `drafts/<job>.title` when the
    title changed after the first piece started, or `drafts/<job>.untitled` when there was none.
 8. `processing::spawn_worker` starts the worker if none runs.
+
+### An added recording (`added::Desk::add`, D108)
+
+There is no Start and no Stop. For each file, one at a time:
+
+1. `audiofile::check` reads the header. A file that cannot work ends here with a sentence.
+2. Margin copies the file to `state/added/<id>.part` and takes the SHA-256 of what it reads.
+   When the size or the time of the source changed during the copy, the copy goes.
+3. The SHA-256 is compared with `state/added/added.json`. A known one ends here.
+4. Margin writes the entry to that file, moves the copy to `state/jobs/added-<id>.<type>`,
+   queues the job with core's `enqueue_capture_job`, and writes the job id to the entry. The
+   job has the date of the recording and no finish time, so no view speaks of *Stop*.
+5. `processing::spawn_worker` starts the worker if none runs.
+
+At launch, before the job watcher starts, `added::recover` deletes the `.part` files. It
+queues an entry that has its copy and no job, and forgets an entry that has neither.
+
+A recording under 3 minutes is queued as core's memo type, a Note. The worker then skips the
+speakers. `voicenote::to_meeting` sets the job of a Note to the meeting type and queues it
+again. `drafts/<job>.before.md` keeps the old file until the meeting is ready.
 
 ### The worker (`processing::run_worker_mode`)
 

@@ -47,6 +47,8 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     if recorder.is_recording() {
         return Err("Stop the recording before resetting.".into());
     }
+    // No recording can be added while the state goes away.
+    let _no_adding = crate::added::hold();
     if minutes_core::jobs::worker_active() || !minutes_core::jobs::active_jobs().is_empty() {
         return Err("A meeting is still being processed. Try again when it finishes.".into());
     }
@@ -80,8 +82,8 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         for md in library::meeting_files_in(&root.join("archive")) {
             add_meeting(md, &mut items);
         }
-        for f in files_with_ext(&root.join("failed-captures"), "wav") {
-            items.push(f);
+        for ext in crate::audiofile::STORED {
+            items.extend(files_with_ext(&root.join("failed-captures"), ext));
         }
         items.extend(orphaned_audio.iter().cloned());
         items.sort();
@@ -138,7 +140,7 @@ fn job_audio() -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "wav") {
+            } else if p.extension().is_some_and(|x| crate::audiofile::STORED.iter().any(|ext| x == *ext)) {
                 out.push(p);
             }
         }

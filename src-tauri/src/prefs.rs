@@ -32,6 +32,10 @@ pub struct Prefs {
     /// transcript or stops the app (win.rs `whisper_on_cpu`). Stored inverted so a missing
     /// key means the graphics card is used.
     pub no_gpu: bool,
+    /// Phone recordings (inbox.rs): the folder that the user chose, and the switch. The
+    /// folder stays when the switch goes off, so Settings can offer it again.
+    pub phone_folder: Option<String>,
+    pub phone_inbox: bool,
 }
 
 /// The preferences the UI can change.

@@ -376,6 +376,7 @@ pub mod ops {
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
+        detail.added_from = processing::job_for(&p).and_then(|j| crate::added::desk().ledger().for_job(&j.id).map(|e| e.name.clone()));
         if let Some(title) = processing::typed_title_for(&p) {
             detail.summary.title = title;
         }
@@ -384,6 +385,31 @@ pub mod ops {
             detail.notes = notes;
         }
         Ok(detail)
+    }
+
+    /// Add audio files as meetings or Notes (added.rs). One answer for each file.
+    pub fn add_recordings(paths: Vec<String>) -> Res<Vec<crate::added::Outcome>> {
+        if !models::ready_to_record(&corecfg::load()) {
+            return Err("The speech models aren't downloaded yet. Open Settings → Transcription.".into());
+        }
+        Ok(crate::added::add_all(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>()))
+    }
+
+    /// Transcribe a Note again as a meeting with speakers. Returns the job id.
+    pub fn note_to_meeting(path: String) -> Res<String> {
+        crate::voicenote::to_meeting(Path::new(&path))
+    }
+
+    pub fn phone_inbox() -> Res<crate::inbox::Status> {
+        Ok(crate::inbox::status())
+    }
+
+    pub fn phone_inbox_on(folder: String, add_existing: Option<bool>) -> Res<crate::inbox::Answer> {
+        crate::inbox::turn_on(Path::new(&folder), add_existing)
+    }
+
+    pub fn phone_inbox_off() -> Res<crate::inbox::Status> {
+        crate::inbox::turn_off()
     }
 
     pub fn save_notes(path: String, notes: String) -> Res<()> {
@@ -632,6 +658,11 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
+        "add_recordings" => out(ops::add_recordings(arg(a, "paths")?)),
+        "note_to_meeting" => out(ops::note_to_meeting(arg(a, "path")?)),
+        "phone_inbox" => out(ops::phone_inbox()),
+        "phone_inbox_on" => out(ops::phone_inbox_on(arg(a, "folder")?, arg(a, "addExisting")?)),
+        "phone_inbox_off" => out(ops::phone_inbox_off()),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
@@ -717,6 +748,11 @@ pub mod tauri_cmds {
     cmd!(diagnostics_text(job_id: String) -> Option<String>);
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
+    cmd!(add_recordings(paths: Vec<String>) -> Vec<crate::added::Outcome>);
+    cmd!(note_to_meeting(path: String) -> String);
+    cmd!(phone_inbox() -> crate::inbox::Status);
+    cmd!(phone_inbox_on(folder: String, add_existing: Option<bool>) -> crate::inbox::Answer);
+    cmd!(phone_inbox_off() -> crate::inbox::Status);
     cmd!(save_notes(path: String, notes: String) -> ());
     cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());

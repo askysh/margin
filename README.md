@@ -83,6 +83,16 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     the summary fill in when they are done. Your notes stay editable the whole time.
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
+- **Add a recording.** Drop an audio file on the window, or choose *Add a recording* on
+  Home or in the menu of the Record button. Margin takes m4a, mp3, wav, aac and Opus files
+  (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. Apple Lossless needs
+  [ffmpeg](https://ffmpeg.org). Margin copies the file and never changes the original. The
+  meeting has the date of the recording.
+  - A recording under 3 minutes becomes a Note: the words and the action items, with no
+    speakers. *More* → *Turn into a meeting* adds the speakers.
+  - **Phone recordings** (Settings, off by default) adds each new recording from a folder in
+    iCloud Drive, Google Drive, OneDrive or Dropbox. The recording passes through that
+    service, and Margin transcribes it on your computer.
 - **The meeting.** Edit your notes and the title. Margin saves the notes into the file's
   `## Notes` section and keeps the frontmatter and other sections byte for byte. A title
   edit, a speaker rename or an action-item tick changes only the frontmatter keys it needs.
@@ -118,6 +128,7 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     from screen sharing, open at login.
   - **Recording:** the microphone, stop after silence, call suggestions, starting notes
     from your calendar, the global shortcut, sounds and the recording chip.
+  - **Phone recordings:** the folder that your phone saves recordings to.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
   - **Summaries**, **Voices**, **Permissions**, **Integrations** (an MCP snippet, so

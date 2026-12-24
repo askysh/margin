@@ -36,6 +36,12 @@ regex = "1"
 trash = "5"
 tiny_http = "0.12"
 hound = "3.5"
+# Opus voice notes, which core reads only with ffmpeg (opusfile.rs, DECISIONS.md D108). A
+# Rust port of libopus: no C compiler and no system library.
+ropus = "0.14"
+# The content of an added recording is its identity (added.rs). Already in the lock for
+# minutes-core.
+sha2 = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"

@@ -8,6 +8,7 @@
 //!   margin --dev rolling <wav> [segment-secs] [out.md]   the rolling-transcription prototype
 //!   margin --dev rolling-job <wav> [speed] [--off] [--untitled]   a recording with rolling
 //!                                  transcription, from Start to Complete, with the time after Stop
+//!   margin --dev audio <file> ...  what "Add a recording" says about each file. It adds nothing.
 //!   margin --dev list              list meetings as JSON
 //!   margin --dev rename <md> <label> <name> [--no-voice]
 //!   margin --dev permissions       print permission state
@@ -85,6 +86,18 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             let done = minutes_core::jobs::load_job(&job.id);
             eprintln!("finished in {:.1}s", t.elapsed().as_secs_f32());
             println!("{}", serde_json::to_string_pretty(&done.map(|j| (j.state, j.output_path, j.error))).unwrap());
+            Ok(())
+        }
+        Some("audio") => {
+            let ffmpeg = minutes_core::ffmpeg::resolve_launchable_ffmpeg().is_ok();
+            println!("ffmpeg: {ffmpeg}");
+            for file in args[1..].iter().map(PathBuf::from) {
+                let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                match crate::audiofile::check(&file, &|| ffmpeg) {
+                    Ok(p) => println!("{name}: ok, stored as {}, {:?} s, recorded {:?}", p.stored_as, p.secs, p.recorded_at.map(|t| t.to_rfc3339())),
+                    Err(why) => println!("“{name}” {why}"),
+                }
+            }
             Ok(())
         }
         Some("live-replay") => live_replay(&mut cfg, &args[1..]),

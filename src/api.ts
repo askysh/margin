@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { AddOutcome } from "./added";
 import type { SyncService } from "./sync";
 import { searchResponse } from "./util";
 
@@ -168,6 +169,8 @@ export interface MeetingDetail extends MeetingSummary {
   times: JobTimes | null;
   /** One or two sentences, when the call side was not captured in this meeting. Null when there is nothing to say. */
   capture_notice: string | null;
+  /** The file name of a recording that the user added. Null for one that Margin made. */
+  added_from: string | null;
 }
 
 /** RFC 3339 times from core's job record. A field is null when the record does not have it. */
@@ -201,6 +204,19 @@ export interface Job extends JobTimes {
   draft: string | null;
   /** The user dismissed this failed job, so the sidebar no longer lists it. */
   dismissed: boolean;
+  /** Set for a recording that the user added (D108). */
+  added: { name: string; note: boolean } | null;
+}
+
+/** Settings → Phone recordings (inbox.rs). */
+export interface PhoneInbox {
+  on: boolean;
+  folder: string | null;
+  /** "iCloud Drive", "Google Drive", "OneDrive" or "Dropbox", when the place of the folder says so. */
+  cloud: string | null;
+  waiting: number;
+  problems: { name: string; reason: string }[];
+  paused: string | null;
 }
 
 export interface ModelFile {
@@ -405,6 +421,15 @@ export const api = {
   liveDraft: (jobId: string) => invoke<LiveLine[]>("live_draft", { jobId }),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
   dismissJob: (id: string) => invoke<void>("dismiss_job", { id }),
+  /** Copy audio files into Margin and queue them. The originals are only read. */
+  addRecordings: (paths: string[]) => invoke<AddOutcome[]>("add_recordings", { paths }),
+  /** Transcribe a Note again as a meeting with speakers. Answers with the job id. */
+  noteToMeeting: (path: string) => invoke<string>("note_to_meeting", { path }),
+  phoneInbox: () => invoke<PhoneInbox>("phone_inbox"),
+  /** `question` is the number of recordings from before, when the user must answer first. */
+  phoneInboxOn: (folder: string, addExisting: boolean | null) =>
+    invoke<{ question: number | null; status: PhoneInbox }>("phone_inbox_on", { folder, addExisting }),
+  phoneInboxOff: () => invoke<PhoneInbox>("phone_inbox_off"),
   listMeetings: () => invoke<MeetingSummary[]>("list_meetings"),
   readMeeting: (path: string) => invoke<MeetingDetail>("read_meeting", { path }),
   saveNotes: (path: string, notes: string) => invoke<void>("save_notes", { path, notes }),
