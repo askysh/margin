@@ -4,6 +4,7 @@ import { api } from "../api";
 import { clock } from "../util";
 import { playerSecs } from "../times";
 import { SHOW_IN_FILES } from "../platform";
+import { nextSpeed, playerKey, SKIP_SECS, storedSpeed } from "../playerKeys";
 
 export interface AudioHandle {
   /** Jump to `secs` and play from there. */
@@ -18,7 +19,10 @@ interface Props {
   onTime: (secs: number) => void;
 }
 
-/** A slim player for the meeting's recording: play/pause, time and a scrubber. */
+const SPEED_PREF = "margin.speed";
+
+/** A slim player for the meeting's recording: back, play, forward, time, a scrubber and the
+ * speed (D127). */
 export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({ path, knownSecs, onTime }, ref) {
   const audio = useRef<HTMLAudioElement>(null);
   const [src, setSrc] = useState<string | null>(null);
@@ -26,7 +30,9 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [media, setMedia] = useState(0);
+  const [speed, setSpeed] = useState(() => storedSpeed(readSpeed()));
   const duration = playerSecs(media, knownSecs);
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -51,6 +57,37 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
     },
   }));
 
+  // The handler reads the latest functions, so it is set once.
+  const act = useRef({ toggle: () => {}, skip: (_: number) => {} });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Nothing while Settings covers the meeting, and nothing that another handler took.
+      if (e.defaultPrevented || !root.current || root.current.closest(".shell.is-settings")) return;
+      const at = e.target instanceof HTMLElement ? e.target : document.body;
+      const action = playerKey({
+        key: e.key,
+        modified: e.metaKey || e.ctrlKey || e.altKey || e.shiftKey,
+        repeat: e.repeat,
+        tag: at.tagName.toLowerCase(),
+        type: at instanceof HTMLInputElement ? at.type : "",
+        editable: at.isContentEditable,
+        byKeyboard: at.matches(":focus-visible"),
+        inPopup: !!at.closest("[role=dialog], [role=alertdialog], [role=menu], .popover"),
+      });
+      if (!action) return;
+      e.preventDefault();
+      if (action === "toggle") act.current.toggle();
+      else act.current.skip(action === "back" ? -SKIP_SECS : SKIP_SECS);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    const el = audio.current;
+    if (el) el.playbackRate = el.defaultPlaybackRate = speed;
+  }, [speed, src]);
+
   if (failed) return <p className="player-note">This recording can't be played here. Use {SHOW_IN_FILES} to open it.</p>;
   if (!src) return null;
 
@@ -65,16 +102,34 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
     setTime(t);
     onTime(t);
   };
+  const skip = (secs: number) => {
+    const el = audio.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, Math.min(duration || el.currentTime, el.currentTime + secs));
+    moved();
+  };
+  act.current = { toggle, skip };
+  const faster = () => {
+    const next = nextSpeed(speed);
+    setSpeed(next);
+    try {
+      window.localStorage.setItem(SPEED_PREF, String(next));
+    } catch {
+      // Not saved: the next launch plays at 1×.
+    }
+  };
 
   return (
-    <div className="player">
-      <button className="play-btn" onClick={toggle} aria-label={playing ? "Pause recording" : "Play recording"}>
+    <div className="player" ref={root}>
+      <button className="skip-btn mono" onClick={() => skip(-SKIP_SECS)} aria-label="Back 10 seconds" title="Back 10 seconds (←)">−10</button>
+      <button className="play-btn" onClick={toggle} aria-label={playing ? "Pause recording" : "Play recording"} title={playing ? "Pause (Space)" : "Play (Space)"}>
         {playing ? (
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M3 2h2v8H3zM7 2h2v8H7z" fill="currentColor" /></svg>
         ) : (
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg>
         )}
       </button>
+      <button className="skip-btn mono" onClick={() => skip(SKIP_SECS)} aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">+10</button>
       <span className="player-time mono">{clock(time)} / {clock(duration)}</span>
       <input
         className="scrub"
@@ -90,6 +145,7 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
         aria-label="Position in recording"
         style={{ ["--pos" as string]: duration ? `${Math.min(1, time / duration) * 100}%` : "0%" }}
       />
+      <button className="speed-btn mono" onClick={faster} aria-label={`Playback speed ${speed}×`} title="Playback speed. Click for the next one: 1×, 1.25×, 1.5×, 2×.">{speed}×</button>
       <audio
         ref={audio}
         src={src}
@@ -105,3 +161,11 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
     </div>
   );
 });
+
+function readSpeed(): string | null {
+  try {
+    return window.localStorage.getItem(SPEED_PREF);
+  } catch {
+    return null;
+  }
+}
