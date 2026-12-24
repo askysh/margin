@@ -1,4 +1,4 @@
-// The start page, search and the Trash in the real UI (D116 to D119): headless WebKit and
+// The start page, search and the Trash in the real UI (D120 to D123): headless WebKit and
 // the real backend (`margin --dev serve`) in a sandbox. It needs no audio and no models.
 //
 //   bun run build && (cd src-tauri && cargo build)
@@ -12,7 +12,9 @@
 // none show as missing), and the saved voices (on Windows, core keeps them in the real
 // profile folder whatever the environment says).
 //
-// The Trash step moves a made-up meeting of the sandbox to the Trash of the computer.
+// The Trash step needs the stand-in of trashcan.rs: a debug build with MARGIN_HOME then puts the
+// files in $MARGIN_HOME/trash. Without it the step would fill the Trash of this computer, so
+// the pass skips it. The tests of forget.rs cover the clean-up then.
 import { webkit } from "playwright";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -250,45 +252,51 @@ try {
   check("Hidden is searched when Hidden is chosen", true);
   await page.context().close();
 
-  // The Trash leaves no name in Margin's folder.
-  const gone = meeting("Zebra launch review", 2, "10:00", { people: ["Maya Chen", "Quokka Vendor"], summary: ["The pangolin clause."] });
-  const file = path.join(meetings, gone.file);
-  write(file, demoFile(gone));
-  const full = await pathOf("Zebra launch review");
-  const record = {
-    id: "job-seeded", mode: "meeting", content_type: "meeting", title: gone.title, state: "complete", audio_path: full.replace(/\.md$/, ".wav"), output_path: full,
-    created_at: gone.iso, recording_started_at: gone.iso, recording_finished_at: gone.iso, finished_at: gone.iso, user_notes: "the pangolin clause",
-    calendar_event: { title: "Wombat Invite", start: "2026-01-01 10:00", minutes_until: 0, attendees: ["quokka@example.com"] },
-  };
-  write(path.join(state, "jobs", "archive", "job-seeded.json"), JSON.stringify(record));
-  write(path.join(state, "events.jsonl"), `${JSON.stringify({ v: 1, seq: 1, event_type: "audio.processed", path: full, title: gone.title })}\n`);
-  fs.mkdirSync(path.join(state, "logs"), { recursive: true });
-  fs.appendFileSync(path.join(state, "logs", "margin.log"), `matched calendar event event=Wombat Invite attendees=1\npath=${full}\n`);
-  write(path.join(state, "chat", "all.json"), JSON.stringify({ key: "all", meeting: null, messages: [{ role: "assistant", text: "The pangolin clause, from the Zebra launch review.", sources: [{ path: full, title: gone.title }], at: gone.iso }] }));
-  const secrets = ["zebra", "Zebra", "Quokka Vendor", "quokka@example.com", "Wombat Invite", "pangolin"];
-  // Each file below Margin's folder that holds one of the secrets, with the secrets in it.
-  const named = () => fs.readdirSync(marginHome, { recursive: true }).map(String).flatMap((f) => {
-    const p = path.join(marginHome, f);
-    if (!fs.statSync(p).isFile()) return [];
-    const text = fs.readFileSync(p);
-    const found = secrets.filter((s) => text.includes(s));
-    return found.length ? [`${f} [${found}]`] : [];
-  });
-  check("before the Trash the folder names the meeting", named().length >= 4, named().join(", "));
-  const copy = fs.readFileSync(file);
-  await backend("trash_meeting", { path: full });
-  check("after the Trash no file in Margin's folder names it", named().length === 0, named().join(", "));
-  const kept = JSON.parse(fs.readFileSync(path.join(state, "jobs", "archive", "job-seeded.json"), "utf8"));
-  check("the job record stays, with its times", kept.finished_at === gone.iso && kept.output_path.startsWith("forgotten:"));
-  // Put back from the Trash.
-  fs.writeFileSync(file, copy);
-  const back = await backend("read_meeting", { path: full });
-  check("a meeting that is put back opens", back.title === gone.title && back.times?.ready_at != null, JSON.stringify(back.times));
-  await backend("meeting_facts", { path: full });
-  check("its facts ask gives no error", true);
-  await backend("list_jobs");
-  await new Promise((r) => setTimeout(r, 1500));
-  check("the jobs after that are fine", (await backend("list_jobs")).every((j) => j.title !== gone.title));
+  if (!fs.existsSync(path.join(root, "src-tauri/src/trashcan.rs"))) {
+    console.log("skip the Trash step: this tree has no stand-in for the Trash (trashcan.rs)");
+  } else {
+    // The Trash leaves no name in Margin's folder.
+    const gone = meeting("Zebra launch review", 2, "10:00", { people: ["Maya Chen", "Quokka Vendor"], summary: ["The pangolin clause."] });
+    const file = path.join(meetings, gone.file);
+    write(file, demoFile(gone));
+    const full = await pathOf("Zebra launch review");
+    const record = {
+      id: "job-seeded", mode: "meeting", content_type: "meeting", title: gone.title, state: "complete", audio_path: full.replace(/\.md$/, ".wav"), output_path: full,
+      created_at: gone.iso, recording_started_at: gone.iso, recording_finished_at: gone.iso, finished_at: gone.iso, user_notes: "the pangolin clause",
+      calendar_event: { title: "Wombat Invite", start: "2026-01-01 10:00", minutes_until: 0, attendees: ["quokka@example.com"] },
+    };
+    write(path.join(state, "jobs", "archive", "job-seeded.json"), JSON.stringify(record));
+    write(path.join(state, "events.jsonl"), `${JSON.stringify({ v: 1, seq: 1, event_type: "audio.processed", path: full, title: gone.title })}\n`);
+    fs.mkdirSync(path.join(state, "logs"), { recursive: true });
+    fs.appendFileSync(path.join(state, "logs", "margin.log"), `matched calendar event event=Wombat Invite attendees=1\npath=${full}\n`);
+    write(path.join(state, "chat", "all.json"), JSON.stringify({ key: "all", meeting: null, messages: [{ role: "assistant", text: "The pangolin clause, from the Zebra launch review.", sources: [{ path: full, title: gone.title }], at: gone.iso }] }));
+    const secrets = ["zebra", "Zebra", "Quokka Vendor", "quokka@example.com", "Wombat Invite", "pangolin"];
+    // Each file below Margin's folder that holds one of the secrets, with the secrets in it.
+    const named = () => fs.readdirSync(marginHome, { recursive: true }).map(String).flatMap((f) => {
+      const p = path.join(marginHome, f);
+      // The stand-in Trash holds the meeting itself.
+      if (f.split(/[\\/]/)[0] === "trash" || !fs.statSync(p).isFile()) return [];
+      const text = fs.readFileSync(p);
+      const found = secrets.filter((s) => text.includes(s));
+      return found.length ? [`${f} [${found}]`] : [];
+    });
+    check("before the Trash the folder names the meeting", named().length >= 4, named().join(", "));
+    await backend("trash_meeting", { path: full });
+    const trashed = path.join(marginHome, "trash", gone.file);
+    check("the meeting is in the stand-in Trash", fs.existsSync(trashed) && !fs.existsSync(file));
+    check("after the Trash no file in Margin's folder names it", named().length === 0, named().join(", "));
+    const kept = JSON.parse(fs.readFileSync(path.join(state, "jobs", "archive", "job-seeded.json"), "utf8"));
+    check("the job record stays, with its times", kept.finished_at === gone.iso && kept.output_path.startsWith("forgotten:"));
+    // Put back from the Trash.
+    fs.renameSync(trashed, file);
+    const back = await backend("read_meeting", { path: full });
+    check("a meeting that is put back opens", back.title === gone.title && back.times?.ready_at != null, JSON.stringify(back.times));
+    await backend("meeting_facts", { path: full });
+    check("its facts ask gives no error", true);
+    await backend("list_jobs");
+    await new Promise((r) => setTimeout(r, 1500));
+    check("the jobs after that are fine", (await backend("list_jobs")).every((j) => j.title !== gone.title));
+  }
 } catch (e) {
   failures.push(e.stack || String(e));
   console.log(`FAIL ${e}`);
