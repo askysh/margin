@@ -154,8 +154,8 @@ records what Margin gave it, and it reads all that Claude could read with those 
 
 - `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
   starts `claude`, moves a meeting file, or changes a prompt.
-- `cargo test --test wall_attacks` holds the tests of an independent review. Each one is a
-  way through the wall. Do not weaken one to make it pass.
+- `cargo test --test wall_attacks` and `--test wall_attacks_2` hold the tests of two
+  independent reviews. Each one is a way through the wall. Do not weaken one to make it pass.
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
 
@@ -187,7 +187,7 @@ M=src-tauri/target/debug/margin
 $M --dev models                          # download speech models (~520 MB)
 $M --dev preflight call                  # the device checks Start runs, without recording
 $M --dev permissions                     # the permission state, as JSON
-$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process
+$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process, no summary
 $M --dev queue meeting.wav "Title" notes.md   # what Stop does: queue + worker child
 $M --dev list | read <file.md>
 $M --dev rename <file.md> SPEAKER_2 Priya

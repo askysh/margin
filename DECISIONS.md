@@ -2310,6 +2310,20 @@ decision says what differs from the pull request.
   engine "auto", a missing `folders.json`, `@path` in a meeting, Unhide by file name, files
   below a folder, the parts of a long summary, and more. Its tests are
   `src-tauri/tests/wall_attacks.rs`.
+- A second review found five more holes. All are closed:
+  - A Reset with a lost `folders.json` opened everything, also *Hidden*, because it removed
+    `state/wall` before it looked. The folders now come first, and a Reset that keeps the
+    meetings never removes the marker.
+  - A second name of a meeting was not found when the name ended in `.wav`. Core makes a
+    second name for a recording while it saves it, so audio must stay allowed. The first bytes
+    of the file decide now, for WAV, MOV, m4a, MP3, AAC and Ogg.
+  - *Unhide* matched two meetings with one file name and no date. No date is now no match.
+  - Rust counts U+0085 as a space, and the CLI does not. So `@x`, U+0085 and a path went
+    through the guard for `@path`.
+  - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
+    take the config of the worker.
+- Its tests are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+  sets the order of the steps itself, so it does not need luck to meet a race.
 - Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
   records its account, arguments, directory and prompt, and reads all that it could read.
   `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
