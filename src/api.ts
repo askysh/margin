@@ -56,6 +56,8 @@ export interface LiveLine {
 export interface RecorderView {
   recording: boolean;
   stopping: boolean;
+  /** Stop waits for the piece that rolling transcription is on. */
+  finishing: boolean;
   kind: Kind | null;
   title: string | null;
   started_at: string | null;
@@ -81,6 +83,8 @@ export interface RollingProgress {
   /** Seconds of the meeting that are not transcribed yet. */
   behind_secs: number;
   recorded_secs: number;
+  /** A piece waits while the last meeting is transcribed. */
+  waiting?: boolean;
 }
 
 /** Margin's own preferences (prefs.json), not minutes-core's config. */
