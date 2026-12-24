@@ -5,7 +5,9 @@
 //! before the summary starts (`processing::finish`).
 //!
 //! - The user chose a folder while core still worked: `drafts/<job>.folder` holds it.
-//! - Else the rules decide, from the invited addresses of the meeting's calendar event.
+//! - Else the rules decide, from the invited addresses of the meeting's calendar event. The
+//!   job names that event (D105). Its record has names and no addresses, so the addresses
+//!   come from the calendar, for that one event.
 
 use crate::folders::{self, Place, Store};
 use crate::moves::{self, Report, Target};
@@ -53,7 +55,7 @@ pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
     }
     let place = chosen.or_else(|| {
         let unsorted = store.place_of(&library::output_dir(), out) == Place::NotSorted;
-        (fresh && unsorted).then(|| by_rules(&store, out)).flatten().map(Place::Folder)
+        (fresh && unsorted).then(|| by_rules(&store, out, job_event_start(job_id))).flatten().map(Place::Folder)
     });
     let Some(place) = place else { return out.to_path_buf() };
     match moves::move_meetings(&[out.display().to_string()], &Target::To(place)) {
@@ -84,6 +86,8 @@ struct Invite {
     /// The title of the event that core matched, or None when it matched none.
     event: Option<String>,
     start: Option<f64>,
+    /// The start of the event that Margin gave to the job, when there is one (D105).
+    event_start: Option<f64>,
     /// Attendees that core could only name by their address.
     emails: Vec<String>,
 }
@@ -95,6 +99,7 @@ fn invite_of(content: &str) -> Invite {
     let attendees = fm.get("attendees").and_then(|v| v.as_sequence()).cloned().unwrap_or_default();
     Invite {
         event: text("calendar_event"),
+        event_start: None,
         start: text("date").and_then(|d| chrono::DateTime::parse_from_rfc3339(&d).ok()).map(|d| d.timestamp() as f64),
         emails: attendees.iter().filter_map(|a| a.as_str()).filter(|a| a.contains('@') && !a.contains(char::is_whitespace)).map(String::from).collect(),
     }
@@ -103,14 +108,26 @@ fn invite_of(content: &str) -> Invite {
 /// How long before its start an event can begin a recording and still count as the same time.
 const EARLY: f64 = 10.0 * 60.0;
 
+/// The start of the event in the job record, in seconds since 1970.
+fn job_event_start(job_id: &str) -> Option<f64> {
+    event_start(&minutes_core::jobs::load_job(job_id)?.calendar_event?.start)
+}
+
+/// Core writes the start as local time, to the minute.
+fn event_start(text: &str) -> Option<f64> {
+    let local = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").ok()?.and_local_timezone(chrono::Local).earliest()?;
+    Some(local.timestamp() as f64)
+}
+
 /// The folder for an invite. The event is the one that core matched: the same title, and the
-/// nearest start. Another event at the same time that belongs to another folder makes the
+/// start that the job names, else the nearest start. Another event at the same time that belongs to another folder makes the
 /// answer unsure, because core picks between two events by time alone. Then it is None.
 fn decide(store: &Store, invite: &Invite, events: &[Event]) -> Option<String> {
     let mut emails = invite.emails.clone();
     if let (Some(title), Some(start)) = (&invite.event, invite.start) {
+        let at = invite.event_start.unwrap_or(start);
         let same = events.iter().filter(|e| e.title.trim() == title.trim());
-        if let Some(e) = same.min_by(|a, b| (a.start - start).abs().total_cmp(&(b.start - start).abs())) {
+        if let Some(e) = same.min_by(|a, b| (a.start - at).abs().total_cmp(&(b.start - at).abs())) {
             emails.extend(e.emails.iter().cloned());
         }
     }
@@ -124,11 +141,11 @@ fn decide(store: &Store, invite: &Invite, events: &[Event]) -> Option<String> {
     (!rival).then_some(id)
 }
 
-fn by_rules(store: &Store, path: &Path) -> Option<String> {
+fn by_rules(store: &Store, path: &Path, event_start: Option<f64>) -> Option<String> {
     if store.folders.iter().all(|f| f.rules.is_empty()) {
         return None;
     }
-    let invite = invite_of(&std::fs::read_to_string(path).ok()?);
+    let invite = Invite { event_start, ..invite_of(&std::fs::read_to_string(path).ok()?) };
     let events = match (&invite.event, invite.start) {
         (Some(_), Some(start)) => crate::calendar_people::events_near(start),
         _ => vec![],
@@ -145,7 +162,7 @@ fn matches_of(id: &str) -> Vec<String> {
         .into_iter()
         .map(|m| m.path)
         .filter(|p| store.place_of(&root, Path::new(p)) == Place::NotSorted && processing::active_job_for(Path::new(p)).is_none())
-        .filter(|p| by_rules(&store, Path::new(p)).as_deref() == Some(id))
+        .filter(|p| by_rules(&store, Path::new(p), None).as_deref() == Some(id))
         .collect()
 }
 
@@ -172,7 +189,7 @@ mod tests {
     }
 
     fn invite(title: &str, start: f64) -> Invite {
-        Invite { event: Some(title.into()), start: Some(start), emails: vec![] }
+        Invite { event: Some(title.into()), start: Some(start), event_start: None, emails: vec![] }
     }
 
     #[test]
@@ -182,6 +199,20 @@ mod tests {
         assert_eq!(decide(&store(), &invite("Sync", 90_010.0), &events).as_deref(), Some("p"), "the nearest one");
         assert_eq!(decide(&store(), &invite("Other", 1010.0), &events), None, "no event with this title");
         assert_eq!(decide(&store(), &Invite::default(), &events), None, "a meeting with no event");
+    }
+
+    /// The pieces and the job have one event (D105). A second event with the same title must
+    /// not decide the folder, also when it is nearer now.
+    #[test]
+    fn the_event_of_the_job_decides_and_not_a_copy_of_it() {
+        let events = [event("Sync", 0.0, &["maya@example.com"]), event("Sync", 4000.0, &["sam@example.org"])];
+        let i = invite("Sync", 2500.0);
+        assert_eq!(decide(&store(), &i, &events).as_deref(), Some("p"));
+        assert_eq!(decide(&store(), &Invite { event_start: Some(0.0), ..i }, &events).as_deref(), Some("w"));
+        // Core's form of the start, and the empty one of "no event".
+        let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        assert_eq!(event_start("2026-12-24 12:00"), Some(noon.and_local_timezone(chrono::Local).unwrap().timestamp() as f64));
+        assert_eq!(event_start(""), None);
     }
 
     #[test]
