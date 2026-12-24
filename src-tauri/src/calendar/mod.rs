@@ -5,6 +5,8 @@
 //! record, the title and the folder do not know where an event comes from.
 
 pub mod ics;
+pub mod net;
+pub mod secrets;
 
 use serde::{Deserialize, Serialize};
 
