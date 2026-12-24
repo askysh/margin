@@ -7,6 +7,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Changed
+
+- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
+  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
+  the sidebar, the recording chip and Settings → About (D103).
+- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
+  icon itself does not change.
+
 ## [0.0.12] - 2026-11-30
 
 ### Added
