@@ -404,8 +404,8 @@ pub mod ops {
         Ok(())
     }
 
-    pub fn search_meetings(query: String) -> Res<library::SearchResults> {
-        Ok(library::search(&query))
+    pub fn search_meetings(query: String, place: Option<String>) -> Res<library::SearchResults> {
+        Ok(library::search(&query, place.as_deref()))
     }
 
     pub fn trash_meeting(path: String) -> Res<()> {
@@ -763,7 +763,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
-        "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
+        "search_meetings" => out(ops::search_meetings(arg(a, "query")?, arg(a, "place")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
@@ -866,7 +866,7 @@ pub mod tauri_cmds {
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(save_notes(path: String, notes: String) -> ());
-    cmd!(search_meetings(query: String) -> library::SearchResults);
+    cmd!(search_meetings(query: String, place: Option<String>) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());

@@ -36,6 +36,21 @@ export function durationSecs(text: string | null | undefined): number | null {
   return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
 }
 
+/** The days that a search took from its words (D116): "on Tue 15 Dec", "from 14 to 20 Dec",
+ * "in December". The year shows only when it is not the year of `now`. */
+export function daysText(from: string, to: string, now: Date, zone: Zone = {}): string {
+  const day = (text: string) => new Date(`${text}T12:00:00Z`);
+  const [a, b] = [day(from), day(to)];
+  const locale = zone.locale;
+  const year = a.getUTCFullYear() === now.getFullYear() && b.getUTCFullYear() === now.getFullYear() ? undefined : "numeric";
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  if (from === to) return `on ${format({ weekday: "short", day: "numeric", month: "short", year }).format(a)}`;
+  const wholeMonth = a.getUTCDate() === 1 && new Date(b.getTime() + 86_400_000).getUTCDate() === 1 && a.getUTCMonth() === b.getUTCMonth();
+  if (wholeMonth) return `in ${format({ month: "long", year }).format(a)}`;
+  const short = format({ day: "numeric", month: "short", year });
+  return `from ${short.format(a)} to ${short.format(b)}`;
+}
+
 /** A meeting's duration as the app shows it. Core writes "72m 4s" for an hour and more. */
 export function durationText(text: string | null | undefined): string {
   const secs = durationSecs(text);

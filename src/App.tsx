@@ -14,6 +14,7 @@ import { clock, learnHome, meetingFileReady } from "./util";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
+import type { Find } from "./find";
 import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
@@ -26,8 +27,9 @@ export type Selection =
   | { type: "home" }
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
-  /** `view` keeps the open view, with notes that are being typed, when the file moves. */
-  | { type: "meeting"; path: string; jobId?: string; view?: string };
+  /** `view` keeps the open view, with notes that are being typed, when the file moves. `find`
+   * is the line of a search result, to show it (D117). */
+  | { type: "meeting"; path: string; jobId?: string; view?: string; find?: Find };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -454,6 +456,7 @@ export default function App() {
               job={finishing}
               onPerson={showPerson}
               userName={boot.settings.user_name}
+              find={selection.find}
             />
           )}
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (

@@ -776,6 +776,22 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
 pub struct SearchHit {
     pub path: String,
     pub excerpt: String,
+    /// The line that the excerpt shows, so a click can open the meeting there. None when the
+    /// hit is in the title or the people only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+}
+
+/// A line of a meeting file, as the view can find it again (D117).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct At {
+    /// The heading of the section: "Summary", "Notes", "Transcript" and so on.
+    pub section: String,
+    /// In the transcript, the number of the line as `parse_transcript` counts it, from 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<usize>,
+    /// The line as the file has it.
+    pub line: String,
 }
 
 /// What a search answers: the hits, and when the query found nothing and a near-miss
@@ -785,18 +801,107 @@ pub struct SearchHit {
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     pub corrected: Option<String>,
+    /// The dates that the search took from the query (D116).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dates: Option<DatesUsed>,
 }
 
-/// Case-insensitive search over whole files, with a typo fallback when nothing matches.
-/// Hidden meetings are left out.
-pub fn search(query: &str) -> SearchResults {
-    search_in(&list_shown(), query)
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DatesUsed {
+    /// The first and the last day, as "2026-12-15".
+    pub from: String,
+    pub to: String,
+    /// The word that the search looked for too, "may" or "march".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// No meeting of these days matched, so the hits are for the words as typed.
+    pub none: bool,
 }
 
-/// `search` over a given list of meetings. The extra pass for a typo reads every file once
-/// more, and runs only when the first pass found nothing.
-fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
-    search_with(meetings, query, &|m| std::fs::read_to_string(&m.path).ok())
+/// The search of the window. `place` is where it looks: None or "all" for every meeting that
+/// is not hidden, else a folder's id, "" for Not sorted, or "hidden". A hidden meeting is
+/// found only when Hidden is the place (D107).
+pub fn search(query: &str, place: Option<&str>) -> SearchResults {
+    search_dated(&in_place(list(), place), query, chrono::Local::now().date_naive(), &|m| std::fs::read_to_string(&m.path).ok())
+}
+
+fn in_place(mut meetings: Vec<MeetingSummary>, place: Option<&str>) -> Vec<MeetingSummary> {
+    match place {
+        Some(place) if place != "all" => meetings.retain(|m| m.folder == place),
+        _ => meetings.retain(|m| m.folder != crate::folders::HIDDEN),
+    }
+    meetings
+}
+
+/// The day of a meeting, as the list shows it: in the time zone of this computer.
+fn day_of(m: &MeetingSummary) -> Option<chrono::NaiveDate> {
+    let date = m.date.as_deref()?;
+    match chrono::DateTime::parse_from_rfc3339(date) {
+        Ok(at) => Some(at.with_timezone(&chrono::Local).date_naive()),
+        // A date that another program wrote with no offset.
+        Err(_) => chrono::NaiveDate::parse_from_str(date.get(..10)?, "%Y-%m-%d").ok(),
+    }
+}
+
+/// `words` stands in `text` with no letter or digit beside it. Both are lowercase.
+pub(crate) fn has_words(text: &str, words: &str) -> bool {
+    text.match_indices(words).any(|(at, _)| {
+        let free = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        free(text[..at].chars().next_back()) && free(text[at + words.len()..].chars().next())
+    })
+}
+
+/// A search whose query names days, such as "pricing last week". The meetings of those days
+/// match the other words. A meeting with the date words in its title matches too, and for
+/// "may" and "march" alone, a meeting that has the word. When no meeting of those days
+/// matches, the words are searched as typed, so nothing that a plain search finds is lost.
+fn search_dated(meetings: &[MeetingSummary], query: &str, today: chrono::NaiveDate, read: &Reader) -> SearchResults {
+    let Some(date) = crate::datewords::parse(query, today) else {
+        return search_with(meetings, query, read);
+    };
+    let rest = date.rest.join(" ");
+    let of_those_days: Vec<MeetingSummary> = meetings.iter().filter(|m| day_of(m).is_some_and(|d| d >= date.from && d <= date.to)).cloned().collect();
+    let dated = match rest.as_str() {
+        "" => SearchResults {
+            hits: of_those_days.iter().map(|m| SearchHit { path: m.path.clone(), excerpt: String::new(), at: None }).collect(),
+            corrected: None,
+            dates: None,
+        },
+        rest => search_with(&of_those_days, rest, read),
+    };
+    let used = |word: Option<String>, none| {
+        Some(DatesUsed { from: date.from.to_string(), to: date.to.to_string(), word, none })
+    };
+    if dated.hits.is_empty() {
+        let plain = search_with(meetings, query, read);
+        // "may" with no meeting in May is only the word. There is nothing to say about days.
+        let dates = if date.also_word && !plain.hits.is_empty() { None } else { used(None, true) };
+        return SearchResults { dates, ..plain };
+    }
+    // The date words as words of their own: a meeting called "Monday planning" stays findable.
+    let words = date.words.join(" ");
+    let by_word: Vec<SearchHit> = par_filter_map(meetings, |m| {
+        let titled = has_words(&m.title.to_lowercase(), &words);
+        if !titled && !date.also_word {
+            return None;
+        }
+        let content = read(m)?;
+        let (_, body) = split_frontmatter(&content);
+        let line = body.lines().find(|l| has_words(&l.to_lowercase(), &words));
+        if !titled && line.is_none() {
+            return None;
+        }
+        match rest.as_str() {
+            "" => Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default(), at: line.and_then(|l| at_line(body, l)) }),
+            rest => search_file(m, &content, rest),
+        }
+    });
+    // In the order of the library, each meeting once.
+    let mut found: HashMap<String, SearchHit> = by_word.into_iter().map(|h| (h.path.clone(), h)).collect();
+    let word = (date.also_word && !found.is_empty()).then(|| words.clone());
+    found.extend(dated.hits.into_iter().map(|h| (h.path.clone(), h)));
+    let hits = meetings.iter().filter_map(|m| found.remove(&m.path)).collect();
+    SearchResults { hits, corrected: dated.corrected, dates: used(word, false) }
 }
 
 /// The text of one meeting file, for a search.
@@ -807,13 +912,13 @@ pub(crate) type Reader<'a> = dyn Fn(&MeetingSummary) -> Option<String> + Sync + 
 pub(crate) fn search_with(meetings: &[MeetingSummary], query: &str, read: &Reader) -> SearchResults {
     let hits = search_exact(meetings, query, read);
     if !hits.is_empty() {
-        return SearchResults { hits, corrected: None };
+        return SearchResults { hits, corrected: None, dates: None };
     }
     let corrected = corrected_query_in(query, &corpus_words(meetings, read));
     let hits = corrected.as_deref().map(|c| search_exact(meetings, c, read)).unwrap_or_default();
     // A correction that finds nothing is not shown: the person sees "no results" for the
     // query as typed.
-    SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits }
+    SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits, dates: None }
 }
 
 /// Runs `f` over the meetings on a few threads. Results keep the library's order.
@@ -941,7 +1046,20 @@ fn search_file(m: &MeetingSummary, content: &str, q: &str) -> Option<SearchHit> 
         let named = m.people.iter().find(|p| q.split_whitespace().any(|w| p.to_lowercase().contains(w)))?;
         Some(format!("With {named}"))
     };
-    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).or_else(person).unwrap_or_default() })
+    Some(SearchHit { path: m.path.clone(), at: line.and_then(|l| at_line(body, l)), excerpt: line.map(plain_line).or_else(person).unwrap_or_default() })
+}
+
+/// Where `line`, a part of `body`, is in the meeting.
+fn at_line(body: &str, line: &str) -> Option<At> {
+    let offset = (line.as_ptr() as usize).checked_sub(body.as_ptr() as usize)?;
+    let span = section_spans(body).into_iter().find(|s| offset >= s.content_start && offset < s.end)?;
+    let turn = (span.heading == "Transcript")
+        .then(|| {
+            let upto = &body[span.content_start..offset + line.len()];
+            upto.lines().filter(|l| turn_re().is_match(l.trim())).count().checked_sub(1)
+        })
+        .flatten();
+    Some(At { section: span.heading, turn, line: line.trim_end().to_string() })
 }
 
 /// The line of `body` with the most of `words` in it, the first one on a tie. `None` when no
@@ -1291,6 +1409,126 @@ mod tests {
         assert_eq!(corrected_query_in("warrnty", &c).as_deref(), Some("warranty"));
     }
 
+    /// A search with no date words, over the files of the list.
+    fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
+        search_with(meetings, query, &|m| std::fs::read_to_string(&m.path).ok())
+    }
+
+    /// Meetings on days of December 2026, newest first, as the list gives them. Noon, so the
+    /// day is the same in every time zone of a test computer.
+    fn dated_library(name: &str, files: &[(&str, &str, &str, &str)]) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-dated-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut out = Vec::new();
+        for (file, date, title, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {title}\ntype: meeting\ndate: {date}T12:00:00+00:00\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_file(&path));
+        }
+        (dir, out)
+    }
+
+    const DATED: &[(&str, &str, &str, &str)] = &[
+        ("wed.md", "2026-12-23", "Weekly sync", "[0:00] the pricing is final"),
+        ("tue.md", "2026-12-15", "Vendor review", "[0:00] pricing for the vendor\n[0:05] we may ship on Friday"),
+        ("nov.md", "2026-11-03", "Monday planning", "[0:00] as we said yesterday, pricing waits"),
+        ("may.md", "2026-05-12", "Offsite", "[0:00] the march of the roadmap"),
+    ];
+
+    fn dated_search(name: &str, query: &str) -> (Vec<String>, Option<DatesUsed>, Option<String>) {
+        let (dir, meetings) = dated_library(name, DATED);
+        // Thursday, 24 December 2026.
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let r = search_dated(&meetings, query, today, &|m| std::fs::read_to_string(&m.path).ok());
+        std::fs::remove_dir_all(dir).ok();
+        let files = r.hits.iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        (files, r.dates, r.corrected)
+    }
+
+    fn used(from: &str, to: &str) -> Option<DatesUsed> {
+        Some(DatesUsed { from: from.into(), to: to.into(), word: None, none: false })
+    }
+
+    #[test]
+    fn a_date_alone_finds_the_meetings_of_those_days() {
+        let (files, dates, _) = dated_search("day", "yesterday");
+        assert_eq!(files, ["wed.md"], "not the meeting that only says the word");
+        assert_eq!(dates, used("2026-12-23", "2026-12-23"));
+        assert_eq!(dated_search("week", "last week").0, ["tue.md"]);
+        assert_eq!(dated_search("month", "december").0, ["wed.md", "tue.md"]);
+        assert_eq!(dated_search("number", "15/12").0, ["tue.md"]);
+        assert_eq!(dated_search("name", "15 dec").0, ["tue.md"]);
+    }
+
+    #[test]
+    fn words_and_a_date_must_both_match() {
+        let (files, dates, _) = dated_search("both", "pricing last week");
+        assert_eq!(files, ["tue.md"]);
+        assert_eq!(dates, used("2026-12-14", "2026-12-20"));
+        assert_eq!(dated_search("typo", "pricng last week"), (vec!["tue.md".to_string()], used("2026-12-14", "2026-12-20"), Some("pricing".to_string())));
+    }
+
+    #[test]
+    fn may_and_march_find_the_month_and_the_word() {
+        let (files, dates, _) = dated_search("may", "may");
+        assert_eq!(files, ["tue.md", "may.md"], "the word in December and the month of May");
+        assert_eq!(dates, Some(DatesUsed { from: "2026-05-01".into(), to: "2026-05-31".into(), word: Some("may".into()), none: false }));
+        // No meeting in March: the word alone, and nothing to say about days.
+        assert_eq!(dated_search("march", "march"), (vec!["may.md".to_string()], None, None));
+    }
+
+    #[test]
+    fn a_title_with_the_date_word_is_still_found() {
+        let (files, dates, _) = dated_search("title", "monday");
+        assert_eq!(files, ["nov.md"], "no meeting on Monday 21 December, and one is called so");
+        assert!(dates.unwrap().none);
+    }
+
+    #[test]
+    fn days_with_no_meeting_fall_back_to_the_words_and_say_so() {
+        let (files, dates, _) = dated_search("none", "pricing 1 december");
+        assert!(files.is_empty(), "{files:?}");
+        assert_eq!(dates, Some(DatesUsed { from: "2026-12-01".into(), to: "2026-12-01".into(), word: None, none: true }));
+        let (files, dates, _) = dated_search("said", "said yesterday");
+        assert_eq!(files, ["nov.md"], "nothing of yesterday says it, so the words are searched");
+        assert!(dates.unwrap().none);
+    }
+
+    #[test]
+    fn a_hidden_meeting_is_searched_only_in_hidden() {
+        let m = |path: &str, folder: &str| MeetingSummary { path: path.into(), title: String::new(), date: None, duration: None, kind: "meeting".into(), status: None, snippet: String::new(), people: vec![], folder: folder.into() };
+        let all = vec![m("a", ""), m("b", "work"), m("c", "hidden")];
+        let paths = |place| in_place(all.clone(), place).into_iter().map(|m| m.path).collect::<Vec<_>>();
+        assert_eq!(paths(None), ["a", "b"]);
+        assert_eq!(paths(Some("all")), ["a", "b"]);
+        assert_eq!(paths(Some("work")), ["b"]);
+        assert_eq!(paths(Some("")), ["a"], "Not sorted");
+        assert_eq!(paths(Some("hidden")), ["c"]);
+    }
+
+    #[test]
+    fn a_hit_says_where_its_line_is() {
+        let dir = std::env::temp_dir().join(format!("margin-search-at-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.md");
+        let body = "## Summary\n\nThe beta moves.\n\n## Notes\n\n- call the vendor\n\n## Transcript\n\n[SPEAKER_0 0:00] hello\n[SPEAKER_1 0:09] the import fix\nships on Thursday\n[SPEAKER_0 0:20] fine\n";
+        std::fs::write(&path, format!("---\r\ntitle: T\r\ntype: meeting\r\n---\r\n\r\n{}", body.replace('\n', "\r\n"))).unwrap();
+        let meetings: Vec<_> = summarize_file(&path).into_iter().collect();
+        let at = |query: &str| search_in(&meetings, query).hits.remove(0).at;
+        let line = |section: &str, turn, line: &str| Some(At { section: section.into(), turn, line: line.into() });
+        assert_eq!(at("beta"), line("Summary", None, "The beta moves."));
+        assert_eq!(at("vendor"), line("Notes", None, "- call the vendor"));
+        assert_eq!(at("import fix"), line("Transcript", Some(1), "[SPEAKER_1 0:09] the import fix"));
+        // A second line of a turn belongs to it.
+        assert_eq!(at("thursday"), line("Transcript", Some(1), "ships on Thursday"));
+        // The title only: nothing to scroll to.
+        let only_title = MeetingSummary { title: "Zebra".into(), ..meetings[0].clone() };
+        assert_eq!(search_in(&[only_title], "zebra").hits[0].at, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// A library in a temp folder, as the list that `search_in` takes.
     fn library_of(name: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<MeetingSummary>) {
         let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
@@ -1402,9 +1640,9 @@ mod tests {
 
     #[test]
     fn search_results_serialize_with_a_corrected_field() {
-        let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None }).unwrap();
+        let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None, dates: None }).unwrap();
         assert_eq!(none, serde_json::json!({ "hits": [], "corrected": null }));
-        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into() }], corrected: Some("warranty".into()) };
+        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into(), at: None }], corrected: Some("warranty".into()), dates: None };
         let some = serde_json::to_value(some).unwrap();
         assert_eq!(some["corrected"], "warranty");
         assert_eq!(some["hits"][0]["path"], "/a.md");

@@ -80,7 +80,8 @@ button { cursor: default; }
 
 /* ---------------------------------------------------------------- sidebar */
 .search { margin: 0 12px 10px; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--pencil); }
-.search-corrected { margin: -4px 12px 8px; font-size: 12px; color: var(--pencil); }
+.search-note { margin: -4px 12px 8px; font-size: 12px; color: var(--pencil); }
+.search-note .link-btn { font-size: 12px; }
 .search input { flex: 1; border: none; outline: none; background: none; min-width: 0; color: var(--ink); }
 .search input::placeholder { color: var(--placeholder); }
 .list { overflow-y: auto; padding: 0 8px 16px; flex: 1; }
@@ -272,6 +273,15 @@ button { cursor: default; }
 .page-home .download { margin: 0 0 22px; }
 .home-title { font-family: var(--f-note); font-variation-settings: "CASL" 1; font-weight: 640; font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 12px; }
 .home-body { font-size: 14.5px; line-height: 1.6; color: var(--ink-2); margin: 0 0 28px; }
+/* A line that a search result opened, marked for a moment (D117). */
+.found:not(.found-band) { animation: found 2.4s ease-out; border-radius: 4px; }
+.your-notes { position: relative; }
+.found-band { position: absolute; left: -4px; right: -4px; pointer-events: none; border-radius: 4px; animation: found 2.4s ease-out forwards; }
+@keyframes found { 0%, 60% { background: color-mix(in srgb, var(--rule) 30%, transparent); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .found:not(.found-band), .found-band { animation: none; background: color-mix(in srgb, var(--rule) 30%, transparent); }
+}
+
 .home-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
 .choice { text-align: left; display: grid; gap: 4px; align-content: start; padding: 16px 18px 18px; border-radius: 12px; border: 1px solid var(--hair-strong); background: var(--sheet); position: relative; overflow: hidden; }
 .choice::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 2px 2px 0; background: var(--rule); opacity: 0; transition: opacity 120ms; }

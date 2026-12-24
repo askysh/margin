@@ -10,7 +10,7 @@ export function FolderList({ meetings, searching }: { meetings: MeetingSummary[]
   const add = <button className="folder-new" onClick={() => newFolder()}>+ New folder</button>;
   if (!started || (folders.length === 0 && !n.get(HIDDEN))) return <div className="folders is-quiet">{add}</div>;
 
-  // A search looks everywhere but in Hidden, so it shows as All meetings.
+  // A search everywhere shows as All meetings. A search in a folder keeps the folder.
   const now = searching ? ALL : place;
   const row = (id: Place, name: string, color?: string) => (
     <div key={id} className={`folder-row${now === id ? " selected" : ""}`} data-place={id === ALL ? undefined : id}>

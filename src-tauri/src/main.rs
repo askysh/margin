@@ -23,6 +23,7 @@ mod connections;
 mod corecfg;
 #[cfg(test)]
 mod coresrc;
+mod datewords;
 mod devcli;
 mod devserve;
 mod events;

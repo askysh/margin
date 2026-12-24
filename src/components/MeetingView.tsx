@@ -19,6 +19,7 @@ import { FolderChip } from "./Folders";
 import { sameNotes } from "../notes";
 import { renameChoices } from "../people";
 import { speakerTones } from "../speakerColors";
+import { showLine, type Find } from "../find";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 
@@ -34,12 +35,14 @@ interface Props {
   onPerson?: (name: string) => void;
   /** Your name from Settings, to show you as "You" in the people line. */
   userName: string;
+  /** The line of a search result: show it (D117). */
+  find?: Find;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName, find }: Props) {
   const processing = !!job;
   const [read, setM] = useState<MeetingDetail | null>(null);
   // The file can have more than one label for a person. Show one, or each label (D106).
@@ -153,6 +156,20 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     [starts],
   );
 
+  // A search result opens the meeting at its line. The column that has it must show first,
+  // so the page scrolls two frames later.
+  const page = useRef<HTMLDivElement>(null);
+  const shownFind = useRef(0);
+  useEffect(() => {
+    if (!find || !m || shownFind.current === find.n) return;
+    shownFind.current = find.n;
+    if (find.section === "Transcript") {
+      setSide("transcript");
+      setShowTranscript(true);
+    } else setSide("notes");
+    requestAnimationFrame(() => requestAnimationFrame(() => page.current && showLine(page.current, find, (t) => withNames(t, names))));
+  }, [find, m, names]);
+
   // The empty paper below the notes is part of the notepad: a click there puts the caret
   // at the end of the notes (D112).
   const toEndOfNotes = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -241,7 +258,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const transcriptShown = hasTranscript && (oneColumn ? side === "transcript" : showTranscript);
 
   return (
-    <div className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
+    <div ref={page} className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
       {split && <SideSwitch side={side} onSide={setSide} />}
       <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`} onClick={toEndOfNotes}>
         <TitleField
@@ -333,7 +350,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
 
         {summary.map((s, i) => (
           <div key={s.heading}>
-            <section className="summary-block">
+            <section className="summary-block" data-section={s.heading}>
               <h2 className="eyebrow">{s.heading}</h2>
               <Markdown source={s.body} />
             </section>

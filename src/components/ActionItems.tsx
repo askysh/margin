@@ -37,7 +37,7 @@ export function ActionItems({ path, items, names, locked, notify, onChanged }: P
   const copy = async () => notify((await copyText(actionItemsMarkdown(named))) ? "Action items copied." : "Couldn't copy to the clipboard.");
 
   return (
-    <section className="summary-block action-items" aria-label="Action items">
+    <section className="summary-block action-items" aria-label="Action items" data-section="Action Items">
       <h2 className="eyebrow">
         Action items
         <button className="link-btn eyebrow-btn" onClick={copy}>Copy</button>
