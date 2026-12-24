@@ -167,9 +167,9 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
   switch it on. While it is on and nothing records, Margin reads the title, time,
   attendees, call link and calendar name of the events that start soon, every 30 seconds.
-  It also reads them at the first rolling piece of a recording and when it processes the
-  meeting. It uses them to offer to start notes, to name the meeting and to help the
-  transcript spell names. They stay on your Mac.
+  It also reads them at the first rolling piece of a recording, or when it processes a
+  meeting that has no pieces. It uses them to offer to start notes, to name the meeting and
+  to help the transcript spell names. They stay on your Mac.
 
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which

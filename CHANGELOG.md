@@ -7,6 +7,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Fixed
+
+- With *Start notes from my calendar* on, a meeting with several people is ready soon after
+  *Stop* again. Margin threw away the text that it made during the meeting when the calendar
+  listed the people in another order, and transcribed the whole call a second time. In 14 of
+  26 measured meetings it did that, with a median of 31 minutes of work against 4. The
+  meeting now takes its title and people from the calendar as it was about 2 minutes after
+  *Start* (D105).
+
 ## [0.0.12] - 2026-11-30
 
 ### Added

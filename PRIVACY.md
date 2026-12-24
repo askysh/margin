@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 30 November 2026.
+Last change: 24 December 2026.
 
 ## The short version
 
@@ -23,7 +23,7 @@ Last change: 30 November 2026.
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
-| Calendar events (macOS only, off by default) | To offer to start notes, to name the meeting and to help the transcript spell names. Margin reads the title, the time, the attendees, the call link and the calendar name. | Margin keeps no copy of them. A meeting that takes its name from an event carries that title. |
+| Calendar events (macOS only, off by default) | To offer to start notes, to name the meeting and to help the transcript spell names. Margin reads the title, the time, the attendees, the call link and the calendar name. | Margin keeps the title, the start time and the attendees of the event of a recorded meeting, in the meeting file and in its own record of the meeting on your computer. It keeps no copy of other events. |
 
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
@@ -31,8 +31,9 @@ computer. It does not send audio to a server.
 Margin reads your calendar only when you switch on *Start notes from my calendar* in
 Settings or in setup. macOS then asks for your permission. While the switch is on and
 nothing records, Margin reads the events of the next minutes every 30 seconds. It also
-reads them at the first piece of a recording and when it processes the meeting. It uses
-them to offer to start notes, to name the meeting and to help the transcript spell names.
+reads them at the first piece of a recording, or when it processes a meeting that has no
+pieces. It uses them to offer to start notes, to name the meeting and to help the
+transcript spell names.
 The events stay on your computer. To stop this, switch the setting off, or turn off
 Calendars for Margin in System Settings → Privacy & Security.
 

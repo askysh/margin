@@ -1693,6 +1693,70 @@ come after D102, in their own section. The other numbers stay reserved for pull 
     that core rejects, and core transcribes that range after Stop.
   - Margin copies the group target, because core keeps it `pub(crate)`.
 
+### D105. The calendar is read once for each recording, and the job gets that event
+- New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
+  large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
+  again. The median processing time was 1885 s, against 219 s when core took the pieces. The
+  reason in all 14 was `settings_or_hints`. With three or more attendee names in the hints,
+  core refused 11 of 14. D67 expected a refusal only when the event changes or the helper is
+  slow.
+- Cause: core read the calendar for the pieces and again for the final pass, and it hashes the
+  attendee names in the order that it gets them. A test and an end-to-end run with a fake
+  calendar show that another order of the same six names is enough. Core then refuses with the
+  same reason. That the real calendar gives another order was seen in two repeating meetings.
+- A second way, also shown in a test: when one event is in two calendars, the order of the
+  answer decides which copy core takes. One attendee name is enough for that. It can explain
+  the one refused meeting with a single name. Nobody checked that meeting.
+- Options:
+  - (a) Look up one event. Give it to the job, and make the hints of the pieces with a copy of
+    core's rules, because core has no public way to make hints from an event
+    (`queued_meeting_decode_hints_for_event` is `pub(crate)`). A copy can drift.
+  - (b) Sort the attendees in the helper. An event that changes during the meeting still gives
+    other hints, and so do two copies of one event.
+  - (c) Keep the first answer of the calendar in a file, and let the helper print it at each
+    later lookup. The final pass still needs the helper to answer in 3 s. Under a high load it
+    did not in a test, and then core refuses every piece.
+  - (d) Look up one event and give it to the job, as in (a). For the pieces, let core make the
+    hints with its own public function, and give that function the same event through the
+    helper.
+- Pick: **(d)**. `calendar_lookup.rs` reads the calendar once on the rolling thread, before
+  the first hints, and chooses the event that core chooses. It writes the event to
+  `state/calendar-replay/`, calls core's `decode_hints_for_queued_meeting_at` with a time that
+  no recording has, and removes the file. The helper prints the file for that time and does not
+  open the calendar: `build.rs` puts Margin's `calendar/calendar-replay.swift` before core's
+  `calendar-events.swift` and compiles both. `Session::finish` reports the event, and the
+  recorder queues the job with it. No core code is copied or changed.
+- Why it cannot drift: the final pass does no lookup, because core uses the event of the job.
+  The pieces have the hints that core makes from that same event. When the hints come from no
+  event (the calendar is off, there is no event, or a step fails), the job gets an event with no
+  title and no people. Core then makes the same hints as without a calendar, and also does no
+  lookup. A retry reads the event from the job record.
+- When the first answer is empty, Margin asks once more, because core gives the same empty
+  answer when the helper runs longer than 3 s.
+- A recording with no pieces is queued with no event, and core reads the calendar as before.
+- Details already shows how many pieces core refused, and why (D98). Nothing changes there.
+- Costs:
+  - The meeting takes its title and people from the calendar as it was at the first piece, about
+    2 minutes after Start. An event or an attendee that is added after that is not in the
+    meeting. Before, core used the calendar after Stop, and transcribed the whole call again.
+  - The job record keeps the title, the start and the attendees of the event. Core never
+    removes job records. PRIVACY.md says so.
+  - A recording with a typed title and an event that adds nothing to the hints (no people, and
+    the same words in the title) loses the `calendar_event` line in its frontmatter.
+- Still open: a change of the model, the language, the vocabulary or the calendar switch that
+  comes too late to make the pieces again (D60).
+- Tested on 24 December 2026 with synthetic speech and a fake calendar of six people in another
+  order at each read (`scripts/e2e/calendar-rolling.mjs`), debug builds, the `small` model:
+  - A call of 303 s, played at twice the speed. Before: core took 0 of 8 pieces, and the
+    transcript was ready 20.0 s after Stop. After: 8 of 8 pieces, and 8.0 s. One run each, and
+    another end-to-end pass ran on the Mac during a part of the first run.
+  - The same call at 5 times the speed, two runs each, with other work on the GPU. Before: 0 of
+    8 pieces both times. After: 6 of 6 and 5 of 5. Rolling was behind at Stop, so the times
+    (46 s and 75 s before, 39 s and 56 s after) say little.
+  - The call has speech for all of its length, but it is short. These times do not say how long
+    a real meeting takes.
+- Not tested: a real calendar, and a signed build.
+
 ## Ported from pull request 25 (0.0.12)
 
 Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
@@ -1700,6 +1764,8 @@ ported the feature by hand onto the code of 0.0.12, not with a merge. The first 
 decision says what differs from the pull request.
 
 ### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- **Changed by D105:** Margin looks up the event once and gives it to the job. A calendar that
+  changes no longer makes core refuse the pieces.
 - Ported from pull request 25. Differs:
   - The helper comes from the pinned minutes-core, not from a vendored copy, and the app
     asks for access in its own process: the helper of core v0.34.2 never asks.
