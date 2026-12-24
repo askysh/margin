@@ -13,7 +13,8 @@
 //! Its account is the file `who` in the config directory: the email, then the organization.
 //! Each `-p` run writes a folder `calls/<n>`. `got` holds the time at which it had the whole
 //! prompt, in milliseconds, so a test can compare it with the time of a move. While the file
-//! `hold` is beside the program, a run waits with its answer.
+//! `hold` is beside the program, a run waits with its answer. `hold-title` does that for the
+//! runs that write a title only.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -81,7 +82,8 @@ fn main() {
     put("attached", &if on("CLAUDE_CODE_DISABLE_ATTACHMENTS") { String::new() } else { attached(&prompt, &cwd, restricted) });
     put("readable", &if after(&args, "--tools").as_deref() == Some("") { String::new() } else { below(&cwd) });
     put("ready", "");
-    while here.join("hold").exists() {
+    let title = !prompt.contains("<transcript>") && !prompt.contains("<partial_summary>");
+    while here.join("hold").exists() || (title && here.join("hold-title").exists()) {
         std::thread::sleep(Duration::from_millis(20));
     }
     put("finished", "");
