@@ -17,6 +17,8 @@
 // summary flow is tested without a real model. "claude" needs your real HOME, so it is not
 // offered here; use `margin --dev summarize` for that.
 // --dark runs the whole pass in dark mode (for screenshots).
+// --fast picks the Fast model (`base`) in setup, for a PC that does not keep up with Balanced,
+// such as a CI runner with no graphics card. --seed-models then needs ggml-base.bin.
 // --download also tests a real model switch + download (Fast model, ~148 MB).
 // Ask (chat) runs against a stand-in claude (scripts/e2e/fake-claude.py), never the real one.
 // Screenshots and report.json go to $E2E_OUT (default /tmp/margin-e2e/out).
@@ -61,6 +63,7 @@ const summaries = opt("--summaries", "none");
 const simulate = opt("--simulate");
 if (!audio) throw new Error("--audio <wav> is required");
 
+const fast = flag("--fast");
 const windows = process.platform === "win32";
 const base = process.env.E2E_DIR || (windows ? path.join(os.tmpdir(), "margin-e2e") : "/tmp/margin-e2e");
 const out = process.env.E2E_OUT || path.join(base, "out");
@@ -247,13 +250,15 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
   assert((await page.getByRole("radio", { name: /Documents/ }).getAttribute("aria-checked")) === "true", "Documents not preselected");
   assert((await page.getByRole("radio", { name: /Balanced/ }).getAttribute("aria-checked")) === "true", "Balanced not preselected");
   assert(!fs.existsSync(meetingsDir), "default folder created before Continue");
+  if (fast) await page.getByRole("radio", { name: /Fast/ }).click();
   await button("Continue").click();
   await page.getByText("Let Margin hear the meeting.").waitFor();
   assert(fs.existsSync(meetingsDir), "meetings folder not created");
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   // TOML writes a path with backslashes in single quotes.
   assert(cfg.includes(`output_dir = "${meetingsDir}"`) || cfg.includes(`output_dir = '${meetingsDir}'`), "output_dir not saved");
-  assert(/\[transcription\][^[]*model = "small"/s.test(cfg), "model not saved as small");
+  const model = fast ? "base" : "small";
+  assert(new RegExp(`\\[transcription\\][^[]*model = "${model}"`, "s").test(cfg), `model not saved as ${model}`);
   await page.getByText(/Speech models ready|Downloading speech models/).waitFor({ timeout: 10000 });
   assert((await page.evaluate(() => window.__E2E__.calls)).includes("download_models"), "download not started on setup");
 });
@@ -487,6 +492,8 @@ if (simulate) {
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
     fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
+    // This run has its own config. It must use the same model.
+    if (fast) fs.writeFileSync(path.join(sb, "margin/config.toml"), fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").replace(meetingsDir, path.join(sb, "home/Documents/Meetings")));
     // The final pass of the meeting used the title when the first piece started (D96). This run has none.
     execFileSync(bin, ["--dev", "process", recorded], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const dir = path.join(sb, "home/Documents/Meetings");

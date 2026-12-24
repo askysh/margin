@@ -68,10 +68,8 @@ jobs:
           cargo build --locked
 
       # The speech models: about 190 MB from Hugging Face and GitHub (models.rs has the list).
-      # The pass chooses Balanced (`small`). Four cores with no graphics card do not keep up
-      # with it, and the pass waits for pieces during a recording. So the file of `base` takes
-      # the place of `small`. The pass checks what Margin does with the text, not how good
-      # the model is.
+      # The pass uses Fast (`base`). It waits for pieces during a recording, and four cores
+      # with no graphics card do not keep up with Balanced.
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/models-sandbox/margin/state/models
@@ -84,13 +82,9 @@ jobs:
           export HOME="$temp/models-sandbox/home" USERPROFILE="$temp/models-sandbox/home"
           export MARGIN_HOME="$temp/models-sandbox/margin"
           mkdir -p "$HOME"
-          models="$MARGIN_HOME/state/models"
-          if [ ! -f "$models/ggml-small.bin" ]; then
-            src-tauri/target/debug/margin.exe --dev permissions  # writes the config
-            sed -i '/^\[transcription\]/,/^\[/ s/^model = .*/model = "base"/' "$MARGIN_HOME/config.toml"
-            src-tauri/target/debug/margin.exe --dev models
-            mv "$models/ggml-base.bin" "$models/ggml-small.bin"
-          fi
+          src-tauri/target/debug/margin.exe --dev permissions  # writes the config
+          sed -i '/^\[transcription\]/,/^\[/ s/^model = .*/model = "base"/' "$MARGIN_HOME/config.toml"
+          src-tauri/target/debug/margin.exe --dev models
 
       - name: WebKit
         run: bunx playwright install webkit
@@ -99,7 +93,7 @@ jobs:
         run: |
           temp="$(cygpath -m "$RUNNER_TEMP")"
           E2E_DIR="$temp/e2e" node scripts/e2e/run.mjs --audio "$temp/fixtures/meeting.wav" \
-            --simulate "$temp/fixtures/call.wav" --summaries fake-ollama \
+            --simulate "$temp/fixtures/call.wav" --summaries fake-ollama --fast \
             --seed-models "$temp/models-sandbox/margin/state/models"
 
       - uses: actions/upload-artifact@v7
