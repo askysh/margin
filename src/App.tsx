@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
 import { FoldersProvider } from "./components/Folders";
 import { LiveView, liveDraft } from "./components/LiveView";
@@ -57,6 +58,15 @@ export default function App() {
   // A recording that started another way (the menu bar, the notification) ends the offer.
   const isRecording = !!recorder?.recording;
   useEffect(() => { if (isRecording) setOffers([]); }, [isRecording]);
+  // An offer ends with its meeting. A click some hours later must not record as that meeting.
+  useEffect(() => {
+    if (offers.length === 0) return;
+    const timer = window.setInterval(() => setOffers((was) => {
+      const open = openOffers(was, Date.now() / 1000);
+      return open.length === was.length ? was : open;
+    }), 15_000);
+    return () => window.clearInterval(timer);
+  }, [offers]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -157,7 +167,7 @@ export default function App() {
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
       on<string | null>("call-detected", (a) => setCallApp(a)),
-      on<CalendarOffer[]>("calendar-upcoming", (now) => setOffers((was) => [...was, ...now].slice(-3))),
+      on<CalendarOffer[]>("calendar-upcoming", (now) => setOffers((was) => [...openOffers(was, Date.now() / 1000), ...now].slice(-3))),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
@@ -428,7 +438,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
+            <LiveView notify={notify} recorder={recorder} lines={lines} level={tick.level} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView

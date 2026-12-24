@@ -83,14 +83,10 @@ function SourceRow({ source, now, setState, notify }: { source: CalendarSource; 
     return action().then(setState).catch((e) => setError(errorText(e)));
   };
   const remove = async () => {
-    const what = source.kind === "google" ? "Margin gives the access back to Google and forgets its meetings." : "Margin forgets the link and its meetings.";
+    const what = source.kind === "google" ? `Margin deletes the key to this account and its events on this ${DEVICE}.` : `Margin deletes the link and its events on this ${DEVICE}.`;
     const sure = await ask(`${what} Your recorded meetings stay.`, { title: `Remove ${source.label}?`, kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" });
     if (!sure) return;
-    await run(async () => {
-      const { view, note } = await api.removeCalendarSource(source.id);
-      if (note) notify(note);
-      return view;
-    });
+    await run(() => api.removeCalendarSource(source.id));
   };
   const problem = signIn.error ?? error ?? source.problem;
   return (
@@ -99,6 +95,11 @@ function SourceRow({ source, now, setState, notify }: { source: CalendarSource; 
         <span className="set-row-text">
           <span className="set-row-title">{source.label}</span>
           <span className="set-help">{sourceLine(source, now)}</span>
+          {source.kind === "google" && (
+            <span className="set-help">
+              Remove works on this {DEVICE} only. <button className="link-btn" onClick={() => { api.openGoogleConnections().catch((e) => notify(errorText(e), "error")); }}>End the access everywhere at Google</button>
+            </span>
+          )}
           {problem && <span className={`set-help${source.ended || error || signIn.error ? " cal-problem" : ""}`} role="status">{problem}</span>}
         </span>
         <span className="set-row-control">

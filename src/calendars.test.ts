@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { folderChoice, sourceLine, updatedText } from "./calendars";
+import { folderChoice, openOffers, questionText, sourceLine, updatedText } from "./calendars";
 
 describe("the state of a calendar", () => {
   test("says when it was updated", () => {
@@ -28,5 +28,22 @@ describe("the folder of a calendar", () => {
     expect(folderChoice("none", folders)).toBe("none");
     expect(folderChoice("folder:w", folders)).toBe("folder:w");
     expect(folderChoice("folder:old", folders)).toBe("none");
+  });
+});
+
+describe("the question after a start by hand", () => {
+  const work = { id: "w", name: "Work" };
+  const say = (folder: typeof work | null, live: boolean, hasFolders = true) => {
+    const { title, rest } = questionText({ title: "Weekly review", folder }, live, hasFolders);
+    return `${title} ${rest}`;
+  };
+  test("names the meeting and the folder", () => {
+    expect(say(work, true)).toBe("Is this Weekly review? Record it as this meeting, in Work.");
+    expect(say(work, false)).toBe("Is this Weekly review? Save it as this meeting, in Work.");
+    expect(say(null, false)).toBe("Is this Weekly review? Save it as this meeting. It stays in Not sorted.");
+    expect(say(null, true, false)).toBe("Is this Weekly review? Record it as this meeting.");
+  });
+  test("an offer ends with its meeting", () => {
+    expect(openOffers([{ end: 10 }, { end: 11 }], 10)).toEqual([{ end: 11 }]);
   });
 });

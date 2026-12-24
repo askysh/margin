@@ -1,5 +1,5 @@
 // The words of Settings → Calendar (D118). Pure, so `bun test` covers them.
-import type { CalendarSource } from "./api";
+import type { CalendarSource, MeetingChoice } from "./api";
 
 /** "Updated 5 minutes ago". `updated` and `now` are seconds since 1970. */
 export function updatedText(updated: number | null, now: number): string {
@@ -27,4 +27,17 @@ export function sourceLine(source: Pick<CalendarSource, "kind" | "provider" | "u
 export function folderChoice(value: string, folders: { id: string }[]): string {
   if (!value.startsWith("folder:")) return value;
   return folders.some((f) => `folder:${f.id}` === value) ? value : "none";
+}
+
+/** The question about one meeting. A yes gives the title, the people and the folder, so the
+ * sentence names the folder. */
+export function questionText(m: Pick<MeetingChoice, "title" | "folder">, live: boolean, hasFolders: boolean): { title: string; rest: string } {
+  const verb = live ? "Record it" : "Save it";
+  const where = m.folder ? `, in ${m.folder.name}.` : hasFolders ? ". It stays in Not sorted." : ".";
+  return { title: `Is this ${m.title}?`, rest: `${verb} as this meeting${where}` };
+}
+
+/** The offers of meetings that are not over. `now` is seconds since 1970. */
+export function openOffers<T extends { end: number }>(offers: T[], now: number): T[] {
+  return offers.filter((o) => o.end > now);
 }
