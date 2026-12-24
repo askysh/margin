@@ -67,7 +67,9 @@ fn a_new_recording_under_the_name_of_a_skipped_one_is_added() {
 #[test]
 fn looks_change_nothing_in_the_folder() {
     let mut phone = Phone::new("review-read-only");
-    for (i, name) in ["a.wav", "b \"q\".wav", "-c.wav", "हिंदी.wav"].iter().enumerate() {
+    // Windows has no quotation marks in a file name.
+    let quoted = if cfg!(windows) { "b 'q'.wav" } else { "b \"q\".wav" };
+    for (i, name) in ["a.wav", quoted, "-c.wav", "हिंदी.wav"].iter().enumerate() {
         write_wav(&phone.file(name), 5.0, i as u32);
     }
     std::fs::write(phone.file("bad.m4a"), b"no").unwrap();
