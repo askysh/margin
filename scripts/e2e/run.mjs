@@ -910,6 +910,62 @@ if (simulate) {
   });
 }
 
+// ---------------------------------------------------------------- a side that is not recorded (D117)
+/** A 16 kHz mono WAV of these samples. */
+function writeWav(file, samples) {
+  const wav = Buffer.alloc(44 + samples.length * 2);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length * 2, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((s, i) => wav.writeInt16LE(s, 44 + i * 2));
+  fs.writeFileSync(file, wav);
+}
+/** A call of `secs` seconds. The other side speaks. Your side is a quiet room, which is never
+ * exact zeros, but for the seconds in `dead`, where the microphone gives exact zeros. */
+function writeCallWithSilentPart(file, speech, secs, [from, to]) {
+  const src = fs.readFileSync(speech);
+  const data = src.indexOf("data") + 8;
+  const spoken = Math.floor((src.length - data) / 2);
+  const system = Array.from({ length: secs * 16000 }, (_, i) => (i < spoken ? src.readInt16LE(data + i * 2) : 0));
+  const voice = system.map((_, i) => (i >= from * 16000 && i < to * 16000 ? 0 : i % 2 ? 1 : -1));
+  writeWav(file, system.map((s, i) => Math.max(-32768, Math.min(32767, s + voice[i]))));
+  writeWav(file.replace(/\.wav$/, ".voice.wav"), voice);
+  writeWav(file.replace(/\.wav$/, ".system.wav"), system);
+}
+if (simulate) {
+  await check("a silent part of your side is said while recording and on the meeting (D117)", async () => {
+    const source = path.join(base, "silent-part.wav");
+    writeCallWithSilentPart(source, audio, 60, [8, 24]);
+    const marker = path.join(marginHome, "e2e-capture-source");
+    fs.writeFileSync(marker, source);
+    try {
+      const since = Math.max(0, ...(await bridgeEvents()).map((e) => e.seq));
+      await page.keyboard.press(`${ON.mod}+Shift+R`);
+      await page.locator(".page-live").waitFor({ timeout: 10000 });
+      await page.getByLabel("Meeting title").fill("QA silent part");
+      const warning = page.locator(".page-live .callout-error");
+      await warning.filter({ hasText: /Your side is not recorded since 0:0[78]\./ }).waitFor({ timeout: 45000 });
+      await page.locator(".side-level.is-lost", { hasText: "You" }).waitFor();
+      await page.screenshot({ path: path.join(out, "warning-live.png"), animations: "disabled" });
+      await page.locator(".capture-note", { hasText: /Your side is recorded again from 0:2[34]\./ }).waitFor({ timeout: 45000 });
+      await warning.waitFor({ state: "detached" });
+      const notes = (await bridgeEvents()).filter((e) => e.seq > since && e.event === "notify" && /not recorded/.test(e.payload.title));
+      assert(notes.length === 1, `${notes.length} notifications: ${notes.map((e) => e.payload.body).join(" | ")}`);
+      await page.getByRole("button", { name: "Stop" }).click();
+      const deadline = Date.now() + 180000;
+      while (!fileTitled("QA silent part") || (await page.locator(".row-job").count()) > 0) {
+        assert(Date.now() < deadline, "the meeting with a silent part did not finish");
+        await page.waitForTimeout(500);
+      }
+      await page.locator(".row").filter({ hasText: "QA silent part" }).first().click();
+      await page.locator(".missing-line", { hasText: /^Your side is missing from 0:0[78] to 0:2[345]\.$/ }).waitFor({ timeout: 10000 });
+      await page.locator(".turn-missing", { hasText: "Your side is missing" }).waitFor();
+    } finally {
+      fs.rmSync(marker, { force: true });
+    }
+  });
+}
+
 // ---------------------------------------------------------------- search
 await check("search finds a meeting by transcript text", async () => {
   await page.getByLabel("Search meetings").fill("legal review");
