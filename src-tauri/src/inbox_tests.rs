@@ -71,6 +71,28 @@ impl Drop for Phone {
     }
 }
 
+/// A file in use, or one that is only in the cloud. Its time and size stay the same when it
+/// can be read, so a refusal would leave it out for ever.
+#[test]
+fn a_file_that_cannot_be_read_now_is_added_later() {
+    let mut phone = Phone::new("inbox-not-readable");
+    let file = phone.file("a.wav");
+    write_wav(&file, 5.0, 1);
+    #[cfg(windows)]
+    let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(&file).unwrap();
+    #[cfg(unix)]
+    let mode = |mode| std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    mode(0o000);
+    assert!(phone.looks(3).is_empty());
+    assert_eq!((phone.saved.refused.len(), phone.memory.later.len()), (0, 1));
+    #[cfg(windows)]
+    drop(held);
+    #[cfg(unix)]
+    mode(0o600);
+    assert_eq!(phone.looks(LATER_LOOKS as usize + 1), ["a.wav"]);
+}
+
 #[test]
 fn a_new_file_is_added_once_when_it_stops_growing() {
     let mut phone = Phone::new("inbox-grow");

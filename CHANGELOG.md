@@ -58,8 +58,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
   other program. It copies the file and never changes the original. The meeting has the date
   of the recording, and the file name as its title when a person wrote that name. The same
   recording again opens the first one. When a file is damaged or not complete, Margin adds
-  what it can read and says how much is missing. On Windows, Apple Lossless needs ffmpeg on
-  the computer, and Margin says so when it is not there (D108).
+  what it can read and says how much is missing (D108).
 - An added recording under 3 minutes becomes a Note: the title, the words and the action
   items, with no speakers. *More* → *Turn into a meeting* makes a meeting with speakers from
   it, as a new file in the same folder. The Note stays as it is (D108).

@@ -128,10 +128,10 @@ The state column uses only what the decisions, the issue texts and the field log
 |---|---|---|
 | D108 | The Opus decoder (`ropus`) is young and has one author. | Open. Its version is in the lock. The tests compare the sound, and damaged packets did not stop it. |
 | D108 | A voice note was not tried from a real messaging app. | Open. The test files come from libopus and from macOS. |
-| D108 | Compressed files were not run on Windows, where Symphonia decodes them. Upstream issue 21 says that its AAC decoder can make Whisper repeat text on non-English audio. | Open. macOS uses Apple's decoder. |
+| D108 | On Windows, Symphonia decodes the compressed files. Upstream issue 21 says that its AAC decoder can make Whisper repeat text on non-English audio. | Open. English speech gave the right words on Windows (25 December 2026). Other languages were not tried. macOS uses Apple's decoder. |
 | D108 | Speaker separation gave one speaker for a 36 s talk of two made voices after AAC, and two for the WAV. | Open. Core's clustering, one sample. A 4 min AAC file gave two. |
 | D115 | DirectML's license says that the software can collect data for Microsoft. | Open. Not measured. Windows only. |
-| D108 | Not tested: a real iPhone and Android phone, a cloud folder with files that are not downloaded, and the drop in the real window. | Open. |
+| D108 | Not tested: a real iPhone and Android phone, a real cloud service with files that are not downloaded, and the drop in the real window. | Open. On Windows a cloud file with no service behind it was tried (25 December 2026). |
 | D108 | A phone file that was only in the cloud when the folder was turned on, and that got a new time later, is named in Settings and not added. | Known cost. Margin cannot compare it without a download. |
 | D108 | A cloud service that never ends a download holds the add of that file, and every add and Reset after it. | Open. Only a read in its own thread could have a time limit. |
 | D108 | A voice note in Opus that lost more than 60 s in one place is added with no message, and the later words have earlier times. | Open. Every sound that is there is kept. |

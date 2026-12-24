@@ -164,9 +164,10 @@ impl Desk<'_> {
             Ok(meta) => meta,
             Err(e) => return not_now(audiofile::unreadable(&e)),
         };
-        let probe = match audiofile::check(source, self.has_ffmpeg) {
-            Ok(probe) => probe,
-            Err(reason) => return refused(reason),
+        let probe = match audiofile::look(source, self.has_ffmpeg) {
+            Ok(Ok(probe)) => probe,
+            Ok(Err(reason)) => return refused(reason),
+            Err(e) => return not_now(audiofile::unreadable(&e)),
         };
         let _alone = self.list().lock();
         match self.list().mend(!self.once_only) {

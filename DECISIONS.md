@@ -2750,8 +2750,13 @@ decision says what differs from the pull request.
   Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
   channel.
 - Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia. It is in the lock for
-  minutes-core, and it is now a direct dependency. Apple Lossless on Windows still needs
-  ffmpeg, and Margin says so.
+  minutes-core, and it is now a direct dependency.
+- Apple Lossless on Windows (new fact, 2026-12-25): Symphonia has a decoder for it, which core
+  leaves out. Its feature `alac` adds one crate, `symphonia-codec-alac`, with the same license
+  (MPL-2.0) as the other parts. An iPhone records Voice Memos in this format when its setting
+  *Audio Quality* is *Lossless*. So Margin reads it on both systems, with no ffmpeg. The
+  decoder asks for the memory of one packet at the start, and the file says how large that is.
+  Margin checks the number first.
 - Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
   other WAV files. Symphonia keeps the 0.3 s of silence that an AAC encoder adds.
 - When ffmpeg is installed, core uses it to resample each WAV, also the recordings that
@@ -2829,7 +2834,10 @@ decision says what differs from the pull request.
 - Once only: by name, size and time together, which needs no reading, then by content. A meeting that
   the user deleted does not come back from the folder.
 - A file that is only in the cloud: reading it makes the service download it. Margin reads
-  only the files that it will add. When that fails, it tries again after 5 minutes.
+  only the files that it will add. When that fails, it tries again after 5 minutes. New fact
+  (2026-12-25, a folder of the Windows Cloud Files API with no service behind it): the first
+  read is the one of the header, and its error counted as a refusal. A download changes no
+  time and no size, so the file was never added. An error of the disk is now never a refusal.
 - A folder inside the meetings folder is refused, because Margin would add its own audio.
 - Setup text: the iPhone steps are from Apple's guide ("Export a Voice Memos recording to
   Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to
@@ -2837,8 +2845,13 @@ decision says what differs from the pull request.
   so the text says only that many recorders can do it.
 - Tested on a Mac on 2026-12-24 with made speech: `scripts/e2e/add-recording.mjs` to the end,
   and m4a, mp3, WAV, Ogg Opus and Apple Lossless with no ffmpeg.
-- Not tested: a real phone, a real cloud folder with files that are not downloaded, the drop
-  in the real window, and compressed files on Windows.
+- Tested on the Windows PC on 2026-12-25, debug build, with speech of the Windows voices and no
+  ffmpeg: m4a, mp3, WAV, Ogg Opus, Apple Lossless and raw AAC of 35 s, and AAC and Apple
+  Lossless of 193 s. Each one had all the words, the right date and title, and the original
+  kept its bytes and its times. A meetings folder and a source with Hindi names, and with a
+  path over 260 characters, work too.
+- Not tested: a real phone, a real cloud service with files that are not downloaded, and the
+  drop in the real window.
 
 **After the review** (new fact: an independent review of 2026-12-24 made each of these happen)
 - The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
