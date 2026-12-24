@@ -268,12 +268,13 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         <div className="actions">
           <CopyMenu choices={copyChoices} notify={notify} />
           {m.transcript.length > 0 && (
-            <button className="link-btn" onClick={summarize} disabled={summarizing || writing || processing}>
+            // The one filled button: a meeting with no summary yet asks for one first.
+            <button className={`btn btn-sm ${hasSummary ? "btn-quiet" : "btn-primary"}`} onClick={summarize} disabled={summarizing || writing || processing}>
               {summarizing || writing ? "Summarizing…" : hasSummary ? "Summarize again" : "Summarize"}
             </button>
           )}
           {hasTranscript && !oneColumn && (
-            <button className="link-btn" onClick={() => setShowTranscript((s) => !s)}>{showTranscript ? "Hide transcript" : "Show transcript"}</button>
+            <button className="btn btn-quiet btn-sm" onClick={() => setShowTranscript((s) => !s)}>{showTranscript ? "Hide transcript" : "Show transcript"}</button>
           )}
           <MoreMenu
             choices={[

@@ -46,6 +46,7 @@ button { cursor: default; }
 .btn-danger { background: none; border-color: color-mix(in srgb, var(--danger) 50%, transparent); color: var(--danger); }
 .btn-danger:not(:disabled):hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .btn-lg { padding: 8px 18px; font-size: 14px; border-radius: 8px; }
+.btn-sm { padding: 2px 10px; font-size: 12px; }
 .btn-stop { background: var(--tally); color: #fff; }
 .link-btn { border: none; background: none; padding: 2px 0; color: var(--ink-2); font-size: 12px; text-decoration: underline; text-decoration-color: var(--hair-strong); text-underline-offset: 3px; }
 .link-btn:hover { color: var(--ink); text-decoration-color: currentColor; }
@@ -138,7 +139,7 @@ button { cursor: default; }
 .page-live .meta-line { margin-bottom: 18px; }
 .since-stop .meta-line { margin-top: 0; margin-bottom: 0; }
 .dot-sep { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: 0.6; }
-.actions { display: flex; gap: 16px; flex-wrap: wrap; margin: -6px 0 26px; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin: -6px 0 24px; }
 .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rule-ink); margin: 0 0 8px; display: flex; align-items: center; gap: 10px; }
 .save-state { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--pencil); }
 .save-state.error { color: var(--danger); }
@@ -414,7 +415,8 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 /* ---------------------------------------------------------------- app parity: copy, action items, playback, people */
 .copy-wrap { position: relative; }
 .menu-left { left: 0; right: auto; top: calc(100% + 4px); width: 250px; }
-.eyebrow-btn { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11.5px; color: var(--pencil); }
+.eyebrow-btn { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11.5px; color: var(--pencil); text-decoration-color: transparent; }
+.eyebrow-btn:focus-visible { text-decoration-color: currentColor; }
 .action-items ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; }
 .action-items li { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.5; }
 .ai-box { padding: 0; background: none; margin-top: 4px; width: 15px; height: 15px; display: grid; place-items: center; }
@@ -439,8 +441,10 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 .people { display: flex; flex-wrap: wrap; gap: 1px 5px; margin: 0; color: var(--pencil); font-size: 12.5px; }
 .person { display: inline-flex; min-width: 0; max-width: 100%; }
 .person > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.person-btn { border: none; background: none; padding: 0; color: inherit; text-decoration: underline; text-decoration-color: var(--hair-strong); text-underline-offset: 3px; }
-.person-btn:hover { color: var(--ink); text-decoration-color: currentColor; }
+/* A name is underlined only under the pointer or the keyboard focus. */
+.person-btn { border: none; background: none; padding: 0; color: inherit; text-underline-offset: 3px; }
+.person-btn:hover, .person-btn:focus-visible { color: var(--ink); text-decoration: underline; }
+.person-more { color: var(--ink-2); font-weight: 500; }
 .filter-pill { margin: 0 12px 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--ink-2); background: var(--rule-wash); border: 1px solid color-mix(in srgb, var(--rule) 35%, transparent); border-radius: 7px; padding: 2px 2px 2px 9px; }
 .filter-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-pill strong { font-weight: 600; color: var(--ink); }

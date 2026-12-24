@@ -21,8 +21,8 @@ export function PeopleLine({ attendees, userName, onPerson }: { attendees: strin
           {(i < shown.length - 1 || hidden > 0) && ","}
         </span>
       ))}
-      {hidden > 0 && <button className="person-btn" aria-expanded={false} onClick={() => setOpen(true)}>+{hidden} more</button>}
-      {open && <button className="person-btn" aria-expanded onClick={() => setOpen(false)}>Show fewer</button>}
+      {hidden > 0 && <button className="person-btn person-more" aria-expanded={false} onClick={() => setOpen(true)}>+{hidden} more</button>}
+      {open && <button className="person-btn person-more" aria-expanded onClick={() => setOpen(false)}>Show fewer</button>}
     </p>
   );
 }
