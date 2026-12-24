@@ -3,6 +3,7 @@
 //! frontmatter bytes and every other section are kept exactly (docs/research.md §1.5).
 
 use crate::corecfg;
+use crate::people::{self, Speaker};
 use minutes_core::markdown::split_frontmatter;
 use regex::Regex;
 use serde::Serialize;
@@ -42,14 +43,6 @@ pub struct Turn {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Speaker {
-    pub label: String,
-    /// Name from `speaker_map`, when the label is still a raw `SPEAKER_n`.
-    pub name: Option<String>,
-    pub turns: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct MeetingDetail {
     #[serde(flatten)]
     pub summary: MeetingSummary,
@@ -57,6 +50,7 @@ pub struct MeetingDetail {
     pub sections: Vec<Section>,
     pub notes: String,
     pub transcript: Vec<Turn>,
+    /// The people of the transcript: a person can have more than one label (people.rs).
     pub speakers: Vec<Speaker>,
     pub in_obsidian_vault: bool,
     pub has_audio: bool,
@@ -242,7 +236,7 @@ fn plain_snippet(md: &str) -> String {
         .map(|l| {
             let l = l.trim();
             match re.captures(l) {
-                Some(c) => c.get(3).map_or("", |m| m.as_str()).to_string(),
+                Some(c) => c.get(3).map_or("", |m| split_source(m.as_str()).1).to_string(),
                 None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
             }
         })
@@ -356,9 +350,19 @@ pub fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Core writes `[m:ss]` with no limit on the minutes, so a long meeting has `[100:00]`.
-fn turn_re() -> &'static Regex {
+pub fn turn_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^\[(?:(.+?) )?(\d+:\d{2}(?::\d{2})?)\]\s?(.*)$").unwrap())
+}
+
+/// The capture source that core puts before the text of a call line, and the text.
+fn split_source(text: &str) -> (Option<&'static str>, &str) {
+    for (tag, source) in [("[MICROPHONE] ", "MICROPHONE"), ("[SYSTEM] ", "SYSTEM")] {
+        if let Some(rest) = text.strip_prefix(tag) {
+            return (Some(source), rest);
+        }
+    }
+    (None, text)
 }
 
 fn parse_transcript(body: &str) -> Vec<Turn> {
@@ -367,13 +371,7 @@ fn parse_transcript(body: &str) -> Vec<Turn> {
     for line in body.lines() {
         if let Some(c) = re.captures(line.trim()) {
             // Call recordings: `[SPEAKER_0 0:22] [MICROPHONE] text` carries the source too.
-            let (source, text) = match c[3].strip_prefix("[MICROPHONE] ") {
-                Some(t) => (Some("MICROPHONE"), t),
-                None => match c[3].strip_prefix("[SYSTEM] ") {
-                    Some(t) => (Some("SYSTEM"), t),
-                    None => (None, &c[3]),
-                },
-            };
+            let (source, text) = split_source(&c[3]);
             turns.push(Turn {
                 speaker: c.get(1).map(|m| m.as_str().to_string()),
                 ts: c[2].to_string(),
@@ -388,6 +386,14 @@ fn parse_transcript(body: &str) -> Vec<Turn> {
         }
     }
     turns
+}
+
+/// The transcript and `speaker_map` of a whole meeting file, for `people`.
+pub fn transcript_of(content: &str) -> (Vec<Turn>, Vec<(String, String)>) {
+    let (fm, body) = frontmatter(content);
+    let spans = section_spans(body);
+    let transcript = spans.iter().find(|s| s.heading == "Transcript");
+    (transcript.map(|s| parse_transcript(&body[s.content_start..s.end])).unwrap_or_default(), speaker_map(&fm))
 }
 
 pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
@@ -419,18 +425,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         .map(|s| parse_transcript(&s.body))
         .unwrap_or_default();
     let map = speaker_map(&fm);
-    let mut speakers: Vec<Speaker> = Vec::new();
-    for turn in &transcript {
-        let Some(label) = &turn.speaker else { continue };
-        match speakers.iter_mut().find(|s| &s.label == label) {
-            Some(s) => s.turns += 1,
-            None => speakers.push(Speaker {
-                label: label.clone(),
-                name: map.iter().find(|(l, n)| l == label && n != label).map(|(_, n)| n.clone()),
-                turns: 1,
-            }),
-        }
-    }
+    let speakers = people::speakers(&transcript, &map);
     let attendees = string_list(&fm, "attendees");
     let action_items = action_items(&fm, body);
     Ok(MeetingDetail {
@@ -779,13 +774,13 @@ fn search_exact(meetings: &[MeetingSummary], query: &str) -> Vec<SearchHit> {
 }
 
 /// Every word of 3 to 24 letters in the library with the number of times it occurs, in
-/// titles and bodies.
+/// titles, people and bodies.
 fn corpus_words(meetings: &[MeetingSummary]) -> HashMap<String, usize> {
     let per_meeting = par_filter_map(meetings, |m| {
         let content = std::fs::read_to_string(&m.path).ok()?;
         let (_, body) = split_frontmatter(&content);
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for word in format!("{} {body}", m.title).to_lowercase().split(|c: char| !c.is_alphabetic()) {
+        for word in format!("{} {} {body}", m.title, m.people.join(" ")).to_lowercase().split(|c: char| !c.is_alphabetic()) {
             if (3..=24).contains(&word.chars().count()) {
                 *counts.entry(word.to_string()).or_default() += 1;
             }
@@ -859,15 +854,49 @@ fn edit_distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
     Some(prev[b.len()]).filter(|d| *d <= limit)
 }
 
+/// A meeting is a hit when each word of `q` is in its title, its people or its text, in any
+/// order. People remember "pricing" and "Maya", not the exact words that stood together.
 fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
     let content = std::fs::read_to_string(&m.path).ok()?;
     let (_, body) = split_frontmatter(&content);
-    let in_title = m.title.to_lowercase().contains(q);
-    let line = find_line(body, q);
-    if !in_title && line.is_none() {
-        return None;
+    let title = m.title.to_lowercase();
+    // The words as typed, side by side, are the best line to show.
+    let phrase = find_line(body, q);
+    let line = match phrase {
+        Some(_) => phrase,
+        None if title.contains(q) => None,
+        None => {
+            let people = m.people.join("\n").to_lowercase();
+            let lowered = body.to_lowercase();
+            let words: Vec<&str> = q.split_whitespace().collect();
+            if !words.iter().all(|w| title.contains(w) || people.contains(w) || lowered.contains(w)) {
+                return None;
+            }
+            best_line(body, &words)
+        }
+    };
+    let person = || {
+        let named = m.people.iter().find(|p| q.split_whitespace().any(|w| p.to_lowercase().contains(w)))?;
+        Some(format!("With {named}"))
+    };
+    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).or_else(person).unwrap_or_default() })
+}
+
+/// The line of `body` with the most of `words` in it, the first one on a tie. `None` when no
+/// line has any.
+fn best_line<'a>(body: &'a str, words: &[&str]) -> Option<&'a str> {
+    let mut best: Option<(usize, &str)> = None;
+    for line in body.lines() {
+        let lowered = line.to_lowercase();
+        let found = words.iter().filter(|w| lowered.contains(**w)).count();
+        if found > best.map_or(0, |(n, _)| n) {
+            best = Some((found, line));
+            if found == words.len() {
+                break;
+            }
+        }
     }
-    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default() })
+    best.map(|(_, line)| line)
 }
 
 /// The first line of `body` that contains the lowercase `q`, ignoring case.
@@ -885,7 +914,7 @@ fn find_line<'a>(body: &'a str, q: &str) -> Option<&'a str> {
 fn plain_line(line: &str) -> String {
     let l = line.trim();
     let text = match turn_re().captures(l) {
-        Some(c) => c[3].to_string(),
+        Some(c) => split_source(&c[3]).1.to_string(),
         None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
     };
     match text.char_indices().nth(140) {
@@ -938,6 +967,12 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
+
+    #[test]
+    fn an_excerpt_has_no_source_tag() {
+        assert_eq!(plain_snippet("[SPEAKER_0 0:00] [MICROPHONE] hi\n[SYSTEM 0:05] yes"), "hi yes");
+        assert_eq!(plain_line("[SPEAKER_2 0:05] [SYSTEM] the plan"), "the plan");
+    }
 
     #[test]
     fn splice_replaces_notes_only() {
@@ -1198,6 +1233,62 @@ mod tests {
         // The empty query finds nothing and corrects nothing.
         let r = search_in(&meetings, "  ");
         assert_eq!((r.hits.len(), r.corrected), (0, None));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Meetings with a title and attendees, for the word search.
+    fn library_with_people(name: &str) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [
+            ("a.md", "Vendor review", "Maya Chen", "[Maya Chen 0:00] the pricing is final\n[Maya Chen 0:09] we ship the import fix on Friday"),
+            ("b.md", "Hiring sync", "Daniel Okafor", "[Daniel Okafor 0:00] the pricing page can wait"),
+            ("c.md", "\u{92c}\u{91c}\u{91f} review", "Maya Chen", "[Maya Chen 0:00] \u{915}\u{932} \u{92d}\u{947}\u{91c} \u{926}\u{947}\u{902}\u{917}\u{947}"),
+        ];
+        let mut out = Vec::new();
+        for (file, title, person, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {title}\ntype: meeting\nattendees:\n  - {person}\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_file(&path));
+        }
+        (dir, out)
+    }
+
+    fn files_found(meetings: &[MeetingSummary], query: &str) -> Vec<String> {
+        search_in(meetings, query).hits.iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn search_finds_words_that_are_not_side_by_side() {
+        let (dir, meetings) = library_with_people("words");
+        assert_eq!(files_found(&meetings, "friday pricing"), ["a.md"], "any order, on two lines");
+        assert_eq!(files_found(&meetings, "pricing maya"), ["a.md"], "a word of the text and a person");
+        assert_eq!(files_found(&meetings, "vendor friday"), ["a.md"], "the title and the text");
+        assert!(files_found(&meetings, "pricing friday daniel").is_empty(), "each word must be in the same meeting");
+        assert_eq!(files_found(&meetings, "\u{92c}\u{91c}\u{91f} \u{915}\u{932}"), ["c.md"], "Hindi words too");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_finds_people_and_says_who() {
+        let (dir, meetings) = library_with_people("people");
+        // The name is also in the transcript label of b.md, so the excerpt is that line.
+        assert_eq!(files_found(&meetings, "daniel"), ["b.md"]);
+        let only_invited = MeetingSummary { people: vec!["Priya Nair".into()], ..meetings[1].clone() };
+        let r = search_in(&[only_invited], "priya");
+        assert_eq!(r.hits.len(), 1);
+        assert_eq!(r.hits[0].excerpt, "With Priya Nair");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_excerpt_is_the_line_with_the_most_words() {
+        let (dir, meetings) = library_with_people("excerpt");
+        let r = search_in(&meetings, "import pricing ship");
+        assert_eq!(r.hits[0].excerpt, "we ship the import fix on Friday");
+        // The words as typed win over the count.
+        let r = search_in(&meetings, "pricing is");
+        assert_eq!(r.hits[0].excerpt, "the pricing is final");
         std::fs::remove_dir_all(dir).ok();
     }
 

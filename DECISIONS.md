@@ -1693,6 +1693,40 @@ come after D102, in their own section. The other numbers stay reserved for pull 
     that core rejects, and core transcribes that range after Stop.
   - Margin copies the group target, because core keeps it `pub(crate)`.
 
+## The logo (0.0.13)
+
+### D103. The mark is "D3, Fading M": a margin line and a sound that becomes an M
+- New fact: the owner does not like the app icon and the menu bar icon, and asked for
+  better and simpler ones. The old mark had a waveform, a margin rule, loops of handwriting
+  and ruled lines. It lost its detail at small sizes.
+- Options: four directions, A to D. The owner chose the direction D and saw four versions
+  of it, D1 to D4.
+- Pick: **D3**. The green line is the margin. The stroke is a sound that becomes an M. It
+  keeps the idea of sound that meets the margin, reads as an M, and stays clear at 16 px.
+- The app icon shows the mark at 56 % of the width of its body, with no ruled lines. The
+  body, its shape and its shadow stay on the macOS icon grid.
+- `scripts/make-icons.swift` has three drawings of the mark: the master, a small one for
+  the menu bar and for icons with a body under 48 px, and one for the 16 px icon. The small
+  ones have a higher second arch, so the M keeps its legs. The margin line sits on whole
+  pixels.
+- The menu bar icon stays a template image, in both states. macOS then colours it for a
+  light, dark or tinted menu bar. The options for the red dot of a recording:
+  - (a) Draw it in the image. A template image has no colour, so the image must stop being
+    a template. Margin must then follow the colour of the menu bar by itself. That colour
+    depends on the wallpaper, not only on light or dark mode.
+  - (b) Draw a dot in the template. It works everywhere, but it is black or white.
+  - (c) Put the dot in the text next to the icon, before the time. AppKit lets one
+    character have its own colour.
+  - Pick: **(c)**. The dot is red on every menu bar, the mark keeps the system colour, and
+    the time keeps its text, font and colour.
+- The Windows tray shows the icon with its light body, so no dark stroke is on a dark
+  taskbar. Margin now takes the file drawn for the display scale (16, 20, 24, 32 or 48 px).
+  Before, Windows made one 32 px file smaller.
+- Not tested: the red dot in the real menu bar, and the new tray files on a Windows PC. The
+  images were examined on light, dark and tinted backgrounds.
+
+## The wait after Stop (0.0.13)
+
 ### D105. The calendar is read once for each recording, and the job gets that event
 - New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
   large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
@@ -1909,6 +1943,7 @@ decision says what differs from the pull request.
 - The switch is not offered on Windows, where calls cannot be recorded (D61).
 
 ### D76. UNKNOWN is shown as "Unknown speaker"
+- **Changed by D106:** an unknown stretch takes no number, so the numbers have no hole.
 - Ported from pull request 25 with no change.
 - New fact: core writes `UNKNOWN` for a stretch that it could not match to a speaker. The
   chip showed it in capitals.
@@ -1982,3 +2017,57 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+### D106. One person has one name in the transcript
+- New fact: 31 real calls with both sides had a median of 5 labels and a maximum of 7. In
+  24 of the 31, the owner's own side had two names, "You" and "Speaker 1". It is mostly a
+  labelling fault. Core writes `[SPEAKER_2 1:05] [SYSTEM] text` for a line that it matched
+  to a voice, and `[SYSTEM 1:09] text` for a line that it did not match. Margin showed the
+  two labels as two people. Core v0.46 writes the same labels.
+- New fact, from core's source (`diarize.rs`, v0.34.2 and v0.46.0): in a call, `SPEAKER_0`
+  is the microphone side, the voices of the other side start at `SPEAKER_2`, and
+  `SPEAKER_1` is loud call audio in which the speaker model found no voice. So
+  `[SPEAKER_1 m:ss] [SYSTEM]` says no more than `[SYSTEM m:ss]`. It is not a person.
+- Options:
+  - Rewrite the labels in the files. The file format must stay, and a wrong join could not
+    be undone.
+  - Join every label of a side, and every voice under 2 % of the words. In the measurement,
+    28 of the 31 calls then have 2 labels. But several remote people often show as one
+    "Them", which hides real people.
+  - Join the labels when Margin reads the file, and only where one person is the safe
+    answer. Older meetings get better at once.
+- Pick: the last one. `people.rs` has the one rule. The meeting view, Copy, the action
+  items, the rename and Ask use it. The rules:
+  - The microphone side is one person, "You". A second voice there is its own person only
+    when someone named it, or when it has 20 % or more of the words of that side. A smaller
+    voice is more likely the owner's voice split in two, or the other side that comes back
+    through the speakers. The 20 % is a choice, not a measurement. The present core gives
+    the microphone side one voice only, so this rule is for names and for a later core.
+  - On the call side, each clear voice is a person. A voice is tiny when it has under 2 % of
+    all words and under 20 s of speech. It must be under both limits, so a person who said
+    little in a long call stays.
+  - Tiny voices and lines with only a side go to the one person on the call side, when there
+    is one. With two or more, they show as "Them" in a quiet style after the people. Margin
+    does not know whose lines they are.
+  - A meeting in person has no sides. A tiny voice goes to the one person, or to "Unknown
+    speaker" when there are more people. `UNKNOWN` lines always stay "Unknown speaker".
+  - A name wins over every rule: Margin never joins two different names, and a named voice
+    is never tiny. The same name on two labels is one person.
+- Numbers are the order of the first line among the people. "You", "Them" and "Unknown
+  speaker" take no number, so they leave no hole. A person with a name keeps the place:
+  after "Speaker 1" becomes Priya, "Speaker 2" stays "Speaker 2". The other option, to
+  count again after each name, gives the number of one voice to another voice while the user
+  names people one by one. The user could then save a name on the wrong voice.
+- Rename: every label of the person gets the name, in one write. `speaker_map` gets an entry
+  for each label. The voice memory gets the sample of the one clear voice. When the labels
+  have no clear voice, or more than one, Margin saves no voice and says so. "SYSTEM" and
+  "MICROPHONE" in the text of a summary are normal words, so they change only as the owner
+  of an action item (`@SYSTEM`).
+- Check and undo: a chip names its labels in the tooltip. *Show file labels* shows each
+  label alone, and a rename there names only that label. A voice with its own name is not
+  joined again. The switch is not remembered, and nothing is written until a rename.
+- Cost: a rename of a joined person is written in the file, so the labels under it cannot
+  be split again later. A guest who says little at the owner's microphone shows as "You". A
+  remote person who says very little in a call with one other remote person shows as that
+  person. *Show file labels* finds both before a rename.
+- Not measured: the number of names per call with these exact rules on the 31 real calls.

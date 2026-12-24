@@ -102,3 +102,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+
+## The logo
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |

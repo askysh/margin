@@ -7,6 +7,27 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Changed
+
+- Each person in a call has one name. Your side was often split between "You" and
+  "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
+  labels when it is safe, also in older meetings, and the files stay as they are. A rename
+  names every line of the person. *Show file labels* above the transcript shows what
+  Margin joined, and lets you name one label alone (D106).
+- "You", "Them" and "Unknown speaker" no longer take a speaker number, so the numbers have
+  no holes (D106).
+- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
+  the text of a line.
+- Search finds a meeting when it has all your words, in any order: in the title, the people
+  or the text. Before, the words had to stand side by side, and people were not searched.
+- The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
+  "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
+  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
+  the sidebar, the recording chip and Settings → About (D103).
+- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
+  icon itself does not change.
+
 ### Fixed
 
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after

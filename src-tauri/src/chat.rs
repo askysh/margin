@@ -9,7 +9,7 @@
 //! One conversation per meeting, plus one across all meetings, is kept as JSON under
 //! `state/chat/`. Reset wipes `state/`, so it clears these too.
 
-use crate::{corecfg, events, library, paths, summaries};
+use crate::{corecfg, events, library, paths, people, summaries};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -316,7 +316,8 @@ Today is {today}.\n\
 The working folder holds {name}'s meetings as Markdown files. Each has YAML frontmatter (title, date, attendees), \
 then sections such as `## Summary`, `## Notes` ({name}'s own notes, typed during the meeting) and `## Transcript` \
 (lines like `[Speaker 1:23] text`). In call recordings, lines labelled You or MICROPHONE are {name}; Them or SYSTEM \
-are the other people.\n\
+are the other people. A line can have a voice and its side, `[SPEAKER_0 1:23] [MICROPHONE] text`: it is the same person \
+as the other lines of that side when the side has one voice.\n\
 You can only read: use Grep, Glob and Read in this folder. Never ask to run commands or edit files.\n\
 Answer from the meetings only. If they don't contain the answer, say so in one sentence. Be brief and concrete: \
 short paragraphs or bullet lists (no tables), no preamble, no closing offers. Quote people only when it helps. \
@@ -351,9 +352,25 @@ fn meeting_prompt(path: &str, question: &str) -> Result<String, String> {
     let file = relative(path);
     Ok(format!(
         "{name} is looking at one meeting, `{file}`. Its whole file is below, so you don't need to read it. \
-Read other meetings only if the question needs them.\n\n<meeting file=\"{file}\">\n{body}\n</meeting>{more}\n\nQuestion: {question}",
+Read other meetings only if the question needs them.{who}\n\n<meeting file=\"{file}\">\n{body}\n</meeting>{more}\n\nQuestion: {question}",
         name = user_name(),
+        who = who_is_who(&content),
     ))
+}
+
+/// The names that the meeting view shows for the labels of the file, so an answer names the
+/// same people as the app (D106). Empty when the file already has every name.
+fn who_is_who(content: &str) -> String {
+    let (turns, map) = library::transcript_of(content);
+    let list: Vec<String> = people::speakers(&turns, &map)
+        .iter()
+        .filter(|s| s.labels != [s.display.clone()])
+        .map(|s| format!("- {} = {}{}", s.display, s.labels.join(", "), if s.unsure { " (it is not known who said these lines)" } else { "" }))
+        .collect();
+    if list.is_empty() {
+        return String::new();
+    }
+    format!(" The app shows these names for the labels in the transcript. Use the names, never the labels:\n{}", list.join("\n"))
 }
 
 fn all_prompt(question: &str) -> String {
@@ -863,6 +880,14 @@ fn cited_files(answer: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_about_a_meeting_uses_the_names_of_the_view() {
+        let file = "---\ntitle: T\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] [MICROPHONE] hi\n[SPEAKER_2 0:05] [SYSTEM] hello\n[SYSTEM 0:09] yes\n[MICROPHONE 0:12] ok\n";
+        let text = who_is_who(file);
+        assert!(text.ends_with(":\n- You = SPEAKER_0, MICROPHONE\n- Speaker 1 = SPEAKER_2, SYSTEM"), "{text}");
+        assert_eq!(who_is_who("---\ntitle: T\n---\n\n## Transcript\n\n[Priya 0:00] hi\n"), "");
+    }
 
     const REAL: &str = r#"{"type":"system","subtype":"init","cwd":"/m","session_id":"s-1","tools":["Glob","Grep","Read"]}
 {"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}
