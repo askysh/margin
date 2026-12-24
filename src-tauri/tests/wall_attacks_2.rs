@@ -182,7 +182,7 @@ fn no_way_to_write_a_path_gets_through_the_text() {
     for call in s.calls() {
         let cwd = PathBuf::from(call.get("cwd"));
         assert!(call.get("attached").is_empty() && call.get("env").contains("CLAUDE_CODE_DISABLE_ATTACHMENTS=1"), "the other two guards");
-        for path in mentions(&call.get("stdin"), &cwd) {
+        for _ in mentions(&call.get("stdin"), &cwd) {
             let title = call.get("stdin").split("Plan ").nth(1).map(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>()).unwrap_or_default();
             through.push((title.parse::<usize>().ok().map(|n| ways[n].escape_debug().to_string().chars().take(24).collect::<String>()), call.get("args").contains("stream-json")));
         }
