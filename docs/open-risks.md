@@ -104,3 +104,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+
+## The logo
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |

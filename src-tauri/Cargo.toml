@@ -52,10 +52,11 @@ minutes-core = { git = "https://github.com/askysh/minutes", rev = "7faf0e48c65c0
 window-vibrancy = "0.8"
 libc = "0.2"
 block2 = "0.6"
-# The recording chip's window level, Spaces and frame (chip.rs). Tauri already uses these.
+# The recording chip's window level, Spaces and frame (chip.rs), and the red dot in the menu
+# bar (tray.rs). Tauri already uses these.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAttributedString", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDictionary", "NSGeometry", "NSRange", "NSString", "NSValue"] }
 
 # Windows only: Job Objects, the registry, the shell and thread priority (win.rs,
 # permissions.rs). minutes-core uses the same windows-sys release.
