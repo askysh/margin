@@ -34,17 +34,24 @@ pub fn to_meeting(path: &Path) -> Result<String, String> {
     let audio = library::audio_path(path).map_err(|_| "The recording of this note is not there any more, so Margin cannot tell the speakers apart.")?;
     let original = std::fs::read(path).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&before_path(&job.id), &original, Some(0o600)).map_err(|e| e.to_string())?;
-    processing::save_draft(&job.id, &note.notes);
-    processing::save_title(&job.id, &note.summary.title);
-    let queued = jobs::update_job_state(&job.id, |j| as_meeting(j, &audio)).map_err(|e| e.to_string())?;
+    // The job first, then the drafts. While the job is complete, the job watcher takes a new
+    // draft for an old one: it finds the notes in the file already, and drops the draft. The
+    // job has the notes too, so a crash between the two steps does not lose them.
+    let queued = jobs::update_job_state(&job.id, |j| as_meeting(j, &audio, &note.notes)).map_err(|e| e.to_string())?;
     if queued.is_none() {
         return Err("Margin cannot find the job of this note.".into());
     }
+    processing::save_draft(&job.id, &note.notes);
+    processing::save_title(&job.id, &note.summary.title);
     processing::spawn_worker();
     Ok(job.id)
 }
 
-fn as_meeting(job: &mut jobs::ProcessingJob, audio: &Path) {
+fn as_meeting(job: &mut jobs::ProcessingJob, audio: &Path, notes: &str) {
+    // One line for each note, as Stop sends them. Core writes a bullet for each, and
+    // `processing::restore_notes` then puts the exact text back.
+    let lines: Vec<&str> = notes.lines().map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim()).filter(|l| !l.is_empty()).collect();
+    job.user_notes = (!lines.is_empty()).then(|| lines.join("\n"));
     job.mode = CaptureMode::Meeting;
     job.content_type = ContentType::Meeting;
     job.audio_path = audio.display().to_string();
@@ -77,7 +84,9 @@ mod tests {
             "recording_started_at": "2026-12-20T09:00:00Z", "retry_count": 2, "error": "x"
         }))
         .unwrap();
-        as_meeting(&mut job, Path::new("/m/memos/garden.m4a"));
+        as_meeting(&mut job, Path::new("/m/memos/garden.m4a"), "- Ask Maya\n\n  about the seeds\n");
+        // Core writes these as "- Ask Maya" and "- about the seeds", which restore_notes knows.
+        assert_eq!(job.user_notes.as_deref(), Some("Ask Maya\nabout the seeds"));
         assert_eq!((job.mode, job.content_type, job.state), (CaptureMode::Meeting, ContentType::Meeting, JobState::Queued));
         assert_eq!(job.output_path.as_deref(), Some("/m/memos/garden.md"), "core writes the same file");
         assert_eq!(job.audio_path, "/m/memos/garden.m4a");
