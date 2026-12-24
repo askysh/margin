@@ -54,6 +54,7 @@ use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
 use minutes_core::transcript_checkpoint::{CheckpointSource, CheckpointSpan, SpanTranscriber, TranscriptCheckpoint};
 use chrono::{DateTime, Local};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -526,9 +527,10 @@ impl Worker {
         fresh.chain(again).min_by_key(|(key, _)| *key).map(|(_, unit)| unit)
     }
 
-    /// Transcribes the first `cut` samples of source `i`. False when the piece failed.
+    /// Transcribes the next piece of source `i`: the first decode group of its first `cut`
+    /// samples. False when the piece failed.
     fn transcribe_next(&mut self, i: usize, cut: usize) -> bool {
-        let (samples, start) = self.sources[i].take(cut);
+        let (samples, start) = self.sources[i].take_group(cut);
         let source = self.sources[i].source;
         let inputs = self.inputs.clone();
         let t = Instant::now();
@@ -687,6 +689,9 @@ struct Tail {
     /// The source sample at which the next piece starts, and at which `window` starts.
     next_start: u64,
     window: Vec<f32>,
+    /// The lengths of the pieces that the audio up to the last cut still has, one for each
+    /// decode group, from `next_start` (`piece_cut::split`).
+    groups: VecDeque<usize>,
     /// The window length at the last look that gave no cut. Planning the VAD over a window
     /// of minutes costs time, so the tail plans again only after a second more audio.
     checked_len: std::cell::Cell<usize>,
@@ -695,7 +700,7 @@ struct Tail {
 
 impl Tail {
     fn new(source: CheckpointSource, path: PathBuf) -> Self {
-        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), checked_len: std::cell::Cell::new(0), unusable: false }
+        Self { source, path, data_at: None, on_disk: 0, next_start: 0, window: Vec::new(), groups: VecDeque::new(), checked_len: std::cell::Cell::new(0), unusable: false }
     }
 
     /// Counts the samples in the file, and fills `window` up to `cap` samples.
@@ -734,6 +739,9 @@ impl Tail {
     /// Where the next piece ends, as a count of samples from `next_start`, or `None` when
     /// the window has no piece yet. `max_window` is the cap of the window.
     fn next_cut(&self, piece: usize, max_window: usize) -> Option<usize> {
+        if let Some(&next) = self.groups.front() {
+            return Some(next);
+        }
         let len = self.window.len();
         // A full window does not grow, so it must be planned once more, or the source waits forever.
         if len < piece || (len < max_window && len < self.checked_len.get() + SR) {
@@ -742,6 +750,16 @@ impl Tail {
         let cut = piece_cut::cut(&self.window, piece, max_window);
         self.checked_len.set(if cut.is_some() { 0 } else { len });
         cut
+    }
+
+    /// Takes the next piece: the first decode group of the first `cut` samples of the
+    /// window. Returns it with its start sample.
+    fn take_group(&mut self, cut: usize) -> (Vec<f32>, u64) {
+        if self.groups.is_empty() {
+            self.groups = piece_cut::split(&self.window[..cut]).into();
+        }
+        let len = self.groups.pop_front().unwrap_or(cut);
+        self.take(len)
     }
 
     /// Takes the first `cut` samples of the window as a piece. Returns them with their
@@ -1776,6 +1794,30 @@ mod tests {
         assert_eq!(rig.progress().redone, rig.spans().len(), "every earlier piece is made again");
         let want = fake_settings(&rig.cfg.lock().unwrap(), &(rig.hints_for.lock().unwrap())(Some("T"), rig.started_at));
         assert!(rig.spans().iter().all(|s| s.settings == want), "a piece kept the old hints");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_batch_of_audio_is_made_one_decode_group_at_a_time() {
+        let dir = temp_dir("groups");
+        let path = dir.join("a.wav");
+        Growing::new(&path).add_periods(7);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Recording, path.clone())], Some("T"));
+        worker.piece = 60 * SR;
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let spans = rig.spans();
+        assert!(spans.len() >= 4, "{} pieces", spans.len());
+        assert!(spans.iter().all(|s| s.end_sample - s.start_sample <= 30 * SR as u64), "a piece holds more than one group");
+        assert_eq!(rig.progress().pieces, spans.len());
+        assert_contiguous(&spans, CheckpointSource::Recording);
+        // Core's own check, on the whole recording.
+        let whole: Vec<f32> = read_i16(&path).unwrap().iter().map(|&s| s as f32 / 32768.0).collect();
+        let target = piece_cut::group_target();
+        let plan = minutes_core::decode_groups::DecodePlan::for_source(&whole, target);
+        for span in &spans {
+            let (start, end) = (span.start_sample as usize, span.end_sample as usize);
+            assert!(plan.matches_span(&whole[start..end], start, target), "core rejects {start}..{end}");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 }

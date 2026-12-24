@@ -105,6 +105,26 @@ fn quiet_cut(samples: &[f32]) -> usize {
     (begin..=samples.len()).step_by(window).min_by(|&a, &b| energy(a).total_cmp(&energy(b))).unwrap_or(samples.len())
 }
 
+/// The lengths of the pieces that `batch` is transcribed in, one for each decode group.
+/// `batch` starts and ends at cuts, as `cut` gives them. A piece of one group is short
+/// enough to wait for at Stop, and core accepts it, because its groups are the groups of the
+/// whole stem. Whisper decodes each group on its own, so the words are the same as for the
+/// batch as one piece (DECISIONS.md D114).
+pub fn split(batch: &[f32]) -> Vec<usize> {
+    let mut start = 0;
+    DecodePlan::for_source(batch, group_target())
+        .cuts()
+        .iter()
+        .filter(|&&cut| cut <= batch.len())
+        .map(|&cut| {
+            let len = cut - start;
+            start = cut;
+            len
+        })
+        .filter(|&len| len > 0)
+        .collect()
+}
+
 /// The pieces that the rolling thread cuts `samples` into, when the source grows by `step`
 /// samples at a time. The window is capped at `max_window`, as the worker caps it. The
 /// last piece is the audio after the last cut, which the final pass transcribes.
