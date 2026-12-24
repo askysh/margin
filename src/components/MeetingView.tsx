@@ -339,6 +339,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             <span className={`save-state ${save}`}>{save === "saving" ? "Saving…" : save === "saved" ? "Saved" : save === "error" ? "Not saved" : ""}</span>
           </h2>
           <NotesEditor
+            minLines={3}
             value={notes}
             onChange={(v) => { edits.current++; setSave("idle"); setNotes(v); }}
             placeholder="Add notes. They're saved into the meeting file."
