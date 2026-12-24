@@ -12,7 +12,7 @@
 //! Nothing here can stop the app: each event is read with a panic guard, and each count and
 //! length has a limit.
 
-use super::{call_link, clean, names_a_call, Event, Person};
+use super::{call_link, clean, clean_address, clean_link, names_a_call, Event, Person};
 use calcard::common::timezone::Tz;
 use calcard::common::{DateTimeResult, PartialDateTime};
 use calcard::icalendar::{
@@ -25,12 +25,30 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration as Span, Instant};
 
 const DAY: i64 = 24 * 60 * 60;
 /// An event with a start and no end.
 const NO_END: i64 = 30 * 60;
 /// The most events of one feed that Margin reads, after the old ones are out.
 const MAX_EVENTS: usize = 5_000;
+/// The most events that the rules of one feed may make.
+const MAX_FOUND: usize = 5_000;
+/// The most changes of one time zone. A real one has two in a year.
+const MAX_CHANGES: usize = 500;
+const MAX_ZONES: usize = 200;
+/// How long the reader works on one feed. A large real one takes less than a second.
+const TIME_LIMIT: Span = Span::from_secs(10);
+/// How long it works on rules that give nothing. A real feed has almost none, because a rule
+/// that ended is out before. A hostile one can have thousands, and each one searches far.
+const TIME_FOR_NOTHING: Span = Span::from_millis(100);
+/// A real rule that gives nothing takes far less than this.
+const SLOW: Span = Span::from_millis(5);
+/// A rule with a COUNT that began earlier is over.
+const OLDEST_COUNT: i64 = 20 * 365;
+/// The most text of a description. Only the link of the call matters in it.
+const MAX_DESCRIPTION: usize = 20_000;
 /// The most text of one event. A description with a pasted picture is longer than this.
 const MAX_EVENT_BYTES: usize = 256 * 1024;
 /// The most repeats of one rule that has a COUNT. Every day for 27 years.
@@ -45,6 +63,15 @@ pub struct Feed {
     pub events: Vec<Event>,
     /// Events that could not be read.
     pub broken: usize,
+    /// A limit cut the feed, so events can be missing.
+    pub cut: bool,
+}
+
+impl Feed {
+    /// Every event of these days is in `events`.
+    pub fn complete(&self) -> bool {
+        self.broken == 0 && !self.cut
+    }
 }
 
 /// The bytes are not a calendar. A provider sends a web page for a link that ended.
@@ -55,6 +82,7 @@ pub struct NotACalendar;
 /// or the feed says it: an invitation that this address declined is left out. `here` is the
 /// time zone of this computer.
 pub fn read(bytes: &[u8], days: Range<i64>, me: Option<&str>, here: &Zone) -> Result<Feed, NotACalendar> {
+    let started = Instant::now();
     let cut = cut(bytes, &days)?;
     let name = cut.name.as_deref().map(|n| clean(n, 120)).filter(|n| !n.is_empty());
     let me = me.map(str::to_string).or_else(|| name.clone().filter(|n| n.contains('@') && !n.contains(' ')));
@@ -73,14 +101,26 @@ pub fn read(bytes: &[u8], days: Range<i64>, me: Option<&str>, here: &Zone) -> Re
         }
     }
     let mut events = Vec::new();
+    let mut short = cut.short || zones.odd;
+    let mut nothing = Span::ZERO;
     for group in groups.into_values() {
+        if started.elapsed() > TIME_LIMIT || nothing > TIME_FOR_NOTHING || events.len() >= MAX_FOUND {
+            short = true;
+            break;
+        }
+        let from = Instant::now();
         match guarded(|| group.expand(&days)) {
+            Some(found) if found.is_empty() => nothing += Some(from.elapsed()).filter(|t| *t > SLOW).unwrap_or_default(),
             Some(found) => events.extend(found),
             None => broken += 1,
         }
     }
+    if events.len() > MAX_FOUND {
+        events.truncate(MAX_FOUND);
+        short = true;
+    }
     events.sort_by(|a, b| (a.start, a.end, &a.title, &a.uid).cmp(&(b.start, b.end, &b.title, &b.uid)));
-    Ok(Feed { name, events, broken })
+    Ok(Feed { name, events, broken, cut: short })
 }
 
 /// `None` when the code panicked. The parser is a library, and the text comes from outside.
@@ -98,6 +138,8 @@ struct Cut {
     zones: Vec<String>,
     events: Vec<String>,
     broken: usize,
+    /// There was more than the limits allow.
+    short: bool,
 }
 
 /// One line of the file, with its folded parts joined. The join is on bytes, because some
@@ -182,11 +224,19 @@ fn cut(bytes: &[u8], days: &Range<i64>) -> Result<Cut, NotACalendar> {
                 if name == "END" && value.eq_ignore_ascii_case(&block.kind) {
                     let Some(block) = open.take() else { continue };
                     if block.kind == "VTIMEZONE" {
-                        out.zones.push(block.text);
+                        if out.zones.len() < MAX_ZONES && block.text.len() <= MAX_EVENT_BYTES {
+                            out.zones.push(block.text);
+                        } else {
+                            out.short = true;
+                        }
                     } else if block.text.len() > MAX_EVENT_BYTES {
                         out.broken += 1;
-                    } else if block.matters(days) && out.events.len() < MAX_EVENTS {
-                        out.events.push(block.text);
+                    } else if block.matters(days) {
+                        if out.events.len() < MAX_EVENTS {
+                            out.events.push(block.text);
+                        } else {
+                            out.short = true;
+                        }
                     }
                 }
             }
@@ -233,7 +283,8 @@ impl Block {
             }
         }
         if self.text.len() <= MAX_EVENT_BYTES {
-            self.text.push_str(line);
+            let end = if name == "DESCRIPTION" { line.floor_char_boundary(MAX_DESCRIPTION) } else { line.len() };
+            self.text.push_str(&line[..end]);
             self.text.push_str("\r\n");
         }
     }
@@ -278,7 +329,8 @@ pub enum Zone {
     System,
     Named(Tz),
     /// A zone that has only its own rules in the file: each change, as (local time, offset).
-    Rules(Vec<(NaiveDateTime, i32)>),
+    /// Every event of the zone shares the list.
+    Rules(Arc<[(NaiveDateTime, i32)]>),
 }
 
 impl Zone {
@@ -320,13 +372,17 @@ struct Zones {
     here: Zone,
     /// For a zone name that means nothing: the zone of the whole calendar.
     calendar: Zone,
+    /// A zone of the file made no sense, so the times in it are a guess.
+    odd: bool,
 }
 
 impl Zones {
     fn new(cut: &Cut, here: &Zone) -> Self {
-        let own = cut.zones.iter().filter_map(|text| guarded(|| own_zone(text)).flatten()).collect();
+        let read: Vec<OwnZone> = cut.zones.iter().map(|text| guarded(|| own_zone(text)).unwrap_or(OwnZone::Odd)).collect();
+        let odd = read.iter().any(|z| matches!(z, OwnZone::Odd));
+        let own = read.into_iter().filter_map(|z| if let OwnZone::Found(id, zone) = z { Some((id, zone)) } else { None }).collect();
         let calendar = cut.zone.as_deref().and_then(named).unwrap_or_else(|| here.clone());
-        Zones { own, here: here.clone(), calendar }
+        Zones { own, here: here.clone(), calendar, odd }
     }
 
     fn find(&self, id: Option<&str>) -> Zone {
@@ -344,32 +400,52 @@ fn named(id: &str) -> Option<Zone> {
     Tz::from_str(id).ok().filter(|tz| !tz.is_floating()).map(Zone::Named)
 }
 
+/// What a VTIMEZONE of the file gives.
+enum OwnZone {
+    Found(String, Zone),
+    /// The name is enough.
+    Known,
+    /// Its rules make no sense, or there are too many.
+    Odd,
+}
+
 /// A VTIMEZONE whose name says nothing, such as "Customized Time Zone" of Outlook.
-fn own_zone(text: &str) -> Option<(String, Zone)> {
-    let Entry::ICalendar(calendar) = Parser::new(text).entry() else { return None };
-    let zone = calendar.components.first()?;
-    let id = zone.property(&ICalendarProperty::Tzid)?.values.first()?.as_text()?.to_string();
+fn own_zone(text: &str) -> OwnZone {
+    let Entry::ICalendar(calendar) = Parser::new(text).entry() else { return OwnZone::Odd };
+    let id = calendar.components.first().and_then(|z| Some(z.property(&ICalendarProperty::Tzid)?.values.first()?.as_text()?.to_string()));
+    let Some(id) = id else { return OwnZone::Odd };
     if named(&id).is_some() {
-        return None;
+        return OwnZone::Known;
     }
-    if let Some((_, tz)) = zone.timezone() {
-        return Some((id, Zone::Named(tz)));
+    if let Some((_, tz)) = calendar.components[0].timezone() {
+        return OwnZone::Found(id, Zone::Named(tz));
     }
+    changes_of(&calendar).map_or(OwnZone::Odd, |changes| OwnZone::Found(id, Zone::Rules(changes.into())))
+}
+
+fn changes_of(calendar: &ICalendar) -> Option<Vec<(NaiveDateTime, i32)>> {
     let mut changes = Vec::new();
     for part in calendar.components.iter().filter(|c| matches!(c.component_type, ICalendarComponentType::Standard | ICalendarComponentType::Daylight)) {
         let offset = offset_of(part.property(&ICalendarProperty::Tzoffsetto)?)?;
         let from = date_of(part, &ICalendarProperty::Dtstart)?.date_time;
         changes.push((from, offset));
         if let Some(rule) = rule_of(part) {
+            // No clock changes each day.
+            if !matches!(rule.freq, ICalendarFrequency::Yearly | ICalendarFrequency::Monthly) {
+                return None;
+            }
             // Outlook starts its rules in 1601. Only the changes of these years matter.
             let year = chrono::Utc::now().year();
             let from = from.with_year(from.year().max(year - 3)).unwrap_or(from);
             let until = chrono::NaiveDate::from_ymd_opt(year + 2, 12, 31)?.and_hms_opt(0, 0, 0)?;
             changes.extend(repeats(from, &rule, until, None).into_iter().map(|at| (at, offset)));
         }
+        if changes.len() > MAX_CHANGES {
+            return None;
+        }
     }
     changes.sort();
-    (!changes.is_empty()).then_some((id, Zone::Rules(changes)))
+    (!changes.is_empty()).then_some(changes)
 }
 
 fn offset_of(entry: &ICalendarEntry) -> Option<i32> {
@@ -445,9 +521,9 @@ impl Item {
         let title = text(c, &ICalendarProperty::Summary).map(|t| clean(&t, 300)).unwrap_or_default();
         let whole_day = !partial_has_time(partial) || other(c, "X-MICROSOFT-CDO-ALLDAYEVENT").is_some_and(|v| v.eq_ignore_ascii_case("TRUE")) || end - at >= DAY;
         let cancelled = c.status() == Some(&ICalendarStatus::Cancelled) || ["canceled:", "cancelled:"].iter().any(|p| title.to_lowercase().starts_with(p));
-        let (people, declined) = people_of(c, me);
+        let (people, answer) = people_of(c, me);
         let place = text(c, &ICalendarProperty::Location).unwrap_or_default();
-        let link = ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-SKYPETEAMSMEETINGURL"].iter().find_map(|n| other(c, n)).filter(|u| crate::calendar_watch::https_url(u).is_some());
+        let link = ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-SKYPETEAMSMEETINGURL"].iter().find_map(|n| other(c, n)).filter(|u| crate::calendar_watch::https_url(u).is_some()).and_then(clean_link);
         let link = link.or_else(|| call_link(&[&place, &text(c, &ICalendarProperty::Url).unwrap_or_default(), &text(c, &ICalendarProperty::Description).unwrap_or_default()]));
         let dates = |name: &ICalendarProperty| -> Vec<When> {
             c.properties(name)
@@ -462,10 +538,10 @@ impl Item {
         };
         let replaces = c.property(&ICalendarProperty::RecurrenceId).and_then(|entry| when(entry.values.first()?.as_partial_date_time()?, entry.tz_id(), &zone, zones));
         let and_later = c.property(&ICalendarProperty::RecurrenceId).is_some_and(|e| e.has_parameter(&ICalendarParameterName::Range));
-        let uid = c.uid().unwrap_or_default().chars().take(500).collect::<String>();
+        let uid = clean(c.uid().unwrap_or_default(), 500);
         Some(Item {
             sequence: c.property(&ICalendarProperty::Sequence).and_then(|e| e.values.first()?.as_integer()).unwrap_or(0),
-            out: whole_day || cancelled || declined,
+            out: whole_day || cancelled || answer == Answer::No,
             event: Event {
                 uid: uid.clone(),
                 title,
@@ -474,6 +550,7 @@ impl Item {
                 online: link.is_some() || names_a_call(&place),
                 url: link,
                 free: c.transparency() == Some(&ICalendarTransparency::Transparent) || other(c, "X-MICROSOFT-CDO-BUSYSTATUS").is_some_and(|v| v.eq_ignore_ascii_case("FREE")),
+                waiting: answer == Answer::Waiting,
                 people,
                 organizer: c.property(&ICalendarProperty::Organizer).and_then(address_of),
                 calendars: vec![],
@@ -513,7 +590,7 @@ fn when(p: &PartialDateTime, zone_id: Option<&str>, own: &Zone, zones: &Zones) -
 
 fn length_of(c: &ICalendarComponent) -> Option<i64> {
     match c.property(&ICalendarProperty::Duration)?.values.first()? {
-        ICalendarValue::Duration(d) => Some(d.as_seconds()).filter(|s| *s > 0),
+        ICalendarValue::Duration(d) => Some(d.as_seconds()).filter(|s| (1..=366 * DAY).contains(s)),
         _ => None,
     }
 }
@@ -531,12 +608,21 @@ fn other(c: &ICalendarComponent, name: &str) -> Option<String> {
 fn address_of(entry: &ICalendarEntry) -> Option<String> {
     let from_value = entry.calendar_address().map(str::trim).filter(|a| a.contains('@'));
     let from_param = entry.parameter(&ICalendarParameterName::Email).and_then(|p| p.as_text()).filter(|a| a.contains('@'));
-    from_value.or(from_param).map(|a| a.to_lowercase())
+    from_value.or(from_param).map(clean_address).filter(|a| !a.is_empty())
 }
 
-/// The invited people, without the rooms, and whether `me` declined.
-fn people_of(c: &ICalendarComponent, me: Option<&str>) -> (Vec<Person>, bool) {
-    let mut declined = false;
+/// What the owner of the calendar said to an invitation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Answer {
+    No,
+    Waiting,
+    /// Yes, maybe, no invitation, or the feed does not say who the owner is.
+    Other,
+}
+
+/// The invited people, without the rooms, and the answer of `me`.
+fn people_of(c: &ICalendarComponent, me: Option<&str>) -> (Vec<Person>, Answer) {
+    let mut answer = Answer::Other;
     let mut people = Vec::new();
     for entry in c.properties(&ICalendarProperty::Attendee).take(MAX_PEOPLE) {
         let room = matches!(entry.parameter(&ICalendarParameterName::Cutype), Some(ICalendarParameterValue::Cutype(ICalendarUserTypes::Room | ICalendarUserTypes::Resource)));
@@ -545,13 +631,19 @@ fn people_of(c: &ICalendarComponent, me: Option<&str>) -> (Vec<Person>, bool) {
         }
         let email = address_of(entry).unwrap_or_default();
         let name = entry.parameter(&ICalendarParameterName::Cn).and_then(|p| p.as_text()).map(|n| clean(n, 120)).unwrap_or_default();
-        let said_no = matches!(entry.parameter(&ICalendarParameterName::Partstat), Some(ICalendarParameterValue::Partstat(ICalendarParticipationStatus::Declined)));
-        declined |= said_no && me.is_some_and(|me| !email.is_empty() && email.eq_ignore_ascii_case(me));
+        if me.is_some_and(|me| !email.is_empty() && email.eq_ignore_ascii_case(me)) {
+            // The standard says that no PARTSTAT means NEEDS-ACTION.
+            answer = match entry.parameter(&ICalendarParameterName::Partstat) {
+                Some(ICalendarParameterValue::Partstat(ICalendarParticipationStatus::Declined)) => Answer::No,
+                Some(ICalendarParameterValue::Partstat(ICalendarParticipationStatus::NeedsAction)) | None => Answer::Waiting,
+                _ => Answer::Other,
+            };
+        }
         if !(name.is_empty() && email.is_empty()) {
             people.push(Person { name, email });
         }
     }
-    (people, declined)
+    (people, answer)
 }
 
 // ---------------------------------------------------------------- repeats
@@ -656,6 +748,10 @@ fn repeats(start: NaiveDateTime, rule: &ICalendarRecurrenceRule, until: NaiveDat
     if matches!(rule.freq, ICalendarFrequency::Minutely | ICalendarFrequency::Secondly) || until < start {
         return vec![];
     }
+    // A rule with a COUNT must run from its first day.
+    if rule.count.is_some() && near.is_some_and(|near| (near - start).num_days() > OLDEST_COUNT) || never(rule) {
+        return vec![];
+    }
     let mut start = start;
     let interval = i64::from(rule.interval.unwrap_or(1).max(1));
     let step = match rule.freq {
@@ -676,6 +772,17 @@ fn repeats(start: NaiveDateTime, rule: &ICalendarRecurrenceRule, until: NaiveDat
     event.entries.push(ICalendarEntry::new(ICalendarProperty::Rrule).with_value(ICalendarValue::RecurrenceRule(Box::new(rule))));
     let calendar = ICalendar { components: vec![event] };
     calendar.expand_dates(Tz::Floating, MAX_REPEATS).events.into_iter().map(|e| e.start.naive_local()).collect()
+}
+
+/// A day that no year has, such as 30 February.
+fn never(rule: &ICalendarRecurrenceRule) -> bool {
+    let longest = |month: u8| match month {
+        2 => 29,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let days: Vec<i8> = rule.bymonthday.clone();
+    !days.is_empty() && !rule.bymonth.is_empty() && rule.bymonth.iter().all(|m| days.iter().all(|d| d.unsigned_abs() > longest(m.month())))
 }
 
 fn floating(at: NaiveDateTime) -> PartialDateTime {

@@ -26,7 +26,7 @@ Last change: 25 December 2026.
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
-| Calendar events (off by default) | To offer to record, to name the meeting, to help the transcript spell names, and to put the meeting in a folder. See *Your calendar* below. | The events of the next 7 days, in Margin's own folder on your computer. The title, the start time and the names of the people of a recorded meeting stay in the meeting file and in Margin's own record of that meeting. |
+| Calendar events (off by default) | To offer to record, to name the meeting, to help the transcript spell names, and to put the meeting in a folder. For a recording that you start yourself, only after you say which event it is. See *Your calendar* below. | The events of the next 7 days, in Margin's own folder on your computer. The title, the start time and the names of the people of a recorded meeting stay in the meeting file and in Margin's own record of that meeting. |
 | Calendar links and the key of a Google account | To ask for your events. | Only in the Keychain (on a Mac) or the Credential Manager (on Windows). |
 
 Margin makes the transcript, the speaker separation and the voice profiles on your
@@ -63,23 +63,35 @@ looks in the description of an event only for the call link, and does not keep t
 
 - The events of yesterday and the next 7 days, in Margin's own folder. Margin keeps no copy of
   the events of the calendars on this Mac.
-- For a meeting that you record: the title, the start time and the names of the people, in the
-  meeting file and in Margin's own record of the meeting. Until the meeting has its folder, also
-  the addresses of the people and the other events at that time. Then Margin deletes those.
+- For a meeting that you record from Margin's message: the title, the start time and the names of
+  the people, in the meeting file and in Margin's own record of the meeting. A person with no name
+  shows with the address. Until the meeting has its folder, Margin also keeps the addresses of
+  the people and the call link. Then it deletes those.
+- For a recording that you start yourself, Margin takes nothing from your calendar. It can ask
+  "Is this…?" with the title of an event at that time. When you say yes, the title and the
+  people of that event go into the meeting file. Until you answer, and for a week at most, Margin
+  keeps the events that it asks about, with the call links and the names and addresses of the
+  people.
+- A code for each event that Margin offered to record, for a day, so that it does not offer it
+  again. The code does not show the event.
 - The names of your calendars and your choices.
 
 **Who can get it.** The titles and names of a recorded meeting are part of the meeting. They go
 to Claude when you chose that for it: through summaries, Ask or *Connect Claude*, for a folder
 with a Claude account, or for every meeting when you have no folders. See the next section. The
-events that you do not record never go to Claude.
+other events of your calendar never go to Claude. That includes an event that Margin asks about,
+until you say yes.
 
 **How to remove it.** *Remove* in Settings → Calendar deletes the link or the key and the events
-of that calendar. For a Google account, Margin also gives the access back to Google. That ends
-the access of Margin on your other computers too. The switch off deletes the events and keeps the
-links. *Reset Margin…* removes all of it. Meetings that you recorded stay, with their titles and
-names, until you delete them. You can also take the access back at
-[myaccount.google.com/connections](https://myaccount.google.com/connections), or make a new
-private link at your provider, which ends the old one.
+of that calendar on this computer. The switch off deletes the events and keeps the links. *Reset
+Margin…* removes all of it. When the Keychain or the Credential Manager refuses to delete a link,
+Margin says so. Meetings that you recorded stay, with their titles and names, until you delete
+them.
+
+*Remove* and *Reset Margin…* do not end the access at the provider. To end the access of Margin to
+a Google account on all your computers, go to
+[myaccount.google.com/connections](https://myaccount.google.com/connections). To end a private
+link, make a new one at your provider.
 
 **Google user data.** Margin's use of information received from Google APIs adheres to the
 [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
@@ -164,9 +176,9 @@ connected Claude app, choose *Disconnect* in the settings of the folder.
 - An old backup of Margin's settings brings back the old choice of a Claude account for each
   folder. Look at the settings of your folders after you restore a backup. A connection that
   ended stays ended.
-- A calendar can put a private call in your work folder, when you record the call by hand at the
-  time of a work meeting and no other meeting is in your calendars. Its summary then goes to the
-  work account. Move the meeting, or choose *No folder* for the calendar.
+- When you click *Record* in the message for a work meeting, or say yes to "Is this…?", and then
+  talk about something private, the recording is in the folder of the work meeting. Its summary
+  can go to the work account. Move the meeting, or choose *No folder* for the calendar.
 - In Ask, the limit to one folder is kept by Claude Code and not by the operating system. An
   error in Claude Code could let it read more.
 

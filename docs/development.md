@@ -123,7 +123,8 @@ top of `run.mjs` lists every option.
 `scripts/e2e/calendar.mjs` drives setup, Settings → Calendar and the offer in the window (D118).
 The script itself stands in for every provider: calendar links, Google's sign-in and Google's
 Calendar API. It records one of two meetings that start now, and waits until the meeting is in
-the right folder. At the end it looks for each secret in every file of the sandbox:
+the right folder. Then it records by hand and answers the question "Is this…?", during a recording
+and after one. At the end it looks for each secret in every file of the sandbox:
 
 ```bash
 node scripts/e2e/calendar.mjs --simulate $F/call.wav --seed-models $F/models [--shots <dir>]
@@ -136,15 +137,19 @@ A debug build has these doors for it. A release build has none of them:
 - `MARGIN_CALENDAR_EVERY_MS`: how often the watcher looks for a meeting.
 - `MARGIN_GOOGLE_CLIENT_ID` and `MARGIN_GOOGLE_CLIENT_SECRET`, at run time.
 
+`scripts/e2e/calendar-attack.mjs` sends a hostile feed to the backend, with no browser: a title that
+wants to be code, 400 meetings at one time, and a restart in the middle. It takes the same
+options, without `--shots`.
+
 `scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when a meeting has a
-calendar event (D105, D118), once for the calendars of the Mac, with a fake helper, and once for a
-link:
+calendar event (D105, D118): for the calendars of the Mac, with a fake helper, for a link, and for a
+start by hand, where core gets an empty event:
 
 ```bash
 node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
 ```
 
-`--speed`, `--piece-secs`, `--only mac|link` and `--keep` are the options.
+`--speed`, `--piece-secs`, `--only mac|link|hand` and `--keep` are the options.
 
 The unit tests of `src-tauri/src/calendar/` need no network. A test that reads or writes files
 runs in a process and a home folder of its own (`calendar/sandbox.rs`). No test uses the real
@@ -162,9 +167,9 @@ records what Margin gave it, and it reads all that Claude could read with those 
 
 - `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
   starts `claude`, moves a meeting file, or changes a prompt.
-- `cargo test --test wall_attacks` and `--test wall_attacks_2` hold the tests of two
-  independent reviews, and `--test mcp_attacks` those of *Connect Claude* (D113). Each one is a
-  way through the wall. Do not weaken one to make it pass.
+- `cargo test --test wall_attacks`, `wall_attacks_2` and `wall_attacks_3` hold the tests of
+  three independent reviews, and `mcp_attacks` and `mcp_attacks_3` those of *Connect Claude*
+  (D113). Each one is a way through the wall. Do not weaken one to make it pass.
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
 

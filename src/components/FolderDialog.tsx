@@ -187,7 +187,7 @@ export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onR
             <div className="folder-field">
               <label className="field-label" htmlFor="folder-rules">Put a meeting here when one of these is invited</label>
               <input id="folder-rules" className="field" value={rules} onChange={(e) => setRules(e.target.value)} placeholder="@example.com, maya@example.com" spellCheck={false} aria-describedby="folder-rules-help" />
-              <p className="folder-help" id="folder-rules-help">Margin reads the invite from your calendar. If two folders match, the meeting stays in Not sorted. Settings → Calendar can also choose a folder for a whole calendar.</p>
+              <p className="folder-help" id="folder-rules-help">This works for meetings that you start from Margin’s message, and when you say yes to “Is this…?”. A recording that you start yourself stays in Not sorted. If two folders match, the meeting stays in Not sorted. Settings → Calendar can also choose a folder for a whole calendar.</p>
             </div>
             {error && <p className="folder-help folder-warn" role="alert">{error}</p>}
             <div className="dialog-actions">

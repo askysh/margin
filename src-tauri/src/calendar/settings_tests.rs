@@ -64,7 +64,7 @@ fn a_link_is_nowhere_but_in_the_keychain() {
         assert_eq!((row.problem, row.fix, row.label.as_str()), (None, None, "Work"));
 
         // Remove one, and switch off: the events go, and no request goes out.
-        assert_eq!(remove(server.wire, &id).unwrap().view.sources.len(), 1);
+        assert_eq!(remove(&id).unwrap().sources.len(), 1);
         assert_eq!(secrets::load(&id), Err(secrets::Trouble::Missing));
         assert!(crate::calendar::refresh::cache(&id).updated.is_none());
         let other = view_two.sources[1].id.clone();
@@ -73,7 +73,7 @@ fn a_link_is_nowhere_but_in_the_keychain() {
         assert!(crate::calendar::refresh::cache(&other).updated.is_none());
         assert!(secrets::load(&other).is_ok(), "the source stays for the next time");
         set_on(true).unwrap();
-        reset();
+        assert_eq!(reset(), None);
         assert_eq!((secrets::load(&other), sources::load()), (Err(secrets::Trouble::Missing), Sources::default()));
     });
 }
@@ -92,9 +92,21 @@ fn a_late_answer_does_not_bring_a_removed_calendar_back() {
         let (wire, late) = (server.wire, id.clone());
         let asking = std::thread::spawn(move || crate::calendar::refresh::ask_now(wire, &late));
         std::thread::sleep(std::time::Duration::from_millis(100));
-        remove(server.wire, &id).unwrap();
+        remove(&id).unwrap();
         asking.join().unwrap();
         assert_eq!(crate::calendar::refresh::cache(&id), Default::default());
         assert!(sources::load().sources.is_empty());
+    });
+}
+
+#[test]
+fn a_reset_says_when_the_keychain_refuses() {
+    crate::calendar::sandbox::run("calendar::settings::tests::a_reset_says_when_the_keychain_refuses", || {
+        set_on(true).unwrap();
+        secrets::tests::REFUSE.store(true, Ordering::SeqCst);
+        assert!(reset().is_some_and(|text| text.contains("com.akashmishra.margin.calendar")));
+        assert!(sources::load().sources.is_empty(), "the rest of the Reset goes on");
+        secrets::tests::REFUSE.store(false, Ordering::SeqCst);
+        assert_eq!(reset(), None);
     });
 }

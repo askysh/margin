@@ -120,7 +120,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   and others, and on a Mac the calendars of the Mac. When a call or a meeting with two or more
   people starts, a banner (and a notification, when the window is not in front) names it and
   offers *Record call*. The recording gets the title and the people, and it can go to the
-  folder of its calendar. Nothing records until you click.
+  folder of its calendar. When you start a recording yourself, Margin asks "Is this…?" and one
+  click does the same. Nothing records, and nothing is sorted, until you click.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin

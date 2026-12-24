@@ -113,7 +113,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | The folders and the wall are on one computer. Someone who deletes both `folders.json` and `state/wall` opens it again. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
 | D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
 | D107 | The saved voices are one list for all folders. A voice match can write the name of a person from one folder into a meeting of another folder, and the account of that folder then reads the name. | Known. The name is there because Margin heard that voice in the meeting. A wrong match gives a wrong name. |
-| D107 | The start of the event in the job record chooses between two events with one title. | Tested with made-up events on Windows. Not tested with a real calendar. |
+| D107 | The start of the recording chooses between two events with one title, for *Sort them now*. | Tested with made-up events. Not tested with a real calendar. |
+| D107 | *Delete folder* leaves files that Margin does not list, such as the `.trash` of Obsidian, in the directory. A new folder with that name takes them. | Known. It starts with No Claude. |
 | D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
 
 ## Windows
@@ -169,7 +170,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D118 | Not tested: the notification with *Record call*, in the app on both systems. On Windows a button in a notification may not work. The banner in the window does not need it. | Open. |
 | D118 | Not tested: `calendar-events --margin` with Calendars access, in a signed build. Without access it ends with code 2. | Open. |
 | D118 | The names go to the pieces through a copy of core's rule. A new core can change the rule. | Known. A test compares the copy with core at each bump. A miss makes a meeting slow and not wrong. |
-| D118 | *Remove* of a Google account ends the access of Margin on the other computers of the user too. Google revokes the whole app. | Known cost. The other computer says *Sign in again*. |
+| D118 | *Remove* of a Google account does not end the access at Google. The key on this computer is deleted, and Google still lists Margin. | Known, by choice. The link beside *Remove* opens Google's page. |
+| D118 | After a yes to "Is this…?" during a recording, the decoder does not get the names of the event, because core would refuse the pieces. | Known cost. The names are in the file. |
+| D118 | A calendar that never gives a whole answer, such as a link with an event that Margin cannot read, stops the question and the folder for all calendars. | Known. A doubt gives *Not sorted*. |
 | D118 | Google's policy forbids the use of its user data to train a model. A Claude account of a person can allow Anthropic to train on chats. Margin cannot see that setting. | Open. The owner decides before the check by Google. PRIVACY.md tells the user to switch it off. |
 | D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
 | D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |

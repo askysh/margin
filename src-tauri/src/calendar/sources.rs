@@ -61,6 +61,10 @@ pub struct Calendar {
     pub on: bool,
     #[serde(default)]
     pub folder: Choice,
+    /// When the provider first left this calendar out of its list, in seconds since 1970. A
+    /// short list can come from an account that still syncs, so the choices stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,15 +126,21 @@ impl Source {
         Source { id: SYSTEM.into(), kind: Kind::System, provider: "macOS".into(), label: "Calendars on this Mac".into(), on: true, calendars: vec![] }
     }
 
-    /// Take the list that the provider gives now. A tick and a folder stay with their calendar.
+    /// The calendars that the provider has now.
+    pub fn listed(&self) -> impl Iterator<Item = &Calendar> {
+        self.calendars.iter().filter(|c| c.gone.is_none())
+    }
+
+    /// Take the list that the provider gives now. A tick and a folder stay with their calendar,
+    /// also when it is missing from this list.
     pub fn update_calendars(&mut self, now: Vec<Calendar>) -> bool {
-        let merged: Vec<Calendar> = now
-            .into_iter()
-            .map(|new| match self.calendars.iter().find(|c| c.id == new.id) {
-                Some(old) => Calendar { name: new.name, ..old.clone() },
-                None => new,
-            })
-            .collect();
+        let at = super::refresh::now();
+        let missing: Vec<Calendar> = self.calendars.iter().filter(|old| !now.iter().any(|c| c.id == old.id)).map(|old| Calendar { gone: old.gone.or(Some(at)), ..old.clone() }).collect();
+        let listed = now.into_iter().map(|new| match self.calendars.iter().find(|c| c.id == new.id) {
+            Some(old) => Calendar { name: new.name, gone: None, ..old.clone() },
+            None => new,
+        });
+        let merged: Vec<Calendar> = listed.chain(missing).collect();
         let changed = merged != self.calendars;
         self.calendars = merged;
         changed
@@ -183,7 +193,7 @@ pub mod tests {
     use super::*;
 
     pub fn calendar(id: &str, folder: Choice) -> Calendar {
-        Calendar { id: id.into(), name: id.into(), on: true, folder }
+        Calendar { id: id.into(), name: id.into(), on: true, folder, gone: None }
     }
 
     impl Sources {
@@ -218,8 +228,9 @@ pub mod tests {
         let mut source = Sources::with("s", vec![Calendar { on: false, ..calendar("a", Choice::Folder("w".into())) }, calendar("old", Choice::None)]).sources.remove(0);
         let renamed = Calendar { name: "Renamed".into(), ..calendar("a", Choice::Invites) };
         assert!(source.update_calendars(vec![renamed.clone(), calendar("new", Choice::Invites)]));
-        assert_eq!(source.calendars[0], Calendar { id: "a".into(), name: "Renamed".into(), on: false, folder: Choice::Folder("w".into()) });
-        assert_eq!(source.calendars.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a", "new"]);
+        assert_eq!(source.calendars[0], Calendar { id: "a".into(), name: "Renamed".into(), on: false, folder: Choice::Folder("w".into()), gone: None });
+        assert_eq!(source.listed().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a", "new"]);
+        assert!(source.calendars[2].gone.is_some() && source.calendars[2].folder == Choice::None, "a calendar that is missing keeps its choice");
         assert!(!source.update_calendars(vec![renamed, calendar("new", Choice::Invites)]));
     }
 

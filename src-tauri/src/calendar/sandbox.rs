@@ -18,7 +18,7 @@ pub fn run(test: &str, body: impl FnOnce()) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("margin")).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
+        .args(["--exact", test, "--nocapture", "--include-ignored"])
         .env("CALENDAR_SANDBOX", test)
         .env("HOME", &dir)
         .env("USERPROFILE", &dir)

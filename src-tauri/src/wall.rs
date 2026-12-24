@@ -81,15 +81,27 @@ pub fn check_restricted(path: &Path) -> Result<(), Refusal> {
 }
 
 /// Ask lets Claude read every file in its directory, and nothing holds back one of them. So
-/// one restricted meeting there stops Ask.
+/// one restricted meeting there stops Ask, also in a hidden directory such as `.trash`.
 pub fn check_none_restricted(dir: &Path) -> Result<(), Refusal> {
-    for path in folders::files_below(dir) {
-        if header(&path)?.is_some_and(|text| library::is_restricted(&text)) {
-            let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            return Err(Refusal::NoClaude(format!("“{name}” is marked “sensitivity: restricted”. In Ask, Claude can read every meeting beside it. Hide that meeting or move it to a folder with No Claude, then ask again.")));
+    let (notes, blind) = folders::notes_below(dir);
+    for path in notes.iter().filter(|path| !is_copy_of_a_meeting(path)) {
+        if header(path)?.is_some_and(|text| library::is_restricted(&text)) {
+            let name = path.strip_prefix(dir).unwrap_or(path).display().to_string();
+            return Err(Refusal::NoClaude(format!("“{}” is marked “sensitivity: restricted”. In Ask, Claude can read every file beside it. Hide that meeting, move it to a folder with No Claude or delete it, then ask again.", name.trim_end_matches(".md"))));
         }
     }
-    Ok(())
+    match blind {
+        // Claude runs as the same user, so it cannot read that place either.
+        Some(e) if !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound) => Err(Refusal::Problem(format!("Margin could not look for restricted meetings ({e})."))),
+        _ => Ok(()),
+    }
+}
+
+/// `.name.md.pre-resummarize.1.bak` beside `name.md`. The meeting itself says if Claude may have
+/// it, so an old copy does not stop Ask after the user took the mark away.
+fn is_copy_of_a_meeting(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix('.'));
+    name.and_then(|n| n.split_once(".md.")).is_some_and(|(meeting, _)| path.with_file_name(format!("{meeting}.md")).is_file())
 }
 
 /// The start of the file, with the whole frontmatter. `None` when the file is gone or has no
@@ -249,8 +261,12 @@ pub fn engine(cfg: &minutes_core::config::Config) -> Result<Engine, Refusal> {
 /// May Ollama have the meeting at `path`? A place that no Claude account may read stays on
 /// this computer. So Ollama must run here, with a model that runs here too.
 pub fn check_ollama(cfg: &minutes_core::config::Config, path: &Path) -> Result<(), Refusal> {
-    let Err(Refusal::NoClaude(_)) = for_meeting(path) else { return Ok(()) };
+    // The mark comes first. The wall can give another reason, such as a link in the folder, and
+    // a cloud model takes the text off this computer.
     let restricted = check_restricted(path).is_err();
+    if !restricted && !matches!(for_meeting(path), Err(Refusal::NoClaude(_))) {
+        return Ok(());
+    }
     let what = if restricted { "A meeting that is marked “sensitivity: restricted” stays on this computer. Change Ollama to summarize it." } else { "A meeting that no Claude account may read stays on this computer. Move it to a folder that has an account, or change Ollama." };
     let refuse = |why: &str| Err(Refusal::NoClaude(format!("{why} {what}")));
     let (url, model) = (&cfg.summarization.ollama_url, &cfg.summarization.ollama_model);
@@ -518,15 +534,17 @@ fn view(who: Who, config_dir: Option<String>) -> AccountView {
 }
 
 /// `~/.claude-work` and the like, when the CLI has used them, then the ones a folder uses
-/// and the ones added by hand. The default `~/.claude` is not in the list.
-fn config_dirs(home: &Path, store: &Store) -> Vec<String> {
+/// and the ones added by hand. The default `~/.claude` is not in the list. The list of accounts
+/// and the look for a copied entry (connections.rs) both use this. A link that leads nowhere
+/// counts too, so that the look for a copy sees it.
+pub fn config_dirs(home: &Path, store: &Store) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(home)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(".claude") && n != ".claude"))
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.to_lowercase().starts_with(".claude") && !n.eq_ignore_ascii_case(".claude")))
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && (p.join(".claude.json").is_file() || p.join(".credentials.json").is_file()))
+        .filter(|p| p.is_dir() && [".claude.json", ".credentials.json"].iter().any(|f| p.join(f).symlink_metadata().is_ok()))
         .map(|p| p.display().to_string())
         .collect();
     out.extend(store.folders.iter().filter_map(|f| f.claude.as_ref()?.config_dir.clone()));
@@ -805,12 +823,12 @@ mod tests {
     #[test]
     fn config_folders_that_claude_used_are_found() {
         let home = temp("home");
-        for (dir, file) in [(".claude", ".credentials.json"), (".claude-work", ".claude.json"), (".claude-empty", "x"), ("other", ".claude.json")] {
+        for (dir, file) in [(".claude", ".credentials.json"), (".claude-work", ".claude.json"), (".claude_b", ".claude.json"), (".Claude-C", ".claude.json"), (".claude-empty", "x"), ("other", ".claude.json")] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
             std::fs::write(home.join(dir).join(file), "{}").unwrap();
         }
         let found = config_dirs(&home, &Store { claude_dirs: vec!["/by/hand".into()], ..Store::default() });
-        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found.len(), 4, "{found:?}");
         assert!(found.contains(&home.join(".claude-work").display().to_string()) && found.contains(&"/by/hand".to_string()));
         assert_eq!(free_dir(&home), home.join(".claude-2"));
         std::fs::remove_dir_all(home).ok();

@@ -49,6 +49,7 @@ func fields(of event: EKEvent) -> [String: Any] {
         "end": event.endDate.timeIntervalSince1970,
         "calendar": event.calendar?.calendarIdentifier ?? "",
         "free": event.availability == .free,
+        "waiting": (event.attendees ?? []).contains { $0.isCurrentUser && $0.participantStatus == .pending },
         "people": people.map { ["name": $0.name ?? "", "email": address(of: $0) ?? ""] },
     ]
     fields["uid"] = event.calendarItemExternalIdentifier

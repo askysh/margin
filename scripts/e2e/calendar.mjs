@@ -9,7 +9,8 @@
 //
 // It goes through setup, adds three calendars, chooses folders, takes the offer of one of two
 // meetings that start now, and waits until the recording is in the right folder with the right
-// title. At the end it looks for each secret in every file of the sandbox, in the events of the
+// title. Then it records by hand, and answers "Is this Weekly review?" during a recording and
+// after one. At the end it looks for each secret in every file of the sandbox, in the events of the
 // backend and in the page. Every secret has the word SECRET in it.
 //
 // On macOS a fake `calendar-events` sits beside a copy of the binary, so the real calendar is
@@ -47,7 +48,7 @@ const minute = Math.floor(Date.now() / 60000) * 60000;
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, "");
 const vevent = (title, start, extra = "") => `BEGIN:VEVENT\r\nUID:${title.replace(/\W/g, "")}@example.com\r\nSUMMARY:${title}\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(start + 30 * 60000)}\r\n${extra}END:VEVENT\r\n`;
 const people = "ATTENDEE;CN=Maya Chen:mailto:maya@example.com\r\nATTENDEE;CN=Daniel Okafor:mailto:daniel@example.net\r\n";
-const world = { due: false, gone: false, revoked: [], requests: [], challenge: "", tokenError: "", scope: null };
+const world = { due: false, weekly: false, gone: false, revoked: [], requests: [], challenge: "", tokenError: "", scope: null };
 const SCOPES = ["https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"];
 
 function answer(req, url, form) {
@@ -55,7 +56,7 @@ function answer(req, url, form) {
   const ics = (name, body) => [200, `BEGIN:VCALENDAR\r\nX-WR-CALNAME:${name}\r\n${body}END:VCALENDAR\r\n`];
   const later = vevent("Budget", minute + 26 * 3600000, people);
   if (p.startsWith("/calendar.google.com/")) return world.gone ? [404, ""] : ics("Team calendar", later);
-  if (p.startsWith("/outlook.office365.com/")) return ics("Calendar", later + (world.due ? vevent("Design review", minute, people) : ""));
+  if (p.startsWith("/outlook.office365.com/")) return ics("Calendar", later + (world.due ? vevent("Design review", minute, people) : "") + (world.weekly ? vevent("Weekly review", minute, people) : ""));
   if (p.endsWith("/sign-in-page")) return [200, "<!doctype html><title>Sign in</title>"];
   if (p === "/oauth2.googleapis.com/token") {
     if (world.tokenError) return [400, JSON.stringify({ error: world.tokenError })];
@@ -347,9 +348,10 @@ await check("two meetings at one time are both offered, each once", async () => 
   await page.waitForTimeout(2500);
   assert((await page.locator(".call-offer").count()) === 2, `${await page.locator(".call-offer").count()} offers`);
   const offered = events.filter((e) => e.event === "calendar-upcoming").flatMap((e) => e.payload);
-  assert(offered.length === 2 && offered.every((o) => Object.keys(o).sort().join() === "id,start,title"), JSON.stringify(offered));
-  const notices = events.filter((e) => e.event === "notify" && e.payload.calendar).map((e) => `${e.payload.title}: ${e.payload.body}`).sort();
-  assert(notices.join("|") === "Design review: Starts now. Record call?|Hiring: Starts now. Record call?", notices.join("|"));
+  assert(offered.length === 2 && offered.every((o) => Object.keys(o).sort().join() === "end,id,start,title"), JSON.stringify(offered));
+  // The two can arrive in two rounds. Then each has a notification of its own.
+  const notices = events.filter((e) => e.event === "notify" && /start/i.test(`${e.payload.title} ${e.payload.body}`)).map((e) => `${e.payload.title}: ${e.payload.body}`).sort();
+  assert(/^2 meetings start now: .*Open Margin to choose one\.$/.test(notices.join("|")) || notices.length === 2, notices.join("|"));
   assert(!(await backend("recorder_view")).recording, "it records by itself");
   await shot("offer-1-two-meetings");
   await page.setViewportSize({ width: 520, height: 780 });
@@ -367,20 +369,90 @@ await check("Record call starts a recording with the title of the meeting", asyn
 await check("the meeting is in the folder of its calendar", async () => {
   await backend("stop_recording", { notes: null, title: null });
   const file = await until("the meeting in Home", () => fs.readdirSync(path.join(meetings, "Home")).find((f) => f.endsWith(".md")), 600);
-  const text = fs.readFileSync(path.join(meetings, "Home", file), "utf8");
+  // The name is there a moment before the text.
+  const text = await until("the text", () => fs.readFileSync(path.join(meetings, "Home", file), "utf8"));
   assert(/^title: ['"]?Hiring/m.test(text) && /^calendar_event: ['"]?Hiring/m.test(text), text.slice(0, 600));
 });
-await check("one meeting in two calendars with two folders stays in Not sorted", async () => {
-  // By hand, with the title of the meeting that is in Office (Work) and in the account (Home).
-  await backend("start_recording", { kind: "call", title: "Design review" });
-  await page.waitForTimeout(6000);
+
+// ---------------------------------------------------------------- a start by hand
+
+const question = page.getByRole("group", { name: "Which meeting is this?" });
+/** Record by hand for some seconds. Answers with the place of the meeting when it is ready. */
+async function byHand(during) {
+  const before = new Set((await backend("list_meetings")).map((m) => m.path));
+  await page.keyboard.press("Escape");
+  await button("Record call").click();
+  await question.waitFor();
+  await during();
+  await page.waitForTimeout(5000);
   await backend("stop_recording", { notes: null, title: null });
-  // The file of the event goes when the meeting has its place.
+  const meeting = await until("the meeting", async () => (await backend("list_meetings")).find((m) => !before.has(m.path) && !m.path.includes("/drafts/")), 600);
   await until("the meeting has its place", () => fs.readdirSync(path.join(margin, "drafts")).every((f) => !f.endsWith(".event")), 600);
-  const job = await until("the meeting", async () => (await backend("list_meetings")).find((m) => /Design review/.test(m.title)));
-  assert(job.folder === "" && path.dirname(fs.realpathSync(job.path)) === fs.realpathSync(meetings), job.path);
-  const text = fs.readFileSync(job.path, "utf8");
-  assert(text.includes("Maya Chen") && text.includes("Daniel Okafor"), `the people are not in the file: ${text.slice(0, 500)}`);
+  return (await backend("list_meetings")).find((m) => !before.has(m.path)) ?? meeting;
+}
+const front = (file) => fs.readFileSync(file, "utf8").split("\n---")[0];
+let mine;
+await check("by hand, with two meetings at that time: both are choices, and no click changes nothing", async () => {
+  mine = await byHand(async () => {
+    await page.getByRole("button", { name: "This one: Design review" }).waitFor();
+    await page.getByRole("button", { name: "This one: Hiring" }).waitFor();
+    await shot("question-1-live-two");
+  });
+  assert(mine.folder === "" && path.dirname(fs.realpathSync(mine.path)) === fs.realpathSync(meetings), mine.path);
+  assert(!/Design review|Hiring|Maya|Daniel|calendar_event: ./.test(front(mine.path)), front(mine.path));
+});
+await check("the finished meeting asks too, and one click gives title, people and no folder in doubt", async () => {
+  await page.locator(".sidebar").getByText(mine.title).first().click();
+  await page.getByRole("button", { name: "This one: Design review" }).waitFor();
+  await shot("question-2-finished-two");
+  // In Office (Work) and in the account (Home): two folders, so Not sorted.
+  await page.getByRole("button", { name: "This one: Design review" }).click();
+  await question.waitFor({ state: "detached" });
+  const text = await until("the title", () => { const t = front(mine.path); return /^title: ['"]?Design review/m.test(t) && t; });
+  assert(text.includes("Maya Chen") && text.includes("Daniel Okafor") && /^calendar_event: ['"]?Design review/m.test(text), text);
+  assert((await backend("list_meetings")).find((m) => m.path === mine.path).folder === "", "it left Not sorted");
+});
+await check("by hand, with one meeting at that time: one quiet question, and one click in the finished meeting", async () => {
+  world.due = false;
+  world.weekly = true;
+  await backend("refresh_calendars");
+  await page.getByRole("button", { name: "Record call: Weekly review" }).waitFor();
+  mine = await byHand(async () => {
+    await question.getByText("Is this Weekly review? Record it as this meeting, in Work.").waitFor();
+    assert((await question.getByRole("button").count()) === 2, "more than one button and the dismissal");
+    await shot("question-3-live-one");
+    await page.setViewportSize({ width: 520, height: 780 });
+    await page.waitForTimeout(300);
+    await shot("question-4-live-narrow");
+    await page.setViewportSize({ width: 1100, height: 780 });
+  });
+  assert(mine.folder === "" && !/Weekly|Maya|Daniel/.test(front(mine.path)), front(mine.path));
+  await page.locator(".sidebar").getByText(mine.title).first().click();
+  await question.getByText("Is this Weekly review? Save it as this meeting, in Work.").waitFor();
+  await shot("question-5-finished-one");
+  await question.getByRole("button", { name: "Yes" }).click();
+  await question.waitFor({ state: "detached" });
+  const file = await until("the meeting in Work", () => fs.readdirSync(path.join(meetings, "Work")).find((f) => f.endsWith(".md")));
+  const text = await until("the text", () => front(path.join(meetings, "Work", file)));
+  assert(/^title: ['"]?Weekly review/m.test(text) && text.includes("Maya Chen") && text.includes("Daniel Okafor"), text);
+  await page.getByRole("textbox", { name: /title/i }).or(page.locator(".title-field, .title")).first().waitFor();
+});
+await check("one click during the recording gives title, people and folder", async () => {
+  mine = await byHand(async () => {
+    await question.getByRole("button", { name: "Yes" }).click();
+    await question.waitFor({ state: "detached" });
+    await until("the title", async () => (await backend("recorder_view")).title === "Weekly review");
+    await shot("question-6-live-after-yes");
+  });
+  const text = front(mine.path);
+  assert(mine.path.includes("/Work/") && /^title: ['"]?Weekly review/m.test(text) && text.includes("Maya Chen") && /^calendar_event: ['"]?Weekly review/m.test(text), `${mine.path} ${text}`);
+});
+await check("a dismissal ends the question for good", async () => {
+  mine = await byHand(async () => {
+    await question.getByRole("button", { name: "Dismiss" }).click();
+    await question.waitFor({ state: "detached" });
+  });
+  assert(mine.folder === "" && (await backend("meeting_question", { path: mine.path })) === null, "it asks again");
 });
 
 // ---------------------------------------------------------------- the secrets
@@ -415,11 +487,12 @@ await check("no link and no key is in a file, a log, an event or the page", asyn
   assert(!(await page.content()).includes("SECRET"), "in the page");
   assert(!JSON.stringify(events).includes("SECRET"), "in the address of the sign-in");
 });
-await check("Remove forgets a source and gives the access back", async () => {
+await check("Remove forgets a source here, and Google hears nothing", async () => {
   await page.evaluate(() => { window.__E2E__.answer = true; });
+  await row("maya@example.com").getByText("Remove works on this").waitFor();
   await button("Remove maya@example.com").click();
   await until("one source less", async () => (await backend("calendar_state")).sources.length === 2);
-  assert(world.revoked.join() === "SECRET-refresh", world.revoked.join());
+  assert(world.revoked.length === 0, "the other computer is signed out");
   assert(fs.readdirSync(path.join(margin, "state/calendars")).length === 2, "its events stay");
 });
 await check("the switch off asks nobody and deletes the events", async () => {

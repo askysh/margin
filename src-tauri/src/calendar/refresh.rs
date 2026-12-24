@@ -85,6 +85,9 @@ pub struct Cache {
     pub etag: Option<String>,
     pub modified: Option<String>,
     pub digest: String,
+    /// Every event of these days is in `events`. False after an event that Margin could not
+    /// read, a feed over a limit, or a calendar of an account that did not answer.
+    pub complete: bool,
     /// For an account: the mark of each calendar, for "nothing changed".
     pub marks: BTreeMap<String, String>,
     pub events: Vec<Event>,
@@ -157,11 +160,18 @@ pub fn stored_events(sources: &sources::Sources) -> Vec<Event> {
     asked.flat_map(|s| cache(&s.id).events).collect()
 }
 
-/// Every link and account that is on told Margin about this time. One that has not answered for
-/// a week knows nothing about today.
-pub fn all_know(sources: &sources::Sources, at: i64) -> bool {
-    let asked = sources.sources.iter().filter(|s| s.on && s.kind != Kind::System);
-    asked.map(|s| cache(&s.id)).all(|c| c.updated.is_some() && days(c.first_day + DAY).contains(&at))
+/// An answer that is older says nothing about now.
+const RECENT: i64 = 60 * 60;
+
+/// Every calendar gave its whole answer a short time ago, and nothing is wrong since. Else a
+/// meeting can be missing, and nobody knows which. `now` is in seconds since 1970.
+pub fn all_know(sources: &sources::Sources, now: i64) -> bool {
+    let on = || sources.sources.iter().filter(|s| s.on);
+    let knows = |c: Cache| c.complete && c.problem.is_none() && c.updated.is_some_and(|at| (now - RECENT..=now + RECENT).contains(&at));
+    // A calendar with a tick that is missing from the list since a short time. After a day it is
+    // gone for good.
+    let missing = on().flat_map(|s| &s.calendars).any(|c| c.on && c.gone.is_some_and(|since| now - since < DAY));
+    !missing && on().filter(|s| s.kind != Kind::System).all(|s| knows(cache(&s.id)))
 }
 
 // ---------------------------------------------------------------- one question
@@ -205,17 +215,18 @@ pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> R
         updated: Some(now),
         first_day: days.start,
         etag: reply.etag.filter(|t| !shows_link(t, link)),
-        modified: reply.modified,
+        modified: reply.modified.filter(|t| !shows_link(t, link)),
         digest: digest.clone(),
         ..Cache::default()
     };
     if same_day && digest == old.digest {
-        return Ok(Fresh { cache: Cache { events: old.events.clone(), ..known }, name: None, calendars: None });
+        return Ok(Fresh { cache: Cache { events: old.events.clone(), complete: old.complete, ..known }, name: None, calendars: None });
     }
     let feed = ics::read(&reply.body, days, owner_of(link).as_deref(), &Zone::System).map_err(|_| (Problem::NotACalendar, None))?;
-    if feed.broken > 0 {
-        tracing::info!(broken = feed.broken, "some events of a calendar could not be read");
+    if !feed.complete() {
+        tracing::info!(broken = feed.broken, cut = feed.cut, "some events of a calendar could not be read");
     }
+    let known = Cache { complete: feed.complete(), ..known };
     let calendar = CalendarId { source: id.into(), calendar: LINK_CALENDAR.into() };
     let events = feed.events.into_iter().map(|e| without_link(Event { calendars: vec![calendar.clone()], ..e }, link)).collect();
     let name = Some(feed.name.filter(|n| !shows_link(n, link)).unwrap_or_default());
@@ -235,8 +246,9 @@ fn owner_of(link: &Secret) -> Option<String> {
 /// True when a text holds the secret part of the link. A feed can name its own address.
 fn shows_link(text: &str, link: &Secret) -> bool {
     let Ok(url) = tauri::Url::parse(link.expose()) else { return true };
+    let text = text.to_lowercase();
     let parts = url.path_segments().into_iter().flatten().chain(url.query().into_iter().flat_map(|q| q.split(['&', '='])));
-    parts.filter(|p| p.len() >= 12 && !p.contains("%40")).any(|p| text.contains(p))
+    parts.filter(|p| p.len() >= 12 && !p.contains("%40")).any(|p| text.contains(&p.to_lowercase()))
 }
 
 fn without_link(mut e: Event, link: &Secret) -> Event {
@@ -247,7 +259,12 @@ fn without_link(mut e: Event, link: &Secret) -> Event {
     };
     hide(&mut e.uid);
     hide(&mut e.title);
-    e.people.iter_mut().for_each(|p| hide(&mut p.name));
+    for p in &mut e.people {
+        hide(&mut p.name);
+        hide(&mut p.email);
+    }
+    e.people.retain(|p| !(p.name.is_empty() && p.email.is_empty()));
+    e.organizer = e.organizer.filter(|o| !shows_link(o, link));
     e.url = e.url.filter(|u| !shows_link(u, link));
     e
 }
@@ -297,7 +314,11 @@ fn round(wire: Wire, all: bool) {
     // `ask` changes the times, so this must not hold their lock during the loop.
     let times = due().clone();
     for source in to_ask(&sources, &times, now(), all) {
-        ask(wire, source, now());
+        // The user can switch it off, or remove a source, while this round runs.
+        let still = sources::load();
+        if still.on && still.get(&source.id).is_some_and(|s| s.on) {
+            ask(wire, source, now());
+        }
     }
 }
 

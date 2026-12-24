@@ -34,6 +34,23 @@ export interface CalendarOffer {
   id: string;
   title: string;
   start: string;
+  /** Seconds since 1970. The offer ends with its meeting. */
+  end: number;
+}
+
+/** A meeting that a recording can be of (calendar/suggest.rs). */
+export interface MeetingChoice {
+  id: string;
+  title: string;
+  /** "YYYY-MM-DD HH:MM", local. */
+  start: string;
+  /** Where a yes puts the meeting. Null is Not sorted. */
+  folder: { id: string; name: string } | null;
+}
+
+/** The question after a start by hand: "Is this Weekly review?". */
+export interface Question {
+  meetings: MeetingChoice[];
 }
 
 /** A place with calendars (calendar/sources.rs). It never has the link or a key. */
@@ -93,6 +110,8 @@ export interface RecorderView {
   rolling: RollingProgress | null;
   /** A sentence to show as it is while the call audio has a problem now. Null when all is well. */
   capture_alert: string | null;
+  /** Null when there is nothing to ask, or the user answered. */
+  question: Question | null;
 }
 
 /** Transcribing during the meeting, as rolling.rs reports it. */
@@ -509,7 +528,16 @@ export const api = {
   setSystemCalendars: (on: boolean) => invoke<CalendarState>("set_system_calendars", { on }),
   addCalendarLink: (link: string, name: string) => invoke<CalendarState>("add_calendar_link", { link, name }),
   replaceCalendarLink: (id: string, link: string) => invoke<CalendarState>("replace_calendar_link", { id, link }),
-  removeCalendarSource: (id: string) => invoke<{ view: CalendarState; note: string | null }>("remove_calendar_source", { id }),
+  removeCalendarSource: (id: string) => invoke<CalendarState>("remove_calendar_source", { id }),
+  /** Google's page of the apps that can read the account. */
+  openGoogleConnections: () => invoke<void>("open_google_connections"),
+  /** The recording is of this meeting. The answer is the title that the recording has now. */
+  pickLiveMeeting: (id: string) => invoke<string | null>("pick_live_meeting", { id }),
+  dismissLiveQuestion: () => invoke<void>("dismiss_live_question"),
+  meetingQuestion: (path: string) => invoke<Question | null>("meeting_question", { path }),
+  /** `folder` is the id that the question showed. */
+  answerQuestion: (path: string, id: string, folder: string | null) => invoke<void>("answer_question", { path, id, folder }),
+  dismissQuestion: (path: string) => invoke<void>("dismiss_question", { path }),
   setCalendar: (source: string, calendar: string, on: boolean, folder: string) => invoke<CalendarState>("set_calendar", { source, calendar, on, folder }),
   /** Opens the browser and waits for the user, for 5 minutes at most. */
   googleSignIn: (again: string | null) => invoke<CalendarState>("google_sign_in", { again }),
@@ -552,7 +580,7 @@ export const api = {
   forgetVoice: (slug: string) => invoke<void>("forget_voice", { slug }),
   resetPreview: () => invoke<ResetPreview>("reset_preview"),
   reset: (options: { delete_meetings: boolean; delete_models: boolean; forget_voices: boolean }) =>
-    invoke<{ meetings_trashed: number; models_deleted: boolean; voices_forgotten: number }>("reset_app", { options }),
+    invoke<{ meetings_trashed: number; models_deleted: boolean; voices_forgotten: number; calendars_left: string | null }>("reset_app", { options }),
   // Ask is about a meeting, or a folder, or (without folders) all meetings.
   chatStatus: (meeting: string | null, folder: string | null) => invoke<ChatReadiness>("chat_status", { meeting, folder }),
   chatThread: (meeting: string | null, folder: string | null) => invoke<ChatThread>("chat_thread", { meeting, folder }),

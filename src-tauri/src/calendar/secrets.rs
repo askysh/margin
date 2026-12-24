@@ -88,6 +88,10 @@ pub fn forget(id: &str) -> Result<(), Trouble> {
 
 /// Reset: every entry of Margin, also one that no settings file names any more.
 pub fn forget_all() -> Result<(), Trouble> {
+    #[cfg(test)]
+    if tests::REFUSE.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(Trouble::Locked);
+    }
     known().lock().unwrap_or_else(|e| e.into_inner()).clear();
     if in_memory() {
         return Ok(());
@@ -173,8 +177,11 @@ mod system {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A Keychain that says no.
+    pub static REFUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     #[test]
     fn a_secret_does_not_print_itself() {

@@ -4,6 +4,8 @@
 //! link, or an account. Each source gives the same thing, a list of `Event`. So the offer to
 //! record, the title and the folder do not know where an event comes from.
 
+#[cfg(test)]
+mod attack_tests;
 pub mod google;
 pub mod ics;
 pub mod merge;
@@ -14,6 +16,7 @@ pub mod sandbox;
 pub mod secrets;
 pub mod settings;
 pub mod sources;
+pub mod suggest;
 pub mod system;
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,8 @@ pub struct Event {
     pub online: bool,
     /// The calendar shows the time as free.
     pub free: bool,
+    /// The user has not answered this invitation. Anybody can send one.
+    pub waiting: bool,
     pub people: Vec<Person>,
     /// The address of the organizer, for the folder rules.
     pub organizer: Option<String>,
@@ -85,7 +90,7 @@ pub fn read(times: Range<i64>) -> (Vec<Event>, bool) {
     if !sources.on {
         return (vec![], true);
     }
-    let mut complete = refresh::all_know(&sources, times.start);
+    let mut complete = refresh::all_know(&sources, refresh::now());
     let mut all = refresh::stored_events(&sources);
     if sources.system_on() {
         // Twice, because a helper that ran longer than its time gives nothing (D105).
@@ -132,15 +137,35 @@ pub fn random() -> u64 {
     })
 }
 
-/// One line of text from outside: no control characters, no double spaces, and not too long.
+/// Characters that nobody sees and that change what others see: the marks that turn the
+/// direction of a text, and spaces with no width.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// One line of text from outside: no control or hidden characters, no double spaces, and not
+/// too long.
 pub fn clean(text: &str, max: usize) -> String {
-    let spaced: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let spaced: String = text.chars().filter(|c| !is_hidden(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     spaced.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+}
+
+/// An address from outside, in small letters. Empty when it is not one. 254 letters is the most
+/// that an address can have (RFC 5321).
+pub fn clean_address(text: &str) -> String {
+    let text = text.trim().to_lowercase();
+    let odd = |c: char| c.is_whitespace() || c.is_control() || is_hidden(c);
+    if text.len() <= 254 && text.contains('@') && !text.contains(odd) { text } else { String::new() }
+}
+
+/// A link from outside that is short and has no odd letter.
+pub fn clean_link(link: String) -> Option<String> {
+    (link.len() <= 2_000 && !link.contains(|c: char| c.is_whitespace() || c.is_control() || is_hidden(c))).then_some(link)
 }
 
 /// The first link in these texts that joins a call.
 pub fn call_link(texts: &[&str]) -> Option<String> {
-    texts.iter().find_map(|t| minutes_core::calendar::extract_meeting_url(t).or_else(|| new_teams_link(t)))
+    texts.iter().find_map(|t| minutes_core::calendar::extract_meeting_url(t).or_else(|| new_teams_link(t))).and_then(clean_link)
 }
 
 /// The short links of Teams, which core does not know yet.

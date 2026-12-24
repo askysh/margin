@@ -2275,15 +2275,18 @@ decision says what differs from the pull request.
   now does this only when the user chose Claude for summaries and has no folders.
 - **Rules.** A folder can list domains and addresses. When a meeting is ready, Margin looks
   at the people invited to its calendar event. One folder matches: the meeting goes there.
+  **Changed by D118 on 25 December 2026:** this happens only after a click. You start the
+  recording from Margin's message, or you say yes to "Is this…?". A recording that you start
+  yourself stays in *Not sorted*. The reason is in D118.
   None or two match: *Not sorted*. A second event at the same time that belongs to another
   folder also gives *Not sorted*, because core picks between two events by time alone.
   Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
-- **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
-  - The rule uses that event: the title in the file and the start in the job record. Two
-    events can have one title. The nearest one now is not always the one of the job.
-  - When the event is gone, or has another title at the end, no event matches. The meeting
-    goes to *Not sorted*. An invited person who is added during the meeting counts for the
-    rule, and is not in the file.
+- **The event of a meeting.** The third review found an event that took the place of one that was
+  gone, and an event long after the start. D118 then ended the search for the event of a new
+  meeting: the click names it.
+  - *Sort them now* still finds the event of an old meeting in the calendar. It is the event with
+    the title in the file and the nearest start. It must be on when the recording starts, or start
+    in the next 10 minutes. When it is gone, or has another title, the meeting stays.
   - The job record keeps the title and the people of the event, also after a move. It is in
     Margin's own folder, and no run of `claude` can read that. So Margin refuses a folder that
     holds its own files. Before, a meetings folder above that place made this possible.
@@ -2327,7 +2330,11 @@ decision says what differs from the pull request.
     through the guard for `@path`.
   - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
     take the config of the worker.
-- Its tests are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+- A third review found an event that took the place of one that was gone, an event long after
+  the recording, and a Reset that deleted the meetings but left some in deep folders and opened
+  the wall. The marker now stays while a subfolder of the meetings folder has a note in it.
+  Its tests are `src-tauri/tests/wall_attacks_3.rs` and in `placement.rs`.
+- The tests of the second review are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
   sets the order of the steps itself, so it does not need luck to meet a race.
 - Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
   records its account, arguments, directory and prompt, and reads all that it could read.
@@ -2362,10 +2369,11 @@ decision says what differs from the pull request.
     *Delete folder* and *Disconnect* end the connection, and it does not come back.
   - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
     checks apply.
-  - The id is not in another Claude config that Margin knows. A copied config folder, an
-    import from Claude Desktop, or one settings file that two accounts share would give the
-    folder to another account. Margin looks for the id in the text of the file, so the form
-    of the entry does not matter.
+  - The id is not in another Claude config that Margin knows. These are the config folders in
+    the list of accounts, and each place where Claude Desktop can keep its settings. A copied
+    config folder, an import from Claude Desktop, or one settings file that two accounts share
+    would give the folder to another account. Margin looks for the id in the text of the file,
+    so the form of the entry does not matter.
   - For Claude Code: `.claude.json` of the config folder does not name another person. The
     field is not documented, so it can only refuse. A file that cannot be read refuses too.
   - Each meeting is a normal file below the folder with one name. A meeting that waits to move
@@ -2391,7 +2399,9 @@ decision says what differs from the pull request.
   `folders.json` from a backup or a sync then gives no id its access back. Options for a
   Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
   connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
-  does not know the ids.
+  does not know the ids. The Reset also adds each id that it finds in the text of the file,
+  because the time alone is not sure when the clock changed. *Disconnect* adds the id before it
+  looks for the record.
 - **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
   meeting that agent programs must not get. Options: only the server respects it, or every
   way to Claude does. Pick: every way, with folders and without.
@@ -2399,6 +2409,9 @@ decision says what differs from the pull request.
     this computer is allowed, and a cloud model or another computer is not.
   - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
     restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    Claude can also read hidden files, such as the `.trash` of Obsidian, so Margin looks there
+    too. A rule for the CLI that denies hidden directories was not used, because no test with
+    the stand-in can show that the real CLI keeps to it.
     The message names the meeting. The other option was a copy of the folder without it.
     That is a second place with meeting text, which a move must then follow.
   - A value that nobody knows counts as restricted. So does a header that Margin cannot
@@ -2429,7 +2442,9 @@ decision says what differs from the pull request.
   as a Claude Code session that may run commands, can still read the meeting files.
 - An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
   copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
-  `src-tauri/tests/mcp_attacks.rs`.
+  `src-tauri/tests/mcp_attacks.rs`. A third review found a config folder that only one of two
+  lists had, and ids that a Reset and *Disconnect* did not end. Its tests are
+  `src-tauri/tests/mcp_attacks_3.rs`.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
@@ -2494,25 +2509,56 @@ decision says what differs from the pull request.
     meetings of the colleague.
   - The client id and secret come from the build. A repository that is public must not have them,
     also when Google says that the secret of a desktop app is not one.
-  - *Remove* revokes the access. Google then ends it for the whole app, so Margin on another
-    computer must sign in again. An account that is refused as a duplicate is not revoked, because
-    that would end the first one.
+  - *Remove* deletes the key and the events on this computer. It does not revoke. Google revokes
+    the whole app, so a revoke would also sign out Margin on the user's other computer. Beside
+    *Remove* is a link to Google's page of connected apps, which ends the access everywhere.
+    Margin revokes nothing in any other case either: not after a half sign-in, not after a second
+    sign-in to one account, and not at a Reset.
 - **One meeting in two calendars** has the same start and end, and the same UID, call link or
   title. It shows once and is offered once. The copies add up their people and calendars.
+- **Only a click sorts a meeting.** Three reviews found recordings by hand that took the folder of
+  an event nearby: a private call at the time of a work meeting, an event that Margin could not
+  read, a link that had stopped working, and an invitation from a stranger. Each fix closed one
+  case. A guess from the time cannot know what the user records, and a wrong folder gives a
+  private meeting to a work account. Options: (a) more checks on the guess, (b) no folder from a
+  calendar at all, (c) a folder only after a click that names the event.
+  - Pick: **(c)**. The user clicks *Record* in the message for an event, within the time of that
+    event. Then the choice of its calendar decides, or the invited people. Any doubt gives *Not
+    sorted*.
+  - A start by hand never sorts itself. The recording takes no title and no people from an event,
+    and nothing of an event goes to Claude.
+  - The live view and the finished meeting ask one quiet question: "Is this Weekly review? Record
+    it as this meeting, in Work." One click gives the title, the people and the folder. With two
+    or three events, each is a choice. With no click, nothing happens. The question ends with an
+    answer, a dismissal, a move into a folder, or after a week.
+  - Margin asks only when every calendar gave its whole answer in the last hour, and the event is
+    on or starts within 10 minutes. An invitation that the user did not answer, and a time that
+    shows as free, are choices beside a sure meeting. They are never the only one.
+  - A title that the user typed stays. A yes then gives the people and the folder.
+  - The question names the folder. When the folder of the calendar changed since, a yes does
+    nothing and says so.
+  - *Sort them now* in the dialog of a folder still sorts old meetings by who was invited. It is a
+    click, and the message has *Undo*.
 - **The folder.** For each calendar: a folder, *By who is invited* (D107) or *No folder*. The
-  folder decides which Claude account reads a meeting. So these give *Not sorted*: two calendars
-  that say different things, a calendar and the invited people that disagree, a folder that is
-  gone, no meeting at that time, two different meetings at the time of a start by hand, and a
-  calendar that gave no answer then, because it can have a second meeting.
-  - **Changed from D107:** two meetings at one time are always a doubt, also when only one of them
-    matches a folder. A time that shows as free does not count.
-  - A click on the offer is no doubt: the user said which meeting it is.
+  folder decides which Claude account reads a meeting. After the click, these still give *Not
+  sorted*: two calendars that say different things, a calendar and the invited people that
+  disagree, a folder that is gone, an event that is over, and a calendar that gave no whole answer,
+  because it can have the same meeting with another folder.
+  - An answer is not whole when an event could not be read, a feed was cut at a limit, a calendar
+    of an account gave an error, or the last answer is older than an hour. Then Margin asks no
+    question. A question with "maybe" was the other option, and none is better.
   - Margin keeps what the calendars said at Start in `drafts/<job>.event` until the meeting has
     its folder. Options were to ask the calendars again at the end. A link has only 7 days, and an
     event can change during the meeting.
+  - An open question keeps its events in `state/meeting-questions.json` for a week at most.
 - **Changed from D105:** Margin reads all calendars once, at Start and beside the recording. The
   job always gets an event, also with no pieces, so core reads no calendar any more
   (`calendar.enabled` is off in core's config).
+  - After a start by hand, the event of the job has no title and no people. Core then uses none and
+    looks for none. A yes during the recording cannot change the hints of pieces that are made
+    already, and core refuses a piece with other hints. So the title and the people of a yes go
+    into the file and decide the folder, and the decoder does not get the names. The title follows
+    D96: it goes to core when no piece is made yet.
   - The hints of the pieces come from a copy of core's rule in place of the replay through the
     helper. New fact: core's lookup exists only on macOS and only for the calendars of the Mac. So
     the replay gives no names for a link, and nothing on Windows.
@@ -2522,13 +2568,25 @@ decision says what differs from the pull request.
 - **The offer** says the title and the time and has *Record call*. It never records by itself. The
   window gets the title, the time and an id. The people and the call link stay in the backend.
   Windows says *Record* and records the room, because it cannot record a call yet (D61).
+  - At most three offers at one time, with one notification. An offer ends with its event. A click
+    after that starts a recording by hand.
+  - `state/offered.json` has a hash of each offer for a day, so a restart does not offer it again.
+- **Limits.** A feed can be broken or hostile. It has 10 s to be read, 5,000 events after the
+  repeat rules, and 500 changes for one time zone, which all events of the zone share. Copies are
+  found by key, so no event is compared with all the others.
+- **Remove, Reset, Add and a new key** take one lock and check that the source is still there. So
+  a request that ends late cannot bring back a link. A Reset says so when the Keychain refuses.
+- **A calendar that is missing from one answer** keeps its tick and its folder, and is a doubt for
+  a day.
 - Costs:
+  - A meeting that you record by hand needs one click for its folder.
+  - After a yes during the recording, the transcript can spell a name of the event wrong.
   - The event is the one at Start. Before, it was the one at the first piece, about 2 minutes later.
   - A change in a calendar shows after 5 minutes, and later when the provider updates its feed
     slowly.
   - An Outlook link does not say who the owner is, so a declined meeting can still be offered.
-- Tests: 25 for the feeds, 8 for the requests against a local server, 12 for Google against a
-  stand-in, 9 for copies and folders, and the pass `scripts/e2e/calendar.mjs`. That pass and each
+- Tests: the unit tests of `src-tauri/src/calendar/`, with the attacks of the review in
+  `attack_tests.rs`, and the passes `scripts/e2e/calendar.mjs` and `calendar-attack.mjs`. The first pass and each
   test with a secret look for the secret in every file of the sandbox and in the log at its most
   talkative level. Not tested: a real provider, the real Keychain and Credential Manager, and
   Windows ([open-risks.md](docs/open-risks.md)).

@@ -1,14 +1,16 @@
 //! One calendar event for each recording, so that core takes the rolling pieces (D105, D118).
 //!
 //! Core puts the title and the attendees of the calendar event into the decode hints, and it
-//! refuses a piece whose hints are not those of the final pass. When the pieces and the final
-//! pass each look up the calendar, the answers can differ: a calendar can give the attendees in
-//! another order, and an event can change during the meeting.
+//! refuses a piece whose hints are not those of the final pass. So the event of a recording must
+//! not change after Start.
 //!
-//! So `Lookup` reads the calendars once for a recording and chooses one event. The pieces get
-//! the hints of that event, and the job gets the event itself. Core's final pass then does no
-//! lookup, also not in a retry or after a restart. The folder of the meeting comes from the same
-//! answer (`calendar/merge.rs`).
+//! - The user clicked Record in Margin's message: the recording is of that event, from the first
+//!   second. The pieces get its hints, and the job gets the event itself.
+//! - The user started by hand: the job gets an event with no title and no people, also when the
+//!   user says later which meeting it is (`calendar/suggest.rs`). Then the title and the people go
+//!   into the file, and never to the decoder. The pieces stay valid.
+//!
+//! In both cases core looks up no event, also not in a retry or after a restart.
 //!
 //! Core has no public way to make the hints from an event (UPSTREAM-PATCHES.md, 25). Its public
 //! function looks up the calendar itself, and it can do that only on macOS and only for the
@@ -17,7 +19,7 @@
 //! rule fails the tests. A difference that no test sees makes a meeting slow, and not wrong: core
 //! refuses the pieces and transcribes the audio again.
 
-use crate::calendar::merge::Seen;
+use crate::calendar::merge::{self, Seen};
 use crate::calendar::{self, Event};
 use chrono::{DateTime, Local};
 use minutes_core::calendar::CalendarEvent;
@@ -26,13 +28,16 @@ use minutes_core::pipeline::meaningful_calendar_title;
 use minutes_core::transcribe::DecodeHints;
 use std::sync::OnceLock;
 
+/// The most meetings that Margin asks about.
+const MAX_CHOICES: usize = 3;
+
 /// The calendars as one recording saw them.
 pub struct Lookup {
     at: DateTime<Local>,
-    /// The event of the offer that started this recording.
+    /// The event of the message that started this recording.
     offer: Option<Event>,
     /// The meetings within 2 hours, the most likely one first, and whether every calendar gave
-    /// its answer.
+    /// its whole answer.
     answer: OnceLock<(Vec<Event>, bool)>,
 }
 
@@ -41,47 +46,55 @@ impl Lookup {
         Lookup { at, offer, answer: OnceLock::new() }
     }
 
-    /// Read the calendars. The answer holds for the whole recording. It may run the helper for
-    /// some seconds, so never call it on the thread of Start.
-    pub fn read(&self) -> &[Event] {
-        &self.answer().0
+    /// The start of the recording, in seconds since 1970.
+    pub fn started(&self) -> i64 {
+        self.at.timestamp()
     }
 
-    fn answer(&self) -> &(Vec<Event>, bool) {
+    /// Read the calendars. The answer holds for the whole recording. It may run the helper for
+    /// some seconds, so never call it on the thread of Start.
+    pub fn read(&self) -> &(Vec<Event>, bool) {
         self.answer.get_or_init(|| {
             let at = self.at.timestamp();
             let (mut events, complete) = calendar::read_near(at);
-            events.sort_by_key(|e| calendar::merge::rank(e, at));
+            events.sort_by_key(|e| merge::rank(e, at));
             tracing::info!(events = events.len(), complete, "calendars read for this recording");
             (events, complete)
         })
     }
 
-    /// The event of a recording with this title: the one of the offer, else the first
-    /// meeting for a recording with no title, else the first one that shares a word with it.
-    fn choose(&self, title: Option<&str>) -> Option<&Event> {
-        let title = title.map(str::trim).filter(|t| !t.is_empty());
-        // An event with no people and no link is a block of time, and gives no name (D67).
-        let mut meetings = self.read().iter().filter(|e| e.online || !e.people.is_empty());
-        self.offer.as_ref().or_else(|| meetings.find(|e| title.is_none_or(|t| share_a_word(t, &e.title))))
+    /// The meetings that a recording by hand can be of, for the question to the user. None when a
+    /// calendar gave no full answer: then the right meeting can be missing. An invitation with no
+    /// answer, and a time that shows as free, are choices beside a meeting, and never the only one.
+    pub fn choices(&self) -> Vec<Event> {
+        let (events, complete) = self.read();
+        if self.offer.is_some() || !complete {
+            return vec![];
+        }
+        let fits = |e: &&Event| merge::at_time(e, self.at.timestamp()) && !e.title.is_empty() && (e.online || !e.people.is_empty());
+        let (sure, open): (Vec<&Event>, Vec<&Event>) = events.iter().filter(fits).partition(|e| !e.free && !e.waiting);
+        if sure.is_empty() {
+            return vec![];
+        }
+        sure.into_iter().chain(open).take(MAX_CHOICES).cloned().collect()
     }
 
     /// The decode hints for a job with this title, and the event that the job must get.
     pub fn hints(&self, title: Option<&str>, cfg: &Config) -> (DecodeHints, CalendarEvent) {
-        let event = self.job_event(title);
+        let event = self.job_event();
         (hints_of(&event, title, cfg, minutes_core::vocabulary::load().ok()), event)
     }
 
     /// The event for the job. With none, core would look for one, so "no event" is an event with
     /// no title and no people. It adds nothing to the meeting.
-    pub fn job_event(&self, title: Option<&str>) -> CalendarEvent {
-        self.choose(title).map_or_else(|| given("", "", 0, vec![]), |e| given(&e.title, &e.local_start(), (e.start - self.at.timestamp()) / 60, e.names()))
+    pub fn job_event(&self) -> CalendarEvent {
+        self.offer.as_ref().map_or_else(|| given("", "", 0, vec![]), |e| given(&e.title, &e.local_start(), (e.start - self.at.timestamp()) / 60, e.names()))
     }
 
-    /// What decides the folder of the meeting. `event` is the one that the job got.
-    pub fn seen(&self, event: &CalendarEvent) -> Seen {
-        let chosen = self.offer.as_ref().or_else(|| self.read().iter().find(|e| e.title == event.title && e.local_start() == event.start && !event.start.is_empty()));
-        Seen { unsure: !self.answer().1, ..Seen::new(chosen, self.offer.is_some(), self.read(), self.at.timestamp()) }
+    /// What decides the folder of the meeting. `picked` is the user's answer to the question.
+    pub fn seen(&self, picked: Option<&Event>) -> Seen {
+        let event = self.offer.as_ref().or(picked);
+        Seen::new(event, event.is_some(), self.read().1, self.at.timestamp())
     }
 }
 
@@ -89,13 +102,6 @@ impl Lookup {
 /// calendar name.
 fn given(title: &str, start: &str, minutes_until: i64, attendees: Vec<String>) -> CalendarEvent {
     CalendarEvent { title: title.into(), start: start.into(), minutes_until, attendees, url: None, calendar: None, end: None, location: None, uid: None }
-}
-
-fn share_a_word(a: &str, b: &str) -> bool {
-    const SMALL: &[&str] = &["and", "call", "for", "meeting", "prep", "session", "sync", "the", "with"];
-    let words = |text: &str| -> Vec<String> { text.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).filter(|w| w.len() >= 3 && !SMALL.contains(&w.as_str())).collect() };
-    let b = words(b);
-    words(a).iter().any(|w| b.contains(w))
 }
 
 // ---------------------------------------------------------------- core's rule for the hints

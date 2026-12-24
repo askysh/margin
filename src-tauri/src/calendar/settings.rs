@@ -8,8 +8,35 @@ use super::sources::{self, Calendar, Choice, Kind, Source, Sources, SYSTEM};
 use super::{clean, google, system};
 use crate::calendar_access::Access;
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use tauri::Url;
+
+// ---------------------------------------------------------------- one change at a time
+
+/// Held for each step that saves or deletes a link, a key or a source. Nobody holds it during a
+/// request: a provider can take 40 seconds.
+pub fn changing() -> MutexGuard<'static, ()> {
+    static CHANGE: Mutex<()> = Mutex::new(());
+    CHANGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Goes up with each Reset. A request that began before it must save nothing.
+static ROUND: AtomicU64 = AtomicU64::new(0);
+
+pub fn round() -> u64 {
+    ROUND.load(Ordering::SeqCst)
+}
+
+/// Can an answer that comes now still be saved? `round` is from before the request, and `id` is
+/// the source that must still be there. Ask it while you hold `changing`.
+pub fn may_save(at: u64, id: Option<&str>) -> bool {
+    let now = sources::load();
+    at == round() && now.on && id.is_none_or(|id| now.get(id).is_some())
+}
+
+/// What the user reads when Remove, Reset or the switch came first.
+pub const CHANGED: &str = "Nothing was added, because your calendars changed in the meantime.";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
@@ -64,7 +91,7 @@ pub fn view() -> View {
             on: s.on,
             updated: cache.updated,
             problem: if no_access { Access::Denied.message() } else { cache.problem.map(Problem::text) },
-            calendars: s.calendars.clone(),
+            calendars: s.listed().cloned().collect(),
         }
     };
     View { on: sources.on, has_system: cfg!(target_os = "macos"), google: google::client().is_some(), google_warns: !google::is_checked(), sources: sources.sources.iter().map(shown).collect() }
@@ -118,6 +145,7 @@ pub fn set_on(on: bool) -> Result<View, String> {
     } else {
         // Nobody needs the events now, so they go.
         refresh::forget_all();
+        super::suggest::forget_all();
     }
     Ok(view())
 }
@@ -219,13 +247,21 @@ pub fn add_link(wire: Wire, link: &str, name: &str) -> Result<View, String> {
         return Err("This calendar is already here.".into());
     }
     let id = new_id(&now);
+    let round = round();
     let fresh = refresh::ask_link(wire, &id, &link, &Default::default(), refresh::now()).map_err(|(p, _)| refused(p))?;
     let provider = provider_of(&url);
     let own = clean(name, 60);
     let given = fresh.name.unwrap_or_default();
     let label = [own, given, if provider == "Calendar link" { "Calendar".into() } else { format!("{provider} calendar") }].into_iter().find(|l| !l.is_empty()).unwrap_or_default();
+    let _one = changing();
+    if !may_save(round, None) {
+        return Err(CHANGED.into());
+    }
+    if links(&sources::load()).any(|(_, known)| known == link) {
+        return Err("This calendar is already here.".into());
+    }
     secrets::save(&id, &link).map_err(|_| not_kept())?;
-    let calendar = Calendar { id: refresh::LINK_CALENDAR.into(), name: label.clone(), on: true, folder: Choice::Invites };
+    let calendar = Calendar { id: refresh::LINK_CALENDAR.into(), name: label.clone(), on: true, folder: Choice::Invites, gone: None };
     let source = Source { id: id.clone(), kind: Kind::Link, provider: provider.into(), label, on: true, calendars: vec![calendar] };
     let added = sources::edit(|s| {
         s.sources.push(source);
@@ -247,7 +283,12 @@ pub fn replace_link(wire: Wire, id: &str, link: &str) -> Result<View, String> {
     if links(&now).any(|(other, known)| other != id && known == link) {
         return Err("This calendar is already here.".into());
     }
+    let round = round();
     let fresh = refresh::ask_link(wire, id, &link, &Default::default(), refresh::now()).map_err(|(p, _)| refused(p))?;
+    let _one = changing();
+    if !may_save(round, Some(id)) {
+        return Err(CHANGED.into());
+    }
     secrets::save(id, &link).map_err(|_| not_kept())?;
     sources::edit(|s| {
         s.get_mut(id)?.provider = provider_of(&url).into();
@@ -271,22 +312,14 @@ pub fn new_id(sources: &Sources) -> String {
     }
 }
 
-/// What a removal answers.
-#[derive(Debug, Serialize)]
-pub struct Removed {
-    pub view: View,
-    /// What the person still has to do.
-    pub note: Option<&'static str>,
-}
-
-/// Take a source out: the link or the key first, so it is gone also when a later step fails.
-/// An account also gives its access back to Google.
-pub fn remove(wire: Wire, id: &str) -> Result<Removed, String> {
+/// Take a source out of this computer: the link or the key first, so it is gone also when a later
+/// step fails. Margin does not tell Google, because Google would end the access on the other
+/// computers of the user too. The window has a link to the page where the user can do that.
+pub fn remove(id: &str) -> Result<View, String> {
     if id == SYSTEM {
         return Err("Switch the calendars of this Mac off instead.".into());
     }
-    let account = sources::load().get(id).is_some_and(|s| s.kind == Kind::Google);
-    let key = secrets::load(id).ok();
+    let one = changing();
     let not_gone = if cfg!(windows) { "Margin could not delete this from the Credential Manager. Try again." } else { "Margin could not delete this from the Keychain. Try again." };
     secrets::forget(id).map_err(|_| not_gone)?;
     google::forget_access(id);
@@ -295,9 +328,9 @@ pub fn remove(wire: Wire, id: &str) -> Result<Removed, String> {
         Ok(())
     })?;
     refresh::forget(id);
-    let heard = !account || key.is_none_or(|key| google::revoke(wire, &key));
-    let note = (!heard).then_some("Margin removed the account here, but could not tell Google. Remove Margin at myaccount.google.com/connections too.");
-    Ok(Removed { view: view(), note })
+    super::suggest::forget_source(id);
+    drop(one);
+    Ok(view())
 }
 
 /// Sign in to Google. `again` is the id of the source to repair. It waits for the browser.
@@ -313,23 +346,27 @@ pub fn sign_in(again: Option<&str>, open: impl FnOnce(&str)) -> Result<View, Str
     }
 }
 
-/// Reset: the links, the accounts, the events and the settings.
-pub fn reset() {
+/// Reset: the links, the keys, the events and the settings. The answer is what the user must do
+/// when the Keychain keeps an entry.
+pub fn reset() -> Option<&'static str> {
     google::cancel();
-    let accounts = sources::load().sources.into_iter().filter(|s| s.kind == Kind::Google);
-    let keys: Vec<(String, Secret)> = accounts.filter_map(|s| Some((s.id.clone(), secrets::load(&s.id).ok()?))).collect();
-    if secrets::forget_all().is_err() {
-        tracing::error!("Reset could not delete a calendar link from the store of the system");
-    }
+    let _one = changing();
+    ROUND.fetch_add(1, Ordering::SeqCst);
+    let ids: Vec<String> = sources::load().sources.into_iter().map(|s| s.id).collect();
+    let kept = secrets::forget_all().is_err();
     // The file goes first. An answer that comes now finds no source and is not saved.
     sources::delete_file();
     refresh::forget_all();
-    for (id, key) in keys {
-        google::forget_access(&id);
-        if !google::revoke(Wire::of_the_app(), &key) {
-            tracing::warn!("Reset could not give the access to a calendar account back");
-        }
+    super::suggest::forget_all();
+    ids.iter().for_each(|id| google::forget_access(id));
+    if kept {
+        tracing::error!("Reset could not delete a calendar entry from the store of the system");
     }
+    kept.then_some(if cfg!(windows) {
+        "Your calendar links are still in the Credential Manager, because Windows did not delete them. Open it, look for com.akashmishra.margin.calendar, and delete what is there."
+    } else {
+        "Your calendar links are still in the Keychain, because macOS did not delete them. Open Keychain Access, look for com.akashmishra.margin.calendar, and delete what is there."
+    })
 }
 
 #[cfg(test)]

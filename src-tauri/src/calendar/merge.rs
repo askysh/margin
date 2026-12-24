@@ -7,30 +7,61 @@ use super::sources::{Choice, Sources};
 use super::Event;
 use crate::folders;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// How long before its start an event can begin a recording and still be the same meeting.
 const EARLY: i64 = 10 * 60;
-
-/// The same meeting: the same start and end, and the same UID, call link or title.
-fn same(a: &Event, b: &Event) -> bool {
-    let equal = |x: &str, y: &str| !x.trim().is_empty() && plain(x) == plain(y);
-    (a.start, a.end) == (b.start, b.end) && (equal(&a.uid, &b.uid) || equal(&a.title, &b.title) || equal(a.url.as_deref().unwrap_or_default(), b.url.as_deref().unwrap_or_default()))
-}
+const MAX_PEOPLE: usize = 200;
+/// More copies of one meeting are the work of a broken or a hostile feed. They add no people.
+const MAX_COPIES: usize = 20;
 
 fn plain(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// What makes two events the same meeting: the same start and end, and the same UID, call link
+/// or title.
+type Key = (i64, i64, char, String);
+
+fn keys(e: &Event) -> impl Iterator<Item = Key> + '_ {
+    let names = [('u', e.uid.as_str()), ('t', e.title.as_str()), ('l', e.url.as_deref().unwrap_or_default())];
+    names.into_iter().map(|(kind, text)| (e.start, e.end, kind, plain(text))).filter(|k| !k.3.is_empty())
+}
+
 /// Every meeting once, by start. A copy adds its calendars, and what the first one lacks.
 pub fn merge(events: Vec<Event>) -> Vec<Event> {
-    let mut kept: Vec<Event> = Vec::new();
-    for mut event in events {
-        // Two events that are kept can both be this one: one by title, one by link.
-        while let Some(at) = kept.iter().position(|k| same(k, &event)) {
-            event = join(kept.remove(at), event);
+    // `leader[n]` is the first copy of event `n`. A feed can have thousands of events, so a key
+    // finds the copies and no event is compared with all the others.
+    let mut leader: Vec<usize> = (0..events.len()).collect();
+    fn first_of(leader: &mut [usize], mut n: usize) -> usize {
+        while leader[n] != n {
+            leader[n] = leader[leader[n]];
+            n = leader[n];
         }
-        kept.push(event);
+        n
     }
+    let mut seen: HashMap<Key, usize> = HashMap::new();
+    for (n, event) in events.iter().enumerate() {
+        for key in keys(event) {
+            let known = *seen.entry(key).or_insert(n);
+            let (a, b) = (first_of(&mut leader, known), first_of(&mut leader, n));
+            leader[a.max(b)] = a.min(b);
+        }
+    }
+    let mut kept: Vec<Option<Event>> = events.iter().map(|_| None).collect();
+    let mut copies = vec![0; events.len()];
+    for (n, mut event) in events.into_iter().enumerate() {
+        let at = first_of(&mut leader, n);
+        copies[at] += 1;
+        if copies[at] > MAX_COPIES {
+            event.people.clear();
+        }
+        kept[at] = Some(match kept[at].take() {
+            Some(first) => join(first, event),
+            None => event,
+        });
+    }
+    let mut kept: Vec<Event> = kept.into_iter().flatten().collect();
     kept.sort_by(|a, b| (a.start, a.end, &a.title, &a.uid).cmp(&(b.start, b.end, &b.title, &b.uid)));
     kept
 }
@@ -47,7 +78,11 @@ fn join(mut a: Event, b: Event) -> Event {
     a.organizer = a.organizer.or(b.organizer);
     a.online |= b.online;
     a.free &= b.free;
+    a.waiting &= b.waiting;
     for person in b.people {
+        if a.people.len() >= MAX_PEOPLE {
+            break;
+        }
         let known = |p: &super::Person| if person.email.is_empty() || p.email.is_empty() { plain(&p.name) == plain(&person.name) } else { p.email.eq_ignore_ascii_case(&person.email) };
         match a.people.iter_mut().find(|p| known(p)) {
             Some(p) => {
@@ -80,31 +115,28 @@ pub fn rank(event: &Event, at: i64) -> (bool, i64) {
     (event.free || !at_time(event, at), (event.start - at).abs())
 }
 
-/// What the calendars said when a recording started. Margin keeps it until the meeting has its
-/// folder, and then deletes it.
+/// What decides the folder of a recording. Margin keeps it until the meeting has its folder, and
+/// then deletes it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seen {
-    /// The meeting that this recording is of. None when no meeting was at that time.
+    /// The meeting that this recording is of. None when it is not the time of that meeting.
     pub event: Option<Event>,
-    /// The person clicked Record call on the offer for this event, so there is no doubt.
-    pub offered: bool,
-    /// The other meetings at that time.
-    pub others: Vec<Event>,
-    /// A calendar gave no answer, so there can be another meeting.
+    /// The user clicked the message or the question for this event. Without a click, a recording
+    /// gets no folder: a guess can give a private call to the wrong Claude account.
+    pub chosen: bool,
+    /// A calendar gave no full answer. A copy of the event in it can say another folder.
     pub unsure: bool,
 }
 
 impl Seen {
-    pub fn new(event: Option<&Event>, offered: bool, all: &[Event], at: i64) -> Self {
-        let event = event.filter(|e| offered || at_time(e, at)).cloned();
-        let others = all.iter().filter(|e| at_time(e, at) && !e.free && !event.as_ref().is_some_and(|own| same(own, e))).cloned().collect();
-        Seen { event, offered, others, unsure: false }
+    pub fn new(event: Option<&Event>, chosen: bool, complete: bool, at: i64) -> Self {
+        Seen { event: event.filter(|e| at_time(e, at)).cloned(), chosen, unsure: !complete }
     }
 
     /// The one folder for this meeting, or None when there is a doubt.
     pub fn folder(&self, sources: &Sources, folders: &folders::Store) -> Option<String> {
-        if !self.offered && (self.unsure || !self.others.is_empty()) {
+        if !self.chosen || self.unsure {
             return None;
         }
         folder_of(self.event.as_ref()?, sources, folders)
@@ -154,10 +186,11 @@ mod tests {
         Sources::with("s", vec![calendar("work", to("w")), calendar("home", to("p")), calendar("open", Choice::Invites), calendar("never", Choice::None), calendar("gone", to("x"))])
     }
 
-    fn folder_by_hand(all: Vec<Event>, at: i64) -> Option<String> {
+    /// The user clicks the message for the first of these events, at `at`.
+    fn folder_by_click(all: Vec<Event>, at: i64) -> Option<String> {
         let all = merge(all);
         let nearest = all.iter().min_by_key(|e| rank(e, at)).cloned();
-        Seen::new(nearest.as_ref(), false, &all, at).folder(&sources(), &folders())
+        Seen::new(nearest.as_ref(), true, true, at).folder(&sources(), &folders())
     }
 
     // ---- the same meeting twice
@@ -207,25 +240,25 @@ mod tests {
 
     #[test]
     fn a_calendar_decides_the_folder() {
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &[])], 60).as_deref(), Some("w"));
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["home"], &["sam@example.net"])], 60).as_deref(), Some("p"));
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["never"], &["maya@example.com"])], 60), None, "No folder wins over the invited people");
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["gone"], &["maya@example.com"])], 60), None, "the folder is deleted");
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["new"], &["maya@example.com"])], 60).as_deref(), Some("w"), "a calendar with no choice yet");
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["work"], &[])], 60).as_deref(), Some("w"));
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["home"], &["sam@example.net"])], 60).as_deref(), Some("p"));
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["never"], &["maya@example.com"])], 60), None, "No folder wins over the invited people");
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["gone"], &["maya@example.com"])], 60), None, "the folder is deleted");
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["new"], &["maya@example.com"])], 60).as_deref(), Some("w"), "a calendar with no choice yet");
     }
 
     #[test]
     fn by_who_is_invited_is_the_rule_of_before() {
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["open"], &["maya@example.com"])], 60).as_deref(), Some("w"));
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["open"], &["maya@example.com", "sam@example.org"])], 60), None);
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["open"], &["x@example.net"])], 60), None);
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["open"], &["maya@example.com"])], 60).as_deref(), Some("w"));
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["open"], &["maya@example.com", "sam@example.org"])], 60), None);
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["open"], &["x@example.net"])], 60), None);
         let organizer = Event { organizer: Some("maya@example.com".into()), ..event("Sync", 0, &["open"], &[]) };
-        assert_eq!(folder_by_hand(vec![organizer], 60).as_deref(), Some("w"));
+        assert_eq!(folder_by_click(vec![organizer], 60).as_deref(), Some("w"));
     }
 
     #[test]
     fn one_meeting_in_two_calendars_with_two_answers_stays() {
-        let twice = |a: &str, b: &str| folder_by_hand(vec![event("Sync", 0, &[a], &[]), event("Sync", 0, &[b], &[])], 60);
+        let twice = |a: &str, b: &str| folder_by_click(vec![event("Sync", 0, &[a], &[]), event("Sync", 0, &[b], &[])], 60);
         assert_eq!(twice("work", "home"), None);
         assert_eq!(twice("work", "never"), None);
         assert_eq!(twice("work", "gone"), None);
@@ -235,42 +268,42 @@ mod tests {
 
     #[test]
     fn a_calendar_and_the_invited_people_that_disagree_stay() {
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &["sam@example.org"])], 60), None);
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &["maya@example.com", "sam@example.org"])], 60), None);
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &["maya@example.com"])], 60).as_deref(), Some("w"));
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["work"], &["sam@example.org"])], 60), None);
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["work"], &["maya@example.com", "sam@example.org"])], 60), None);
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["work"], &["maya@example.com"])], 60).as_deref(), Some("w"));
         let copy = vec![event("Sync", 0, &["work"], &[]), event("Sync", 0, &["open"], &["sam@example.org"])];
-        assert_eq!(folder_by_hand(copy, 60), None, "the people of the copy count");
+        assert_eq!(folder_by_click(copy, 60), None, "the people of the copy count");
+    }
+
+    /// The rule of the third review: only a click sorts.
+    #[test]
+    fn a_start_by_hand_never_has_a_folder() {
+        let sync = event("Sync", 0, &["work"], &["maya@example.com"]);
+        let seen = |chosen, complete| Seen::new(Some(&sync), chosen, complete, 60).folder(&sources(), &folders());
+        assert_eq!((seen(true, true).as_deref(), seen(false, true)), (Some("w"), None));
+        assert_eq!(seen(true, false), None, "a calendar that gave no answer can say another folder");
     }
 
     #[test]
-    fn two_meetings_at_the_time_of_a_start_by_hand_stay() {
-        let both = || vec![event("Sync", 0, &["work"], &[]), event("Dentist", 300, &["home"], &[])];
-        assert_eq!(folder_by_hand(both(), 60), None);
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &[]), event("Hiring", 0, &["work"], &[])], 60), None, "two meetings are always a doubt");
-        // The click on the offer says which one it is.
-        let all = merge(both());
-        let sync = all.iter().find(|e| e.title == "Sync");
-        assert_eq!(Seen::new(sync, true, &all, 60).folder(&sources(), &folders()).as_deref(), Some("w"));
-        // A time that shows as free is not a second meeting.
-        let free = Event { free: true, ..event("Focus", 0, &["home"], &[]) };
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &[]), free], 60).as_deref(), Some("w"));
-        // The other one is over.
-        assert_eq!(folder_by_hand(vec![event("Old", -1800, &["home"], &[]), event("Sync", 0, &["work"], &[])], 0).as_deref(), Some("w"));
+    fn the_click_says_which_of_two_meetings_it_is() {
+        let all = merge(vec![event("Sync", 0, &["work"], &[]), event("Dentist", 300, &["home"], &[])]);
+        let folder = |title: &str| Seen::new(all.iter().find(|e| e.title == title), true, true, 60).folder(&sources(), &folders());
+        assert_eq!((folder("Sync").as_deref(), folder("Dentist").as_deref()), (Some("w"), Some("p")));
     }
 
     #[test]
-    fn a_calendar_that_gave_no_answer_is_a_doubt() {
-        let all = [event("Sync", 0, &["work"], &[])];
-        let seen = |offered| Seen { unsure: true, ..Seen::new(all.first(), offered, &all, 60) };
-        assert_eq!(seen(false).folder(&sources(), &folders()), None, "it can have a meeting at this time too");
-        assert_eq!(seen(true).folder(&sources(), &folders()).as_deref(), Some("w"));
+    fn copies_far_from_each_other_in_a_list_are_joined_too() {
+        let mut all: Vec<Event> = (0..3000).map(|n| event(&format!("m{n}"), 0, &["work"], &[])).collect();
+        all.push(event("m7", 0, &["home"], &[]));
+        let merged = merge(all);
+        assert_eq!((merged.len(), merged.iter().filter(|e| e.calendars.len() == 2).count()), (3000, 1));
     }
 
     #[test]
     fn a_recording_with_no_meeting_at_that_time_stays() {
-        assert_eq!(folder_by_hand(vec![event("Sync", 3600, &["work"], &[])], 0), None, "the meeting is in an hour");
-        assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &[])], 1800), None, "the meeting is over");
-        assert_eq!(folder_by_hand(vec![event("Sync", 600, &["work"], &[])], 0).as_deref(), Some("w"), "ten minutes early");
+        assert_eq!(folder_by_click(vec![event("Sync", 3600, &["work"], &[])], 0), None, "the meeting is in an hour");
+        assert_eq!(folder_by_click(vec![event("Sync", 0, &["work"], &[])], 1800), None, "the meeting is over");
+        assert_eq!(folder_by_click(vec![event("Sync", 600, &["work"], &[])], 0).as_deref(), Some("w"), "ten minutes early");
         assert_eq!(Seen::default().folder(&sources(), &folders()), None);
     }
 }
