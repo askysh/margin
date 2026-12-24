@@ -118,7 +118,7 @@ export function bySpeaker(m: MeetingDetail, everyLabel: boolean): MeetingDetail 
   const turns = new Map<string, number>();
   for (const t of m.transcript) if (t.speaker) turns.set(t.speaker, (turns.get(t.speaker) ?? 0) + 1);
   const mine = new Set(m.speakers.flatMap((s) => (s.you ? s.labels : [])));
-  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, you: mine.has(label), turns: n }));
+  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, you: mine.has(label), place: null, turns: n }));
   return { ...m, speakers };
 }
 

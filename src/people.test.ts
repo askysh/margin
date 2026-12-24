@@ -76,7 +76,7 @@ describe("meetingPeople", () => {
 });
 
 describe("renameChoices", () => {
-  const speaker = (name: string | null, you = false): Speaker => ({ label: name ?? "SPEAKER_2", labels: [name ?? "SPEAKER_2"], name, display: name ?? "Speaker 1", unsure: false, you, turns: 1 });
+  const speaker = (name: string | null, you = false): Speaker => ({ label: name ?? "SPEAKER_2", labels: [name ?? "SPEAKER_2"], name, display: name ?? "Speaker 1", unsure: false, you, place: null, turns: 1 });
   const attendees = ["Maya Chen", "daniel.okafor@example.com", "Priya Raman <priya@example.com>", "12345@example.com"];
 
   test("offers the people who no speaker has yet, by name", () => {

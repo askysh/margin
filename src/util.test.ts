@@ -19,7 +19,7 @@ describe("withoutPatch", () => {
 });
 
 describe("speakers", () => {
-  const person = (display: string, labels: string[], name: string | null = null, unsure = false): Speaker => ({ label: labels[0], labels, name, display, unsure, you: display === "You", turns: labels.length });
+  const person = (display: string, labels: string[], name: string | null = null, unsure = false): Speaker => ({ label: labels[0], labels, name, display, unsure, you: display === "You", place: null, turns: labels.length });
   const line = (speaker: string | null, ts: string) => ({ speaker, ts, text: "hello", source: null });
   const meeting = {
     title: "T", date: null, duration: null, attendees: [], action_items: [],
