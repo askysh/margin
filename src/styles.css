@@ -620,3 +620,15 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .os-windows .sidebar-toggle { left: 12px; }
 .os-windows .notepad-toggle { left: 44px; }
 .os-windows .shell.sidebar-hidden .toolbar { padding-left: 84px; }
+
+/* Add a recording, Notes and phone recordings (D108). */
+.drop-hint { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--paper) 82%, transparent); pointer-events: none; }
+.drop-hint-card { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 34px 44px; border: 2px dashed var(--rule); border-radius: 16px; background: var(--sheet); }
+.drop-hint-card strong { font-size: 16px; }
+.drop-hint-card span { color: var(--pencil); }
+.adding-note { display: flex; align-items: center; gap: 8px; }
+.add-report { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; color: var(--ink-2); max-height: 50vh; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.note-text { max-width: 680px; margin: 18px 0; font: 15px/1.65 var(--f-note); user-select: text; -webkit-user-select: text; }
+.note-text p { margin: 0 0 12px; }
+.note-more { margin-bottom: 14px; }
+.phone-steps { margin: 0; padding: 14px 16px 14px 34px; display: grid; gap: 6px; }

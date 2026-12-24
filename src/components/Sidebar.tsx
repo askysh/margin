@@ -3,6 +3,7 @@ import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
 import { clock, groupLabel, shortTime } from "../util";
 import { jobSelection } from "../jobs";
+import { isNote, jobTitle } from "../added";
 import { Logo } from "./Logo";
 
 interface Props {
@@ -105,7 +106,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
             onClick={() => onSelect(jobSelection(j))}
           >
-            <span className="row-title">{j.title || "New meeting"}</span>
+            <span className="row-title">{jobTitle(j)}</span>
             {j.state === "failed" ? (
               <span className="row-meta">Couldn't process</span>
             ) : (
@@ -147,7 +148,7 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
                 <span className="mono">{[shortTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
-                {m.kind === "memo" && <span>&nbsp;· memo</span>}
+                {isNote(m) && <span>&nbsp;· Note</span>}
               </span>
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}
             </button>

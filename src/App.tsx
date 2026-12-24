@@ -6,6 +6,7 @@ import { MeetingView } from "./components/MeetingView";
 import { ProcessingView } from "./components/ProcessingView";
 import { Home } from "./components/Home";
 import { AskPanel, type AskScope } from "./components/AskPanel";
+import { AddingNote, AddReportDialog, DropHint, useAddRecordings } from "./components/AddRecordings";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
 import { eventTime } from "./times";
@@ -226,6 +227,19 @@ export default function App() {
   // The width is read at the click, not from state: just after a resize, state can lag.
   const toggleSidebar = useCallback(() => (narrowNow() ? setDrawer((d) => !d) : setSidebarShown((v) => !v)), []);
   const showSidebar = useCallback(() => (narrowNow() ? setDrawer(true) : setSidebarShown(true)), []);
+  // A job that was just queued can be missing from the list, so the view starts with its id.
+  const followJob = useCallback((jobId: string) => {
+    select({ type: "processing", jobId, notes: "", title: null });
+    blurSettingsField();
+    setSettings(null);
+    api.listJobs().then(setJobs).catch(() => {});
+  }, [select]);
+  const adder = useAddRecordings({
+    enabled: !!boot?.onboarded && !resetting,
+    notify,
+    // During a recording the live notes stay in front.
+    onFollow: (id) => (recorderRef.current?.recording ? notify("Recording added.") : followJob(id)),
+  });
   const openAsk = useCallback(() => setAskOpen(true), []);
   const closeAsk = useCallback(() => setAskOpen(false), []);
   // ⌘, opens the section you were on last, as System Settings does; a deep link (a
@@ -386,7 +400,7 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <RecordButton busy={busy} onStart={start} />
+            <RecordButton busy={busy} onStart={start} onAdd={adder.choose} />
           )}
           <button className="icon-btn" title={settings ? "Back (Esc)" : `Settings (${keys("⌘,", "Ctrl+,")})`} aria-label="Settings" aria-pressed={!!settings} onClick={() => (settings ? closeSettings() : openSettings())}>
             {/* The gear's teeth span y 1.5 to 16.5: the view box moves it down 1 unit, onto the centre line. */}
@@ -435,6 +449,7 @@ export default function App() {
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
+              onFollow={followJob}
               job={finishing}
               onPerson={setPerson}
             />
@@ -446,6 +461,7 @@ export default function App() {
               orphanedDraft={boot.orphaned_draft}
               onDismissDraft={() => { api.discardOrphanedDraft(); setBoot({ ...boot, orphaned_draft: null }); }}
               onStart={start}
+              onAdd={adder.choose}
               busy={busy}
             />
           )}
@@ -461,6 +477,22 @@ export default function App() {
           />
         </section>
       </main>
+      {adder.dropping && <DropHint />}
+      {adder.adding > 0 && !toast && <AddingNote count={adder.adding} />}
+      {adder.report && (
+        <AddReportDialog
+          report={adder.report}
+          onClose={adder.dismiss}
+          onOpen={(first) => {
+            adder.dismiss();
+            if (first.path) {
+              select({ type: "meeting", path: first.path });
+              blurSettingsField();
+              setSettings(null);
+            } else followJob(first.job_id);
+          }}
+        />
+      )}
       {toast && (
         <div className={`toast toast-${toast.tone}`} role="status" onClick={() => setToast(null)}>
           {toast.text}
@@ -512,21 +544,20 @@ function writePref(key: string, value: string | null) {
   }
 }
 
-function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => void }) {
+function RecordButton({ busy, onStart, onAdd }: { busy: boolean; onStart: (k: Kind) => void; onAdd: () => void }) {
   const [open, setOpen] = useMenu();
-  // Windows cannot record a call yet (D61). One button, for a meeting in the room.
-  if (!canRecordCalls) {
-    return (
-      <button className="btn btn-primary" disabled={busy} onClick={() => onStart("in-person")} title="Records the microphone, for a meeting in the room (Ctrl+Shift+R)">
-        Record
-      </button>
-    );
-  }
   return (
     <div className="split">
-      <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title="Records your mic and the other people on the call (⌘⇧R)">
-        Record call
-      </button>
+      {canRecordCalls ? (
+        <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title="Records your mic and the other people on the call (⌘⇧R)">
+          Record call
+        </button>
+      ) : (
+        // Windows cannot record a call yet (D61). The button records a meeting in the room.
+        <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("in-person")} title="Records the microphone, for a meeting in the room (Ctrl+Shift+R)">
+          Record
+        </button>
+      )}
       <button
         className="btn btn-primary split-more"
         aria-label="More recording options"
@@ -538,13 +569,19 @@ function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => 
       </button>
       {open && (
         <div className="menu" role="menu">
-          <button role="menuitem" onClick={() => onStart("call")}>
-            <strong>Call</strong>
-            <span>Zoom, Meet, Teams: your mic and the other people</span>
-          </button>
+          {canRecordCalls && (
+            <button role="menuitem" onClick={() => onStart("call")}>
+              <strong>Call</strong>
+              <span>Zoom, Meet, Teams: your mic and the other people</span>
+            </button>
+          )}
           <button role="menuitem" onClick={() => onStart("in-person")}>
             <strong>In person</strong>
             <span>Mic only, for a meeting in the room</span>
+          </button>
+          <button role="menuitem" onClick={onAdd}>
+            <strong>Add a recording…</strong>
+            <span>An audio file, for example from your phone</span>
           </button>
         </div>
       )}

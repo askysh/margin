@@ -7,6 +7,7 @@ import { useUpdateStatus } from "./Updates";
 export const SECTIONS = [
   { id: "general", label: "General", group: 0 },
   { id: "recording", label: "Recording", group: 0 },
+  { id: "phone", label: "Phone recordings", group: 0 },
   { id: "transcription", label: "Transcription", group: 0 },
   { id: "summaries", label: "Summaries", group: 0 },
   { id: "voices", label: "Voices", group: 0 },
