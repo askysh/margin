@@ -60,7 +60,7 @@ The UI is React and TypeScript in `src/`, built by Vite. The backend is Rust in
 ## Tests
 
 ```bash
-(cd src-tauri && cargo test)      # Rust unit tests
+(cd src-tauri && cargo test)      # Rust unit tests and the Claude wall
 bun test                          # UI unit tests (src/*.test.ts)
 bunx tsc --noEmit                 # UI type check (CI runs this and `bun run build`)
 ```
@@ -146,6 +146,31 @@ node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/model
 The unit tests in `calendar_lookup.rs` use the same kind of fake for the other cases: an event
 that changes, two copies of one event, a typed title, a slow calendar and the calendar off.
 
+### Folders and Claude accounts
+
+Two passes check the wall between Claude accounts (D107). Both use a stand-in for the
+`claude` CLI, `src-tauri/tests/fake/claude.rs`. It signs in nobody and sends nothing. It
+records what Margin gave it, and it reads all that Claude could read with those arguments.
+
+- `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
+  starts `claude`, moves a meeting file, or changes a prompt.
+- `cargo test --test wall_attacks`, `wall_attacks_2` and `wall_attacks_3` hold the tests of
+  three independent reviews, and `mcp_attacks` and `mcp_attacks_3` those of *Connect Claude*
+  (D113). Each one is a way through the wall. Do not weaken one to make it pass.
+- `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
+  needs no audio and no models. It runs on macOS and on Windows.
+
+Three passes check the MCP server and *Connect Claude* (D113). They use a second stand-in,
+`src-tauri/tests/fake/claude_mcp.rs`, and made-up Claude settings in a sandbox.
+
+- `cargo test --test mcp` starts `margin --mcp` and talks to it over its protocol. Run it
+  after each change to the server, to the folders or to the wall.
+- `cargo test --test mcp_connect` adds and removes the entries, and starts them.
+- `node scripts/e2e/connect.mjs [--shots <dir>]` drives the folder settings.
+
+To look at the server by hand, use the MCP Inspector with a sandbox `HOME`:
+`npx @modelcontextprotocol/inspector --cli <margin> --mcp --connection <id> --method tools/list`.
+
 ### README screenshots
 
 `scripts/e2e/screenshots.mjs` makes the images in `docs/images/`. It uses the same sandbox
@@ -174,7 +199,7 @@ M=src-tauri/target/debug/margin
 $M --dev models                          # download speech models (~520 MB)
 $M --dev preflight call                  # the device checks Start runs, without recording
 $M --dev permissions                     # the permission state, as JSON
-$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process
+$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process, no summary
 $M --dev queue meeting.wav "Title" notes.md   # what Stop does: queue + worker child
 $M --dev list | read <file.md>
 $M --dev rename <file.md> SPEAKER_2 Priya

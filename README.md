@@ -100,6 +100,15 @@ Margin, never during a recording. Settings → Updates turns the automatic check
 - **Library and search.** Meetings are grouped by Today, Yesterday, This week and month.
   Search covers titles, notes and transcripts. Click an attendee to list only the meetings
   with that person.
+- **Folders.** Drag a meeting to a folder, right-click it, or click the folder on the
+  meeting. Each folder has its own Claude account, or none, so work and personal meetings
+  stay apart. A folder is a real folder on disk. You can also hide a meeting.
+- **Connect Claude.** In the settings of a folder, connect Claude Code or Claude Desktop.
+  Claude can then list, search and read the meetings of that folder, so you do not copy them
+  by hand. It cannot change them, and it cannot read another folder. With Claude Code, Margin
+  uses the account of the folder. With Claude Desktop, whoever is signed in there can read
+  it. What Claude reads leaves your computer. Claude on the web and on the phone cannot
+  connect (D113).
 - **Ask.** Click the bar at the bottom or press ⌘J to ask Claude about one meeting or all
   of them. Ask uses your own `claude` CLI and can only read the meetings folder. Answers
   link to the meetings they used. Each meeting keeps its own conversation.
@@ -120,8 +129,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     from your calendar, the global shortcut, sounds and the recording chip.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
-  - **Summaries**, **Voices**, **Permissions**, **Integrations** (an MCP snippet, so
-    Claude can read your meetings), **Updates** and **About**.
+  - **Summaries**, **Voices**, **Permissions**, **Integrations** (how to connect Claude to a
+    folder), **Updates** and **About**.
 - **Reset.** *Reset Margin…* under *Start over* clears settings, the processing queue,
   logs and state, then runs setup again.
   - "Keep my meetings", "Keep downloaded speech models" and "Keep recognized voices" are
@@ -161,6 +170,10 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
   Mac.
+- **Folders.** With folders, only the Claude account of a folder gets its meetings.
+  Meetings in no folder, and hidden ones, go to no Claude account.
+- **Connect Claude.** A Claude app that you connect to a folder sends what it reads of that
+  folder to Anthropic, under its own account.
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
   the meetings folder only. It cannot write files or run commands.
 

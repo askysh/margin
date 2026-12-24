@@ -409,6 +409,11 @@ pub fn mic_consent_from(device: Option<&str>, user: Option<&str>, app: Option<&s
     }
 }
 
+/// True in the Store package, where a program from outside cannot start `margin.exe`.
+pub fn is_packaged() -> bool {
+    package_family_name().is_some()
+}
+
 /// The package family name when Margin runs from its Store package, else `None`.
 fn package_family_name() -> Option<String> {
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;

@@ -12,7 +12,8 @@ Last change: 24 December 2026.
 - The publisher has no server that receives your data. The publisher cannot see your
   meetings.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
-  or the meetings folder is in iCloud Drive (on a Mac) or OneDrive (on Windows).
+  connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
+  OneDrive (on Windows).
 
 ## What Margin accesses
 
@@ -34,6 +35,8 @@ nothing records, Margin reads the events of the next minutes every 30 seconds. I
 reads them at the first piece of a recording, or when it processes a meeting that has no
 pieces. It uses them to offer to start notes, to name the meeting and to help the
 transcript spell names.
+When a folder has rules, Margin also reads the email addresses of the invited people, to
+put the meeting in its folder. It keeps no copy of that list.
 The events stay on your computer. To stop this, switch the setting off, or turn off
 Calendars for Margin in System Settings → Privacy & Security.
 
@@ -42,19 +45,50 @@ icon of Windows also shows in the taskbar.
 
 ## When data leaves your computer
 
-Nothing leaves your computer unless you turn on Summaries or Ask, or the meetings folder
-is in iCloud Drive or OneDrive. Summaries and Ask are off after setup until you choose an engine in
-Settings.
+Nothing leaves your computer unless you turn on Summaries or Ask, connect a Claude app to
+a folder, or the meetings folder is in iCloud Drive or OneDrive. Summaries and Ask are off
+after setup until you choose an engine in Settings. No Claude app is connected until you
+choose it.
 
 - **Summaries.** With **Claude**, Margin gives the transcript and your notes to the
   `claude` program that you installed and signed in to. That program sends them to
   Anthropic under your own Anthropic account and Anthropic's terms. With **Ollama**,
   Margin sends them to the Ollama server at the address in Settings, which by default is
   on your own computer.
+  When you chose Claude and have no folders, Margin also gives it the first lines of the
+  transcript and the names of the invited people, to put names on the speakers.
+  With **Ollama** and folders, a meeting that no Claude account may read (in *Not sorted*,
+  in *Hidden*, or in a folder with *No Claude*) goes only to an Ollama on your own computer,
+  and only to a model that runs there. A cloud model of Ollama sends the text to Ollama's
+  servers. Margin gives it only meetings of a folder that has a Claude account, or any
+  meeting when you have no folders.
 - **Ask.** Ask runs your own `claude` program. It can read the files in your meetings
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.
+- **Folders.** When you use folders, each folder has its own Claude account, or none. Only
+  the account of a folder gets the meetings in it, for summaries and for Ask. Meetings that
+  are in no folder, and hidden meetings, go to no Claude account. Margin asks the `claude`
+  program for the email of each account, to show you which one is which. The sign-in stays
+  in that program. Margin does not read it.
 
+- **A meeting that Claude must never get.** Write `sensitivity: restricted` in the
+  properties at the top of the meeting file. Margin then does not give that meeting to
+  Claude: not for a summary, not in Ask, and not through *Connect Claude*. In Ask, Claude can
+  read every meeting beside it, so Ask stops for that folder until you hide or move the
+  meeting. Ollama on your own computer can still write its summary.
+- **Connect Claude.** In the settings of a folder you can connect Claude Code or Claude
+  Desktop. That program can then list, search and read the meetings of that folder, at any
+  time while it runs. It gets their titles, dates, lengths, people, summaries, action items,
+  notes and transcripts, and your name. What it reads leaves your computer and goes to
+  Anthropic under the account of that program. It cannot read other folders, *Not sorted* or
+  *Hidden*, and it cannot change anything.
+  With Claude Code, Margin connects the account of the folder. With Claude Desktop, Margin
+  cannot see the account: whoever is signed in there can read the folder.
+  Margin puts one entry in the settings of the Claude program. For Claude Desktop it keeps a
+  copy of the file from before, next to it. The copy holds everything that the file held,
+  also keys of other servers. Margin keeps the time of the last read, and a list
+  of the connections that ended, so that none of them works again. The list has random ids
+  and no names. *Disconnect* ends the access. It does not remove what Claude already read from that program or from Anthropic.
 - **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
   in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the
   default folder, in Documents. On Windows, the meetings folder can be in OneDrive. The
@@ -64,7 +98,24 @@ Settings.
   such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
   Margin shows no note for them. Choose a folder that does not sync to stop this.
 
-To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask.
+To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask. To stop a
+connected Claude app, choose *Disconnect* in the settings of the folder.
+
+## What Margin still cannot promise
+
+- Margin cannot take back what Claude already read. It stays in the history of that program
+  and at Anthropic, also after you move the meeting or choose *Disconnect*.
+- Whoever is signed in to Claude Desktop can read the folder that is connected there. Margin
+  cannot see who that is.
+- A program that runs as you can open your meeting files. The folders hold back Claude when
+  Margin starts it or answers it. They do not lock the files.
+- An old backup of Margin's settings brings back the old choice of a Claude account for each
+  folder. Look at the settings of your folders after you restore a backup. A connection that
+  ended stays ended.
+- A calendar rule can put a private call in your work folder, when the call is at the time of
+  a work meeting. Its summary then goes to the work account. Move the meeting, or use no rules.
+- In Ask, the limit to one folder is kept by Claude Code and not by the operating system. An
+  error in Claude Code could let it read more.
 
 ## Other connections to the internet
 

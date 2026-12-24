@@ -66,11 +66,7 @@ pub fn install_panic_hook() {
 
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
-    let mut cfg = corecfg::load();
-    // The meeting opens as soon as the transcript and speakers are done; Margin writes the
-    // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
-    // minutes for its summary before you can read it.
-    cfg.summarization.engine = "none".into();
+    let cfg = worker_config(corecfg::load());
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
@@ -120,6 +116,40 @@ fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir:
             tracing::info!(waited, "waited for the app to release the model");
         }
     }
+}
+
+/// The config of the worker.
+///
+/// The meeting opens as soon as the transcript and speakers are done; Margin writes the
+/// summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits minutes
+/// for its summary before you can read it.
+///
+/// With the engine "none", core still runs the agent CLI for one thing: it sends the first
+/// 3000 characters of the transcript and the attendees to `claude`, to match speakers to
+/// names (`run_speaker_mapping_via_agent`). In the worker the meeting has no folder yet, so
+/// with folders no account may see it (D107). Without folders, this stays only for a user who
+/// chose Claude for summaries: "No summaries" and Ollama promise that nothing goes to Claude.
+///
+/// Every caller of core's queue uses this, also the developer CLI.
+pub fn worker_config(cfg: minutes_core::config::Config) -> minutes_core::config::Config {
+    worker_config_with(cfg, crate::folders::load().started)
+}
+
+fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
+    if folders || cfg.summarization.engine != "agent" {
+        // A full path that does not exist: core looks for nothing else, and the start fails.
+        cfg.summarization.agent_command = paths::state_dir().join("no-claude-here").join("none").display().to_string();
+    }
+    cfg.summarization.engine = "none".into();
+    if folders {
+        // Core runs the user's own `post_record` command with the path of each new meeting, and
+        // its knowledge base can run an agent. At that moment the meeting is in no folder.
+        if cfg.hooks.post_record.take().is_some() {
+            tracing::warn!("the post_record hook did not run: with folders, a new meeting goes to no other program (D107)");
+        }
+        cfg.knowledge.enabled = false;
+    }
+    cfg
 }
 
 pub fn spawn_worker() {
@@ -298,7 +328,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The job that core may still write `path` for, if any.
-fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
+pub(crate) fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     jobs::active_jobs()
         .into_iter()
         .find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)))
@@ -554,7 +584,12 @@ fn finish(job: &JobView, announce: bool) {
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
+    // A draft is still there when this job ended while Margin was closed.
+    let fresh = announce || live_draft_path(&job.id).exists() || notes_draft_path(&job.id).exists();
     restore_notes(job, Path::new(output));
+    // The folder comes before the summary: it decides which Claude account may see the
+    // meeting (D107).
+    let output = &crate::placement::place(&job.id, Path::new(output), fresh).display().to_string();
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {
@@ -644,6 +679,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Core runs `claude` for speaker names although the engine is "none". The worker's
+    /// config must make that start fail, and core must then find no names.
+    #[test]
+    fn the_worker_never_sends_a_transcript_to_claude_behind_the_wall() {
+        let mut cfg = minutes_core::config::Config::default();
+        cfg.summarization.engine = "agent".into();
+        cfg.summarization.agent_command = "/usr/local/bin/claude".into();
+        cfg.hooks.post_record = Some("upload.sh".into());
+        cfg.knowledge.enabled = true;
+        let open = worker_config_with(cfg.clone(), false);
+        assert!(open.hooks.post_record.is_some() && open.knowledge.enabled, "as before folders");
+        let wall = worker_config_with(cfg.clone(), true);
+        assert!(wall.hooks.post_record.is_none() && !wall.knowledge.enabled);
+        assert_eq!((open.summarization.engine.as_str(), open.summarization.agent_command.as_str()), ("none", "/usr/local/bin/claude"), "as before folders");
+        let mut off = cfg.clone();
+        off.summarization.engine = "none".into();
+        let mut ollama = cfg.clone();
+        ollama.summarization.engine = "ollama".into();
+        for closed in [worker_config_with(cfg, true), worker_config_with(off, false), worker_config_with(ollama, false)] {
+            assert_eq!(closed.summarization.engine, "none");
+            let program = Path::new(&closed.summarization.agent_command);
+            assert!(program.is_absolute() && !program.exists(), "{program:?}");
+            let names = minutes_core::summarize::map_speakers("[SPEAKER_1 0:00] hi, Daniel here", &["Daniel Okafor".into()], &closed, None);
+            assert!(names.is_empty());
+        }
+    }
+
+    /// Whoever runs core's queue takes the config of the worker. The developer CLI did not.
+    #[test]
+    fn every_run_of_the_queue_has_the_config_of_the_worker() {
+        for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten().filter(|e| e.path().is_file()) {
+            let text = std::fs::read_to_string(entry.path()).unwrap().replace("\r\n", "\n");
+            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+            let runs = code.lines().filter(|l| l.contains("process_pending_jobs(") && !l.trim_start().starts_with("//")).count();
+            let configs = code.matches("worker_config(").count() - code.matches("fn worker_config(").count();
+            assert!(configs >= runs, "{:?} runs the queue with another config", entry.file_name());
+        }
     }
 
     #[test]

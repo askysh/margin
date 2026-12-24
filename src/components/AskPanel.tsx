@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, on, type ChatMessage, type ChatReadiness, type ChatThread } from "../api";
 import { clock, fileName } from "../util";
 import { Markdown, type LinkHandler } from "./Markdown";
 import { keys } from "../platform";
+import { askFolder } from "../folders";
+import { useFolders } from "./Folders";
 
 export type AskScope = "meeting" | "all";
 
 interface Props {
   /** The meeting open in the window, if any. */
-  meeting: { path: string; title: string } | null;
+  meeting: { path: string; title: string; folder: string } | null;
   scope: AskScope;
   onScope: (s: AskScope) => void;
   onOpenMeeting: (path: string) => void;
@@ -34,6 +36,15 @@ const SUGGESTIONS: Record<AskScope, string[]> = {
 export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen, onClose, bar }: Props) {
   const about = scope === "meeting" && meeting ? meeting : null;
   const path = about?.path ?? null;
+  // With folders, Ask is about one folder, because each has its own Claude account (D107).
+  const { started, folders, place } = useFolders();
+  const [picked, setPicked] = useState<string | null>(null);
+  const answering = folders.filter((f) => f.claude);
+  const folder = about || !started ? null : answering.find((f) => f.id === picked) ?? folders.find((f) => f.id === askFolder(folders, place, meeting?.folder ?? null)) ?? null;
+  const folderId = folder?.id ?? null;
+  // The folder of the sidebar wins again when it changes.
+  useEffect(() => setPicked(null), [place]);
+  const target = `${path ?? ""}|${folderId ?? ""}`;
   const [thread, setThread] = useState<ChatThread | null>(null);
   const [ready, setReady] = useState<ChatReadiness | null>(null);
   const [partial, setPartial] = useState("");
@@ -60,35 +71,42 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
   }, []);
 
   // The check runs the claude CLI, so it waits until you first open Ask.
-  const checkReady = useCallback(() => api.chatStatus().then(setReady).catch(() => setReady(null)), []);
-  const checked = useRef(false);
+  // Each folder has its own account, so with folders the check is for the target.
+  const shownPath = useRef(target);
+  const checkReady = useCallback(
+    () => api.chatStatus(path, folderId).then((r) => shownPath.current === target && setReady(r)).catch(() => setReady(null)),
+    [path, folderId, target],
+  );
+  const setting = JSON.stringify(folders.map((f) => [f.id, f.claude]));
+  const checked = useRef("");
   useEffect(() => {
-    if (!open || checked.current) return;
-    checked.current = true;
+    const now = started ? `${target}|${meeting?.folder}|${setting}` : "all";
+    if (!open || checked.current === now) return;
+    checked.current = now;
+    setReady(null);
     checkReady();
-  }, [open, checkReady]);
+  }, [open, checkReady, started, target, setting, meeting?.folder]);
 
-  // The meeting this panel shows now. A reply for another one, after a fast switch, is
+  // What this panel shows now. A reply for another meeting, after a fast switch, is
   // dropped, so the panel never shows the previous meeting's thread.
-  const shownPath = useRef(path);
-  shownPath.current = path;
+  shownPath.current = target;
   useEffect(() => {
     let live = true;
     keyRef.current = null;
     setThread(null);
     setSendError(null);
     api
-      .chatThread(path)
+      .chatThread(path, folderId)
       .then((t) => live && show(t))
       .catch((e) => live && setSendError(errorText(e)));
     return () => {
       live = false;
     };
-  }, [path, show]);
+  }, [path, folderId, show]);
 
   useEffect(() => {
     if (open) input.current?.focus();
-  }, [open, path]);
+  }, [open, target]);
 
   // A click outside the sheet closes it, as a popover does. The sidebar and the toolbar
   // don't count: opening another meeting keeps the answer in view (D29).
@@ -138,9 +156,9 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
     setDraft("");
     const seq = doneSeq.current;
     const streamed = streamSeq.current;
-    const sentFor = path;
+    const sentFor = target;
     try {
-      const t = await api.chatSend(path, text);
+      const t = await api.chatSend(path, folderId, text);
       if (doneSeq.current !== seq || shownPath.current !== sentFor) return;
       if (streamSeq.current === streamed) show(t);
       else setThread(t);
@@ -153,15 +171,17 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
   };
 
   const clear = async () => {
-    const clearedFor = path;
-    await api.chatClear(path).catch(() => {});
-    if (thread && shownPath.current === clearedFor) show({ ...thread, messages: [], session_id: null, running: false, partial: "", activity: null });
+    const clearedFor = target;
+    await api.chatClear(path, folderId).catch(() => {});
+    if (thread && shownPath.current === clearedFor) show({ ...thread, messages: [], fresh_from: 0, session_id: null, running: false, partial: "", activity: null });
     input.current?.focus();
   };
 
   const notReady = ready && !ready.ready ? ready : null;
-  const placeholder = about ? "Ask about this meeting" : "Ask about your meetings";
-  const inputPlaceholder = notReady ? SIGN_IN_PLACEHOLDER : placeholder;
+  // The folder rules out Claude. That is a choice, and signing in does not change it.
+  const wall = notReady?.problem === "no-claude" || notReady?.problem === "account";
+  const placeholder = about ? "Ask about this meeting" : folder ? `Ask about ${folder.name}` : "Ask about your meetings";
+  const inputPlaceholder = wall ? "Claude can't read this" : notReady ? SIGN_IN_PLACEHOLDER : placeholder;
 
   const close = () => {
     onClose();
@@ -190,8 +210,13 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
         {meeting && (
           <div className="pill-switch ask-scope" role="radiogroup" aria-label="Ask about">
             <button role="radio" aria-checked={scope === "meeting"} onClick={() => onScope("meeting")}>This meeting</button>
-            <button role="radio" aria-checked={scope === "all"} onClick={() => onScope("all")}>All meetings</button>
+            <button role="radio" aria-checked={scope === "all"} onClick={() => onScope("all")}>{started ? "A folder" : "All meetings"}</button>
           </div>
+        )}
+        {!about && answering.length > 0 && (
+          <select className="field set-select ask-folder" aria-label="Folder to ask about" value={folderId ?? ""} onChange={(e) => setPicked(e.target.value)}>
+            {answering.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
         )}
         <span className="toolbar-spacer" />
         {messages.length > 0 && !running && (
@@ -203,11 +228,11 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
       </header>
 
       <div className="ask-body" ref={body}>
-        <p className="ask-about">{about ? <>About “{about.title}”</> : "Across all your meetings"}</p>
+        <p className="ask-about">{about ? <>About “{about.title}”</> : folder ? <>Across the meetings in “{folder.name}”{folder.claude && `, with ${folder.claude.email}`}</> : started ? "Choose a Claude account in the settings of a folder first." : "Across all your meetings"}</p>
         {notReady && (
           <div className="callout ask-setup" role="status">
             <Markdown source={notReady.message ?? ""} />
-            <p className="ask-engine">Ask always uses Claude Code. It ignores the summary engine in Settings.</p>
+            {!wall && <p className="ask-engine">Ask always uses Claude Code. It ignores the summary engine in Settings.</p>}
             <button className="btn btn-quiet" onClick={checkReady}>Check again</button>
           </div>
         )}
@@ -219,7 +244,10 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
           </div>
         )}
         {messages.map((m, i) => (
-          <Turn key={i} message={m} onOpenMeeting={onOpenMeeting} />
+          <Fragment key={i}>
+            <Turn message={m} onOpenMeeting={onOpenMeeting} />
+            {i === (thread?.fresh_from ?? 0) - 1 && <p className="ask-cut">The folder changed here, or a meeting left it. Claude does not see what is above.</p>}
+          </Fragment>
         ))}
         {running && <Pending text={partial} activity={activity} startedAt={startedAt} />}
         {sendError && !notReady && <div className="ask-error" role="alert"><Markdown source={sendError} /></div>}
@@ -246,7 +274,7 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
           }}
         />
         {running ? (
-          <button type="button" className="btn btn-quiet" onClick={() => api.chatStop(path)}>Stop</button>
+          <button type="button" className="btn btn-quiet" onClick={() => api.chatStop(path, folderId)}>Stop</button>
         ) : (
           <button type="submit" className="btn btn-primary" disabled={!draft.trim() || !!notReady}>Ask</button>
         )}

@@ -4,6 +4,7 @@ mod applespeech;
 mod audio;
 mod calendar_access;
 mod calendar_lookup;
+mod calendar_people;
 mod calendar_watch;
 mod calldetect;
 mod capturenotice;
@@ -15,7 +16,10 @@ mod chip;
 #[cfg(not(target_os = "macos"))]
 #[path = "chip_off.rs"]
 mod chip;
+mod claude_job;
 mod commands;
+mod connect;
+mod connections;
 mod corecfg;
 #[cfg(test)]
 mod coresrc;
@@ -23,17 +27,24 @@ mod devcli;
 mod devserve;
 mod events;
 mod extras;
+mod folders;
 mod frontmatter;
 mod fsutil;
 mod growing;
 mod hinttitle;
 mod jobfacts;
+mod jsonedit;
 mod launch;
 mod library;
+mod locks;
 mod logs;
 mod loudness;
 mod modellock;
+mod mcp;
+mod mcp_guard;
+mod mcp_tools;
 mod models;
+mod moves;
 #[cfg(target_os = "macos")]
 mod notepad;
 // The notepad view with Tauri's own window calls, in place of AppKit.
@@ -45,6 +56,7 @@ mod paths;
 mod people;
 mod permissions;
 mod piece_cut;
+mod placement;
 mod power;
 mod prefs;
 mod processing;
@@ -58,6 +70,7 @@ mod summaries;
 mod syncfolder;
 mod tray;
 mod updater;
+mod wall;
 #[cfg(windows)]
 mod win;
 
@@ -79,7 +92,12 @@ fn main() {
     if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
         std::process::exit(code);
     }
-
+    // The MCP server for a Claude program (mcp.rs, D113). Before anything that makes a
+    // folder, writes a log or starts the app: it only reads, and its output is the protocol.
+    if args.first().map(String::as_str) == Some(mcp::FLAG) {
+        paths::point_core();
+        minutes_core::exit_without_cxx_teardown(mcp::run(&args));
+    }
     // Isolate minutes-core from any other Minutes install before anything reads its env.
     paths::install_env();
     // Before any thread starts, and before Whisper looks for a graphics card.
@@ -93,6 +111,14 @@ fn main() {
     extend_path();
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
     let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    // One summary, as one Claude account (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::child());
+    }
+    // One part of a summary, on its way from core to `claude` (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::RELAY_FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::relay());
+    }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         core = env!("MARGIN_CORE_LABEL"),
@@ -111,6 +137,11 @@ fn main() {
     extras::use_state_cwd();
     // Opened by "Open at login": start in the menu bar only.
     let at_login = args.iter().any(|a| a == extras::LOGIN_ARG);
+    // Two apps with one data folder would each know only their own runs and drafts (D107).
+    let Some(_one_app) = locks::one_app(at_login) else {
+        tracing::info!("Margin runs already; asked it to show its window");
+        return;
+    };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -142,6 +173,8 @@ fn main() {
             tray::init(&handle)?;
             notify::init(&handle);
             shortcut::refresh(&handle);
+            locks::watch_show_requests();
+            moves::recover();
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
             // A model that this version needs and an earlier one did not, such as the live
@@ -235,12 +268,30 @@ fn main() {
             commands::tauri_cmds::forget_voice,
             commands::tauri_cmds::reset_preview,
             commands::tauri_cmds::reset_app,
-            commands::tauri_cmds::mcp_snippet,
             commands::tauri_cmds::chat_status,
             commands::tauri_cmds::chat_thread,
             commands::tauri_cmds::chat_send,
             commands::tauri_cmds::chat_stop,
             commands::tauri_cmds::chat_clear,
+            commands::tauri_cmds::folders_state,
+            commands::tauri_cmds::create_folder,
+            commands::tauri_cmds::rename_folder,
+            commands::tauri_cmds::set_folder_color,
+            commands::tauri_cmds::set_folder_rules,
+            commands::tauri_cmds::set_folder_claude,
+            commands::tauri_cmds::connect_state,
+            commands::tauri_cmds::connect_plan,
+            commands::tauri_cmds::connect_claude,
+            commands::tauri_cmds::disconnect_claude,
+            commands::tauri_cmds::old_claude_entries,
+            commands::tauri_cmds::remove_old_claude_entry,
+            commands::tauri_cmds::delete_folder,
+            commands::tauri_cmds::move_meetings,
+            commands::tauri_cmds::undo_moves,
+            commands::tauri_cmds::folder_matches,
+            commands::tauri_cmds::sort_into_folder,
+            commands::tauri_cmds::claude_accounts,
+            commands::tauri_cmds::add_claude_dir,
             update_status,
             check_updates,
             install_update,
@@ -319,7 +370,7 @@ fn init_logging() {
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
-    let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG);
     // Only the app rotates the log, as it starts. A worker or a dev command that starts
     // later would rotate the file under a running app.
     if !worker && !dev {

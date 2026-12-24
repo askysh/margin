@@ -102,11 +102,20 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     // Chats live in state/chat. Stop any answer in progress so it isn't saved afterwards.
     crate::chat::forget_all();
 
+    // The folders come before state/. Their file and the marker in state/ say that the wall is
+    // on, and one of them can be missing. The marker stays in place while meetings can be left,
+    // so a crash in a Reset opens nothing (D107).
+    crate::folders::reset(!opts.delete_meetings);
+
     // State: everything under state/, except models unless asked.
     let state = paths::state_dir();
     if let Ok(entries) = std::fs::read_dir(&state) {
         for entry in entries.flatten() {
             if entry.file_name() == "models" && !opts.delete_models {
+                continue;
+            }
+            // `folders::reset` decided about it.
+            if entry.path() == crate::folders::marker_path() {
                 continue;
             }
             let p = entry.path();

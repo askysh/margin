@@ -2260,6 +2260,270 @@ decision says what differs from the pull request.
   its lines show as *Them*, so a colour can be skipped, and two people six places apart share
   a colour.
 
+## Folders and Claude accounts (0.0.13)
+
+### D107. Folders for meetings, and a wall between Claude accounts
+- New fact: the owner keeps work and personal meetings in one Margin, and has a Claude
+  account for each. Margin ran `claude` with one sign-in for every meeting, and Ask could
+  read the whole meetings folder. There was also no way to organize or hide a meeting.
+- **Storage.** Options: (a) real subfolders of the meetings folder, (b) a key in the
+  frontmatter of each meeting, (c) a list in Margin's own settings.
+  - Pick: **(a)**. The place of the file is the one answer to "which folder". Obsidian
+    shows the same folders. The working directory of a `claude` run is then the folder, so
+    a list cannot disagree with what a run can open. (b) changes the meeting format, and
+    (c) leaves all files in one directory, so Claude would have to be told what to skip.
+  - Everything below a folder belongs to that folder, at any depth. Margin lists it there.
+  - A meeting in the meetings folder itself, or in a subfolder that Margin does not know,
+    is in *Not sorted*. A meeting in the subfolder `Hidden` is hidden. Hidden has its own
+    directory, because a mark on a meeting in a folder would leave it readable there.
+  - The name of the folder is the name of the directory. Margin refuses a name that macOS
+    or Windows cannot store. A directory that is there already is used, with No Claude.
+    Two names can be one directory (another case, another Unicode form). Margin compares
+    the directories, and refuses a second folder for one directory.
+  - The colour, the rules and the account are in `folders.json` in Margin's own folder.
+    `state/wall` says a second time that the wall started. So a `folders.json` that is gone
+    closes the wall and does not open it.
+- **Moves** (`moves.rs`). A move takes the meeting file, the audio, the stems, the voice
+  data and the hidden backups (D10), or nothing. Margin writes a journal, reserves each
+  name, and renames file by file. An error puts back what moved. After a crash, the next
+  launch does. A name that is in use gives all files of the meeting the same new number.
+  - Core's job records, the speaker confirmations and the Ask conversation follow. An old
+    path still opens the meeting, so a notification or a late save of notes works.
+  - While core still finishes a meeting, core writes to its path. The move then waits in
+    `drafts/<job>.folder` until the job ends.
+- **The wall** (`wall.rs`). Each start of `claude` needs a grant: one directory and one
+  account, made from the place of the file at that moment. *Not sorted* and *Hidden* give
+  none.
+  - A run is refused when Margin cannot check a directory of the folder, when a link leads
+    out of the folder, and when a file has a second name (a hard link).
+  - An account is a `CLAUDE_CONFIG_DIR` of the CLI. Claude Code documents it for more than
+    one account. The CLI keeps one sign-in for each directory, on macOS in a Keychain entry
+    for that directory. Margin starts the CLI without every `ANTHROPIC*` and `CLAUDE*`
+    variable, because a key there wins over the sign-in.
+  - The user picks an account by the email that `claude auth status --json` reports. Margin
+    asks again before each run. Another email, another organization, an API key, or no
+    answer stops the run with a message. Nothing falls back to another account.
+  - Claude Code puts the content of a file in the prompt when the text has `@/path/to/file`,
+    also with no tools. A meeting can hold such text. Three guards: the restricted mode
+    (`CLAUDE_CODE_RESTRICTED`) holds a run to its directory,
+    `CLAUDE_CODE_DISABLE_ATTACHMENTS` turns the feature off, and Margin breaks each `@path`
+    in the text. The safe mode (`CLAUDE_CODE_SAFE_MODE`) keeps hooks, plugins and CLAUDE.md
+    of the account out. All three names are in the documentation of Claude Code. A CLI from
+    before 2.1.248 has no restricted mode, and Margin does not use it with folders.
+  - Ask runs in the directory of the folder with the flags of D27 and `--restricted`. A
+    conversation belongs to one folder and one account. After a change, Claude gets no
+    session and no earlier turn, and the window says so. The same happens to every
+    conversation of a folder when a meeting leaves it, because `--resume` sends again what
+    Claude read before.
+  - With folders there is no Ask about all meetings. The user picks a folder. Options were
+    a run for each account and one merged answer. That needs a third account to merge.
+  - Core starts `claude` for a summary itself, from the environment of the process. Options:
+    a wrapper script (quoting differs on each system), a change of the environment of the
+    app (it reaches every thread), or a second process. Pick: the Margin binary starts
+    again with `--claude-job`, with the account in its environment. Its directory holds only
+    the summary instructions. A move or a new account stops it, and the summary starts
+    again with the folder of that moment.
+  - Core sends a long meeting in parts, with one start of `claude` for each. The account can
+    change between two parts. Options: a change in core, a watch on the sign-in while the
+    run goes on, or a step between core and `claude`. Pick: the step. The agent command in
+    that process is a script named `claude` that starts Margin with `--claude-relay`. It
+    asks who is signed in, breaks each `@path`, and starts the real `claude` with Margin's
+    own arguments. So each part has its own check. A watch would see a change too late.
+- **The other engines.** Core knows more engines than Settings offers. "auto", and a config
+  with no engine, let core look for any agent CLI. With folders, Margin runs only Claude,
+  with a grant, and Ollama. It refuses the rest with a message.
+  - Ollama has no account. *Not sorted*, *Hidden* and a folder with *No Claude* may use it
+    only when it runs on this computer (a loopback address, no proxy) and the model is not a
+    cloud model of Ollama. Ollama itself says which models are remote. A folder with an
+    account may use any Ollama that the user set.
+- **Hooks of core.** `[hooks] post_record` starts a program of the user with the path of each
+  new meeting. At that moment the meeting is in no folder. Options: run it after the
+  meeting has its folder, or not at all. Pick: not at all with folders. Margin does not know
+  what the program does with a meeting, and Settings does not offer hooks. The log says so.
+  Core's knowledge base is off with folders for the same reason. Without folders, both work
+  as before.
+- **More than one Margin.** The app takes a lock on its data folder at launch. A second start
+  shows the first window and ends. `margin --dev` and the worker do not take it. So moves
+  and runs also use file locks: a move is refused while another process uses the meeting.
+- **A hidden start of `claude`.** With the engine "none", core still sends the first 3000
+  characters of a transcript and the attendees to `claude`, to match speakers to names
+  (`run_speaker_mapping_via_agent`). The worker always runs with "none" (D40). So a meeting
+  with a calendar event went to Claude although the user chose *No summaries*. The worker
+  now does this only when the user chose Claude for summaries and has no folders.
+- **Rules.** A folder can list domains and addresses. When a meeting is ready, Margin looks
+  at the people invited to its calendar event. One folder matches: the meeting goes there.
+  None or two match: *Not sorted*. A second event at the same time that belongs to another
+  folder also gives *Not sorted*, because core picks between two events by time alone.
+  Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
+- **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
+  - The rule uses that event: the title and the start in the job record. Two events can have
+    one title. So only an event that starts within a minute of the one in the record counts.
+  - Core takes an event up to 2 hours away. For a folder, that is too far. The event must be
+    on when the recording starts, or start in the next 10 minutes.
+  - When the event is gone, or has another title at the end, no event matches. The meeting
+    goes to *Not sorted*. An invited person who is added during the meeting counts for the
+    rule, and is not in the file.
+  - The job record keeps the title and the people of the event, also after a move. It is in
+    Margin's own folder, and no run of `claude` can read that. So Margin refuses a folder that
+    holds its own files. Before, a meetings folder above that place made this possible.
+- **The names of the speakers.** Ask gives Claude the list of D106. It comes from the file of
+  the one meeting. It goes through the same guard for `@path` as the text of the meeting. A
+  question about a folder has no list. A rename offers only the people of that meeting.
+- **The search** is for the user, so it looks in every folder but *Hidden*. The correction of
+  a typo uses only the words of those meetings. No part of a search goes to Claude.
+- **The look.** The folder of a meeting is one part of the line with the facts (D109): a small
+  square in the colour of the folder, and its name in the text colour of the line. Options:
+  a chip in a row of its own, or a chip beside the people. A chip looks like a speaker, and
+  coloured text means a speaker (D112). So a folder never has coloured text.
+- **Upgrade.** Options: (a) put every old meeting behind the wall at the update, (b) give
+  every folder the old account, (c) change nothing until the user makes a folder.
+  - Pick: **(c)**. A user with no folders keeps today's behaviour, byte for byte in the
+    command and its environment. The first folder, or the first hidden meeting, starts the
+    wall, and a dialog says what changes. The wall then stays, also when the last folder is
+    deleted: a delete must not open meetings to an account. A Reset that keeps the meetings
+    keeps the folders, with no account and no rule. A `folders.json` that cannot be read
+    counts as "wall on, no accounts".
+  - The first folder is refused while the worker runs, while a job waits, and while a
+    summary is written. Each of them started without the wall and can still send text.
+- Cost: with folders, core does not guess speaker names with Claude. A name that a voice
+  match or a two-person invite gives still works.
+- Not done on purpose: tags, folders in folders, and an MCP setup in one click. The MCP
+  snippet in Settings is for one folder when folders exist. D113 replaces the snippet with a
+  server of Margin.
+- An independent review attacked the first version of the wall and found these holes: the
+  engine "auto", a missing `folders.json`, `@path` in a meeting, Unhide by file name, files
+  below a folder, the parts of a long summary, and more. Its tests are
+  `src-tauri/tests/wall_attacks.rs`.
+- A second review found five more holes. All are closed:
+  - A Reset with a lost `folders.json` opened everything, also *Hidden*, because it removed
+    `state/wall` before it looked. The folders now come first, and a Reset that keeps the
+    meetings never removes the marker.
+  - A second name of a meeting was not found when the name ended in `.wav`. Core makes a
+    second name for a recording while it saves it, so audio must stay allowed. The first bytes
+    of the file decide now, for WAV, MOV, m4a, MP3, AAC and Ogg.
+  - *Unhide* matched two meetings with one file name and no date. No date is now no match.
+  - Rust counts U+0085 as a space, and the CLI does not. So `@x`, U+0085 and a path went
+    through the guard for `@path`.
+  - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
+    take the config of the worker.
+- A third review found an event that took the place of one that was gone, an event long after
+  the recording, and a Reset that deleted the meetings but left some in deep folders and opened
+  the wall. The marker now stays while a subfolder of the meetings folder has a note in it.
+  Its tests are `src-tauri/tests/wall_attacks_3.rs` and in `placement.rs`.
+- The tests of the second review are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+  sets the order of the steps itself, so it does not need luck to meet a race.
+- Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
+  records its account, arguments, directory and prompt, and reads all that it could read.
+  `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
+  part on a Mac ([open-risks.md](docs/open-risks.md)).
+
+### D113. Claude reads one folder through an MCP server inside Margin
+- New fact: the owner copies meetings into Claude by hand. Claude must read them itself. One
+  Margin holds work and personal meetings, and a meeting of one folder must never reach the
+  account of the other. The MCP snippet of D107 was a manual step, and the server that it
+  started has no wall.
+- **Which server.** Options: (a) the server of the minutes project (`npx minutes-mcp`) with
+  `MEETINGS_DIR` set to one folder, (b) a server inside Margin, (c) a helper program or a
+  desktop extension of its own.
+  - Pick: **(b)**, `margin --mcp --connection <id>`. (a) needs Node. It has tools that Margin
+    cannot limit, it does not know the folders or the accounts, and one entry is the same for
+    every account. (c) is a second program to build, sign and update.
+  - The server reads only. It opens no window and no port, starts no program, takes no lock
+    of the app and writes no meeting file. It writes the time of the last read in
+    `mcp-reads/` in Margin's folder.
+  - It has three tools: `list_meetings`, `search_meetings` and `read_meeting`. Search is the
+    search of the app (D93). A long meeting comes in parts of 20,000 characters, because
+    Claude Code limits the answer of a tool.
+- **Protocol.** MCP 2026-07-28 has no handshake: each request names its version. Claude
+  programs from before that revision start with `initialize`. The server answers both.
+  Options: the `rmcp` crate, or the small JSON-RPC part by hand. Pick: by hand, because a
+  crate adds packages to `Cargo.lock`. Tested with the MCP Inspector 2.18.0 in both forms.
+- **A connection** is one folder and one Claude program, with a random id. Its record is in
+  `folders.json`, with the account that the folder had at that moment. The record is the
+  permission, not the entry in Claude's settings. Each call checks:
+  - The record is there, and the folder still has that account. Another account, *No Claude*,
+    *Delete folder* and *Disconnect* end the connection, and it does not come back.
+  - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
+    checks apply.
+  - The id is not in another Claude config that Margin knows. These are the config folders in
+    the list of accounts, and each place where Claude Desktop can keep its settings. A copied
+    config folder, an import from Claude Desktop, or one settings file that two accounts share
+    would give the folder to another account. Margin looks for the id in the text of the file,
+    so the form of the entry does not matter.
+  - For Claude Code: `.claude.json` of the config folder does not name another person. The
+    field is not documented, so it can only refuse. A file that cannot be read refuses too.
+  - Each meeting is a normal file below the folder with one name. A meeting that waits to move
+    out counts as gone. A meeting with `sensitivity: restricted` is left out (below).
+  - An id from Claude is never made into a path. It is compared with the names of the files
+    that passed, letter for letter.
+  - A refusal is one sentence that names no folder, file or title.
+- **Claude Code.** Margin runs `claude mcp add --scope user` with the config folder of the
+  folder's account, and checks the sign-in first.
+- **Claude Desktop.** Options: (a) a desktop extension (`.mcpb`), (b) its config file. Pick:
+  **(b)**. Margin can remove its entry again. It changes one member and keeps every other
+  byte, writes the file in one step and keeps a copy. It refuses a file that is not valid
+  JSON.
+  - Margin cannot see which account Claude Desktop uses. The window says so, and the user
+    confirms.
+  - Claude Desktop has one sign-in at a time. So Margin refuses a second folder there that has
+    another account. Two folders with one account are fine.
+  - Claude Desktop writes the same file. Margin writes its new file first, looks if the old
+    one is still the same, and then renames. When it changed, Margin starts again. It waits
+    50 ms before the look, so that a save on its way lands first. A short window stays
+    between the look and the rename. The file has no lock that both programs know.
+- **Dead ids.** The list of ids that ended is in `mcp-dead/`, not in `folders.json`. An old
+  `folders.json` from a backup or a sync then gives no id its access back. Options for a
+  Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
+  connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
+  does not know the ids. The Reset also adds each id that it finds in the text of the file,
+  because the time alone is not sure when the clock changed. *Disconnect* adds the id before it
+  looks for the record.
+- **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
+  meeting that agent programs must not get. Options: only the server respects it, or every
+  way to Claude does. Pick: every way, with folders and without.
+  - No summary, no title and no answer in Ask from Claude. *Summarize* says why. Ollama on
+    this computer is allowed, and a cloud model or another computer is not.
+  - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
+    restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    Claude can also read hidden files, such as the `.trash` of Obsidian, so Margin looks there
+    too. A rule for the CLI that denies hidden directories was not used, because no test with
+    the stand-in can show that the real CLI keeps to it.
+    The message names the meeting. The other option was a copy of the folder without it.
+    That is a second place with meeting text, which a move must then follow.
+  - A value that nobody knows counts as restricted. So does a header that Margin cannot
+    read and that has the word in it.
+- **The old `minutes` entry** reads every meeting with no checks. Margin names it and removes
+  it only on a yes. The snippet in Settings → Integrations is gone.
+- **Windows.** The installer build uses the path of `margin.exe`. A program from outside
+  cannot start a Store package by its path, so the Store build shows no button. It needs an
+  app execution alias in the package manifest, which leaves the package identity as it is:
+
+  ```xml
+  <!-- On <Package>: xmlns:uap3=".../uap/windows10/3" and xmlns:desktop=".../desktop/windows10" -->
+  <Extensions>  <!-- inside <Application> -->
+    <uap3:Extension Category="windows.appExecutionAlias" Executable="margin.exe"
+                    EntryPoint="Windows.FullTrustApplication">
+      <uap3:AppExecutionAlias>
+        <desktop:ExecutionAlias Alias="marginnotes.exe" />
+      </uap3:AppExecutionAlias>
+    </uap3:Extension>
+  </Extensions>
+  ```
+
+  The entry would then start `%LOCALAPPDATA%\Microsoft\WindowsApps\marginnotes.exe`. Not
+  tested: that a program of the windowed subsystem gets the input and output of Claude
+  through an alias.
+- **Not done.** claude.ai on the web and on the phone cannot reach a server on this computer.
+- Cost: the folders limit this server, not the computer. A program that runs as the user, such
+  as a Claude Code session that may run commands, can still read the meeting files.
+- An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
+  copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
+  `src-tauri/tests/mcp_attacks.rs`. A third review found a config folder that only one of two
+  lists had, and ids that a Reset and *Disconnect* did not end. Its tests are
+  `src-tauri/tests/mcp_attacks_3.rs`.
+- Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
+  (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
+  tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
 ## One model in memory (0.0.13)
 
 ### D114. One copy of the model at a time: one piece for each decode group, and the worker goes first

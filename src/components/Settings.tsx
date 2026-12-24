@@ -77,7 +77,6 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const [backends, setBackends] = useState<Backends | null>(null);
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
-  const [mcp, setMcp] = useState("");
   const [options, setOptions] = useState<SettingsOptions | null>(null);
   const [prefs, setPrefs] = useState<AppPrefs>(boot.prefs);
 
@@ -86,7 +85,6 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
     api.summaryBackends().then(setBackends).catch(() => {});
     refreshPerms();
     api.listVoices().then(setVoices).catch(() => {});
-    api.mcpSnippet().then(setMcp).catch(() => {});
     api.settingsOptions().then(setOptions).catch(() => setOptions(NO_OPTIONS));
     // Permissions change in System Settings, so look again whenever the window comes back.
     window.addEventListener("focus", refreshPerms);
@@ -132,7 +130,6 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
           const files = await api.modelsStatus();
           if (files.some((f) => !f.installed)) await api.downloadModels();
         }
-        if (patch.output_dir) api.mcpSnippet().then(setMcp);
       } catch (e) {
         notify(errorText(e), "error");
       }
@@ -154,7 +151,7 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
     }
   };
 
-  return { s, save, options, backends, perms, refreshPerms, voices, setVoices, mcp, prefs, changePrefs };
+  return { s, save, options, backends, perms, refreshPerms, voices, setVoices, prefs, changePrefs };
 }
 
 /** Esc leaves Settings. The Reset dialog takes Esc for itself while it is open. */

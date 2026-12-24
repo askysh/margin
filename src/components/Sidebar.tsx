@@ -6,6 +6,10 @@ import { jobSelection } from "../jobs";
 import { personName, samePerson } from "../people";
 import { durationText } from "../times";
 import { Logo } from "./Logo";
+import { ALL, HIDDEN, inPlace, NOT_SORTED, placeName } from "../folders";
+import { FolderList } from "./FolderList";
+import { Dot, useFolders } from "./Folders";
+import { usePickedRows, type RowHandlers } from "./usePickedRows";
 
 interface Props {
   meetings: MeetingSummary[];
@@ -54,10 +58,15 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
     };
   }, [query]);
 
-  const groups = useMemo(() => {
+  const { started, folders, place } = useFolders();
+  const shown = useMemo(() => {
     // A meeting that is still finishing shows once, as its job row.
     const finishing = new Set(jobs.map((j) => j.output_path));
-    const shown = meetings.filter((m) => !finishing.has(m.path) && (!hits || hits.has(m.path)) && (!person || m.people.some((p) => samePerson(p, person))));
+    // A search looks everywhere but in Hidden, whatever folder is open.
+    return meetings.filter((m) => !finishing.has(m.path) && (hits ? hits.has(m.path) && m.folder !== HIDDEN : inPlace(m, place)) && (!person || m.people.some((p) => samePerson(p, person))));
+  }, [meetings, jobs, hits, person, place]);
+
+  const groups = useMemo(() => {
     const out: Group[] = [];
     for (const m of shown) {
       const label = groupLabel(m.date);
@@ -66,9 +75,12 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
       else out.push({ label, items: [m] });
     }
     return out;
-  }, [meetings, jobs, hits, person]);
+  }, [shown]);
 
   const selectedPath = selection.type === "meeting" ? selection.path : null;
+  const { picked, clear, rows, menuAt } = usePickedRows(shown, selectedPath, (path) => onSelect({ type: "meeting", path }));
+  // The folder of each hit, by its colour and name (D107).
+  const where = useMemo(() => (hits && started ? (id: string) => ({ name: placeName(folders, id), color: folders.find((f) => f.id === id)?.color }) : null), [hits, started, folders]);
 
   return (
     <aside className="sidebar">
@@ -93,6 +105,8 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
         </div>
       )}
 
+      <FolderList meetings={meetings} searching={!!hits} />
+
       <nav className="list" aria-label="Meetings">
         {recording && (
           <button className={`row row-live ${selection.type === "live" ? "selected" : ""}`} onClick={() => onSelect({ type: "live" })}>
@@ -115,11 +129,21 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
           </button>
         ))}
 
-        <MeetingRows groups={groups} hits={hits} selectedPath={selectedPath} onSelect={onSelect} />
+        <MeetingRows groups={groups} hits={hits} selectedPath={selectedPath} picked={picked} rows={rows} where={where} />
         {hits && groups.length === 0 && <p className="list-empty">No meetings mention “{query.trim()}”.</p>}
-        {!hits && !person && !recording && jobs.length === 0 && groups.length === 0 && <p className="list-empty">Your meetings show here.</p>}
+        {!hits && !person && !recording && jobs.length === 0 && place === ALL && groups.length === 0 && <p className="list-empty">Your meetings show here.</p>}
         {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {personName(person)}.</p>}
+        {!hits && !person && place !== ALL && groups.length === 0 && (
+          <p className="list-empty">{place === HIDDEN ? "No hidden meetings." : place === NOT_SORTED ? "Every meeting is in a folder." : "Drag a meeting here, or right-click it."}</p>
+        )}
       </nav>
+      {picked.length > 1 && (
+        <div className="picked-bar" role="status">
+          <span>{picked.length} selected</span>
+          <button className="btn btn-quiet" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt(picked, { x: r.left, y: r.top - 8 }); }}>Move…</button>
+          <button className="icon-btn small" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={clear}>×</button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -128,11 +152,14 @@ type Group = { label: string; items: MeetingSummary[] };
 
 /** The library rows. Memoised: a recording's clock ticks twice a second, and the rows
  * don't need to re-render for it. */
-const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSelect }: {
+const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, picked, rows, where }: {
   groups: Group[];
   hits: Map<string, string> | null;
   selectedPath: string | null;
-  onSelect: (s: Selection) => void;
+  picked: string[];
+  rows: RowHandlers;
+  /** Names the folder of a row. Null when the rows need no folder. */
+  where: ((id: string) => { name: string; color?: string }) | null;
 }) {
   return (
     <>
@@ -142,8 +169,13 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
           {g.items.map((m) => (
             <button
               key={m.path}
-              className={`row ${selectedPath === m.path ? "selected" : ""}`}
-              onClick={() => onSelect({ type: "meeting", path: m.path })}
+              className={`row ${(picked.length > 0 ? picked.includes(m.path) : selectedPath === m.path) ? "selected" : ""}`}
+              data-meeting={m.path}
+              aria-pressed={picked.length > 1 ? picked.includes(m.path) : undefined}
+              onClick={(e) => rows.onClick(e, m.path)}
+              onContextMenu={(e) => rows.onContextMenu(e, m.path)}
+              onPointerDown={(e) => rows.onPointerDown(e, m)}
+              onKeyDown={(e) => rows.onKeyDown(e, m.path)}
             >
               <span className="row-title" title={m.title}>{m.title}</span>
               <span className="row-meta">
@@ -151,6 +183,7 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
                 <span className="mono">{[rowTime(m.date), durationText(m.duration)].filter(Boolean).join(" · ")}</span>
                 {m.kind === "memo" && <span>&nbsp;· memo</span>}
               </span>
+              {where && <span className="row-where"><Dot color={where(m.folder).color} open={!where(m.folder).color} />{where(m.folder).name}</span>}
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}
             </button>
           ))}

@@ -80,10 +80,10 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
 
 /** aria-modal promises that focus stays in the dialog: Tab from the last control goes to
  * the first, and Shift-Tab from the first to the last. */
-function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
+export function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
   const dialog = e.currentTarget.querySelector<HTMLElement>(".dialog");
   if (!dialog) return;
-  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]:not([tabindex='-1'])")].filter(
+  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, [tabindex]:not([tabindex='-1'])")].filter(
     (el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null,
   );
   if (controls.length === 0) return;

@@ -15,6 +15,7 @@ import { CopyMenu } from "./CopyMenu";
 import { PeopleLine } from "./PeopleLine";
 import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
+import { FolderChip } from "./Folders";
 import { sameNotes } from "../notes";
 import { renameChoices } from "../people";
 import { speakerTones } from "../speakerColors";
@@ -258,10 +259,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         />
         <div className="meta">
           <div className="meta-line meta-parts">
-            {/* Day · start – Stop · duration · ready · Details. Each part brings its own dot, and
+            {/* Day · start – Stop · duration · ready · folder · Details. Each part brings its own dot, and
                 a dot that starts a line is clipped, so a wrap leaves no dot at a line end (D58). */}
             {when.map((part, i) => <span key={i}>{part}</span>)}
             {ready.line && <span className="meta-ready">{ready.line}</span>}
+            <FolderChip path={path} folder={m.folder} />
             {rows.length > 0 && (
               <span>
                 <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>

@@ -15,6 +15,28 @@ on) point to [DECISIONS.md](DECISIONS.md).
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
   nothing from the other side while you speak, and when the PC plays no sound at all for two
   minutes (D104).
+- Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
+  or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
+  folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
+- Each folder has its own Claude account, or none. Only that account writes its summaries
+  and answers in Ask. A new folder starts with *No Claude*, and meetings in no folder have
+  none. Nothing changes until you make your first folder (D107).
+- *Hide* takes a meeting out of the list, the search and the menu bar.
+- On a Mac, a folder can take meetings by who is invited, such as `@example.com`. With new
+  rules, Margin offers to sort the meetings that you already have.
+- Settings → Summaries shows the email of each Claude account on this computer.
+- *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
+  search and read the meetings of that folder, and nothing else. It cannot change them. What
+  Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
+  (D113).
+- Before you go back to a Margin version from before this one, choose *Disconnect* for each
+  connected Claude app. An older Margin does not know the connection. When Claude starts it,
+  the app opens, and Claude gets no meetings (D113).
+- A meeting with `sensitivity: restricted` in its properties never goes to Claude: not for a
+  summary, not in Ask and not through *Connect Claude*. Ollama on this computer can still
+  write its summary (D113).
+- Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
+  offers to remove it.
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
@@ -27,6 +49,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
+  the settings of a folder (D113).
+- Only one Margin runs at a time. A second start shows the window of the first.
+- With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No
+  Claude* only when it runs on this computer with a model that is not a cloud model (D107).
+- With folders, Margin needs Claude Code 2.1.248 or later (D107).
+- With folders, Ask is about a meeting or a folder, not about all meetings.
+- Search says which folder a meeting is in.
 - A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
   that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
   the sidebar, the recording chip and Settings → About (D103).
@@ -98,6 +128,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Setup did not fit a narrow window, and its rows and bars had different widths.
 - Long lines in *Details* were cut at the right.
 - Small green labels and grey text in the light theme were too pale to read well.
+- When summaries were off, or written by Ollama, Margin could still send the start of a
+  transcript to Claude, to find the names of the speakers. This happened for a meeting with
+  a calendar event when Claude Code was installed. It does not happen any more (D107).
 
 ### Fixed
 

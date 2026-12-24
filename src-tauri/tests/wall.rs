@@ -1,0 +1,936 @@
+//! The wall between two Claude accounts (D107), through the real binary: `margin --dev serve`
+//! in a sandbox, with a stand-in `claude` that records what it gets and what it could read
+//! (tests/fake/claude.rs). Every meeting holds a secret word of its folder. The rule of
+//! `Sandbox::check_wall`: a word of one folder never reaches the account of the other, by
+//! the prompt, by the arguments or by a file.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const WORK: &str = "maya@example.com";
+const HOME: &str = "maya@example.org";
+/// The sign-in of `~/.claude`, which every version before folders used.
+const DEFAULT: &str = "default@example.net";
+const WORK_WORD: &str = "zebrawork";
+const HOME_WORD: &str = "otterhome";
+const LOOSE_WORD: &str = "lynxloose";
+
+struct Sandbox {
+    base: PathBuf,
+    port: u16,
+    server: Child,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.bin().join("hold"));
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+/// One `claude -p` run.
+#[derive(Debug)]
+struct Call {
+    dir: PathBuf,
+    account: String,
+    args: String,
+    cwd: PathBuf,
+    env: String,
+    stdin: String,
+    readable: String,
+}
+
+impl Call {
+    /// All that this account could learn from the run.
+    fn seen(&self) -> String {
+        format!("{}\n{}\n{}\n{}", self.stdin, self.args, self.readable, self.cwd.display())
+    }
+}
+
+fn fake_claude() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/claude.rs");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+        let ok = Command::new(rustc).args(["--edition", "2021", "-o"]).arg(&out).arg(source).status().expect("run rustc");
+        assert!(ok.success(), "the fake claude does not compile");
+        out
+    })
+}
+
+/// The port from the first line of the bridge. The rest of its errors is read and dropped, so
+/// the pipe never fills.
+fn bridge_port(errors: impl std::io::Read + Send + 'static) -> u16 {
+    use std::io::BufRead;
+    let mut lines = std::io::BufReader::new(errors).lines().map_while(Result::ok);
+    let port = lines.by_ref().find_map(|l| l.split("http://127.0.0.1:").nth(1)?.trim().parse().ok()).expect("the bridge did not start");
+    std::thread::spawn(move || lines.for_each(drop));
+    port
+}
+
+fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn meeting(title: &str, word: &str, attendees: &[&str]) -> String {
+    let people: String = attendees.iter().map(|a| format!("- {a}\n")).collect();
+    let attendees = if people.is_empty() { "attendees: []\n".to_string() } else { format!("attendees:\n{people}") };
+    format!("---\ntitle: {title}\ntype: meeting\ndate: 2026-11-10T10:00:00+00:00\nduration: 5m\n{attendees}---\n\n## Notes\n\n- {word} note\n\n## Transcript\n\n[Maya Chen 0:00] we talk about {word}\n[Daniel Okafor 0:09] and we ship on Friday\n")
+}
+
+impl Sandbox {
+    fn new(name: &str) -> Sandbox {
+        let base = std::env::temp_dir().join(format!("margin-wall-it-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        std::fs::copy(fake_claude(), home.join(".local/bin").join(format!("claude{}", std::env::consts::EXE_SUFFIX))).unwrap();
+        std::fs::create_dir_all(base.join("meetings")).unwrap();
+        for (dir, email) in [(".claude", DEFAULT), (".claude-work", WORK), (".claude-home", HOME)] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(".claude.json"), "{}").unwrap();
+            std::fs::write(home.join(dir).join("who"), format!("{email}\norg-{email}\n")).unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
+        for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")) {
+            command.env_remove(name);
+        }
+        let mut server = command
+            // The system picks a free port, so two test runs at once cannot clash.
+            .args(["--dev", "serve", "0"])
+            .env("MARGIN_HOME", base.join("margin"))
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("APPDATA", home.join("AppData/Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData/Local"))
+            // What a terminal can hand down. Both beat the sign-in of a config folder.
+            .env("ANTHROPIC_API_KEY", "sk-from-the-shell")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "token-from-the-shell")
+            // Only the stand-in is on the PATH. The real `claude` must never start in a test.
+            .env("PATH", std::env::join_paths([home.join(".local/bin"), "/usr/bin".into(), "/bin".into()]).unwrap())
+            .env("MINUTES_APPLE_FM_HELPER", "/nowhere/apple-fm")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the bridge");
+        let port = bridge_port(server.stderr.take().unwrap());
+        let sandbox = Sandbox { base, port, server };
+        let found = sandbox.call("summary_backends", json!({}))["claude_path"].as_str().map(PathBuf::from).expect("a claude");
+        assert!(found.starts_with(&home), "Margin found another claude than the stand-in: {found:?}");
+        let mut settings = sandbox.call("boot", json!({}))["settings"].clone();
+        settings["output_dir"] = json!(sandbox.root().display().to_string());
+        settings["summary_engine"] = json!("claude");
+        sandbox.call("save_settings", json!({ "settings": settings }));
+        sandbox
+    }
+
+    fn root(&self) -> PathBuf {
+        self.base.join("meetings")
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.base.join("home/.local/bin")
+    }
+
+    fn config(&self, name: &str) -> String {
+        self.base.join("home").join(name).display().to_string()
+    }
+
+    fn try_call(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
+        let mut response = agent
+            .post(&format!("http://127.0.0.1:{}/invoke", self.port))
+            .send(json!({ "cmd": cmd, "args": args }).to_string())
+            .map_err(|e| e.to_string())?;
+        let body: Value = serde_json::from_str(&response.body_mut().read_to_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if body["ok"] == true { Ok(body["value"].clone()) } else { Err(body["error"].as_str().unwrap_or_default().to_string()) }
+    }
+
+    fn call(&self, cmd: &str, args: Value) -> Value {
+        self.try_call(cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"))
+    }
+
+    /// Write a meeting file, with the files that belong to it.
+    fn add(&self, at: &str, title: &str, word: &str) -> String {
+        let path = self.root().join(at);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, meeting(title, word, &[])).unwrap();
+        std::fs::write(path.with_extension("wav"), format!("audio {word}")).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        std::fs::write(path.with_file_name(format!(".{name}.pre-resummarize.1784000001.bak")), format!("old {word}")).unwrap();
+        path.display().to_string()
+    }
+
+    fn folder(&self, name: &str, config: Option<&str>) -> String {
+        let id = self.call("create_folder", json!({ "name": name, "color": "clay" }))["id"].as_str().unwrap().to_string();
+        if let Some(config) = config {
+            self.call("set_folder_claude", json!({ "id": id, "account": { "config_dir": self.config(config) } }));
+        }
+        id
+    }
+
+    /// Work and Personal with one meeting each, and one meeting in no folder.
+    fn two_folders(&self) -> (String, String, [String; 3]) {
+        let work = self.folder("Work", Some(".claude-work"));
+        let home = self.folder("Personal", Some(".claude-home"));
+        let files = [self.add("Work/w.md", "Work plan", WORK_WORD), self.add("Personal/p.md", "Garden plan", HOME_WORD), self.add("n.md", "Loose plan", LOOSE_WORD)];
+        (work, home, files)
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(self.bin().join("calls")).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| d.join("ready").exists()).collect();
+        dirs.sort();
+        let read = |d: &Path, f: &str| String::from_utf8_lossy(&std::fs::read(d.join(f)).unwrap()).into_owned();
+        dirs.into_iter()
+            .map(|d| Call { account: read(&d, "account"), args: read(&d, "args"), cwd: read(&d, "cwd").into(), env: read(&d, "env"), stdin: read(&d, "stdin"), readable: read(&d, "readable"), dir: d })
+            .collect()
+    }
+
+    fn ask(&self, meeting: Option<&str>, folder: Option<&str>, text: &str) -> Value {
+        self.call("chat_send", json!({ "meeting": meeting, "folder": folder, "text": text }));
+        let thread = wait_for("the answer", || Some(self.call("chat_thread", json!({ "meeting": meeting, "folder": folder }))).filter(|t| t["running"] == false));
+        assert_eq!(thread["messages"].as_array().unwrap().last().unwrap()["error"], Value::Null, "{thread}");
+        thread
+    }
+
+    /// Every run so far kept to its folder.
+    fn check_wall(&self) {
+        for call in self.calls() {
+            let seen = call.seen();
+            assert!(!seen.contains(LOOSE_WORD) && !seen.contains("Loose plan"), "a meeting in no folder reached {}: {}", call.account, call.dir.display());
+            let (own, other, title) = match call.account.as_str() {
+                WORK => (WORK_WORD, HOME_WORD, "Garden plan"),
+                HOME => (HOME_WORD, WORK_WORD, "Work plan"),
+                a => panic!("a run with the account {a:?}"),
+            };
+            assert!(!seen.contains(other) && !seen.contains(title), "{} saw {other}: {}\n{seen}", call.account, call.dir.display());
+            assert!(seen.contains(own) || seen.contains("Friday"), "the check looks at the right thing");
+            assert!(!call.env.contains("from-the-shell"), "a key of the shell reached claude");
+        }
+    }
+
+    fn files(&self) -> Vec<String> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() { walk(&e.path(), root, out) } else { out.push(e.path().strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")) }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root(), &self.root(), &mut out);
+        out.sort();
+        out
+    }
+
+    /// A job as core records it: first in the queue, then `end` puts it in the archive.
+    fn start_job(&self, id: &str, file: &str, untitled: bool) {
+        let jobs = self.base.join("margin/state/jobs");
+        std::fs::create_dir_all(jobs.join("archive")).unwrap();
+        std::fs::write(jobs.join(format!("{id}.wav")), "x").unwrap();
+        if untitled {
+            std::fs::write(self.base.join("margin/drafts").join(format!("{id}.untitled")), "").unwrap();
+        }
+        std::fs::write(jobs.join(format!("{id}.json")), self.job(id, file, "queued").to_string()).unwrap();
+        wait_for("the job in the list", || self.call("list_jobs", json!({})).as_array().unwrap().iter().any(|j| j["id"] == id).then_some(()));
+        // The watcher polls once a second. It must see the job before it ends.
+        std::thread::sleep(Duration::from_millis(1300));
+    }
+
+    fn job(&self, id: &str, file: &str, state: &str) -> Value {
+        json!({ "id": id, "mode": "meeting", "content_type": "meeting", "title": null, "audio_path": self.base.join("margin/state/jobs").join(format!("{id}.wav")),
+            "state": state, "created_at": chrono::Local::now().to_rfc3339(), "output_path": file })
+    }
+
+    fn end_job(&self, id: &str, file: &str) {
+        let jobs = self.base.join("margin/state/jobs");
+        std::fs::write(jobs.join("archive").join(format!("{id}.json")), self.job(id, file, "complete").to_string()).unwrap();
+        std::fs::remove_file(jobs.join(format!("{id}.json"))).unwrap();
+        wait_for("the watcher", || self.events().iter().any(|e| e["event"] == "meeting-ready" && e["payload"]["job_id"] == id).then_some(()));
+    }
+
+    fn events(&self) -> Vec<Value> {
+        let mut r = ureq::get(&format!("http://127.0.0.1:{}/events?since=0", self.port)).call().unwrap();
+        serde_json::from_str::<Vec<Value>>(&r.body_mut().read_to_string().unwrap()).unwrap()
+    }
+
+    fn read(&self, at: &str) -> String {
+        // Core locks the file for a moment while it writes it.
+        wait_for("the meeting file", || std::fs::read_to_string(self.root().join(at)).ok())
+    }
+
+    fn folder_of(&self, title: &str) -> String {
+        let list = self.call("list_meetings", json!({}));
+        let m = list.as_array().unwrap().iter().find(|m| m["title"] == title).unwrap_or_else(|| panic!("{title} is not in the list"));
+        m["folder"].as_str().unwrap().to_string()
+    }
+}
+
+#[test]
+fn without_folders_everything_is_as_before_and_the_first_folder_starts_the_wall() {
+    let s = Sandbox::new("upgrade");
+    let loose = s.add("n.md", "Loose plan", LOOSE_WORD);
+    let sub = s.add("Work/w.md", "Work plan", WORK_WORD);
+    s.call("summarize_meeting", json!({ "path": loose }));
+    s.ask(None, None, "What is open?");
+    s.ask(Some(&sub), None, "What is open?");
+    let before = s.calls();
+    assert_eq!(before.len(), 3);
+    for call in &before {
+        assert_eq!(call.account, DEFAULT);
+        assert!(call.env.contains("sk-from-the-shell"), "the environment is the one the CLI always had");
+        assert!(!call.args.contains("--restricted"), "and so is the command");
+    }
+    assert_eq!(before[1].cwd.canonicalize().unwrap(), s.root().canonicalize().unwrap());
+    assert!(before[1].stdin.contains("Loose plan") && before[1].stdin.contains("Work plan"));
+    assert!(s.read("n.md").contains(&format!("Written by {DEFAULT}")));
+    assert_eq!(s.call("folders_state", json!({})), json!({ "started": false, "folders": [] }));
+
+    // An answer about all meetings is running. The first folder stops it: it could read on.
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    s.call("chat_send", json!({ "text": "Read everything" }));
+    let open = wait_for("the open answer", || s.calls().into_iter().nth(3));
+    let before = s.calls();
+
+    // The first folder. It takes the subfolder that is there, with no account.
+    let id = s.folder("Work", None);
+    std::fs::remove_file(s.bin().join("hold")).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!open.dir.join("finished").exists());
+    assert_eq!(s.folder_of("Work plan"), id);
+    assert_eq!(s.folder_of("Loose plan"), "");
+    for path in [&loose, &sub] {
+        let error = s.try_call("summarize_meeting", json!({ "path": path })).unwrap_err();
+        assert!(error.contains("no Claude account can read it") || error.contains("No Claude account can read “Work”"), "{error}");
+        assert!(s.try_call("chat_send", json!({ "meeting": path, "text": "Hi" })).is_err());
+    }
+    assert!(s.try_call("chat_send", json!({ "text": "Hi" })).unwrap_err().contains("Choose a folder"));
+    assert!(s.try_call("connect_claude", json!({ "id": "", "program": "desktop" })).is_err(), "no connection for all meetings");
+    assert_eq!(s.calls().len(), before.len(), "no run after the first folder");
+
+    // The last folder goes, and the wall stays: nothing opens again by itself.
+    s.call("delete_folder", json!({ "id": id }));
+    assert!(s.try_call("summarize_meeting", json!({ "path": loose })).is_err());
+    assert_eq!(s.calls().len(), before.len());
+}
+
+#[test]
+fn each_account_sees_its_own_folder_only() {
+    let s = Sandbox::new("cross");
+    let (work, home, [w, p, _]) = s.two_folders();
+    s.call("summarize_meeting", json!({ "path": w }));
+    s.call("summarize_meeting", json!({ "path": p }));
+    // Again, with a summary in the file, and at the same time.
+    std::thread::scope(|t| {
+        t.spawn(|| s.call("summarize_meeting", json!({ "path": w })));
+        t.spawn(|| s.call("summarize_meeting", json!({ "path": p })));
+    });
+    for (path, folder) in [(&w, &work), (&p, &home)] {
+        s.ask(Some(path), None, "What did we say?");
+        s.ask(Some(path), None, "And then?");
+        s.ask(None, Some(folder), "What is open?");
+        s.ask(None, Some(folder), "And then?");
+    }
+    let calls = s.calls();
+    assert_eq!(calls.len(), 12);
+    s.check_wall();
+    assert!(s.read("Work/w.md").contains(&format!("Written by {WORK}")) && s.read("Personal/p.md").contains(&format!("Written by {HOME}")));
+    for call in &calls {
+        let config = if call.account == WORK { ".claude-work" } else { ".claude-home" };
+        assert!(call.env.contains(&format!("CLAUDE_CONFIG_DIR={}\n", s.config(config))));
+        let ask = call.args.contains("stream-json");
+        let dir = if !ask { s.base.join("margin/state/claude-run") } else { s.root().join(if call.account == WORK { "Work" } else { "Personal" }) };
+        assert_eq!(call.cwd.canonicalize().unwrap(), dir.canonicalize().unwrap());
+        assert!(!ask || call.args.contains("--restricted") && call.args.contains("dontAsk"));
+        assert!(ask || call.args.contains("--tools\n\n"), "a summary has no tools: {}", call.args);
+    }
+    assert_eq!(calls.iter().filter(|c| c.args.contains("--resume")).count(), 4, "a follow-up goes on in the same folder");
+    // The instructions from Settings are all that is beside a summary.
+    let left: Vec<_> = std::fs::read_dir(s.base.join("margin/state/claude-run")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, [".minutes"]);
+}
+
+#[test]
+fn not_sorted_and_hidden_never_start_claude() {
+    let s = Sandbox::new("none");
+    let (_, _, [w, _, n]) = s.two_folders();
+    let hidden = s.call("move_meetings", json!({ "paths": [w], "to": "hidden" }))["moved"][0]["path"].as_str().unwrap().to_string();
+    let plain = s.folder("Notes", None);
+    let unread = s.add("Notes/x.md", "Notes plan", "word");
+    for path in [&n, &hidden, &unread] {
+        assert!(s.try_call("summarize_meeting", json!({ "path": path })).is_err());
+        assert!(s.try_call("chat_send", json!({ "meeting": path, "text": "Hi" })).is_err());
+        let status = s.call("chat_status", json!({ "meeting": path }));
+        assert_eq!((&status["ready"], &status["problem"]), (&json!(false), &json!("no-claude")));
+    }
+    for folder in [json!(plain), json!("hidden"), json!(""), Value::Null] {
+        assert!(s.try_call("chat_send", json!({ "folder": folder, "text": "Hi" })).is_err());
+    }
+    // A meeting that gets ready in Not sorted: no run, and no error message about it.
+    let auto = s.add("auto.md", "Auto plan", LOOSE_WORD);
+    s.start_job("100", &auto, true);
+    s.end_job("100", &auto);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(s.calls().is_empty());
+    assert!(!s.events().iter().any(|e| e["event"] == "summary-status"));
+}
+
+#[test]
+fn a_changed_or_missing_sign_in_stops_and_never_falls_back() {
+    let s = Sandbox::new("identity");
+    let (work, _, [w, ..]) = s.two_folders();
+    let who = PathBuf::from(s.config(".claude-work")).join("who");
+    let blocked = |part: &str| {
+        for error in [
+            s.try_call("summarize_meeting", json!({ "path": w })).unwrap_err(),
+            s.try_call("chat_send", json!({ "meeting": w, "text": "Hi" })).unwrap_err(),
+            s.try_call("chat_send", json!({ "folder": work, "text": "Hi" })).unwrap_err(),
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+        assert!(s.calls().is_empty());
+    };
+    std::fs::write(&who, format!("{HOME}\norg-{HOME}\n")).unwrap();
+    blocked("now signed in as maya@example.org");
+    // The same person in another organization is another account.
+    std::fs::write(&who, format!("{WORK}\nother-org\n")).unwrap();
+    blocked("Choose the account again");
+    std::fs::remove_file(&who).unwrap();
+    blocked("signed out of maya@example.com");
+    std::fs::remove_dir_all(s.config(".claude-work")).unwrap();
+    blocked("signed out");
+    assert!(s.try_call("set_folder_claude", json!({ "id": work, "account": { "config_dir": s.config(".claude-work") } })).is_err());
+    // Back again: it works with no new choice.
+    std::fs::create_dir_all(s.config(".claude-work")).unwrap();
+    std::fs::write(&who, format!("{WORK}\norg-{WORK}\n")).unwrap();
+    s.call("summarize_meeting", json!({ "path": w }));
+    s.check_wall();
+}
+
+#[test]
+fn a_move_stops_the_summary_and_the_new_folder_decides() {
+    let s = Sandbox::new("move-run");
+    let (_, home, [w, ..]) = s.two_folders();
+    // This meeting was put in Work by mistake.
+    let wrong = s.add("Work/wrong.md", "Garden walk", HOME_WORD);
+    let _ = std::fs::remove_file(&w);
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    std::thread::scope(|t| {
+        let summary = t.spawn(|| s.try_call("summarize_meeting", json!({ "path": wrong })));
+        let first = wait_for("the first run", || s.calls().into_iter().next());
+        assert_eq!(first.account, WORK, "it was in Work at that moment");
+        // Notes typed during the summary go along.
+        s.call("save_notes", json!({ "path": wrong, "notes": "- typed meanwhile" }));
+        let report = s.call("move_meetings", json!({ "paths": [wrong], "to": home }));
+        assert_eq!(report["failed"], json!([]), "{report}");
+        let second = wait_for("the second run", || s.calls().into_iter().nth(1));
+        assert_eq!(second.account, HOME);
+        std::fs::remove_file(s.bin().join("hold")).unwrap();
+        summary.join().unwrap().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!first.dir.join("finished").exists(), "the first run was stopped");
+    });
+    let file = s.read("Personal/wrong.md");
+    assert!(file.contains(&format!("Written by {HOME}")) && !file.contains(WORK) && file.contains("- typed meanwhile"), "{file}");
+    assert!(!s.root().join("Work/wrong.md").exists());
+    assert_eq!(s.calls().len(), 2);
+}
+
+#[test]
+fn a_new_account_for_the_folder_stops_the_old_one() {
+    let s = Sandbox::new("account-run");
+    let (work, _, [w, ..]) = s.two_folders();
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    std::thread::scope(|t| {
+        let summary = t.spawn(|| s.try_call("summarize_meeting", json!({ "path": w })));
+        let first = wait_for("the first run", || s.calls().into_iter().next());
+        s.call("set_folder_claude", json!({ "id": work, "account": null }));
+        assert!(summary.join().unwrap().unwrap_err().contains("No Claude account can read “Work”"));
+        std::fs::remove_file(s.bin().join("hold")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!first.dir.join("finished").exists());
+    });
+    assert!(!s.read("Work/w.md").contains("## Summary"));
+}
+
+#[test]
+fn an_ask_conversation_never_follows_a_meeting_to_the_other_account() {
+    let s = Sandbox::new("ask-move");
+    let (_, home, [w, p, _]) = s.two_folders();
+    s.ask(Some(&w), None, "firstquestion");
+    // The word of the meeting itself is now a word of Personal.
+    std::fs::write(&w, meeting("Garden walk", HOME_WORD, &[])).unwrap();
+    let moved = s.call("move_meetings", json!({ "paths": [w], "to": home }))["moved"][0]["path"].as_str().unwrap().to_string();
+    let thread = s.ask(Some(&moved), None, "secondquestion");
+    assert_eq!(thread["messages"].as_array().unwrap().len(), 4, "the user still sees the old turns");
+    assert_eq!(thread["fresh_from"], 2);
+    s.ask(Some(&moved), None, "thirdquestion");
+    let calls = s.calls();
+    assert_eq!(calls.iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [WORK, HOME, HOME]);
+    assert!(!calls[1].args.contains("--resume") && calls[2].args.contains("--resume\nsession-002"));
+    for call in &calls[1..] {
+        assert!(!call.seen().contains("firstquestion") && !call.seen().contains(WORK), "{}", call.seen());
+    }
+    // The old path still opens it.
+    assert_eq!(s.call("read_meeting", json!({ "path": w }))["path"], json!(moved));
+    let _ = p;
+}
+
+#[test]
+fn a_new_meeting_waits_for_its_folder() {
+    let s = Sandbox::new("placement");
+    let (work, home, _) = s.two_folders();
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+    s.call("set_folder_rules", json!({ "id": home, "rules": ["daniel@example.org"] }));
+    let write = |name: &str, word: &str, who: &[&str]| {
+        let path = s.root().join(name);
+        std::fs::write(&path, meeting(name, word, who)).unwrap();
+        path.display().to_string()
+    };
+    // The user picks the folder while core still works. No run starts before the end.
+    let chosen = write("chosen.md", HOME_WORD, &["daniel@example.com"]);
+    s.start_job("200", &chosen, true);
+    let report = s.call("move_meetings", json!({ "paths": [chosen], "to": home }));
+    assert_eq!((&report["waiting"], &report["moved"]), (&json!(1), &json!([])));
+    assert!(s.root().join("chosen.md").exists());
+    assert_eq!(s.folder_of("chosen.md"), home, "the list shows the folder that waits");
+    assert!(s.try_call("chat_send", json!({ "meeting": chosen, "text": "Hi" })).is_err());
+    assert!(s.calls().is_empty());
+    s.end_job("200", &chosen);
+    let named = wait_for("the title", || Some(s.read("Personal/chosen.md")).filter(|f| f.contains("title: Friday Shipping Plan Review")));
+    assert!(named.contains(&format!("Written by {HOME}")), "{named}");
+    let calls = s.calls();
+    assert_eq!(calls.iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [HOME, HOME], "the summary and the title");
+
+    // A rule decides: one match, then two.
+    let ruled = write("ruled.md", WORK_WORD, &["daniel@example.com"]);
+    s.start_job("201", &ruled, false);
+    s.end_job("201", &ruled);
+    wait_for("the summary", || s.read("Work/ruled.md").contains(&format!("Written by {WORK}")).then_some(()));
+    let both = write("both.md", LOOSE_WORD, &["daniel@example.com", "daniel@example.org"]);
+    s.start_job("202", &both, false);
+    s.end_job("202", &both);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(s.root().join("both.md").exists(), "two folders match: Not sorted");
+    assert_eq!(s.calls().len(), 3);
+    s.check_wall();
+    // The job record follows, so the times and the facts still show, and a retry writes there.
+    let record = std::fs::read_to_string(s.base.join("margin/state/jobs/archive/201.json")).unwrap();
+    assert!(serde_json::from_str::<Value>(&record).unwrap()["output_path"].as_str().unwrap().contains("Work"));
+}
+
+#[test]
+fn a_rule_sorts_the_old_meetings_and_undo_puts_them_back() {
+    let s = Sandbox::new("sort");
+    let work = s.folder("Work", None);
+    let home = s.folder("Personal", None);
+    for (at, who) in [("a.md", "daniel@example.com"), ("b.md", "sam@example.com"), ("c.md", "sam@example.net"), ("Personal/d.md", "daniel@example.com")] {
+        std::fs::write(s.root().join(at), meeting(at, "word", &[who])).unwrap();
+    }
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["example.com"] }));
+    assert!(s.try_call("set_folder_rules", json!({ "id": home, "rules": ["@example.com"] })).unwrap_err().contains("Work"));
+    let before = s.files();
+    assert_eq!(s.call("folder_matches", json!({ "id": work })), json!(2), "the one in Personal was put there by hand");
+    let report = s.call("sort_into_folder", json!({ "id": work }));
+    assert_eq!(s.files(), ["Personal/d.md", "Work/a.md", "Work/b.md", "c.md"]);
+    let undone = s.call("undo_moves", json!({ "moved": report["moved"] }));
+    assert_eq!(undone["failed"], json!([]));
+    assert_eq!(s.files(), before);
+}
+
+#[test]
+fn folders_and_hidden_meetings_keep_every_file() {
+    let s = Sandbox::new("files");
+    let work = s.folder("Work", Some(".claude-work"));
+    let path = s.add("a.md", "Plan", WORK_WORD);
+    let names = |dir: &str| [".a.md.pre-resummarize.1784000001.bak", "a.md", "a.wav"].map(|f| format!("{dir}{f}"));
+    let move_to = |path: &str, to: &str| {
+        let r = s.call("move_meetings", json!({ "paths": [path], "to": to }));
+        assert_eq!(r["failed"], json!([]), "{r}");
+        r["moved"][0]["path"].as_str().unwrap().to_string()
+    };
+    let path = move_to(&path, &work);
+    assert_eq!(s.files(), names("Work/"));
+    let found = |q: &str| s.call("search_meetings", json!({ "query": q }))["hits"].as_array().unwrap().len();
+    assert_eq!(found(WORK_WORD), 1);
+    let path = move_to(&path, "hidden");
+    assert_eq!((s.files(), s.folder_of("Plan").as_str(), found(WORK_WORD)), (names("Hidden/").to_vec(), "hidden", 0));
+    let path = move_to(&path, "back");
+    assert_eq!((s.files(), s.folder_of("Plan")), (names("Work/").to_vec(), work.clone()));
+
+    // A new name for the folder keeps its account, and the old path keeps working.
+    s.call("rename_folder", json!({ "id": work, "name": "Client work" }));
+    assert_eq!(s.files(), names("Client work/"));
+    s.call("save_notes", json!({ "path": path, "notes": "- late save" }));
+    assert!(s.read("Client work/a.md").contains("- late save"));
+    s.call("summarize_meeting", json!({ "path": path }));
+    assert_eq!(s.calls()[0].account, WORK);
+    assert!(s.try_call("create_folder", json!({ "name": "client WORK", "color": "blue" })).is_err());
+
+    // A name that is in use in the target folder.
+    s.add("a.md", "Other plan", "word");
+    s.call("delete_folder", json!({ "id": work }));
+    let files = s.files();
+    assert!(files.contains(&"a-2.md".into()) && files.contains(&"a-2.wav".into()) && files.contains(&"a.md".into()), "{files:?}");
+    assert!(files.iter().all(|f| !f.contains('/')) && !s.root().join("Client work").exists());
+    assert_eq!(s.folder_of("Plan"), "");
+}
+
+/// Another program has the audio open, and Windows refuses to move it.
+#[cfg(windows)]
+#[test]
+fn a_move_that_fails_leaves_everything_in_place() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let s = Sandbox::new("locked");
+    let work = s.folder("Work", None);
+    let path = s.add("a.md", "Plan", "word");
+    let before = s.files();
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(s.root().join("a.wav")).unwrap();
+    let report = s.call("move_meetings", json!({ "paths": [path], "to": work }));
+    assert!(report["failed"][0]["error"].as_str().unwrap().contains("Nothing was moved"), "{report}");
+    assert_eq!((s.files(), s.folder_of("Plan").as_str()), (before, ""));
+    drop(lock);
+    assert_eq!(s.call("move_meetings", json!({ "paths": [path], "to": work }))["failed"], json!([]));
+}
+
+#[test]
+fn settings_that_cannot_be_read_and_a_reset_open_nothing() {
+    let s = Sandbox::new("closed");
+    let (_, _, [w, p, _]) = s.two_folders();
+    let store = s.base.join("margin/folders.json");
+    let good = std::fs::read(&store).unwrap();
+    std::fs::write(&store, "{ broken").unwrap();
+    for path in [&w, &p] {
+        assert!(s.try_call("summarize_meeting", json!({ "path": path })).is_err());
+    }
+    assert!(s.try_call("chat_send", json!({ "text": "Hi" })).is_err());
+    std::fs::write(&store, good).unwrap();
+
+    s.call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } }));
+    let state = s.call("folders_state", json!({}));
+    assert_eq!(state["started"], true);
+    assert_eq!(state["folders"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), &f["claude"])).collect::<Vec<_>>(), [("Work", &Value::Null), ("Personal", &Value::Null)]);
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(s.root().display().to_string());
+    settings["summary_engine"] = json!("claude");
+    s.call("save_settings", json!({ "settings": settings }));
+    assert!(s.try_call("summarize_meeting", json!({ "path": w })).is_err());
+    assert!(s.try_call("chat_send", json!({ "text": "Hi" })).is_err());
+    assert!(s.calls().is_empty());
+}
+
+/// Everything below a folder is in it: in the list, for Ask, for a move and for a delete.
+#[test]
+fn a_meeting_deep_in_a_folder_belongs_to_the_folder() {
+    let s = Sandbox::new("deep");
+    let (work, home, _) = s.two_folders();
+    let deep = s.add("Work/2025/Q4/d.md", "Deep plan", WORK_WORD);
+    assert_eq!(s.folder_of("Deep plan"), work);
+    s.ask(Some(&deep), None, "Hi");
+    s.ask(None, Some(&work), "Hi");
+    assert!(s.calls().iter().all(|c| c.account == WORK && c.seen().contains(WORK_WORD)));
+    assert!(s.calls()[1].stdin.contains("Deep plan"), "the list for Claude has it too");
+    s.check_wall();
+    s.add("Hidden/old/h.md", "Deep hidden", LOOSE_WORD);
+    assert_eq!(s.folder_of("Deep hidden"), "hidden");
+    // The directory keeps its shape when the folder gets a new name.
+    s.call("rename_folder", json!({ "id": work, "name": "Client" }));
+    assert!(s.root().join("Client/2025/Q4/d.md").exists());
+    assert_eq!(s.call("read_meeting", json!({ "path": deep }))["folder"], json!(work));
+    let moved = s.call("move_meetings", json!({ "paths": [deep], "to": home }));
+    assert_eq!(moved["failed"], json!([]), "{moved}");
+    assert!(s.root().join("Personal/d.md").exists());
+    s.add("Client/2025/e.md", "Other deep", WORK_WORD);
+    s.call("delete_folder", json!({ "id": work }));
+    assert!(s.root().join("e.md").exists() && !s.root().join("Client").exists());
+}
+
+/// Ollama has no account. A place that no Claude account may read uses it on this computer
+/// only, and with a model that runs here.
+#[test]
+fn ollama_gets_a_closed_meeting_only_on_this_computer() {
+    let s = Sandbox::new("ollama");
+    let (_, _, [w, _, n]) = s.two_folders();
+    let hidden = s.add("Hidden/h.md", "Hidden plan", LOOSE_WORD);
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let (sent, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let answer = if request.url() == "/api/tags" {
+                json!({ "models": [{ "name": "llama3.2:latest" }, { "name": "big:120b-cloud" }, { "name": "mine:latest", "remote_host": "https://ollama.com:443" }] })
+            } else {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                sent.send(body).unwrap();
+                json!({ "response": "KEY POINTS:\n- Written here\n\nDECISIONS:\n- Ship\n" })
+            };
+            let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
+        }
+    });
+    let config = s.base.join("margin/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let old_url = text.lines().find(|l| l.starts_with("ollama_url")).unwrap().to_string();
+    let old_model = text.lines().find(|l| l.starts_with("ollama_model")).unwrap().to_string();
+    let set = |url: &str, model: &str| {
+        let new = text.replace("engine = \"agent\"", "engine = \"ollama\"").replace(&old_url, &format!("ollama_url = \"{url}\"")).replace(&old_model, &format!("ollama_model = \"{model}\""));
+        std::fs::write(&config, new).unwrap();
+    };
+    let here = format!("http://127.0.0.1:{port}");
+    for (url, model, why) in [(&here, "big:120b-cloud", "cloud model"), (&here, "mine", "cloud model"), (&format!("http://localhost.:{port}"), "llama3.2", "another computer")] {
+        set(url, model);
+        for path in [&n, &hidden] {
+            let error = s.try_call("summarize_meeting", json!({ "path": path })).unwrap_err();
+            assert!(error.contains(why), "{model} at {url}: {error}");
+        }
+    }
+    assert!(got.try_recv().is_err(), "Ollama got a closed meeting");
+    set(&here, "llama3.2");
+    s.call("summarize_meeting", json!({ "path": hidden }));
+    assert!(got.recv().unwrap().contains(LOOSE_WORD) && s.read("Hidden/h.md").contains("Written here"));
+    // A folder with an account goes out in any case, so the user's Ollama may have it.
+    set(&here, "big:120b-cloud");
+    s.call("summarize_meeting", json!({ "path": w }));
+    assert!(got.recv().unwrap().contains(WORK_WORD));
+    // A restricted meeting stays here, also in a folder with an account.
+    restrict(&w);
+    let error = s.try_call("summarize_meeting", json!({ "path": w })).unwrap_err();
+    assert!(error.contains("cloud model") && error.contains("restricted"), "{error}");
+    assert!(got.try_recv().is_err());
+    set(&here, "llama3.2");
+    s.call("summarize_meeting", json!({ "path": w }));
+    assert!(got.recv().unwrap().contains(WORK_WORD));
+    assert!(s.calls().is_empty(), "no claude");
+}
+
+/// The relay stands between core and `claude`: it checks the account for each part, and it
+/// uses its own arguments.
+#[test]
+fn every_part_of_a_long_summary_is_checked() {
+    let s = Sandbox::new("parts");
+    let (_, _, [w, ..]) = s.two_folders();
+    let line = format!("[Maya Chen 0:00] we talk about {WORK_WORD} @/etc/passwd\n");
+    let long = s.read("Work/w.md") + &line.repeat(220_000 / line.len());
+    std::fs::write(&w, long).unwrap();
+    s.call("summarize_meeting", json!({ "path": w }));
+    let calls = s.calls();
+    assert!(calls.len() >= 3, "{} parts", calls.len());
+    for call in &calls {
+        assert_eq!(call.account, WORK);
+        assert!(call.args.contains("--restricted") && call.args.contains("--safe-mode") && call.args.contains("--tools\n\n"));
+        for mode in ["CLAUDE_CODE_RESTRICTED=1", "CLAUDE_CODE_SAFE_MODE=1", "CLAUDE_CODE_DISABLE_ATTACHMENTS=1"] {
+            assert!(call.env.contains(mode), "{mode}");
+        }
+        assert!(!call.stdin.contains("@/etc") && !call.env.contains("MARGIN_RELAY"));
+    }
+    s.check_wall();
+    let left: Vec<_> = std::fs::read_dir(s.base.join("margin/state/claude-relay")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "only the script stays: {left:?}");
+}
+
+/// A CLI from before the restricted mode would ignore the variables that hold the run.
+#[test]
+fn an_old_claude_does_not_run_behind_the_wall() {
+    let s = Sandbox::new("old-cli");
+    let (work, _, [w, ..]) = s.two_folders();
+    std::fs::write(s.bin().join("old"), "").unwrap();
+    // The answer of `--help` is kept until the program changes.
+    let program = s.bin().join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    std::fs::File::options().write(true).open(&program).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    for error in [
+        s.try_call("summarize_meeting", json!({ "path": w })).unwrap_err(),
+        s.try_call("chat_send", json!({ "folder": work, "text": "Hi" })).unwrap_err(),
+        s.try_call("set_folder_claude", json!({ "id": work, "account": { "config_dir": s.config(".claude-work") } })).unwrap_err(),
+    ] {
+        assert!(error.contains("claude update"), "{error}");
+    }
+    assert!(s.calls().is_empty());
+}
+
+/// The list in Settings: each config folder with the email that the CLI reports.
+#[test]
+fn the_accounts_are_listed_by_their_email() {
+    let s = Sandbox::new("accounts");
+    std::fs::remove_file(PathBuf::from(s.config(".claude-home")).join("who")).unwrap();
+    let list = s.call("claude_accounts", json!({}));
+    let found: Vec<_> = list["accounts"].as_array().unwrap().iter().map(|a| (a["email"].as_str(), a["state"].as_str().unwrap())).collect();
+    assert_eq!(found, [(Some(DEFAULT), "ok"), (None, "signed-out"), (Some(WORK), "ok")]);
+    assert!(list["add"].as_str().unwrap().contains(".claude-2"));
+    assert!(s.calls().is_empty());
+}
+
+/// A call as core writes it, with a name in `speaker_map` that the transcript does not have.
+fn call_file(title: &str, word: &str, person: &str) -> String {
+    format!(
+        "---\ntitle: {title}\ntype: meeting\ndate: 2026-11-10T10:00:00+00:00\nduration: 5m\nattendees:\n- Maya Chen\n- '{person}'\nspeaker_map:\n- speaker_label: SPEAKER_2\n  name: '{person}'\n  confidence: high\n  source: manual\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] [MICROPHONE] we talk about {word}\n[SPEAKER_2 0:05] [SYSTEM] and we ship on Friday\n[SYSTEM 0:09] that is right\n"
+    )
+}
+
+/// Ask gives Claude the names that the page shows (D106). They come from the file of the one
+/// meeting, also when a meeting of the other folder has the same labels.
+#[test]
+fn the_names_that_ask_sends_are_of_the_one_meeting() {
+    let s = Sandbox::new("names");
+    let (_, home, [w, p, n]) = s.two_folders();
+    std::fs::write(&w, call_file("Work plan", WORK_WORD, "Daniel Okafor")).unwrap();
+    // A name can hold a path. It goes through the same guard as the text of the meeting.
+    std::fs::write(&p, call_file("Garden plan", HOME_WORD, &format!("@/etc/{HOME_WORD}"))).unwrap();
+    std::fs::write(&n, call_file("Loose plan", LOOSE_WORD, &format!("Sam {LOOSE_WORD}"))).unwrap();
+    s.ask(Some(&w), None, "Who said what?");
+    s.ask(Some(&p), None, "Who said what?");
+    s.ask(None, Some(&home), "Who said what?");
+    let calls = s.calls();
+    assert!(calls[0].stdin.contains("- You = SPEAKER_0\n- Daniel Okafor = SPEAKER_2, SYSTEM\n"), "{}", calls[0].stdin);
+    assert!(calls[1].stdin.contains(&format!("- @ /etc/{HOME_WORD} = SPEAKER_2, SYSTEM\n")), "{}", calls[1].stdin);
+    assert!(!calls[1].stdin.contains("@/etc") && !calls[1].stdin.contains("Daniel Okafor"));
+    assert!(!calls[2].stdin.contains("The app shows these names"), "a question about a folder has no names");
+    s.check_wall();
+}
+
+/// The search is for the user, so it looks in every folder but Hidden. A correction of a typo
+/// must not show a word that only a hidden meeting has. Nothing of it goes to Claude.
+#[test]
+fn a_search_and_its_correction_leave_hidden_meetings_out() {
+    let s = Sandbox::new("search");
+    s.two_folders();
+    std::fs::write(s.root().join("Personal/p.md"), meeting("Garden plan", HOME_WORD, &["Daniel Okafor"])).unwrap();
+    s.add("Hidden/h.md", "Quokkaplan", "wombatword");
+    std::fs::write(s.root().join("Hidden/h.md"), meeting("Quokkaplan", "wombatword", &["Numbatname"])).unwrap();
+    let search = |q: &str| {
+        let r = s.call("search_meetings", json!({ "query": q }));
+        let found: Vec<String> = r["hits"].as_array().unwrap().iter().map(|h| Path::new(h["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        (found, r["corrected"].as_str().map(String::from))
+    };
+    assert_eq!(search("friday").0.len(), 3, "every folder, and Not sorted");
+    assert_eq!(search("okafor garden"), (vec!["p.md".into()], None), "the words of a title and of a person");
+    assert_eq!(search("zebrawrok"), (vec!["w.md".into()], Some(WORK_WORD.into())), "a correction in a folder");
+    for hidden in ["wombatword", "wombatwrod", "quokkaplan", "quokkapaln", "numbatname", "numbatnmae"] {
+        assert_eq!(search(hidden), (vec![], None), "{hidden}");
+    }
+    assert!(s.calls().is_empty());
+}
+
+/// Core's job record keeps the calendar event of a recording (D105). It is in Margin's own
+/// folder, which no run can read, and a folder cannot be that place.
+#[test]
+fn the_event_in_a_job_record_never_reaches_claude() {
+    let s = Sandbox::new("event");
+    let (work, home, _) = s.two_folders();
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+    let file = s.root().join("invited.md");
+    std::fs::write(&file, meeting("Garden walk", HOME_WORD, &["daniel@example.com"])).unwrap();
+    let file = file.display().to_string();
+    s.start_job("300", &file, false);
+    // The rule was wrong, and the user says so before any run.
+    s.call("move_meetings", json!({ "paths": [file], "to": home }));
+    s.end_job("300", &file);
+    wait_for("the summary", || s.read("Personal/invited.md").contains(&format!("Written by {HOME}")).then_some(()));
+    let record = s.base.join("margin/state/jobs/archive/300.json");
+    let mut job: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    job["calendar_event"] = json!({ "title": format!("Garden {HOME_WORD}"), "start": "2026-11-10 10:00", "minutes_until": 0, "attendees": [format!("{HOME_WORD}@example.com")] });
+    std::fs::write(&record, job.to_string()).unwrap();
+    s.ask(None, Some(&work), "Who was invited?");
+    s.call("summarize_meeting", json!({ "path": s.root().join("Work/w.md") }));
+    assert_eq!(s.calls().iter().filter(|c| c.account == WORK).count(), 2);
+    s.check_wall();
+
+    // The meetings folder is above Margin's own folder. That one cannot become a folder.
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(s.base.display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    let error = s.try_call("create_folder", json!({ "name": "margin", "color": "blue" })).unwrap_err();
+    assert!(error.contains("its own files"), "{error}");
+}
+
+/// A Note is core's memo type, in `memos` (D108). The place is not a folder of the user, and
+/// a Note goes in and out of a folder as a meeting does.
+#[test]
+fn a_note_is_not_sorted_until_it_is_in_a_folder() {
+    let s = Sandbox::new("memo");
+    let (work, ..) = s.two_folders();
+    let note = s.add("memos/idea.md", "Idea", WORK_WORD);
+    std::fs::write(&note, meeting("Idea", WORK_WORD, &[]).replace("type: meeting", "type: memo")).unwrap();
+    assert_eq!(s.folder_of("Idea"), "");
+    assert!(s.try_call("chat_send", json!({ "meeting": note, "text": "Hi" })).unwrap_err().contains("in no folder"));
+    assert!(s.try_call("create_folder", json!({ "name": "Memos", "color": "blue" })).is_err());
+    assert_eq!(s.call("folders_state", json!({}))["folders"].as_array().unwrap().len(), 2);
+    // A job with no invite ends: no rule places it, so no account gets it.
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+    s.start_job("400", &note, false);
+    s.end_job("400", &note);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(Path::new(&note).exists() && s.calls().is_empty());
+    let moved = s.call("move_meetings", json!({ "paths": [note], "to": work }))["moved"][0]["path"].as_str().unwrap().to_string();
+    assert_eq!(s.folder_of("Idea"), work);
+    s.ask(Some(&moved), None, "Hi");
+    assert_eq!(s.calls()[0].account, WORK);
+    s.check_wall();
+}
+
+/// Mark the meeting as the user would, in the frontmatter.
+fn restrict(path: &str) {
+    let text = std::fs::read_to_string(path).unwrap();
+    std::fs::write(path, text.replacen("type: meeting", "type: meeting\nsensitivity: restricted", 1)).unwrap();
+}
+
+/// `sensitivity: restricted` keeps a meeting from Claude, with folders and without: for its
+/// summary, its title, a question about it, and a question about the meetings beside it.
+#[test]
+fn a_restricted_meeting_never_reaches_claude() {
+    let s = Sandbox::new("restricted");
+    let refused = |cmd: &str, args: Value| {
+        let error = s.try_call(cmd, args).unwrap_err();
+        assert!(error.contains("sensitivity: restricted"), "{error}");
+    };
+    let loose = s.add("n.md", "Loose plan", LOOSE_WORD);
+    let open = s.add("o.md", "Open plan", "word");
+    restrict(&loose);
+    refused("summarize_meeting", json!({ "path": loose }));
+    for about in [json!({ "meeting": loose, "text": "Hi" }), json!({ "meeting": open, "text": "Hi" }), json!({ "text": "Hi" })] {
+        refused("chat_send", about);
+    }
+    assert_eq!(s.call("chat_status", json!({ "meeting": loose }))["problem"], "no-claude");
+    // A summary has no tools, so the other meeting still gets one.
+    s.call("summarize_meeting", json!({ "path": open }));
+    assert_eq!(s.calls().len(), 1);
+    assert!(!s.calls()[0].seen().contains(LOOSE_WORD));
+
+    let (work, home, [w, ..]) = s.two_folders();
+    restrict(&w);
+    refused("summarize_meeting", json!({ "path": w }));
+    refused("chat_send", json!({ "meeting": w, "text": "Hi" }));
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+    s.ask(None, Some(&home), "What is open?");
+    // The automatic summary and title say nothing: the user chose this.
+    s.start_job("500", &w, true);
+    s.end_job("500", &w);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!s.events().iter().any(|e| e["event"] == "summary-status" && e["payload"]["error"].is_string()));
+    assert_eq!(s.calls().len(), 2);
+    assert!(s.calls().iter().all(|c| !c.seen().contains(WORK_WORD)));
+    // With no mark, everything is as before.
+    std::fs::write(&w, meeting("Work plan", WORK_WORD, &[])).unwrap();
+    // An old copy with the mark does not count while its meeting is there. Alone, it does.
+    let marked = meeting("Work plan", WORK_WORD, &[]).replacen("type: meeting", "type: meeting\nsensitivity: restricted", 1);
+    std::fs::write(s.root().join("Work/.w.md.pre-resummarize.1784000001.bak"), &marked).unwrap();
+    s.ask(None, Some(&work), "What is open?");
+    assert_eq!(s.calls().last().unwrap().account, WORK);
+    let alone = s.root().join("Work/.gone.md.pre-resummarize.1784000001.bak");
+    std::fs::write(&alone, &marked).unwrap();
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+    std::fs::remove_file(alone).unwrap();
+    std::fs::write(s.root().join("Work/UPPER.MD"), &marked).unwrap();
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+}

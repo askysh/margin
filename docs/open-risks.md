@@ -96,6 +96,32 @@ The state column uses only what the decisions, the issue texts and the field log
 | D53 | Not checked: VoiceOver, reduced motion, a second display and a real call app. | Open. |
 | D54 | Screen-share hiding: not checked for the recording chip, macOS 14 and 15, and a real call app. | Open. |
 
+## Folders and Claude accounts
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D107 | Not tested: a real sign-in. The tests use a stand-in for `claude`. The names `email`, `orgId` and `orgName` in `claude auth status --json` are not in the documentation of Claude Code. A sign-in with no `email` stops with a message. | Open. Check with two real accounts, on macOS and on Windows. |
+| D107 | Not tested: the rules with a real calendar. `calendar-people.swift` compiles and links on macOS 26 (GitHub runner, 24 December 2026). No test reads a calendar with it. | Open. Try an invite from each folder on a Mac. |
+| D107 | A stop of a running summary on a Mac finds the child processes with `pgrep`, because core gives `claude` its own process group. | Tested with the stand-in on macOS 26 (GitHub runner, 24 December 2026, both wall suites five times). Not tested with the real `claude`. |
+| D107 | The limit to one folder is the restricted mode and the permission system of Claude Code (D27), not the operating system. A bug there could let a run read more. | Known. The run has no write tool and no shell. `sandbox-exec` on macOS could add a second limit. |
+| D107 | The first folder is refused while a summary is written or a job waits. A summary from before the wall could still send its next part. | Closed. `the_first_folder_stops_a_summary_that_still_sends` in `tests/wall_attacks.rs`. |
+| D107 | The account is checked before each part of a summary and before each question in Ask. A sign-in that changes in the time between the check and the start of `claude` (well under a second) is not seen. | Open. The CLI has no way to say "run only as this account". |
+| D107 | One answer in Ask can take minutes, and `claude` reads its sign-in itself. If the user signs in with another account in that config folder during the answer, the rest can go to the new account. | Open. Margin cannot see it inside a run. |
+| D107 | Ollama on this computer can be something else behind the same address, such as a tunnel or a proxy program that sends the text on. Margin checks the address, the proxy variables and what Ollama says about the model. | Known. |
+| D107 | A folder with an account may use an Ollama on another computer, or a cloud model of Ollama, if the user set that. | Known. Settings names a cloud model. An address on another computer is only in `config.toml`. |
+| D107 | With folders, `[hooks] post_record` and core's knowledge base do not run. | Known cost. Only a hand-edited config has them. |
+| D107 | Not tested: a second start of the app on a Mac, and an update that starts the new Margin while the old one ends. The new one waits up to 5 s for the lock. | Partly settled. On Windows a second start shows the first window, a start at login stays quiet, and a killed Margin frees the lock (24 December 2026, debug build). |
+| D107 | A disk with no file locks (some network drives) has only the locks inside one process. | Known. The data folder is on the local disk by default. |
+| D107 | A rule can be wrong: core matches a recording to an event by time. A private call during a work meeting can go to the work folder, and its summary then goes to that account. | Known. Two events of two folders at the same time give Not sorted. One event does not. A move stops the summary, but it cannot take back what was sent. |
+| D107 | A meeting that was in a folder when Claude read it stays in the history of that account, on this computer and at Anthropic. | Known. A move ends the Ask conversations of the folder, so Margin does not send it again. |
+| D107 | Your name, the vocabulary and the summary instructions from Settings are the same for every account. | Known. They hold no meeting text. |
+| D107 | The folders and the wall are on one computer. Someone who deletes both `folders.json` and `state/wall` opens it again. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
+| D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
+| D107 | The saved voices are one list for all folders. A voice match can write the name of a person from one folder into a meeting of another folder, and the account of that folder then reads the name. | Known. The name is there because Margin heard that voice in the meeting. A wrong match gives a wrong name. |
+| D107 | The start of the event in the job record chooses between two events with one title. | Tested with made-up events on Windows. Not tested with a real calendar. |
+| D107 | *Delete folder* leaves files that Margin does not list, such as the `.trash` of Obsidian, in the directory. A new folder with that name takes them. | Known. It starts with No Claude. |
+| D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
+
 ## Windows
 
 | Decision | Risk or open measurement | State today |
@@ -112,6 +138,26 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+
+## Claude reads a folder (MCP)
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D113 | Not tested: a real Claude Code and a real Claude Desktop. The tests use a stand-in for `claude`, made-up config files and the MCP Inspector. | Open. The owner's three steps check it. |
+| D113 | The folders limit this server, not the computer. A program that runs as you, such as a Claude Code session that may run commands or read files, can read the meeting files itself, or start the server with an id that it found. | Known. |
+| D113 | Margin cannot see which account Claude Desktop uses. Whoever is signed in there can read the folder. | Known. The window says so, and the user confirms. |
+| D113 | With Claude Code, a later sign-in with another account is seen only in the field `oauthAccount` of `.claude.json`, which is not documented. If a new version of Claude Code drops it, the new account can read the folder. | Open. |
+| D113 | A copy of the entry is found only in the Claude Code configs that Margin knows: the default one, `~/.claude-*`, and the ones of folders and Settings. A copy in another config folder, in a project's `.mcp.json`, in a plugin or in another MCP program is not found. | Known. |
+| D113 | The text of a meeting is what people said, and it can hold instructions to Claude. The server cannot change anything, but the Claude session can have tools that can. | Known. The server tells Claude not to follow such text. |
+| D113 | What Claude read stays in the history of that program and account, on this computer and at Anthropic. *Disconnect* does not take it back. | Known. |
+| D113 | On a Mac, a meetings folder in Documents, Desktop or iCloud Drive can make macOS ask for access for the Claude program that started the server. | Open. Not seen yet. |
+| D113 | Claude Code can pass `CLAUDE_CONFIG_DIR` to the server. The server refuses another folder when it sees one. It is not known if Claude Code passes it. | Open. |
+| D113 | Windows: the path of the Claude Desktop config of its Store version was not tested. | Open. The server, the entries and the hard-link check are tested there with a stand-in (24 December 2026, debug build). |
+| D113 | Claude Desktop can save its settings between Margin's last look at the file and the rename. That save is lost. | Known. The window is short, because Margin looks right before the rename. It was not measured. Quit Claude Desktop first to be sure. |
+| D113 | An old copy of the whole Margin folder brings back old connections, because it also has the old list of dead ids. | Known. `folders.json` alone does not. |
+| D113 | A meeting that gets `sensitivity: restricted` while Claude reads it, or after that, was already sent. Without folders, a meeting that core transcribes again can go to Claude for its speaker names. | Known. |
+| D113 | The Microsoft Store build shows no *Connect Claude* button. It needs an app execution alias, which is not tested. | Open. |
+| D113 | An old `minutes` entry is found only in the Claude Code configs and Claude Desktop, by its name or its command. | Known. |
 
 ## The logo
 

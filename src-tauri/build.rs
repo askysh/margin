@@ -75,23 +75,27 @@ fn build_calendar_helper() {
     assert!(status.success(), "swiftc failed for {}", source.display());
 }
 
-/// Compiles `calendar/calendar-access.swift` to a static library and links it, with EventKit.
+/// Compiles the two files in `calendar/` to one static library and links it, with EventKit.
 /// Settings calls `margin_request_calendar_access` (calendar_access.rs) so that the macOS
-/// prompt comes from Margin, in the foreground.
+/// prompt comes from Margin, in the foreground. The folder rules call `margin_events_near`
+/// (calendar_people.rs).
 fn build_calendar_access_bridge() {
-    let source = "calendar/calendar-access.swift";
-    println!("cargo:rerun-if-changed={source}");
+    let sources = ["calendar/calendar-access.swift", "calendar/calendar-people.swift"];
+    for source in sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
     let target = std::env::var("TARGET").expect("TARGET");
     let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     let status = std::process::Command::new("xcrun")
-        .args(["swiftc", "-parse-as-library", "-O", "-emit-library", "-static"])
+        .args(["swiftc", "-parse-as-library", "-O", "-whole-module-optimization", "-emit-library", "-static"])
+        .args(["-module-name", "MarginCalendar"])
         .args(["-target", &format!("{}-apple-macos14.4", swift_arch(&target))])
-        .arg(source)
+        .args(sources)
         .arg("-o")
         .arg(out_dir.join("libmargin_calendar_access.a"))
         .status()
         .expect("run xcrun swiftc for the Calendar access bridge");
-    assert!(status.success(), "swiftc failed for {source}");
+    assert!(status.success(), "swiftc failed for {sources:?}");
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=margin_calendar_access");
     println!("cargo:rustc-link-lib=framework=EventKit");

@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
-import { copyText } from "../util";
 import { Logo } from "./Logo";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import { restart, useUpdateStatus } from "./Updates";
+import { NOT_ON_THE_WEB, OldEntries } from "./ConnectClaude";
+import { useFolders } from "./Folders";
 import type { SettingsView } from "./Settings";
-import { APP_NAME, DEVICE, hasSystemAudioPermission, keys, OS_NAME } from "../platform";
+import { APP_NAME, DEVICE, hasSystemAudioPermission, OS_NAME } from "../platform";
 
 export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
   const forget = async (slug: string, name: string) => {
@@ -81,19 +82,18 @@ export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
   );
 }
 
-export function IntegrationsSection({ mcp, notify }: SettingsView) {
-  const copy = async () => notify((await copyText(mcp)) ? "Copied." : `Couldn't copy. Select the text and press ${keys("⌘C", "Ctrl+C")}.`);
+export function IntegrationsSection({ notify }: SettingsView) {
+  const { folders } = useFolders();
+  const how = folders.length > 0
+    ? "Open the settings of a folder (the ⋯ beside its name) and choose Connect Claude. Claude can then read that folder, and no other."
+    : "Make a folder and give it a Claude account. Then choose Connect Claude in its settings. Claude can read that folder, and no other.";
   return (
     <>
       <SectionHead title="Integrations" about="Use your meetings from other apps." />
-      <Card title="Use your meetings in Claude">
-        <Row title="Minutes MCP server" help="Add this to your Claude Desktop or Claude Code MCP config to search and read your meetings from Claude. It uses the open-source Minutes MCP server.">
-          <button className="btn btn-quiet" onClick={copy}>Copy</button>
-        </Row>
-        <div className="set-pad">
-          <pre className="code">{mcp}</pre>
-        </div>
+      <Card title="Use your meetings in Claude" note={NOT_ON_THE_WEB}>
+        <Row title="Connect Claude to a folder" help={how} />
       </Card>
+      <OldEntries notify={notify} />
     </>
   );
 }

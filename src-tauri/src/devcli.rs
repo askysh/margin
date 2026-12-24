@@ -79,7 +79,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             eprintln!("queued job {}", job.id);
             crate::hinttitle::settle(&job.id, &cfg, false);
             let t = std::time::Instant::now();
-            minutes_core::jobs::process_pending_jobs(&cfg, |j| {
+            minutes_core::jobs::process_pending_jobs(&crate::processing::worker_config(cfg), |j| {
                 eprintln!("  {:>7.1}s {:?} {:?}", t.elapsed().as_secs_f32(), j.state, j.stage)
             })
             .map_err(|e| e.to_string())?;
@@ -285,16 +285,16 @@ fn ask(args: &[String]) -> Result<(), String> {
             _ => {}
         }
     }));
-    eprintln!("{}", serde_json::to_string(&crate::chat::readiness()).unwrap());
+    eprintln!("{}", serde_json::to_string(&crate::chat::readiness(crate::chat::About::of(meeting.as_deref(), None))).unwrap());
     for q in questions {
         *shown.lock().unwrap() = (0, None, 0);
         eprintln!("\n> {q}");
         let start = std::time::Instant::now();
-        crate::chat::send(meeting.as_deref(), q)?;
-        while crate::chat::load(meeting.as_deref()).running {
+        crate::chat::send(crate::chat::About::of(meeting.as_deref(), None), q)?;
+        while crate::chat::load(crate::chat::About::of(meeting.as_deref(), None)).running {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let thread = crate::chat::load(meeting.as_deref());
+        let thread = crate::chat::load(crate::chat::About::of(meeting.as_deref(), None));
         let last = thread.messages.last().ok_or("no answer")?;
         let (_, first, updates) = *shown.lock().unwrap();
         let first_text = first.map(|t| (t - start).as_secs_f32());

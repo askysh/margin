@@ -411,3 +411,33 @@ names.
   offset). It still tells a second recorder that the file is in use, and reads work.
 - **Workaround:** `src-tauri/src/growing.rs` reads through a mapped view, which such a lock
   does not stop.
+## 30. The engine "none" still sends the transcript to the agent CLI
+
+- **Where:** `map_speakers_with_pre_egress` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** with `summarization.engine = "none"`, core calls
+  `run_speaker_mapping_via_agent`. It starts `agent_command` (default `claude`) with the
+  attendees and the first 3000 characters of the transcript. A user who turned summaries
+  off does not expect that.
+- **Patch:** return no mapping when the engine is "none", or add
+  `speaker_mapping = "off" | "engine" | "agent"` to `[summarization]`, with "engine" as the
+  default.
+- **Workaround:** `worker_config` in `src-tauri/src/processing.rs` sets `agent_command` to a
+  path that does not exist (D107).
+
+## 31. The addresses of the invited people
+
+- **Where:** `scripts/calendar-events.swift` and `CalendarEvent` in
+  `crates/core/src/calendar.rs`.
+- **Problem:** the helper gives the names of the attendees, not their email addresses. A
+  rule such as "`@example.com` goes to Work" needs the address.
+- **Patch:** add `attendee_emails: Vec<String>` to the event, from `EKParticipant.url` when
+  it is a `mailto:` link, with the organizer.
+- **Workaround:** `src-tauri/calendar/calendar-people.swift` reads them in Margin (D107).
+
+## 32. Check the caller's authority before each agent call
+
+- **Where:** `summarize_agent_with_runner` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** a long transcript goes to the agent CLI in parts. A caller that must know who
+  is signed in can check only before the first part.
+- **Patch:** a `pre_egress` callback before each call, as `map_speakers_with_pre_egress` has.
+- **Workaround:** a script stands in for the CLI and checks each time (`claude_job.rs`, D107).

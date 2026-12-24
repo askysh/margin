@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
 import { Sidebar } from "./components/Sidebar";
+import { FoldersProvider } from "./components/Folders";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
 import { ProcessingView } from "./components/ProcessingView";
@@ -26,7 +27,8 @@ export type Selection =
   | { type: "home" }
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
-  | { type: "meeting"; path: string; jobId?: string };
+  /** `view` keeps the open view, with notes that are being typed, when the file moves. */
+  | { type: "meeting"; path: string; jobId?: string; view?: string };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -148,6 +150,10 @@ export default function App() {
         const sel = selectionRef.current;
         const following = (sel.type === "processing" || sel.type === "meeting") && sel.jobId === job_id;
         if (following && !(sel.type === "meeting" && sel.path === path)) setSelection({ type: "meeting", path, jobId: job_id });
+      }),
+      on<{ from: string; to: string }>("meeting-moved", ({ from, to }) => {
+        setSelection((s) => (s.type === "meeting" && s.path === from ? { ...s, path: to, view: s.view ?? s.path } : s));
+        refreshMeetings();
       }),
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
@@ -316,6 +322,7 @@ export default function App() {
 
   return (
     <OneColumnContext.Provider value={oneColumn}>
+    <FoldersProvider meetings={meetings} refresh={refreshMeetings} notify={notify}>
     <div className={shellClass}>
       {!settings && (
         <button
@@ -440,7 +447,7 @@ export default function App() {
           )}
           {selection.type === "meeting" && (
             <MeetingView
-              key={selection.path}
+              key={selection.view ?? selection.path}
               path={selection.path}
               notify={notify}
               onChanged={refreshMeetings}
@@ -461,7 +468,7 @@ export default function App() {
             />
           )}
           <AskPanel
-            meeting={openMeeting ? { path: openMeeting.path, title: openMeeting.title } : null}
+            meeting={openMeeting ? { path: openMeeting.path, title: openMeeting.title, folder: openMeeting.folder } : null}
             scope={askScope}
             onScope={setAskScope}
             onOpenMeeting={(path) => setSelection({ type: "meeting", path })}
@@ -498,6 +505,7 @@ export default function App() {
         onSidebar={() => !settings && toggleSidebar()}
       />
     </div>
+    </FoldersProvider>
     </OneColumnContext.Provider>
   );
 }
