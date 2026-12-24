@@ -66,7 +66,7 @@ pub fn install_panic_hook() {
 
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
-    let cfg = worker_config(corecfg::load(), crate::folders::load().started);
+    let cfg = worker_config(corecfg::load());
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
@@ -106,7 +106,13 @@ pub fn run_worker_mode() -> i32 {
 /// names (`run_speaker_mapping_via_agent`). In the worker the meeting has no folder yet, so
 /// with folders no account may see it (D107). Without folders, this stays only for a user who
 /// chose Claude for summaries: "No summaries" and Ollama promise that nothing goes to Claude.
-fn worker_config(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
+///
+/// Every caller of core's queue uses this, also the developer CLI.
+pub fn worker_config(cfg: minutes_core::config::Config) -> minutes_core::config::Config {
+    worker_config_with(cfg, crate::folders::load().started)
+}
+
+fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
     if folders || cfg.summarization.engine != "agent" {
         // A full path that does not exist: core looks for nothing else, and the start fails.
         cfg.summarization.agent_command = paths::state_dir().join("no-claude-here").join("none").display().to_string();
@@ -661,21 +667,33 @@ mod tests {
         cfg.summarization.agent_command = "/usr/local/bin/claude".into();
         cfg.hooks.post_record = Some("upload.sh".into());
         cfg.knowledge.enabled = true;
-        let open = worker_config(cfg.clone(), false);
+        let open = worker_config_with(cfg.clone(), false);
         assert!(open.hooks.post_record.is_some() && open.knowledge.enabled, "as before folders");
-        let wall = worker_config(cfg.clone(), true);
+        let wall = worker_config_with(cfg.clone(), true);
         assert!(wall.hooks.post_record.is_none() && !wall.knowledge.enabled);
         assert_eq!((open.summarization.engine.as_str(), open.summarization.agent_command.as_str()), ("none", "/usr/local/bin/claude"), "as before folders");
         let mut off = cfg.clone();
         off.summarization.engine = "none".into();
         let mut ollama = cfg.clone();
         ollama.summarization.engine = "ollama".into();
-        for closed in [worker_config(cfg, true), worker_config(off, false), worker_config(ollama, false)] {
+        for closed in [worker_config_with(cfg, true), worker_config_with(off, false), worker_config_with(ollama, false)] {
             assert_eq!(closed.summarization.engine, "none");
             let program = Path::new(&closed.summarization.agent_command);
             assert!(program.is_absolute() && !program.exists(), "{program:?}");
             let names = minutes_core::summarize::map_speakers("[SPEAKER_1 0:00] hi, Daniel here", &["Daniel Okafor".into()], &closed, None);
             assert!(names.is_empty());
+        }
+    }
+
+    /// Whoever runs core's queue takes the config of the worker. The developer CLI did not.
+    #[test]
+    fn every_run_of_the_queue_has_the_config_of_the_worker() {
+        for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten().filter(|e| e.path().is_file()) {
+            let text = std::fs::read_to_string(entry.path()).unwrap().replace("\r\n", "\n");
+            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+            let runs = code.lines().filter(|l| l.contains("process_pending_jobs(") && !l.trim_start().starts_with("//")).count();
+            let configs = code.matches("worker_config(").count() - code.matches("fn worker_config(").count();
+            assert!(configs >= runs, "{:?} runs the queue with another config", entry.file_name());
         }
     }
 

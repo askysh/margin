@@ -987,8 +987,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         checkpoint.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    let mut worker_cfg = cfg.clone();
-    worker_cfg.summarization.engine = "none".into();
+    let worker_cfg = crate::processing::worker_config(cfg.clone());
     let mut transcript_ready = None;
     jobs::process_pending_jobs(&worker_cfg, |j| {
         eprintln!("  {:>7.1}s {:?}", stop.elapsed().as_secs_f32(), j.state);
