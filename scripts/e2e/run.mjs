@@ -372,6 +372,8 @@ await check("summaries step: none preselected and saved", async () => {
 });
 await check("calendar step: nothing is added, the QA bridge refuses the calendars of the Mac, and Return goes on (D67, D118)", async () => {
   await page.getByText(/It never records by itself/).waitFor();
+  const rows = await page.locator(".ob-steps li").evaluateAll((all) => new Set(all.map((li) => li.offsetTop)).size);
+  assert(rows === 1, `the names of the steps take ${rows} lines`);
   if (!windows) {
     // The bridge never asks for Calendars access.
     await button("Add from this Mac").click();
