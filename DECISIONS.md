@@ -2294,7 +2294,9 @@ decision says what differs from the pull request.
   speech, large-v3-turbo), a piece took 3.5 to 8.8 s of compute, 4.4 s at the median. So 20 s
   is more than twice the longest one. The limit only ends a wait for a call that hangs or
   runs very slowly. Then the job is queued without that piece, and the worker waits for the
-  lock. Core's watchdog ends a call with no progress after 20 minutes.
+  lock. Core's watchdog ends a call with no progress after 20 minutes. The worker waits 25
+  minutes at most. After that the app hangs where no watchdog helps, so the worker goes on
+  without the lock: a second copy of the model is better than a meeting that never comes.
 - The lock: `state/model.lock` and `state/model.want` (`modellock.rs`), advisory file locks.
   The system frees them when a process ends, so a crash or a Quit needs no cleanup.
 - Who goes first: the worker. The person waits for it, and rolling transcription only saves

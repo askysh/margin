@@ -19,9 +19,14 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const MODEL: &str = "model.lock";
 const WANT: &str = "model.want";
+/// The worker waits at most this long. Core ends a Whisper call with no progress after 20
+/// minutes, so a longer wait means that the app hangs where nothing ends it. Without a limit,
+/// the meeting would then wait until the person quits Margin.
+const WORKER_WAIT: Duration = Duration::from_secs(25 * 60);
 
 /// Proof that this process may hold the model. Drop it only after the model is out of memory.
 pub struct Hold {
@@ -71,13 +76,27 @@ pub fn worker_wants(dir: &Path) -> bool {
     }
 }
 
-/// For the processing worker: waits until the model is free. A lock that fails is logged,
-/// and the worker goes on: the meeting matters more than the memory.
+/// For the processing worker: waits until the model is free. When a lock fails, or is not
+/// free after `WORKER_WAIT`, that is logged and the worker goes on: the meeting matters more
+/// than the memory.
 pub fn acquire_worker(dir: &Path) -> Hold {
+    acquire_worker_within(dir, WORKER_WAIT)
+}
+
+fn acquire_worker_within(dir: &Path, limit: Duration) -> Hold {
+    let until = Instant::now() + limit;
     let lock = |name| {
         let file = open(dir, name)?;
-        file.lock().map_err(|error| tracing::warn!(%error, "could not lock the model")).ok()?;
-        Some(file)
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(error) => {
+                    tracing::warn!(%error, name, "could not lock the model; the worker goes on without the lock");
+                    return None;
+                }
+            }
+        }
     };
     let want = lock(WANT);
     let model = lock(MODEL);
@@ -100,7 +119,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("margin-modellock-{name}-{}", std::process::id()));
@@ -148,6 +166,19 @@ mod tests {
         wait_until("the worker gets it", || got.load(Ordering::SeqCst));
         release.store(true, Ordering::SeqCst);
         worker.join().unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The app hangs with the model. The meeting must not wait for it without end.
+    #[test]
+    fn a_worker_goes_on_when_the_model_never_gets_free() {
+        let dir = temp_dir("hung");
+        let hung = try_rolling(&dir).expect("free");
+        let worker = acquire_worker_within(&dir, Duration::from_millis(300));
+        assert!(worker.model.is_none());
+        assert!(worker_wants(&dir), "rolling loads no new model while the worker runs");
+        drop((worker, hung));
+        assert!(try_rolling(&dir).is_some());
         std::fs::remove_dir_all(dir).ok();
     }
 

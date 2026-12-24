@@ -173,7 +173,8 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
 3. The rolling thread finishes its piece. Stop waits at most
    20 s. The thread drops the model, logs "rolling transcription released the model" and
    gives up the model lock. Its finished pieces become a transcript checkpoint. When the 20 s
-   end first, the job goes on without that piece, and the worker waits for the lock.
+   end first, the job goes on without that piece, and the worker waits for the lock, at most
+   25 minutes.
 4. The last live lines are read. A recording under one second is discarded.
 5. Core's `queue_live_capture_with_transcript_checkpoint` makes the job. It moves the
    audio to `state/jobs/<job>.wav` (and the stems), writes `state/jobs/<job>.json` and the

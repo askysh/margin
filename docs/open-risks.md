@@ -56,7 +56,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D105 | An event or an attendee that is added after the first piece is not in the meeting. | Open. Known cost. |
 | D114 | Peak memory and the wait were measured with synthetic speech, a simulated capture and the headless developer bridge (no window). Not measured on a real call, on battery or with a signed build. | Open. Measured on 2026-12-24 on a MacBook Air M4 (D114). |
 | D114 | A new recording gets no rolling pieces while the worker transcribes the last meeting. After a long meeting, the new one falls behind, and more audio is left at its Stop. | Open. Known cost. |
-| D114 | Two copies can still load: a `margin --dev` command that transcribes in its own process, the Minutes app or CLI (they do not take Margin's lock), a lock file that cannot be opened (the worker then goes on), and a worker of an older version that still runs after an update. | Open. Known. |
+| D114 | Two copies can still load: a `margin --dev` command that transcribes in its own process, the Minutes app or CLI (they do not take Margin's lock), a lock file that cannot be opened, or an app that hangs with the model for 25 minutes (the worker then goes on), and a worker of an older version that still runs after an update. | Open. Known. |
 | D114 | A piece that runs longer than 20 s at Stop is not waited for. The worker does its audio again after it gets the lock. | Open. Not seen: a piece is now one decode group. |
 | D114 | The model lock is not compiled or run on Windows. | Open. |
 
