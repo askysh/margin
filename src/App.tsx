@@ -461,7 +461,10 @@ export default function App() {
           )}
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (
             <Home
-              count={meetings.length}
+              meetings={meetings}
+              jobs={jobs}
+              onOpen={select}
+              calendar={!!boot.settings.calendar}
               outputDir={boot.settings.output_dir}
               orphanedDraft={boot.orphaned_draft}
               onDismissDraft={() => { api.discardOrphanedDraft(); setBoot({ ...boot, orphaned_draft: null }); }}

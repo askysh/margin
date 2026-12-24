@@ -273,6 +273,24 @@ button { cursor: default; }
 .page-home .download { margin: 0 0 22px; }
 .home-title { font-family: var(--f-note); font-variation-settings: "CASL" 1; font-weight: 640; font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 12px; }
 .home-body { font-size: 14.5px; line-height: 1.6; color: var(--ink-2); margin: 0 0 28px; }
+.home-today { font-size: 26px; margin-bottom: 14px; }
+.home-record { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 30px; }
+.home-section { margin-bottom: 28px; }
+.home-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.home-list > li { border-bottom: 1px solid var(--hair); }
+.home-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 7px 4px; text-align: left; font-size: 13.5px; }
+.home-open { border: none; background: none; color: var(--ink); cursor: default; }
+.home-open:hover, .home-open:focus-visible { background: var(--rule-wash); }
+.home-time { flex: none; min-width: 66px; color: var(--pencil); font-size: 12px; white-space: nowrap; }
+.home-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-length { flex: none; color: var(--pencil); font-size: 12px; }
+.home-folder { flex: none; display: inline-flex; }
+.home-state { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 56px; color: var(--pencil); font-size: 12px; white-space: nowrap; }
+.home-state.failed { color: var(--danger); }
+.home-event .btn { flex: none; }
+.home-calm { margin: 0; padding: 10px 4px; border-top: 1px solid var(--hair); color: var(--pencil); font-size: 13.5px; }
+@media (max-width: 559px) { .home-length { display: none; } }
+
 /* A line that a search result opened, marked for a moment (D117). */
 .found:not(.found-band) { animation: found 2.4s ease-out; border-radius: 4px; }
 .your-notes { position: relative; }

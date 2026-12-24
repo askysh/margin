@@ -9,9 +9,13 @@
 //! a call under the event's title.
 //!
 //! The thread starts on macOS only. Core reads no calendar on other systems.
+//!
+//! The start page asks for the rest of today with the same function, when the page shows it
+//! (`today`, D119).
 
 use crate::events::CalendarOffer;
 use crate::recorder::{Kind, RecorderView};
+use chrono::{NaiveDateTime, Timelike};
 use minutes_core::calendar::CalendarEvent;
 use std::collections::HashSet;
 
@@ -25,8 +29,46 @@ const LATE_MINUTES: i64 = 5;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn qualifies(e: &CalendarEvent) -> bool {
     let timely = (-LATE_MINUTES..=LEAD_MINUTES).contains(&e.minutes_until);
-    let meeting_like = e.url.as_deref().is_some_and(|u| !u.trim().is_empty()) || e.attendees.len() >= 2;
-    timely && meeting_like
+    timely && meeting_like(e)
+}
+
+/// The meetings of today that have not ended, in the order they start, for the start page.
+/// It reads what the offers read, with a window up to midnight, and only when "Start notes
+/// from my calendar" is on. Core's helper never asks for access.
+pub fn today() -> Vec<CalendarOffer> {
+    if !crate::corecfg::load().calendar.enabled {
+        return Vec::new();
+    }
+    let now = chrono::Local::now().naive_local();
+    let past = now.time().num_seconds_from_midnight() / 60;
+    later_today(&minutes_core::calendar::schedule_events(past, 24 * 60 - past), now)
+}
+
+/// Of `events`, the ones of today that look like a meeting and have not ended at `now`. A
+/// source that gives no end time counts an event as over 5 minutes after its start.
+fn later_today(events: &[CalendarEvent], now: NaiveDateTime) -> Vec<CalendarOffer> {
+    let time = |text: &str| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").ok();
+    events
+        .iter()
+        .filter(|e| meeting_like(e))
+        .filter(|e| {
+            let Some(start) = time(&e.start).filter(|s| s.date() == now.date()) else { return false };
+            match e.end.as_deref().and_then(time) {
+                Some(end) => end > now,
+                None => start + chrono::Duration::minutes(LATE_MINUTES) >= now,
+            }
+        })
+        .map(offer)
+        .collect()
+}
+
+fn offer(e: &CalendarEvent) -> CalendarOffer {
+    CalendarOffer { title: e.title.clone(), start: e.start.clone(), url: e.url.clone(), attendees: e.attendees.clone() }
+}
+
+/// A call link, or at least two attendees. A lone reminder or focus block is no meeting.
+fn meeting_like(e: &CalendarEvent) -> bool {
+    e.url.as_deref().is_some_and(|u| !u.trim().is_empty()) || e.attendees.len() >= 2
 }
 
 /// The key that keeps an event from getting a second offer.
@@ -41,7 +83,7 @@ pub fn new_offers(events: &[CalendarEvent], offered: &mut HashSet<String>) -> Ve
         .iter()
         .filter(|e| qualifies(e))
         .filter(|e| offered.insert(key(e)))
-        .map(|e| CalendarOffer { title: e.title.clone(), start: e.start.clone(), url: e.url.clone(), attendees: e.attendees.clone() })
+        .map(offer)
         .collect()
 }
 
@@ -166,6 +208,29 @@ mod tests {
         assert!(!qualifies(&event("e", -6, Some("https://meet.example.com/x"), 3)), "too late");
         assert!(!qualifies(&event("f", 0, None, 1)), "a focus block");
         assert!(!qualifies(&event("g", 0, Some("  "), 0)), "a blank link");
+    }
+
+    #[test]
+    fn the_start_page_shows_the_meetings_of_today_that_have_not_ended() {
+        let at = |start: &str, end: Option<&str>, attendees: usize| -> CalendarEvent {
+            serde_json::from_value(serde_json::json!({
+                "title": start, "start": start, "end": end, "minutes_until": 0,
+                "attendees": (0..attendees).map(|i| format!("p{i}@example.com")).collect::<Vec<_>>(),
+            }))
+            .unwrap()
+        };
+        let now = NaiveDateTime::parse_from_str("2026-11-27 10:00", "%Y-%m-%d %H:%M").unwrap();
+        let events = [
+            at("2026-11-27 08:00", Some("2026-11-27 09:00"), 2),
+            at("2026-11-27 09:30", Some("2026-11-27 10:30"), 2),
+            at("2026-11-27 09:50", None, 2),
+            at("2026-11-27 09:57", None, 2),
+            at("2026-11-27 12:00", Some("2026-11-27 13:00"), 1),
+            at("2026-11-27 15:00", Some("2026-11-27 15:30"), 3),
+            at("2026-11-28 09:00", Some("2026-11-28 10:00"), 2),
+        ];
+        let shown: Vec<String> = later_today(&events, now).into_iter().map(|e| e.title).collect();
+        assert_eq!(shown, ["2026-11-27 09:30", "2026-11-27 09:57", "2026-11-27 15:00"]);
     }
 
     #[test]

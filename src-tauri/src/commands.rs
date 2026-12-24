@@ -257,6 +257,12 @@ pub mod ops {
         crate::calendar_watch::start_notes(&offer)
     }
 
+    /// The meetings of today that are still to come, for the start page. Empty when the
+    /// calendar is off, and on systems where core reads no calendar.
+    pub fn today_events() -> Res<Vec<crate::events::CalendarOffer>> {
+        Ok(crate::calendar_watch::today())
+    }
+
     /// The live view's control: hide the window, so only the chip shows.
     pub fn shrink_to_chip() -> Res<()> {
         crate::events::emit(crate::events::SHRINK_TO_CHIP, ());
@@ -752,6 +758,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
         // The bridge has no calendar, and it never opens a link in a browser.
         "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
+        "today_events" => out(ops::today_events()),
         "recorder_view" => out(ops::recorder_view()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
@@ -858,6 +865,7 @@ pub mod tauri_cmds {
     cmd!(summary_backends() -> summaries::SummaryBackends);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
+    cmd!(today_events() -> Vec<crate::events::CalendarOffer>);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
     cmd!(shrink_to_chip() -> ());

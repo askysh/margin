@@ -514,6 +514,8 @@ export const api = {
   /** `place` is a folder's id, "" for Not sorted, "hidden", or "all" for every meeting that
    * is not hidden. */
   search: (query: string, place: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query, place }).then(searchResponse),
+  /** The meetings of today that are still to come, when "Start notes from my calendar" is on. */
+  todayEvents: () => invoke<CalendarOffer[]>("today_events"),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),

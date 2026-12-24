@@ -239,6 +239,7 @@ fn main() {
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::today_events,
             commands::tauri_cmds::dismiss_job,
             commands::tauri_cmds::job_facts,
             commands::tauri_cmds::meeting_facts,
