@@ -5,7 +5,7 @@
 //! for access: `calendar_access.rs` does that. Margin keeps no copy of these events.
 
 use super::sources::{Calendar, SYSTEM};
-use super::{call_link, clean, names_a_call, CalendarId, Event, Person};
+use super::{call_link, clean, clean_address, names_a_call, CalendarId, Event, Person};
 use serde::Deserialize;
 use std::ops::Range;
 use std::time::Duration;
@@ -30,6 +30,8 @@ struct Line {
     end: f64,
     calendar: String,
     free: bool,
+    #[serde(default)]
+    waiting: bool,
     /// The place, the link and the notes, to find the call link in. They go no further.
     place: Option<String>,
     link: Option<String>,
@@ -50,17 +52,18 @@ fn parse_events(text: &str) -> Vec<Event> {
         .map(|line| {
             let place = line.place.unwrap_or_default();
             let url = call_link(&[&place, line.link.as_deref().unwrap_or_default(), line.notes.as_deref().unwrap_or_default()]);
-            let people = line.people.into_iter().map(|p| Person { name: clean(&p.name, 120), email: p.email.trim().to_lowercase() });
+            let people = line.people.into_iter().map(|p| Person { name: clean(&p.name, 120), email: clean_address(&p.email) });
             Event {
-                uid: line.uid.unwrap_or_default(),
+                uid: clean(&line.uid.unwrap_or_default(), 500),
                 title: clean(&line.title.unwrap_or_default(), 300),
                 start: line.start as i64,
                 end: line.end as i64,
                 online: url.is_some() || names_a_call(&place),
                 url,
                 free: line.free,
-                people: people.filter(|p| !(p.name.is_empty() && p.email.is_empty())).collect(),
-                organizer: line.organizer.map(|o| o.trim().to_lowercase()).filter(|o| o.contains('@')),
+                waiting: line.waiting,
+                people: people.filter(|p| !(p.name.is_empty() && p.email.is_empty())).take(200).collect(),
+                organizer: line.organizer.map(|o| clean_address(&o)).filter(|o| !o.is_empty()),
                 calendars: vec![CalendarId { source: SYSTEM.into(), calendar: line.calendar }],
             }
         })
@@ -79,7 +82,7 @@ pub fn calendars() -> Result<Vec<Calendar>, Trouble> {
     let mut all: Vec<Calendar> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Line>(line).ok())
-        .map(|c| Calendar { id: c.id, name: clean(&if c.account.is_empty() { c.name } else { format!("{} ({})", c.name, c.account) }, 120), on: true, folder: Default::default() })
+        .map(|c| Calendar { id: c.id, name: clean(&if c.account.is_empty() { c.name } else { format!("{} ({})", c.name, c.account) }, 120), on: true, folder: Default::default(), gone: None })
         .collect();
     all.sort_by_key(|c| c.name.to_lowercase());
     Ok(all)

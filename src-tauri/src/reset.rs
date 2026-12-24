@@ -31,6 +31,8 @@ pub struct ResetReport {
     pub meetings_trashed: usize,
     pub models_deleted: bool,
     pub voices_forgotten: usize,
+    /// What the user must do, when the Keychain kept a calendar link.
+    pub calendars_left: Option<&'static str>,
 }
 
 pub fn preview() -> ResetPreview {
@@ -50,7 +52,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     if minutes_core::jobs::worker_active() || !minutes_core::jobs::active_jobs().is_empty() {
         return Err("A meeting is still being processed. Try again when it finishes.".into());
     }
-    let mut report = ResetReport { meetings_trashed: 0, models_deleted: false, voices_forgotten: 0 };
+    let mut report = ResetReport { meetings_trashed: 0, models_deleted: false, voices_forgotten: 0, calendars_left: None };
     let cfg = crate::corecfg::load();
     let root = cfg.output_dir.clone();
 
@@ -108,7 +110,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     crate::folders::reset(!opts.delete_meetings);
 
     // The calendar links in the Keychain, the events and the settings of the calendars (D118).
-    crate::calendar::settings::reset();
+    report.calendars_left = crate::calendar::settings::reset();
 
     // State: everything under state/, except models unless asked.
     let state = paths::state_dir();

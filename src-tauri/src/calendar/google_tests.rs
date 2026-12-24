@@ -212,11 +212,10 @@ fn two_accounts_stand_beside_each_other_and_the_same_one_is_refused() {
         assert_eq!((source(&ids[0]).calendars[0].on, &source(&ids[0]).calendars[0].folder), (false, &folder));
         assert_eq!((source(&ids[1]).calendars[0].on, &source(&ids[1]).calendars[0].folder), (true, &Choice::Invites));
 
-        // Remove one: its key goes back to Google, and the other one stays.
+        // Remove one: its key is gone here, Google hears nothing, and the other one stays.
         refresh::ask_now(google.wire, &ids[1]);
-        let removed = settings::remove(google.wire, &ids[0]).unwrap();
-        assert_eq!((removed.view.sources.len(), removed.note), (1, None));
-        assert_eq!(google.world.lock().unwrap().revoked, ["SECRET-refresh-maya"]);
+        assert_eq!(settings::remove(&ids[0]).unwrap().sources.len(), 1);
+        assert!(google.world.lock().unwrap().revoked.is_empty(), "the other computer of the user stays signed in");
         assert_eq!(secrets::load(&ids[0]), Err(secrets::Trouble::Missing));
         assert_eq!(refresh::cache(&ids[0]), Cache::default());
         assert!(refresh::cache(&ids[1]).updated.is_some() && secrets::load(&ids[1]).is_ok());
@@ -276,7 +275,6 @@ fn each_way_that_a_sign_in_ends_has_one_plain_sentence() {
         // Only one of the two ticks.
         google.world.lock().unwrap().scope = SCOPES[0].into();
         assert_eq!(sign_in_as(&google, "maya", None).unwrap_err().text(), "Margin needs both permissions to see your meetings. Try again and tick both.");
-        assert_eq!(std::mem::take(&mut google.world.lock().unwrap().revoked), ["SECRET-refresh-maya"], "the half access goes back");
         google.world.lock().unwrap().scope.clear();
 
         google.world.lock().unwrap().token_error = "admin_policy_enforced".into();
@@ -334,7 +332,7 @@ fn an_ended_access_asks_for_a_new_sign_in_of_the_same_account() {
         // Another account does not take the place of this one.
         let wrong = sign_in_as(&google, "sam", Some(&id)).unwrap_err();
         assert_eq!(wrong.text(), "You signed in as sam@example.com. Sign in as maya@example.com.");
-        assert_eq!(google.world.lock().unwrap().revoked, ["SECRET-refresh-sam"]);
+        assert!(google.world.lock().unwrap().revoked.is_empty(), "sam can use Margin on another computer");
         sign_in_as(&google, "maya", Some(&id)).unwrap();
         assert_eq!(sources::load().sources.len(), 1);
         assert_eq!(source(&id).calendars[0].folder, Choice::None, "the choices stay");
@@ -394,6 +392,8 @@ fn only_meetings_become_events() {
         e.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
         event_of(serde_json::from_value(e).unwrap(), &id)
     };
+    let waits = |answer: &str| read(json!({ "attendees": [{ "email": "maya@example.com", "self": true, "responseStatus": answer }] })).unwrap().waiting;
+    assert!(waits("needsAction") && !waits("accepted") && !waits("tentative"));
     let me = |answer: &str| json!({ "attendees": [{ "email": "maya@example.com", "self": true, "responseStatus": answer }, { "email": "sam@example.com", "responseStatus": "declined" }] });
     assert!(read(json!({})).is_some() && read(me("accepted")).is_some() && read(me("needsAction")).is_some());
     for out in [me("declined"), json!({ "status": "cancelled" }), json!({ "start": { "date": "2026-01-05" } }), json!({ "eventType": "focusTime" }), json!({ "end": { "dateTime": "2026-01-07T10:00:00+05:30" } })] {

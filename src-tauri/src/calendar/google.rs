@@ -17,7 +17,7 @@ use super::net::{Ask, Limits, Reply, Trouble as NetTrouble, Wire};
 use super::refresh::{self, Cache, Failed, Fresh, Problem};
 use super::secrets::{self, Secret};
 use super::sources::{self, Calendar, Kind, Source};
-use super::{call_link, clean, names_a_call, settings, CalendarId, Event, Person};
+use super::{call_link, clean, clean_address, clean_link, names_a_call, settings, CalendarId, Event, Person};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -28,7 +28,6 @@ use tauri::Url;
 
 const AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
-const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 const API: &str = "https://www.googleapis.com/calendar/v3";
 const SCOPES: [&str; 2] = ["https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"];
 
@@ -72,6 +71,8 @@ pub enum Refusal {
     Blocked,
     Offline,
     Already(String),
+    /// Reset or Remove came first.
+    Gone,
     /// The person signed in as (this account), and the row is for (that one).
     Another(String, String),
     NotKept,
@@ -83,6 +84,7 @@ impl Refusal {
         match self {
             Refusal::Closed => "The sign-in did not finish. Try again.".into(),
             Refusal::Cancelled => String::new(),
+            Refusal::Gone => settings::CHANGED.into(),
             Refusal::Denied => "Google gave no access, because you did not allow it.".into(),
             Refusal::Partial => "Margin needs both permissions to see your meetings. Try again and tick both.".into(),
             Refusal::Blocked => Problem::Blocked.text().into(),
@@ -286,6 +288,7 @@ pub fn sign_in(wire: Wire, client: &Client, again: Option<&str>, open: impl FnOn
     if again.is_some() && wanted.is_none() {
         return Err(Refusal::Other);
     }
+    let round = settings::round();
     let door = Door::open()?;
     let page = door.page(client, wanted.as_ref().map(|s| s.label.as_str()));
     open(&wire.address(&page));
@@ -302,8 +305,9 @@ pub fn sign_in(wire: Wire, client: &Client, again: Option<&str>, open: impl FnOn
     }
     let key = Secret::new(tokens.refresh_token.as_str());
     let granted: Vec<&str> = tokens.scope.split_whitespace().collect();
+    // Margin never tells Google to end an access. Google would end it for every computer and
+    // every row of the account. The key that Margin does not keep is of no use to anybody.
     if SCOPES.iter().any(|s| !granted.contains(s)) {
-        revoke(wire, &key);
         return Err(Refusal::Partial);
     }
 
@@ -314,25 +318,21 @@ pub fn sign_in(wire: Wire, client: &Client, again: Option<&str>, open: impl FnOn
     })?;
     let account = calendars.iter().find(|c| c.primary).map(|c| c.id.to_lowercase()).ok_or(Refusal::Other)?;
     let known = sources::load().sources.into_iter().find(|s| s.kind == Kind::Google && s.label == account);
-    // A revoke ends every key of this app for the account. So a key is given back only when no
-    // row uses that account.
-    let refuse = |why: Refusal| {
-        if known.is_none() {
-            revoke(wire, &key);
-        }
-        Err(why)
-    };
     if stop.load(Ordering::SeqCst) {
-        return refuse(Refusal::Cancelled);
+        return Err(Refusal::Cancelled);
     }
     let id = match (&wanted, &known) {
-        (Some(wanted), _) if wanted.label != account => return refuse(Refusal::Another(account, wanted.label.clone())),
-        (None, Some(_)) => return refuse(Refusal::Already(account)),
+        (Some(wanted), _) if wanted.label != account => return Err(Refusal::Another(account, wanted.label.clone())),
+        (None, Some(_)) => return Err(Refusal::Already(account)),
         (Some(wanted), _) => wanted.id.clone(),
         (None, None) => settings::new_id(&sources::load()),
     };
+    let one = settings::changing();
+    if !settings::may_save(round, wanted.as_ref().map(|s| s.id.as_str())) {
+        return Err(Refusal::Gone);
+    }
     if secrets::save(&id, &key).is_err() {
-        return refuse(Refusal::NotKept);
+        return Err(Refusal::NotKept);
     }
     keep_access(&id, &tokens);
     let listed: Vec<Calendar> = calendars.iter().map(Listed::calendar).collect();
@@ -346,8 +346,9 @@ pub fn sign_in(wire: Wire, client: &Client, again: Option<&str>, open: impl FnOn
     });
     if saved.is_err() {
         let _ = secrets::forget(&id);
-        return refuse(Refusal::Other);
+        return Err(Refusal::Other);
     }
+    drop(one);
     refresh::ask_now(wire, &id);
     Ok(())
 }
@@ -356,13 +357,9 @@ pub fn sign_in_of_the_app(client: &Client, again: Option<&str>, open: impl FnOnc
     sign_in(Wire::of_the_app(), client, again, open, PATIENCE)
 }
 
-/// Give the access back to Google. False when Google did not hear it.
-pub fn revoke(wire: Wire, key: &Secret) -> bool {
-    let quick = Limits { time: Duration::from_secs(8), ..LIMITS };
-    let reply = wire.send(REVOKE, &Ask { form: Some(&[("token", key.expose())]), ..Ask::default() }, quick);
-    // 400 is a key that ended before.
-    reply.is_ok_and(|r| r.status == 200 || r.status == 400)
-}
+/// Google's page of the apps that can read an account. Only there can the user end the access
+/// of Margin on every computer.
+pub const CONNECTIONS: &str = "https://myaccount.google.com/connections";
 
 // ---------------------------------------------------------------- the key for an hour
 
@@ -387,6 +384,7 @@ fn access_for(wire: Wire, client: &Client, id: &str) -> Result<Secret, Failed> {
             return Ok(key.clone());
         }
     }
+    let round = settings::round();
     let refresh = secrets::load(id).map_err(|t| (if t == secrets::Trouble::Missing { Problem::SignIn } else { Problem::Locked }, None))?;
     let tokens = ask_tokens(wire, client, &[("refresh_token", refresh.expose()), ("grant_type", "refresh_token")]).map_err(|_| (Problem::Offline, None))?;
     match tokens.error.as_str() {
@@ -395,6 +393,10 @@ fn access_for(wire: Wire, client: &Client, id: &str) -> Result<Secret, Failed> {
         "invalid_grant" => return Err((Problem::SignIn, None)),
         e if is_blocked(e) => return Err((Problem::Blocked, None)),
         _ => return Err((Problem::Busy, None)),
+    }
+    let _one = settings::changing();
+    if !settings::may_save(round, Some(id)) {
+        return Err((Problem::SignIn, None));
     }
     if !tokens.refresh_token.is_empty() && tokens.refresh_token.len() <= secrets::MAX_BYTES {
         let _ = secrets::save(id, &Secret::new(tokens.refresh_token.as_str()));
@@ -455,7 +457,7 @@ impl Listed {
     /// or Margin would offer to record the meetings of other people.
     fn calendar(&self) -> Calendar {
         let name = [&self.summary_override, &self.summary, &self.id].into_iter().map(|n| clean(n, 120)).find(|n| !n.is_empty()).unwrap_or_default();
-        Calendar { id: self.id.clone(), name, on: self.primary || self.access_role == "owner", folder: Default::default() }
+        Calendar { id: self.id.clone(), name, on: self.primary || self.access_role == "owner", folder: Default::default(), gone: None }
     }
 }
 
@@ -553,25 +555,35 @@ fn event_of(entry: Entry, calendar: &CalendarId) -> Option<Event> {
         return None;
     }
     let video = entry.conference_data.entry_points.iter().find(|e| e.entry_point_type == "video").map(|e| e.uri.clone());
-    let link = video.or(Some(entry.hangout_link)).filter(|u| crate::calendar_watch::https_url(u).is_some());
+    let link = video.or(Some(entry.hangout_link)).filter(|u| crate::calendar_watch::https_url(u).is_some()).and_then(clean_link);
     let url = link.or_else(|| call_link(&[&entry.location, &entry.description]));
-    let people = entry.attendees.iter().filter(|g| !g.resource).map(|g| Person { name: clean(&g.display_name, 120), email: g.email.trim().to_lowercase() });
+    let people = entry.attendees.iter().filter(|g| !g.resource).map(|g| Person { name: clean(&g.display_name, 120), email: clean_address(&g.email) });
     Some(Event {
-        uid: entry.uid,
+        uid: clean(&entry.uid, 500),
         title: clean(&entry.summary, 300),
         start,
         end: end.max(start + 60),
         online: url.is_some() || names_a_call(&entry.location),
         url,
         free: entry.transparency == "transparent",
+        waiting: entry.attendees.iter().any(|g| g.me && g.response_status == "needsAction"),
         people: people.filter(|p| !(p.name.is_empty() && p.email.is_empty())).take(200).collect(),
-        organizer: Some(entry.organizer.email.trim().to_lowercase()).filter(|o| o.contains('@')),
+        organizer: Some(clean_address(&entry.organizer.email)).filter(|o| !o.is_empty()),
         calendars: vec![calendar.clone()],
     })
 }
 
-/// The events of one calendar, and the mark for the next time. `None`: nothing changed.
-fn events_of(wire: Wire, key: &str, id: &CalendarId, days: &std::ops::Range<i64>, etag: Option<&str>) -> Result<Option<(Vec<Event>, Option<String>)>, Failed> {
+/// What one calendar has.
+struct Found {
+    events: Vec<Event>,
+    /// The mark for the next time.
+    mark: Option<String>,
+    /// Every page is in `events`.
+    all: bool,
+}
+
+/// The events of one calendar. `None`: nothing changed.
+fn events_of(wire: Wire, key: &str, id: &CalendarId, days: &std::ops::Range<i64>, etag: Option<&str>) -> Result<Option<Found>, Failed> {
     let time = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let (from, until) = (time(days.start), time(days.end));
     let (mut all, mut next, mut mark) = (Vec::new(), String::new(), None);
@@ -592,7 +604,7 @@ fn events_of(wire: Wire, key: &str, id: &CalendarId, days: &std::ops::Range<i64>
             break;
         }
     }
-    Ok(Some((all, mark)))
+    Ok(Some(Found { events: all, mark, all: next.is_empty() }))
 }
 
 /// Ask Google for the calendars of an account, and for the events of those with a tick.
@@ -610,24 +622,26 @@ pub fn ask_account(wire: Wire, client: &Client, source: &Source, old: &Cache, no
 
 fn ask_with(wire: Wire, key: &Secret, source: &Source, old: &Cache, now: i64) -> Result<Fresh, Failed> {
     let days = refresh::days(now);
-    let same_day = old.first_day == days.start;
+    // Without the whole answer of the last time, "nothing changed" says nothing.
+    let same_day = old.first_day == days.start && old.complete;
     let mut updated = source.clone();
     updated.update_calendars(calendars(wire, key.expose())?.iter().map(Listed::calendar).collect());
-    let mut cache = Cache { updated: Some(now), first_day: days.start, ..Cache::default() };
-    for calendar in updated.calendars.iter().filter(|c| c.on) {
+    let mut cache = Cache { updated: Some(now), first_day: days.start, complete: true, ..Cache::default() };
+    for calendar in updated.listed().filter(|c| c.on) {
         let id = CalendarId { source: source.id.clone(), calendar: calendar.id.clone() };
         let mark = old.marks.get(&calendar.id).filter(|_| same_day);
         match events_of(wire, key.expose(), &id, &days, mark.map(String::as_str)) {
-            Ok(Some((events, tag))) => {
-                cache.events.extend(events);
-                cache.marks.extend(tag.map(|t| (calendar.id.clone(), t)));
+            Ok(Some(found)) => {
+                cache.events.extend(found.events);
+                cache.marks.extend(found.mark.map(|t| (calendar.id.clone(), t)));
+                cache.complete &= found.all;
             }
             Ok(None) => {
                 cache.events.extend(old.events.iter().filter(|e| e.calendars.contains(&id)).cloned());
                 cache.marks.extend(mark.map(|t| (calendar.id.clone(), t.clone())));
             }
-            // One calendar that is gone does not hide the others.
-            Err((Problem::Gone, _)) => {}
+            // One calendar that is gone does not hide the others. Its meetings are unknown.
+            Err((Problem::Gone, _)) => cache.complete = false,
             Err(other) => return Err(other),
         }
     }

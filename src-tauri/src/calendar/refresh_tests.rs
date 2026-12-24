@@ -185,20 +185,29 @@ fn a_round_asks_each_source_and_then_waits_its_five_minutes() {
 }
 
 #[test]
-fn a_calendar_that_was_not_asked_for_a_week_knows_nothing_about_today() {
-    crate::calendar::sandbox::run("calendar::refresh::tests::a_calendar_that_was_not_asked_for_a_week_knows_nothing_about_today", || {
-        let sources = sources::Sources::with("s", vec![]);
+fn only_a_whole_and_recent_answer_says_what_is_on_now() {
+    crate::calendar::sandbox::run("calendar::refresh::tests::only_a_whole_and_recent_answer_says_what_is_on_now", || {
+        let mut sources = sources::Sources::with("s", vec![crate::calendar::sources::tests::calendar("0", Default::default())]);
         assert!(!all_know(&sources, NOW), "no answer yet");
-        write("s", &Cache { updated: Some(NOW), first_day: days(NOW).start, ..Cache::default() });
-        assert!(all_know(&sources, NOW) && all_know(&sources, NOW + 6 * DAY));
-        assert!(!all_know(&sources, NOW + 9 * DAY));
+        let good = Cache { updated: Some(NOW), first_day: days(NOW).start, complete: true, ..Cache::default() };
+        let knows = |sources: &sources::Sources, cache: Cache, now| {
+            write("s", &cache);
+            all_know(sources, now)
+        };
+        assert!(knows(&sources, good.clone(), NOW) && all_know(&sources, NOW + RECENT));
+        assert!(!all_know(&sources, NOW + RECENT + 1), "the answer is old");
+        assert!(!knows(&sources, Cache { complete: false, ..good.clone() }, NOW));
+        assert!(!knows(&sources, Cache { problem: Some(Problem::Offline), ..good.clone() }, NOW));
+        // A calendar that left the list is a doubt for a day.
+        sources.sources[0].calendars[0].gone = Some(NOW);
+        assert!(!knows(&sources, Cache { updated: Some(NOW), ..good.clone() }, NOW));
+        assert!(knows(&sources, Cache { updated: Some(NOW + DAY), ..good }, NOW + DAY));
         assert!(all_know(&sources::Sources { sources: vec![Source::system()], ..sources }, NOW), "the calendars of the Mac are asked at that moment");
     });
 }
 
 /// "While the switch is off, Margin asks nobody."
 #[test]
-#[ignore = "fails: a round that runs goes on to the next calendar after the switch went off"]
 fn the_switch_stops_a_round_that_runs() {
     crate::calendar::sandbox::run("calendar::refresh::tests::the_switch_stops_a_round_that_runs", || {
         crate::calendar::settings::set_on(true).unwrap();
