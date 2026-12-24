@@ -6,12 +6,17 @@
 //! - It counts from the date of the recording. A recording of last month would lose its
 //!   audio in the second that its transcript is ready.
 //!
-//! So the days count from the date, and from the moment that the file came to Margin. The
-//! later one decides. For a recording that Margin made, the two are the same.
+//! So for an added recording the days count from the date, and from the moment that the file
+//! came to Margin. The later one decides.
+//!
+//! Only added recordings. The time of a file changes when a folder is copied or synced again,
+//! and a recording that Margin made must still go on its day. An m4a that another program put
+//! beside its note is not Margin's to delete.
 
-use crate::{audiofile, library};
+use crate::{added, audiofile, library};
 use chrono::{DateTime, Local};
 use minutes_core::retention::{RetentionAction, RetentionAudioClass, RetentionPlan};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -25,16 +30,27 @@ fn is_old_file(path: &Path, days: u32, now: SystemTime) -> bool {
     std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| is_over(t, days, now))
 }
 
-/// Take out of core's plan the files that came to Margin less than their days ago.
-pub fn spare_new_files(plan: &mut RetentionPlan, days: u32, restricted_days: u32) {
+/// The meeting files of the recordings that the user added.
+pub fn added_meetings() -> HashSet<PathBuf> {
+    let ledger = added::desk().ledger();
+    ledger.job_ids().filter_map(|id| minutes_core::jobs::load_job(id)?.output_path.map(PathBuf::from)).collect()
+}
+
+/// Take out of core's plan the added recordings that came to Margin less than their days ago.
+pub fn spare_new_files(plan: &mut RetentionPlan, days: u32, restricted_days: u32, added: &HashSet<PathBuf>) {
     let now = SystemTime::now();
     let days = |class: &RetentionAudioClass| if *class == RetentionAudioClass::Restricted { restricted_days } else { days };
-    plan.items.retain(|i| i.action != RetentionAction::DeleteCandidate || is_old_file(&i.path, days(&i.class), now));
+    plan.items.retain(|i| i.action != RetentionAction::DeleteCandidate || !is_spared(&i.path, days(&i.class), added, now));
+}
+
+/// An added recording that came to Margin less than its days ago.
+fn is_spared(audio: &Path, days: u32, added: &HashSet<PathBuf>, now: SystemTime) -> bool {
+    added.contains(&audio.with_extension("md")) && !is_old_file(audio, days, now)
 }
 
 /// The added recordings that core's plan does not see and that are too old now.
-pub fn due(days: u32, restricted_days: u32) -> Vec<PathBuf> {
-    let meetings = library::list().into_iter().map(|m| (PathBuf::from(m.path), m.date));
+pub fn due(days: u32, restricted_days: u32, added: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    let meetings = library::list().into_iter().map(|m| (PathBuf::from(m.path), m.date)).filter(|(path, _)| added.contains(path));
     due_in(meetings, days, restricted_days, SystemTime::now())
 }
 
@@ -65,6 +81,21 @@ fn has(meeting: &Path, key: &str, test: impl Fn(&serde_yaml::Value) -> bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_time_keeps_an_added_recording_only() {
+        let dir = audiofile::tests::temp_dir("keep-audio-new");
+        // Both files were written now, as after a copy or a sync of the meetings folder.
+        let (made, given) = (dir.join("made.wav"), dir.join("given.wav"));
+        for path in [&made, &given] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let added = HashSet::from([given.with_extension("md")]);
+        assert!(!is_spared(&made, 7, &added, SystemTime::now()), "a recording of Margin goes on its day");
+        assert!(is_spared(&given, 7, &added, SystemTime::now()));
+        assert!(!is_spared(&given, 7, &added, SystemTime::now() + Duration::from_secs(9 * 86_400)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn an_added_recording_goes_after_its_days_in_margin_and_not_before() {

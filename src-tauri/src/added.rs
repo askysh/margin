@@ -74,6 +74,10 @@ impl Ledger {
         self.entries.iter().any(|e| e.stamps.contains(&stamp))
     }
 
+    pub fn job_ids(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().filter_map(|e| e.job_id.as_deref())
+    }
+
     pub fn for_job(&self, job_id: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.job_id.as_deref() == Some(job_id))
     }
