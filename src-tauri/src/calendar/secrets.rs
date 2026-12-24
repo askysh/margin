@@ -216,4 +216,33 @@ pub mod tests {
         let _ = system::forget(&service, "two");
         assert_eq!((result, search, after), (Ok(long), Ok(()), Err(Trouble::Missing)));
     }
+
+    /// Windows refuses an entry over 2560 bytes. It must not keep a part of the link, and the
+    /// entry of before must stay. Reset must leave the entries of other programs alone.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes entries in the real Credential Manager, and deletes them"]
+    fn the_store_of_this_system_refuses_a_long_link_and_reset_takes_only_its_own() {
+        let service = format!("com.akashmishra.margin.test.long.{}", std::process::id());
+        // The dots of the name must not match any letter, and the name must end there.
+        let others = [service.replace('.', "-"), format!("{service}.other"), format!("x{service}")];
+        let link = Secret::new("https://calendar.example.com/private-made-up/basic.ics");
+        let too_long = Secret::new("x".repeat(2_561));
+        let saved = system::save(&service, "one", &link).and_then(|()| system::load(&service, "one"));
+        let refused = system::save(&service, "one", &too_long);
+        let kept = system::load(&service, "one");
+        let new = (system::save(&service, "two", &too_long), system::load(&service, "two"));
+        let made: Vec<_> = others.iter().map(|o| system::save(o, "one", &link)).collect();
+        let reset = system::forget_all(&service);
+        let gone = system::load(&service, "one");
+        let stay: Vec<_> = others.iter().map(|o| system::load(o, "one")).collect();
+        for name in others.iter().chain([&service]) {
+            let _ = system::forget(name, "one");
+            let _ = system::forget(name, "two");
+        }
+        assert_eq!((saved, refused, kept), (Ok(link.clone()), Err(Trouble::Locked), Ok(link.clone())));
+        assert_eq!(new, (Err(Trouble::Locked), Err(Trouble::Missing)));
+        assert_eq!((made, reset, gone), (vec![Ok(()); 3], Ok(()), Err(Trouble::Missing)));
+        assert_eq!(stay, vec![Ok(link); 3]);
+    }
 }

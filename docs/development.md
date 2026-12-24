@@ -150,11 +150,12 @@ start by hand, where core gets an empty event:
 node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
 ```
 
-`--speed`, `--piece-secs`, `--only mac|link|hand` and `--keep` are the options.
+`--speed`, `--piece-secs`, `--only mac|link|hand` and `--keep` are the options. On Windows it runs the
+parts `link` and `hand`, because there is no helper.
 
 The unit tests of `src-tauri/src/calendar/` need no network. A test that reads or writes files
 runs in a process and a home folder of its own (`calendar/sandbox.rs`). No test uses the real
-Keychain or Credential Manager, except one that runs only by hand:
+Keychain or Credential Manager, except two that run only by hand. The second one is for Windows:
 
 ```bash
 (cd src-tauri && cargo test the_store_of_this_system -- --ignored)
