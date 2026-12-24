@@ -71,10 +71,7 @@ fn menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, "now", label, false, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "stop", "Stop recording", true, None::<&str>)?)?;
     } else {
-        // Windows cannot record a call yet (D61), so the menu does not offer it.
-        if !cfg!(windows) {
-            menu.append(&MenuItem::with_id(app, "start-call", "Record call (mic + system audio)", can_start, None::<&str>)?)?;
-        }
+        menu.append(&MenuItem::with_id(app, "start-call", "Record call (mic + system audio)", can_start, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "start-in-person", "Record in-person meeting", can_start, None::<&str>)?)?;
     }
     if !state.recent.is_empty() {

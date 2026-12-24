@@ -17,7 +17,8 @@
 //! The struct takes the time and the file facts as arguments, so a test drives it with a
 //! fake clock. The recorder's ticker reads the files and acts on the events.
 
-use minutes_core::remote_silence::{LevelSample, RemoteSilenceAlert, RemoteSilenceAlertKind, RemoteSilenceDetector, RemoteSilenceEvent};
+use crate::loudness::LOOPBACK_AUDIBLE;
+use minutes_core::remote_silence::{LevelSample, RemoteSilenceAlert, RemoteSilenceAlertKind, RemoteSilenceDetector, RemoteSilenceEvent, RemoteSilenceThresholds};
 use std::time::{Duration, Instant};
 
 /// How often the recorder calls `observe`. Core's detector counts at most one second for
@@ -141,6 +142,27 @@ pub struct Watch {
 /// Core's level scale: the native call helper reports `min(100, rms * 2000)`.
 pub fn level_of_rms(rms: f32) -> u32 {
     (rms * 2000.0).clamp(0.0, 100.0) as u32
+}
+
+/// The level of the system stem for core's detector. Core counts level 2 (-60 dBFS) as
+/// sound. On Windows, loopback on many devices records after the volume control, so a call
+/// at a low volume is below that and is still recorded. Loopback has no noise of its own,
+/// so on Windows every real signal counts as sound, and only silence raises the alert.
+pub fn system_level_of_rms(rms: f32) -> u32 {
+    if cfg!(windows) {
+        loopback_level(rms)
+    } else {
+        level_of_rms(rms)
+    }
+}
+
+fn loopback_level(rms: f32) -> u32 {
+    let audible = RemoteSilenceThresholds::default().system_audible_level;
+    if rms >= LOOPBACK_AUDIBLE {
+        level_of_rms(rms).max(audible)
+    } else {
+        0
+    }
 }
 
 impl Watch {
@@ -281,7 +303,10 @@ impl Watch {
 fn remote_text(alert: &RemoteSilenceAlert) -> String {
     let minutes = ((alert.silent_for.as_secs() + 30) / 60).max(1);
     let span = if minutes == 1 { "1 minute".to_string() } else { format!("{minutes} minutes") };
-    format!("Margin has not heard the other side of this call for {span}. If they are speaking, their audio is not being recorded.")
+    // Windows gives plain silence, and no error, when the PC is muted or the call plays on
+    // an output that Windows does not use for other sound.
+    let check = if cfg!(windows) { " Check that the PC is not muted, and that the call app plays on the same speaker or headset as Windows." } else { "" };
+    format!("Margin has not heard the other side of this call for {span}. If they are speaking, their audio is not being recorded.{check}")
 }
 
 #[cfg(test)]
@@ -340,6 +365,22 @@ mod tests {
         assert!(*notify, "never heard: the capture did not work");
         assert!(text.contains("1 minute") && text.contains("If they are speaking"), "{text}");
         assert_eq!(watch.alert().as_deref(), Some(text.as_str()));
+    }
+
+    /// Windows, D104. Speech at -20 dBFS, with the volume control at 1 % or so, is at about
+    /// -70 dBFS in the loopback stem.
+    #[test]
+    fn a_call_at_a_low_volume_is_heard_and_digital_silence_is_not() {
+        for rms in [0.0003, 0.001, 0.05] {
+            let mut clock = Clock::new();
+            let mut watch = Watch::new(true, clock.at(0));
+            assert!(run(&mut watch, &mut clock, 0, 300, 30, loopback_level(rms)).is_empty(), "rms {rms}");
+        }
+        assert!(level_of_rms(0.0003) < 2, "core's own scale would miss it");
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        let events = run(&mut watch, &mut clock, 0, 70, 30, loopback_level(0.0));
+        assert!(matches!(&events[..], [(60, Event::RemoteSilent { notify: true, .. })]), "{events:?}");
     }
 
     #[test]

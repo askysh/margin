@@ -10,7 +10,8 @@
 //! registry (win.rs). The Store package is different: Windows asks the user once, with
 //! its own prompt, and shows the package no microphone before the answer is yes. Margin
 //! asks for that prompt (win.rs `request_microphone`). Windows has no System Audio
-//! permission.
+//! permission: a program may record what the PC plays, and a call needs only the microphone
+//! switches (D104).
 
 #[cfg(target_os = "macos")]
 use minutes_core::macos_permissions::{self, MacPermissionStatus, MicrophoneRequestOutcome};

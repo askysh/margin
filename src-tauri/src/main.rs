@@ -28,6 +28,7 @@ mod growing;
 mod jobfacts;
 mod library;
 mod logs;
+mod loudness;
 mod models;
 #[cfg(target_os = "macos")]
 mod notepad;
@@ -137,9 +138,9 @@ fn main() {
                     tracing::warn!(%error, "could not start the model download");
                 }
             }
-            // Windows cannot record a call yet (D61), so it does not suggest one.
+            calldetect::spawn();
+            // It reads the macOS calendar (D67).
             if cfg!(target_os = "macos") {
-                calldetect::spawn();
                 calendar_watch::spawn();
             }
             updater::spawn(&handle);

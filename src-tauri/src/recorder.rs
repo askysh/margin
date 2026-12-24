@@ -12,6 +12,7 @@
 //! title at Stop. The recorder passes each title change to the rolling session.
 
 use crate::growing::Growing;
+use crate::loudness::{self, Loudness};
 use crate::{capturewatch, corecfg, events, paths, processing};
 use chrono::{DateTime, Local};
 use minutes_core::capture::{self, RecordingIntent, RecordingStartedContext};
@@ -88,6 +89,8 @@ struct Active {
     machine_at_start: crate::jobfacts::Machine,
     /// The problem with the audio now, from the ticker's check of the files.
     capture_alert: Option<String>,
+    /// How loud each side of a call was in the last minutes (loudness.rs).
+    loudness: Loudness,
 }
 
 #[derive(Default)]
@@ -339,6 +342,7 @@ impl Recorder {
             apple,
             machine_at_start,
             capture_alert: None,
+            loudness: Loudness::default(),
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
@@ -401,7 +405,7 @@ impl Recorder {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
-            let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
+            let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line), &a.loudness);
             append_lines(&mut a.lines, tail);
             (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
         };
@@ -530,13 +534,10 @@ fn is_screen_recording_warning(warning: &str) -> bool {
 
 /// Windows: no prompt exists for a desktop app, so this only reads the switches in
 /// Settings. A state that Windows does not give is not an error: the capture then says if
-/// it cannot open the microphone. A call needs the audio of the other people, and Margin
-/// cannot record that on Windows yet (D61).
+/// it cannot open the microphone. A call needs nothing more: Windows has no permission for
+/// the sound that the PC plays (D104).
 #[cfg(not(target_os = "macos"))]
 fn ensure_permissions(kind: Kind) -> Result<bool, String> {
-    if kind == Kind::Call {
-        return Err("Margin Notes can't record a call on Windows yet. Record in person instead.".into());
-    }
     // The Store package: Windows asks the user once. Before the answer is yes, Windows
     // shows the package no microphone, so ask before the check for a device.
     let mut microphone = crate::permissions::state().microphone;
@@ -550,6 +551,10 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
     // program the user does not have, so say it in plain words first.
     if capture::list_devices_categorized().is_empty() {
         return Err("Margin Notes found no microphone. Connect one, or turn it on in Settings → System → Sound, then try again.".into());
+    }
+    // Loopback needs an output device. Core's own text for this names its command line.
+    if kind == Kind::Call && capture::detect_loopback_device().is_none() {
+        return Err("Margin Notes found no speaker or headset, so it can't record the other people on the call. Connect one, or turn it on in Settings → System → Sound, or record in person instead.".into());
     }
     Ok(false)
 }
@@ -592,12 +597,17 @@ pub fn session_config(kind: Kind) -> Config {
     cfg
 }
 
+/// How core records the other people on a call: a Core Audio process tap on macOS, and
+/// WASAPI loopback on Windows (D104). Loopback records what the PC plays. It follows the
+/// default output and the output for calls, also when they change during the call.
+const CALL_BACKEND: &str = if cfg!(windows) { "wasapi-loopback" } else { "core-audio-tap" };
+
 /// Calls take the mic from `sources.voice` (core ignores `device` there), so the chosen
 /// microphone goes in both places.
 fn session_sources(cfg: &mut Config, kind: Kind) {
     match kind {
         Kind::Call => {
-            cfg.recording.capture_backend = "core-audio-tap".into();
+            cfg.recording.capture_backend = CALL_BACKEND.into();
             cfg.recording.sources = Some(SourcesConfig { voice: cfg.recording.device.clone(), call: Some("auto".into()) });
         }
         Kind::InPerson => cfg.recording.sources = None,
@@ -677,11 +687,11 @@ fn spawn_ticker(session: u64) {
             let mut last_watch = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (kind, wav, ended) = {
+                let (kind, wav, ended, loudness) = {
                     let guard = r.active.lock().unwrap();
                     match guard.as_ref() {
                         Some(a) if a.session == session && !a.stopping => {
-                            (a.kind, a.wav.clone(), a.handle.as_ref().is_some_and(|h| h.is_finished()))
+                            (a.kind, a.wav.clone(), a.handle.as_ref().is_some_and(|h| h.is_finished()), a.loudness.clone())
                         }
                         _ => return,
                     }
@@ -708,7 +718,7 @@ fn spawn_ticker(session: u64) {
                     let watch = watch.get_or_insert_with(|| capturewatch::Watch::new(kind == Kind::Call, Instant::now()));
                     watch_capture(r, session, watch, kind, &wav);
                 }
-                let new_lines = read_live_lines(kind, &wav, since);
+                let new_lines = read_live_lines(kind, &wav, since, &loudness);
                 if let Some(last) = new_lines.last() {
                     since = last.line;
                     if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
@@ -750,9 +760,15 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
         if let Some(stems) = capture::stem_paths_for(wav) {
             obs.sizes.voice = size(&stems.voice);
             obs.sizes.system = size(&stems.system);
-            let level = |p: &Path| window_rms_from_end(p, 0, 1000).map(capturewatch::level_of_rms);
-            obs.mic_level = level(&stems.voice);
-            obs.system_level = level(&stems.system);
+            let voice = window_rms_from_end(&stems.voice, 0, 1000);
+            let system = window_rms_from_end(&stems.system, 0, 1000);
+            obs.mic_level = voice.map(capturewatch::level_of_rms);
+            obs.system_level = system.map(capturewatch::system_level_of_rms);
+            if let (Some(voice), Some(system)) = (voice, system) {
+                if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+                    a.loudness.push(voice, system);
+                }
+            }
         }
     }
     let now = Instant::now();
@@ -800,7 +816,7 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
 }
 
 /// Live transcript lines after line `since`, with a You / Them guess on calls.
-fn read_live_lines(kind: Kind, wav: &Path, since: usize) -> Vec<LiveLine> {
+fn read_live_lines(kind: Kind, wav: &Path, since: usize, loudness: &Loudness) -> Vec<LiveLine> {
     live_transcript::read_since_line(since)
         .unwrap_or_default()
         .into_iter()
@@ -810,7 +826,7 @@ fn read_live_lines(kind: Kind, wav: &Path, since: usize) -> Vec<LiveLine> {
             offset_ms: l.offset_ms.saturating_sub(l.duration_ms),
             // Apple Speech knows the source of each line. Core's lines need a guess.
             speaker: l.speaker.clone().or_else(|| match kind {
-                Kind::Call => guess_speaker(wav, l.ts, l.duration_ms).map(String::from),
+                Kind::Call => guess_speaker(wav, l.ts, l.duration_ms, loudness).map(String::from),
                 Kind::InPerson => None,
             }),
             text: l.text,
@@ -830,20 +846,16 @@ fn append_lines(kept: &mut Vec<LiveLine>, new: Vec<LiveLine>) {
 /// Core stamps a live line when it is written, after the utterance ended and was
 /// transcribed. So we measure from the end of each stem file: the utterance ended about
 /// `now - ts` ago and lasted `duration_ms`.
-fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64) -> Option<&'static str> {
+fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64, loudness: &Loudness) -> Option<&'static str> {
     let stems = capture::stem_paths_for(wav)?;
     let lag_ms = (Local::now() - ts).num_milliseconds().max(0) as u64;
     let voice = window_rms_from_end(&stems.voice, lag_ms, duration_ms)?;
     let system = window_rms_from_end(&stems.system, lag_ms, duration_ms)?;
-    if voice < 0.003 && system < 0.003 {
-        return None;
-    }
-    if voice > system * 1.5 {
-        Some("you")
-    } else if system > voice * 1.5 {
-        Some("them")
+    // On Windows the volume control changes the level of the other side (loudness.rs).
+    if cfg!(windows) {
+        loudness.guess(voice, system)
     } else {
-        None
+        loudness::by_level(voice, system)
     }
 }
 
@@ -1051,6 +1063,9 @@ mod tests {
         let sources = cfg.recording.sources.as_ref().unwrap();
         assert_eq!(sources.voice.as_deref(), Some("USB Mic"));
         assert_eq!(sources.call.as_deref(), Some("auto"));
+        assert_eq!(cfg.recording.capture_backend, if cfg!(windows) { "wasapi-loopback" } else { "core-audio-tap" });
+        // The pinned core must know the name. An unknown one fails only at Start.
+        minutes_core::system_audio_backend::configured_capture_backend(&cfg).expect("core knows the backend");
         session_sources(&mut cfg, Kind::InPerson);
         assert!(cfg.recording.sources.is_none());
         assert_eq!(cfg.recording.device.as_deref(), Some("USB Mic"));

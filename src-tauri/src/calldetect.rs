@@ -5,7 +5,12 @@
 use crate::{corecfg, events, prefs, recorder::recorder};
 use std::time::Duration;
 
+/// macOS only. Core finds the apps with `ps`, and Windows has no `ps`. A list of processes
+/// would not do there: Zoom and Teams stay open all day (D104).
 pub fn spawn() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     std::thread::Builder::new()
         .name("margin-call-detect".into())
         .spawn(move || {
