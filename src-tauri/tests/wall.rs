@@ -704,6 +704,14 @@ fn ollama_gets_a_closed_meeting_only_on_this_computer() {
     set(&here, "big:120b-cloud");
     s.call("summarize_meeting", json!({ "path": w }));
     assert!(got.recv().unwrap().contains(WORK_WORD));
+    // A restricted meeting stays here, also in a folder with an account.
+    restrict(&w);
+    let error = s.try_call("summarize_meeting", json!({ "path": w })).unwrap_err();
+    assert!(error.contains("cloud model") && error.contains("restricted"), "{error}");
+    assert!(got.try_recv().is_err());
+    set(&here, "llama3.2");
+    s.call("summarize_meeting", json!({ "path": w }));
+    assert!(got.recv().unwrap().contains(WORK_WORD));
     assert!(s.calls().is_empty(), "no claude");
 }
 
@@ -869,4 +877,51 @@ fn a_note_is_not_sorted_until_it_is_in_a_folder() {
     s.ask(Some(&moved), None, "Hi");
     assert_eq!(s.calls()[0].account, WORK);
     s.check_wall();
+}
+
+/// Mark the meeting as the user would, in the frontmatter.
+fn restrict(path: &str) {
+    let text = std::fs::read_to_string(path).unwrap();
+    std::fs::write(path, text.replacen("type: meeting", "type: meeting\nsensitivity: restricted", 1)).unwrap();
+}
+
+/// `sensitivity: restricted` keeps a meeting from Claude, with folders and without: for its
+/// summary, its title, a question about it, and a question about the meetings beside it.
+#[test]
+fn a_restricted_meeting_never_reaches_claude() {
+    let s = Sandbox::new("restricted");
+    let refused = |cmd: &str, args: Value| {
+        let error = s.try_call(cmd, args).unwrap_err();
+        assert!(error.contains("sensitivity: restricted"), "{error}");
+    };
+    let loose = s.add("n.md", "Loose plan", LOOSE_WORD);
+    let open = s.add("o.md", "Open plan", "word");
+    restrict(&loose);
+    refused("summarize_meeting", json!({ "path": loose }));
+    for about in [json!({ "meeting": loose, "text": "Hi" }), json!({ "meeting": open, "text": "Hi" }), json!({ "text": "Hi" })] {
+        refused("chat_send", about);
+    }
+    assert_eq!(s.call("chat_status", json!({ "meeting": loose }))["problem"], "no-claude");
+    // A summary has no tools, so the other meeting still gets one.
+    s.call("summarize_meeting", json!({ "path": open }));
+    assert_eq!(s.calls().len(), 1);
+    assert!(!s.calls()[0].seen().contains(LOOSE_WORD));
+
+    let (work, home, [w, ..]) = s.two_folders();
+    restrict(&w);
+    refused("summarize_meeting", json!({ "path": w }));
+    refused("chat_send", json!({ "meeting": w, "text": "Hi" }));
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+    s.ask(None, Some(&home), "What is open?");
+    // The automatic summary and title say nothing: the user chose this.
+    s.start_job("500", &w, true);
+    s.end_job("500", &w);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!s.events().iter().any(|e| e["event"] == "summary-status" && e["payload"]["error"].is_string()));
+    assert_eq!(s.calls().len(), 2);
+    assert!(s.calls().iter().all(|c| !c.seen().contains(WORK_WORD)));
+    // With no mark, everything is as before.
+    std::fs::write(&w, meeting("Work plan", WORK_WORD, &[])).unwrap();
+    s.ask(None, Some(&work), "What is open?");
+    assert_eq!(s.calls().last().unwrap().account, WORK);
 }

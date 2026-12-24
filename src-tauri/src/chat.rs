@@ -85,11 +85,13 @@ impl<'a> About<'a> {
     }
 
     fn grant(&self) -> Result<Grant, wall::Refusal> {
-        match self {
+        let grant = match self {
             About::Meeting(path) => wall::for_meeting(Path::new(path)),
             About::Folder(id) => wall::for_folder(id),
             About::All => wall::for_all(),
-        }
+        }?;
+        wall::check_none_restricted(&grant.dir)?;
+        Ok(grant)
     }
 }
 

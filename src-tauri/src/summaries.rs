@@ -318,6 +318,8 @@ fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
         let path = crate::moves::follow(path);
         if engine == Engine::Ollama {
             wall::check_ollama(&cfg, &path).map_err(Refusal::message)?;
+        } else {
+            wall::check_restricted(&path).map_err(Refusal::message)?;
         }
         let _running = start(&path.display().to_string()).ok_or("Margin is already writing this meeting's summary.")?;
         let _open = crate::claude_job::before_wall();

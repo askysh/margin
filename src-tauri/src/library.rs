@@ -153,6 +153,21 @@ fn collect(root: &Path, dir: &Path, store: &crate::folders::Store, out: &mut Vec
     }
 }
 
+/// The user, or another program, marked this meeting with `sensitivity: restricted`. Then
+/// Claude never gets it (D113). Core has the same rule for agent programs. A value that nobody
+/// knows counts as restricted, and so does a header that cannot be read and has the word.
+pub fn is_restricted(content: &str) -> bool {
+    let content = content.trim_start_matches('\u{feff}');
+    if !content.starts_with("---") {
+        return false;
+    }
+    let (fm, _) = split_frontmatter(content);
+    match serde_yaml::from_str::<serde_yaml::Value>(fm) {
+        Ok(serde_yaml::Value::Mapping(keys)) => keys.iter().any(|(k, v)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case("sensitivity")) && v.as_str() != Some("normal")),
+        _ => content.split("\n## ").next().unwrap_or_default().to_lowercase().contains("sensitivity"),
+    }
+}
+
 /// The `date` of a meeting as it is in the file. It stays the same for the life of a meeting.
 pub fn date_of(path: &Path) -> String {
     std::fs::read_to_string(path).ok().and_then(|c| str_field(&frontmatter(&c).0, "date")).unwrap_or_default()
@@ -1015,6 +1030,20 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
+
+    #[test]
+    fn a_restricted_meeting_is_known_in_every_form() {
+        let file = |line: &str| format!("---\ntitle: T\ntype: meeting\n{line}\n---\n\n## Notes\n\nsensitivity: restricted\n");
+        for line in ["sensitivity: restricted", "sensitivity: \"restricted\"", "Sensitivity: Restricted", "sensitivity: secret", "sensitivity:", "sensitivity: restricted\nowner: a: b", "sensitivity: normal\nsensitivity: restricted"] {
+            assert!(is_restricted(&file(line)), "{line}");
+            assert!(is_restricted(&format!("\u{feff}{}", file(line))), "{line}");
+            assert!(is_restricted(&file(line).replace('\n', "\r\n")), "{line}");
+        }
+        for line in ["sensitivity: normal", "tags: []", "owner: a: b"] {
+            assert!(!is_restricted(&file(line)), "{line}");
+        }
+        assert!(!is_restricted("sensitivity: restricted") && !is_restricted(""), "no header");
+    }
 
     #[test]
     fn an_excerpt_has_no_source_tag() {

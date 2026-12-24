@@ -479,6 +479,10 @@ pub mod ops {
             }
             wall::check_ollama(&cfg, &p).map_err(wall::Refusal::message)?;
         }
+        if engine == wall::Engine::Other {
+            // Core can start any agent CLI for it, also Claude.
+            wall::check_restricted(&p).map_err(wall::Refusal::message)?;
+        }
         let grant = match engine {
             wall::Engine::Claude => Some(wall::for_meeting(&p).map_err(wall::Refusal::message)?).filter(|g| !g.is_open()),
             _ => None,

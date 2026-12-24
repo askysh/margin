@@ -62,12 +62,61 @@ pub fn for_meeting(path: &Path) -> Result<Grant, Refusal> {
     let store = folders::load();
     let root = library::output_dir();
     if !store.started {
+        check_restricted(path)?;
         return Ok(everything(root));
     }
     match store.real_place(&root, path) {
-        Place::Folder(id) => for_folder_in(&store, &root, &id),
+        Place::Folder(id) => for_folder_in(&store, &root, &id).and_then(|grant| check_restricted(path).map(|()| grant)),
         Place::Hidden => Err(Refusal::NoClaude("This meeting is hidden, so no Claude account can read it.".into())),
         Place::NotSorted => Err(Refusal::NoClaude("This meeting is in no folder, so no Claude account can read it. Move it to a folder that has one.".into())),
+    }
+}
+
+/// Claude never gets a meeting with `sensitivity: restricted`, with folders and without (D113).
+pub fn check_restricted(path: &Path) -> Result<(), Refusal> {
+    if header(path)?.is_some_and(|text| library::is_restricted(&text)) {
+        return Err(Refusal::NoClaude("This meeting is marked “sensitivity: restricted”, so Margin does not give it to Claude. Ollama on this computer can write its summary. Choose it in Settings → Summaries.".into()));
+    }
+    Ok(())
+}
+
+/// Ask lets Claude read every file in its directory, and nothing holds back one of them. So
+/// one restricted meeting there stops Ask.
+pub fn check_none_restricted(dir: &Path) -> Result<(), Refusal> {
+    for path in folders::files_below(dir) {
+        if header(&path)?.is_some_and(|text| library::is_restricted(&text)) {
+            let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return Err(Refusal::NoClaude(format!("“{name}” is marked “sensitivity: restricted”. In Ask, Claude can read every meeting beside it. Hide that meeting or move it to a folder with No Claude, then ask again.")));
+        }
+    }
+    Ok(())
+}
+
+/// The start of the file, with the whole frontmatter. `None` when the file is gone or has no
+/// frontmatter.
+fn header(path: &Path) -> Result<Option<String>, Refusal> {
+    use std::io::{BufRead, BufReader};
+    let read = || -> std::io::Result<Option<String>> {
+        let mut lines = BufReader::new(std::fs::File::open(path)?).split(b'\n');
+        let mut out = Vec::new();
+        while let Some(line) = lines.next().transpose()? {
+            let first = out.is_empty();
+            let mark = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&line).starts_with(b"---");
+            if first && !mark {
+                return Ok(None);
+            }
+            out.extend_from_slice(&line);
+            out.push(b'\n');
+            if !first && mark {
+                break;
+            }
+        }
+        Ok((!out.is_empty()).then(|| String::from_utf8_lossy(&out).into_owned()))
+    };
+    match read() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Refusal::Problem(format!("Margin could not read “{}” to see if Claude may have it ({e}).", path.file_name().unwrap_or_default().to_string_lossy()))),
+        Ok(text) => Ok(text),
     }
 }
 
@@ -201,7 +250,9 @@ pub fn engine(cfg: &minutes_core::config::Config) -> Result<Engine, Refusal> {
 /// this computer. So Ollama must run here, with a model that runs here too.
 pub fn check_ollama(cfg: &minutes_core::config::Config, path: &Path) -> Result<(), Refusal> {
     let Err(Refusal::NoClaude(_)) = for_meeting(path) else { return Ok(()) };
-    let refuse = |why: &str| Err(Refusal::NoClaude(format!("{why} A meeting that no Claude account may read stays on this computer. Move it to a folder that has an account, or change Ollama.")));
+    let restricted = check_restricted(path).is_err();
+    let what = if restricted { "A meeting that is marked “sensitivity: restricted” stays on this computer. Change Ollama to summarize it." } else { "A meeting that no Claude account may read stays on this computer. Move it to a folder that has an account, or change Ollama." };
+    let refuse = |why: &str| Err(Refusal::NoClaude(format!("{why} {what}")));
     let (url, model) = (&cfg.summarization.ollama_url, &cfg.summarization.ollama_model);
     if !is_this_computer(url) {
         return refuse("Ollama is on another computer.");
