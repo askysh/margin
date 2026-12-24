@@ -1,6 +1,6 @@
 // Run with `bun test`. The zone is fixed, so the results do not depend on the Mac.
 import { describe, expect, test } from "bun:test";
-import { durationSecs, durationText, eventTime, playerSecs, readyText, span, stoppedText, whenParts } from "./times";
+import { durationSecs, durationText, eventTime, playerSecs, readyNote, readyText, span, stoppedText, whenParts } from "./times";
 
 const zone = { locale: "en-GB", timeZone: "Asia/Kolkata" };
 const times = (started: string | null, stopped: string | null, ready: string | null) => ({
@@ -111,5 +111,30 @@ describe("a duration from the meeting file", () => {
     expect(playerSecs(Infinity, 2104)).toBe(2104);
     expect(playerSecs(2103.5, 2104)).toBe(2103.5);
     expect(playerSecs(0, null)).toBe(0);
+  });
+});
+
+describe("readyNote", () => {
+  const zone = { locale: "en-US", timeZone: "UTC" };
+  const times = (readyAt: string) => ({ recording_started_at: "2026-12-24T14:00:00Z", recording_finished_at: "2026-12-24T14:30:00Z", ready_at: readyAt });
+  const at = (iso: string) => Date.parse(iso);
+
+  test("a meeting that got ready in the last few minutes says so at the top", () => {
+    const note = readyNote(times("2026-12-24T14:32:00Z"), at("2026-12-24T14:36:00Z"), zone);
+    expect(note).toEqual({ line: "Ready at 2:32 PM, 2m after Stop", detail: null });
+  });
+
+  test("later the ready time is in Details", () => {
+    const note = readyNote(times("2026-12-24T14:32:00Z"), at("2026-12-24T18:00:00Z"), zone);
+    expect(note).toEqual({ line: null, detail: "At 2:32 PM, 2m after Stop" });
+  });
+
+  test("a wait of more than 10 minutes stays at the top", () => {
+    expect(readyNote(times("2026-12-24T14:40:00Z"), at("2026-12-30T09:00:00Z"), zone).line).toBeNull();
+    expect(readyNote(times("2026-12-24T14:41:00Z"), at("2026-12-30T09:00:00Z"), zone).line).toBe("Ready at 2:41 PM, 11m after Stop");
+  });
+
+  test("a meeting with no ready time shows none", () => {
+    expect(readyNote(null, 0, zone)).toEqual({ line: null, detail: null });
   });
 });

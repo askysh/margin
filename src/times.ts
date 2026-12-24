@@ -73,6 +73,20 @@ export function readyText(times: JobTimes | null, zone: Zone = {}): string | nul
   return `Ready at ${at(ready, stop, zone)} · ${span(ready.getTime() - stop.getTime())} after Stop`;
 }
 
+/** A meeting that got ready this short a time ago says so at the top. */
+export const READY_NEWS_MS = 5 * 60_000;
+/** So does a meeting that took longer than this after Stop (DECISIONS.md D112). */
+export const LONG_WAIT_MS = 10 * 60_000;
+
+/** Where the ready time shows: in the line at the top, or else in Details. */
+export function readyNote(times: JobTimes | null, now: number, zone: Zone = {}): { line: string | null; detail: string | null } {
+  const text = readyText(times, zone)?.replace(" · ", ", ");
+  if (!text) return { line: null, detail: null };
+  const ready = Date.parse(times!.ready_at!);
+  const news = now - ready <= READY_NEWS_MS || ready - Date.parse(times!.recording_finished_at!) > LONG_WAIT_MS;
+  return news ? { line: text, detail: null } : { line: null, detail: text.replace(/^Ready at /, "At ") };
+}
+
 /** "Stopped at 12:24 PM · 4m 12s ago", for a meeting that is still processing. */
 export function stoppedText(stopped: string | null, now: number, zone: Zone = {}): string | null {
   const stop = parse(stopped);

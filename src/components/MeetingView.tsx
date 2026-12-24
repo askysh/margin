@@ -3,7 +3,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
 import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
-import { durationSecs, durationText, readyText, whenParts } from "../times";
+import { durationSecs, durationText, readyNote, whenParts } from "../times";
 import { Markdown } from "./Markdown";
 import { NotesEditor } from "./NotesEditor";
 import { Rule } from "./LiveView";
@@ -133,6 +133,9 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   // One display name per label, used by chips and transcript rows alike.
   const names = useMemo(() => speakerNames(m?.speakers ?? []), [m]);
 
+  // When this meeting was opened. The ready time does not move while you read or type.
+  const openedAt = useMemo(() => Date.now(), [path, read?.times?.ready_at]);
+
   // Transcript start times in seconds, for following playback.
   const starts = useMemo(() => (m?.transcript ?? []).map((t) => tsSeconds(t.ts)), [m]);
   const onTime = useCallback(
@@ -186,7 +189,9 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     }
   };
 
-  const rows = factRows(facts, DEVICE);
+  // Shown once the job is done. Until then the "Finishing" line says what is happening.
+  const ready = job ? { line: null, detail: null } : readyNote(m.times, openedAt);
+  const rows = [...(ready.detail ? [{ label: "Ready", lines: [ready.detail] }] : []), ...factRows(facts, DEVICE)];
   const copyDiagnostics = async () => {
     if (!facts) return;
     try {
@@ -215,8 +220,6 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   };
 
   const hasTranscript = m.transcript.length > 0;
-  // Shown once the job is done. Until then the "Finishing" line says what is happening.
-  const ready = job ? null : readyText(m.times);
   const when = [...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
   const split = oneColumn && hasTranscript;
   const transcriptShown = hasTranscript && (oneColumn ? side === "transcript" : showTranscript);
@@ -243,8 +246,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             {/* Day · start – Stop · duration · ready · Details. Each part brings its own dot, and
                 a dot that starts a line is clipped, so a wrap leaves no dot at a line end (D58). */}
             {when.map((part, i) => <span key={i}>{part}</span>)}
-            {/* A comma inside the part: the dot separates the parts of the line. */}
-            {ready && <span className="meta-ready">{ready.replace(" · ", ", ")}</span>}
+            {ready.line && <span className="meta-ready">{ready.line}</span>}
             {rows.length > 0 && (
               <span>
                 <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
