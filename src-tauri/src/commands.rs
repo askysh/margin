@@ -551,8 +551,7 @@ pub mod ops {
         let meeting = forget::Meeting::read(&places, &p, &others, corecfg::load().identity.name.as_deref());
         library::trash(&p)?;
         let _ = chat::clear(chat::About::Meeting(&shown));
-        let _gate = moves::gate();
-        for step in forget::forget(&places, &meeting, recorder().is_recording()) {
+        for step in forget::forget(&places, &meeting, recorder().is_recording(), moves::gate) {
             tracing::warn!(step, "a meeting in the Trash is still named in Margin's folder");
         }
         crate::events::refresh_tray();

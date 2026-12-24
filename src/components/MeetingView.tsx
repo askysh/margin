@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type
 import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Question, type Speaker, type Turn } from "../api";
-import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
+import { bySpeaker, copyText, hasJoined, isRawSpeaker, saySlow, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
 import { durationSecs, durationText, readyNote, whenParts } from "../times";
 import { Markdown } from "./Markdown";
@@ -271,7 +271,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     });
     if (!sure) return;
     try {
-      await api.trashMeeting(path);
+      await saySlow(api.trashMeeting(path), () => notify("Moving to the Trash…"));
       notify("Moved to the Trash.");
       onDeleted();
     } catch (e) {
@@ -300,7 +300,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     });
     if (!sure) return;
     try {
-      await api.trashMeeting(from.path!);
+      await saySlow(api.trashMeeting(from.path!), () => notify("Moving to the Trash…"));
       notify("Note moved to the Trash.");
       load();
       onChanged();

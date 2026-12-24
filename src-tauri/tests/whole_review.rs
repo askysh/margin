@@ -92,3 +92,32 @@ fn reset_that_keeps_the_meetings_keeps_the_notes_of_a_failed_job() {
     assert!(kept.contains("audio of the call"), "the audio is gone");
     assert!(kept.contains("words that only the person has"), "the audio is kept and the typed notes are gone");
 }
+
+/// A slow add holds the list of added recordings. Move to Trash waits for it, and no other
+/// move may wait with it.
+#[test]
+fn a_move_does_not_wait_for_a_trash_that_waits_for_an_add() {
+    let s = Sandbox::new("whole-gate", "claude_attack.rs");
+    let state = s.base.join("margin/state");
+    let (added, other) = (s.put("a.md", &meeting("From a file", "plain", "", false)), s.put("b.md", &meeting("Other", "plain", "", false)));
+    record(&s, "added-1", "complete", &added, &s.base.join("none.wav"));
+    std::fs::create_dir_all(state.join("added")).unwrap();
+    std::fs::write(state.join("added/added.json"), json!({ "entries": [{
+        "sha256": "ab", "stamps": [], "name": "a.m4a", "title": null, "audio": "/jobs/added-1.wav", "recorded_at": "2026-12-15T10:05:00+00:00", "note": false, "job_id": "added-1",
+    }] }).to_string()).unwrap();
+    s.margin.folder("Work");
+    let held = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(state.join("added.lock")).unwrap();
+    held.lock().unwrap();
+    std::thread::scope(|scope| {
+        let trash = scope.spawn(|| s.margin.try_call("trash_meeting", json!({ "path": added })));
+        wait_for("the file in the Trash", || (!Path::new(&added).exists()).then_some(()));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!trash.is_finished(), "the list of added recordings held up nothing, so this test shows nothing");
+        let start = std::time::Instant::now();
+        let moved = s.margin.move_to(&other, "hidden");
+        let took = start.elapsed();
+        held.unlock().unwrap();
+        trash.join().unwrap().unwrap();
+        assert!(moved.is_ok() && took.as_secs() < 5, "{moved:?} after {took:?}");
+    });
+}
