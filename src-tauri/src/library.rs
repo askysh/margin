@@ -3,7 +3,7 @@
 //! frontmatter bytes and every other section are kept exactly (docs/research.md §1.5).
 
 use crate::corecfg;
-use crate::people::{self, Speaker};
+use crate::people::{self, Named, Source, Speaker};
 use minutes_core::markdown::split_frontmatter;
 use regex::Regex;
 use serde::Serialize;
@@ -389,27 +389,36 @@ fn parse_transcript(body: &str) -> Vec<Turn> {
 }
 
 /// The transcript and `speaker_map` of a whole meeting file, for `people`.
-pub fn transcript_of(content: &str) -> (Vec<Turn>, Vec<(String, String)>) {
+pub fn transcript_of(content: &str) -> (Vec<Turn>, Vec<Named>) {
     let (fm, body) = frontmatter(content);
     let spans = section_spans(body);
     let transcript = spans.iter().find(|s| s.heading == "Transcript");
     (transcript.map(|s| parse_transcript(&body[s.content_start..s.end])).unwrap_or_default(), speaker_map(&fm))
 }
 
-pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
+pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<Named> {
     fm.get("speaker_map")
         .and_then(|v| v.as_sequence())
         .map(|seq| {
             seq.iter()
                 .filter_map(|e| {
-                    Some((
-                        e.get("speaker_label")?.as_str()?.to_string(),
-                        e.get("name")?.as_str()?.to_string(),
-                    ))
+                    let label = e.get("speaker_label")?.as_str()?.to_string();
+                    let source = name_source(&label, e.get("source").and_then(|v| v.as_str()), e.get("confidence").and_then(|v| v.as_str()));
+                    Some(Named { name: e.get("name")?.as_str()?.to_string(), label, source })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// How sure a `speaker_map` entry is. Core writes both fields, so an entry with neither
+/// was written by hand.
+fn name_source(label: &str, source: Option<&str>, confidence: Option<&str>) -> Source {
+    match (source, confidence) {
+        (None | Some("manual"), None | Some("high")) => Source::User,
+        (Some("deterministic"), Some("high" | "medium")) if label == "SPEAKER_0" => Source::OwnVoice,
+        _ => Source::Guess,
+    }
 }
 
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {

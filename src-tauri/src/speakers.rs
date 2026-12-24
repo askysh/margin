@@ -4,7 +4,8 @@
 //! Order matters. Every file write happens first, then the overlay confirmation, because
 //! upstream binds that confirmation to the file's sha256.
 
-use crate::{corecfg, library, people};
+use crate::people::{self, Named};
+use crate::{corecfg, library};
 use minutes_core::diarize::{AttributionSource, Confidence, SpeakerAttribution};
 use minutes_core::markdown::split_frontmatter;
 use minutes_core::voice::{self, TrustClass, VoiceSampleInput};
@@ -95,8 +96,8 @@ fn rename_in_file(path: &Path, labels: &[String], new_name: &str) -> Result<Stri
 
 /// The diarization labels (SPEAKER_n, or a side of the call) behind a label of the
 /// transcript. Voice embeddings are keyed by them. After a rename, `speaker_map` has them.
-fn origins(map: &[(String, String)], label: &str) -> Vec<String> {
-    let known: Vec<String> = map.iter().filter(|(raw, name)| name == label || raw == label).map(|(raw, _)| raw.clone()).collect();
+fn origins(map: &[Named], label: &str) -> Vec<String> {
+    let known: Vec<String> = map.iter().filter(|n| n.name == label || n.label == label).map(|n| n.label.clone()).collect();
     if known.is_empty() { vec![label.to_string()] } else { known }
 }
 
@@ -360,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_renamed_voice_keeps_its_origin_for_the_voice_memory() {
-        let map = [("SPEAKER_2", "Priya"), ("SYSTEM", "Priya"), ("SPEAKER_0", "Asha")].map(|(l, n)| (l.to_string(), n.to_string()));
+        let map = [("SPEAKER_2", "Priya"), ("SYSTEM", "Priya"), ("SPEAKER_0", "Asha")].map(|(l, n)| Named { label: l.into(), name: n.into(), source: people::Source::User });
         assert_eq!(origins(&map, "Priya"), ["SPEAKER_2", "SYSTEM"]);
         assert_eq!(origins(&map, "SPEAKER_0"), ["SPEAKER_0"]);
         assert_eq!(origins(&map, "SPEAKER_7"), ["SPEAKER_7"]);

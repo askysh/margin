@@ -36,6 +36,27 @@ pub struct Speaker {
     pub turns: usize,
 }
 
+/// One entry of `speaker_map`.
+#[derive(Debug, Clone)]
+pub struct Named {
+    pub label: String,
+    pub name: String,
+    pub source: Source,
+}
+
+/// How sure the file is about a name in `speaker_map`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    /// The user gave it: `manual` with high confidence, or an entry that someone wrote by
+    /// hand with neither.
+    User,
+    /// Core put the name from the user's settings on the microphone voice of a call
+    /// (`deterministic` on `SPEAKER_0`).
+    OwnVoice,
+    /// A guess, for example from a language model.
+    Guess,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Side {
     Microphone,
@@ -107,8 +128,8 @@ impl Label<'_> {
 }
 
 /// The people of a transcript in the order of their first line. Lines that no person can
-/// have for certain come last. `map` is `speaker_map` as (label, name).
-pub fn speakers(turns: &[Turn], map: &[(String, String)]) -> Vec<Speaker> {
+/// have for certain come last. `map` is `speaker_map`.
+pub fn speakers(turns: &[Turn], map: &[Named]) -> Vec<Speaker> {
     let labels = tally(turns, map);
     let mut groups = at_the_microphone(&labels);
     groups.extend(by_voice(&labels, Some(Side::Call)));
@@ -134,7 +155,7 @@ pub fn speakers(turns: &[Turn], map: &[(String, String)]) -> Vec<Speaker> {
 
 /// The one voice under `picked`, for the voice memory. A saved voice must come from one
 /// person, so None when the labels have no clear voice, or more than one.
-pub fn one_voice<'a>(turns: &[Turn], map: &[(String, String)], picked: &'a [String]) -> Option<&'a str> {
+pub fn one_voice<'a>(turns: &[Turn], map: &[Named], picked: &'a [String]) -> Option<&'a str> {
     if let [only] = picked {
         return Some(only);
     }
@@ -175,7 +196,7 @@ fn all_words(labels: &[Label]) -> usize {
 }
 
 /// One entry for each label, in the order of its first line.
-fn tally<'a>(turns: &'a [Turn], map: &'a [(String, String)]) -> Vec<Label<'a>> {
+fn tally<'a>(turns: &'a [Turn], map: &'a [Named]) -> Vec<Label<'a>> {
     let mut labels: Vec<Label> = Vec::new();
     let mut at: std::collections::HashMap<&str, usize> = Default::default();
     // Words of each label that are tagged with the microphone and with the call.
@@ -214,10 +235,10 @@ fn tally<'a>(turns: &'a [Turn], map: &'a [(String, String)]) -> Vec<Label<'a>> {
     labels
 }
 
-fn new_label<'a>(text: &'a str, map: &'a [(String, String)]) -> Label<'a> {
+fn new_label<'a>(text: &'a str, map: &'a [Named]) -> Label<'a> {
     let raw = is_raw(text);
-    let origins = if raw { vec![text] } else { map.iter().filter(|(_, name)| name == text).map(|(label, _)| label.as_str()).collect() };
-    let name = if raw { map.iter().find(|(label, name)| label == text && name != text).map(|(_, name)| name.as_str()) } else { Some(text) };
+    let origins = if raw { vec![text] } else { map.iter().filter(|n| n.name == text).map(|n| n.label.as_str()).collect() };
+    let name = if raw { map.iter().find(|n| n.label == text && n.name != text).map(|n| n.name.as_str()) } else { Some(text) };
     Label { text, side: None, words: 0, seconds: 0.0, turns: 0, origins, name }
 }
 
@@ -345,8 +366,13 @@ mod tests {
         turns
     }
 
-    fn map(entries: &[(&str, &str)]) -> Vec<(String, String)> {
-        entries.iter().map(|(l, n)| (l.to_string(), n.to_string())).collect()
+    /// `speaker_map` with names that the user gave.
+    fn map(entries: &[(&str, &str)]) -> Vec<Named> {
+        entries.iter().map(|(l, n)| named(l, n, Source::User)).collect()
+    }
+
+    fn named(label: &str, name: &str, source: Source) -> Named {
+        Named { label: label.into(), name: name.into(), source }
     }
 
     /// "Speaker 1 = SPEAKER_2 SYSTEM", with "?" after the lines of no certain person.
