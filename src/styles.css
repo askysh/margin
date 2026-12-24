@@ -468,6 +468,8 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 .scrub::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--rule) var(--pos), var(--hair-strong) var(--pos)); }
 .scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%; background: var(--rule); margin-top: -4px; border: none; }
 .player-note { color: var(--pencil); font-size: 12.5px; margin: -10px 0 22px; }
+/* The player moves up to the buttons. A line or a box between them needs its space. */
+:is(.missing-line, .made-from, .finishing, .callout) + :is(.player, .player-note) { margin-top: 0; }
 .ts-btn { border: none; background: none; padding: 0; font: inherit; cursor: pointer; }
 .turn .ts-btn:hover { color: var(--rule-ink); text-decoration: underline; text-underline-offset: 2px; }
 .turn.playing { color: var(--ink); }

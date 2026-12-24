@@ -960,6 +960,8 @@ if (simulate) {
       await page.locator(".row").filter({ hasText: "QA silent part" }).first().click();
       await page.locator(".missing-line", { hasText: /^Your side is missing from 0:0[78] to 0:2[345]\.$/ }).waitFor({ timeout: 10000 });
       await page.locator(".turn-missing", { hasText: "Your side is missing" }).waitFor();
+      const notice = (await page.locator(".callout").allInnerTexts()).join(" ").trim();
+      assert(notice === "The transcript has the other side of this call only.", `the notice repeats the line above it: ${notice}`);
     } finally {
       fs.rmSync(marker, { force: true });
     }

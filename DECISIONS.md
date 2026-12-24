@@ -2924,7 +2924,8 @@ decision says what differs from the pull request.
   meeting page has one line at the top and one in the transcript at that place.
 - Not picked: core's `recording_health` for this. It has ratios and kinds, and no times.
   Its notice stays (D99). The notice for gaps with no side is left out when the parts say
-  more.
+  more. The notice for a side that the parts name keeps only what the transcript holds, because
+  "was not recorded" is not true for a side that is missing for a part of the time.
 - Cost: a microphone with a noise gate can give exact zeros while you are silent. It then
   gets a warning that is not needed. A meeting that was not opened before its audio was
   deleted has no parts.

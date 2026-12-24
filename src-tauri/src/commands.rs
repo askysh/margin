@@ -381,8 +381,7 @@ pub mod ops {
         let job = processing::job_for(&p);
         if job.as_ref().is_some_and(processing::made_here) {
             detail.missing = crate::missingaudio::of(&p, detail.summary.date.as_deref().unwrap_or_default());
-            // The parts say when, so the general line about gaps says nothing more.
-            detail.capture_notice = detail.capture_notice.filter(|n| detail.missing.is_empty() || !crate::capturenotice::is_general(n));
+            detail.capture_notice = detail.capture_notice.and_then(|n| crate::capturenotice::beside(n, &detail.missing));
         }
         let added = job.and_then(|j| crate::added::desk().ledger().for_job(&j.id).cloned());
         if let Some(missing) = added.as_ref().and_then(|e| e.missing.as_ref().map(|m| format!("The file “{}” {m}", e.name))) {

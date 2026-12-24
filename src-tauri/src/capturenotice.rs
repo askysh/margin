@@ -6,6 +6,7 @@
 //! The notice says what was missing and what the transcript holds. It is `None` when the
 //! file has no health block, or when the block says nothing a person can act on.
 
+use crate::missingaudio::{Part, Side};
 use minutes_core::diarize::{CaptureSource, FailureKind};
 use minutes_core::health::{LIVE_REMOTE_SILENCE_CODE, NATIVE_CALL_CAPTURE_WARNING_CODE, NATIVE_CALL_INVALID_STEM_CODE, NATIVE_CALL_MICROPHONE_RECOVERY_CODE, NATIVE_CALL_SYSTEM_RECOVERY_CODE};
 use minutes_core::markdown::{RecordingHealth, RemoteAudioStatus};
@@ -14,10 +15,17 @@ const MIC_ONLY: &str = "The other side of this call was not recorded. The transc
 const OTHER_SIDE_ONLY: &str = "Your microphone was not recorded. The transcript has the other side of this call only.";
 const GAPS: &str = "Some of the audio stopped coming in during this recording. The transcript may have gaps.";
 
-/// True for the notice that names no side and no time. The missing parts of a meeting
-/// (missingaudio.rs) say more than it does.
-pub fn is_general(notice: &str) -> bool {
-    notice == GAPS
+/// The notice beside the missing parts of the meeting (missingaudio.rs). They say when, so the
+/// general one says nothing more. For a side that they name, only what the transcript holds is
+/// left: "was not recorded" is not true for a side that is missing for a part of the time.
+pub fn beside(notice: String, missing: &[Part]) -> Option<String> {
+    let names = |side: Side| missing.iter().any(|p| p.side == side && !p.maybe);
+    match notice.as_str() {
+        GAPS if !missing.is_empty() => None,
+        MIC_ONLY if names(Side::Them) => Some("The transcript has your microphone only.".into()),
+        OTHER_SIDE_ONLY if names(Side::You) => Some("The transcript has the other side of this call only.".into()),
+        _ => Some(notice),
+    }
 }
 
 /// The notice for the `recording_health` of a meeting file, read from its frontmatter.
@@ -100,6 +108,19 @@ mod tests {
     fn a_meeting_without_a_health_block_has_no_notice() {
         assert_eq!(of(&frontmatter("")), None);
         assert_eq!(of(&serde_yaml::Value::Null), None);
+    }
+
+    #[test]
+    fn beside_the_missing_parts_the_notice_says_only_what_they_do_not() {
+        let part = |side, maybe| Part { side, from_secs: 8, to_secs: 24, maybe };
+        let beside = |notice: &str, missing: &[Part]| super::beside(notice.into(), missing);
+        assert_eq!(beside(GAPS, &[part(Side::You, false)]), None);
+        assert_eq!(beside(OTHER_SIDE_ONLY, &[part(Side::You, false)]).as_deref(), Some("The transcript has the other side of this call only."));
+        assert_eq!(beside(MIC_ONLY, &[part(Side::Them, false)]).as_deref(), Some("The transcript has your microphone only."));
+        // The parts do not name that side, or are not sure of it.
+        for (notice, missing) in [(GAPS, vec![]), (OTHER_SIDE_ONLY, vec![part(Side::Them, false)]), (MIC_ONLY, vec![part(Side::Them, true)])] {
+            assert_eq!(beside(notice, &missing).as_deref(), Some(notice));
+        }
     }
 
     #[test]
