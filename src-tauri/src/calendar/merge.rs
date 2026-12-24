@@ -91,18 +91,20 @@ pub struct Seen {
     pub offered: bool,
     /// The other meetings at that time.
     pub others: Vec<Event>,
+    /// A calendar gave no answer, so there can be another meeting.
+    pub unsure: bool,
 }
 
 impl Seen {
     pub fn new(event: Option<&Event>, offered: bool, all: &[Event], at: i64) -> Self {
         let event = event.filter(|e| offered || at_time(e, at)).cloned();
         let others = all.iter().filter(|e| at_time(e, at) && !e.free && !event.as_ref().is_some_and(|own| same(own, e))).cloned().collect();
-        Seen { event, offered, others }
+        Seen { event, offered, others, unsure: false }
     }
 
     /// The one folder for this meeting, or None when there is a doubt.
     pub fn folder(&self, sources: &Sources, folders: &folders::Store) -> Option<String> {
-        if !self.offered && !self.others.is_empty() {
+        if !self.offered && (self.unsure || !self.others.is_empty()) {
             return None;
         }
         folder_of(self.event.as_ref()?, sources, folders)
@@ -254,6 +256,14 @@ mod tests {
         assert_eq!(folder_by_hand(vec![event("Sync", 0, &["work"], &[]), free], 60).as_deref(), Some("w"));
         // The other one is over.
         assert_eq!(folder_by_hand(vec![event("Old", -1800, &["home"], &[]), event("Sync", 0, &["work"], &[])], 0).as_deref(), Some("w"));
+    }
+
+    #[test]
+    fn a_calendar_that_gave_no_answer_is_a_doubt() {
+        let all = [event("Sync", 0, &["work"], &[])];
+        let seen = |offered| Seen { unsure: true, ..Seen::new(all.first(), offered, &all, 60) };
+        assert_eq!(seen(false).folder(&sources(), &folders()), None, "it can have a meeting at this time too");
+        assert_eq!(seen(true).folder(&sources(), &folders()).as_deref(), Some("w"));
     }
 
     #[test]

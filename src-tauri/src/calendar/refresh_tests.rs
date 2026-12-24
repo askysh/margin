@@ -183,3 +183,15 @@ fn a_round_asks_each_source_and_then_waits_its_five_minutes() {
         assert_eq!(count(), 0);
     });
 }
+
+#[test]
+fn a_calendar_that_was_not_asked_for_a_week_knows_nothing_about_today() {
+    crate::calendar::sandbox::run("calendar::refresh::tests::a_calendar_that_was_not_asked_for_a_week_knows_nothing_about_today", || {
+        let sources = sources::Sources::with("s", vec![]);
+        assert!(!all_know(&sources, NOW), "no answer yet");
+        write("s", &Cache { updated: Some(NOW), first_day: days(NOW).start, ..Cache::default() });
+        assert!(all_know(&sources, NOW) && all_know(&sources, NOW + 6 * DAY));
+        assert!(!all_know(&sources, NOW + 9 * DAY));
+        assert!(all_know(&sources::Sources { sources: vec![Source::system()], ..sources }, NOW), "the calendars of the Mac are asked at that moment");
+    });
+}

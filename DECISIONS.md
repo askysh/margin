@@ -2502,7 +2502,8 @@ decision says what differs from the pull request.
 - **The folder.** For each calendar: a folder, *By who is invited* (D107) or *No folder*. The
   folder decides which Claude account reads a meeting. So these give *Not sorted*: two calendars
   that say different things, a calendar and the invited people that disagree, a folder that is
-  gone, no meeting at that time, and two different meetings at the time of a start by hand.
+  gone, no meeting at that time, two different meetings at the time of a start by hand, and a
+  calendar that gave no answer then, because it can have a second meeting.
   - **Changed from D107:** two meetings at one time are always a doubt, also when only one of them
     matches a folder. A time that shows as free does not count.
   - A click on the offer is no doubt: the user said which meeting it is.

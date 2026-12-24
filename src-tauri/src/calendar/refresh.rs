@@ -157,6 +157,13 @@ pub fn stored_events(sources: &sources::Sources) -> Vec<Event> {
     asked.flat_map(|s| cache(&s.id).events).collect()
 }
 
+/// Every link and account that is on told Margin about this time. One that has not answered for
+/// a week knows nothing about today.
+pub fn all_know(sources: &sources::Sources, at: i64) -> bool {
+    let asked = sources.sources.iter().filter(|s| s.on && s.kind != Kind::System);
+    asked.map(|s| cache(&s.id)).all(|c| c.updated.is_some() && days(c.first_day + DAY).contains(&at))
+}
+
 // ---------------------------------------------------------------- one question
 
 /// A good answer.

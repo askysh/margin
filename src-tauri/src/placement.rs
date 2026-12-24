@@ -44,7 +44,7 @@ pub fn remember(job_id: &str, seen: &Seen) {
     }
     let saved = serde_json::to_vec(seen).map_err(|e| e.to_string()).and_then(|json| crate::fsutil::write_atomic(&event_file(job_id), &json, Some(0o600)).map_err(|e| e.to_string()));
     if let Err(error) = saved {
-        tracing::warn!(%error, "could not keep the calendar event; the meeting stays in Not sorted");
+        tracing::warn!(%error, "could not keep the calendar event of a recording");
     }
 }
 

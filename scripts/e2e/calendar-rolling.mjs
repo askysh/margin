@@ -97,7 +97,7 @@ function scenario(name) {
   fs.writeFileSync(path.join(marginHome, "calendars.json"), JSON.stringify({ on: true, sources: [source] }));
   if (name === "link") {
     const event = { uid: "event-uid-1", title: EVENT_TITLE, start, end: start + 3600, online: true, people: PEOPLE.map((p) => ({ name: p, email: "" })), calendars: [{ source: "c1", calendar: "0" }] };
-    fs.writeFileSync(path.join(marginHome, "state/calendars/c1.json"), JSON.stringify({ updated: start, events: [event] }));
+    fs.writeFileSync(path.join(marginHome, "state/calendars/c1.json"), JSON.stringify({ updated: start, first_day: Math.floor(start / 86400) * 86400 - 86400, events: [event] }));
   }
   // The binary writes a fresh config on its first command. The app sets this key at its start.
   const listed = margin("list");

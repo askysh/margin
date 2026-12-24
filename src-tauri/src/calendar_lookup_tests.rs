@@ -278,7 +278,7 @@ fn with_the_calendar_off_nothing_is_read_and_the_job_says_no_event() {
 fn the_offer_that_the_person_clicked_is_the_event() {
     let at = start();
     let one = |title: &str| Event { title: title.into(), start: at.timestamp(), end: at.timestamp() + 1800, people: vec![calendar::Person { name: "Maya Chen".into(), email: "maya@example.com".into() }], ..Event::default() };
-    let lookup = Lookup { at, offer: Some(one("Hiring")), events: OnceLock::from(vec![one("Design review"), one("Hiring")]) };
+    let lookup = Lookup { at, offer: Some(one("Hiring")), answer: OnceLock::from((vec![one("Design review"), one("Hiring")], true)) };
     let job = lookup.job_event(Some("Another title"));
     assert_eq!((job.title.as_str(), job.attendees.as_slice(), job.url.is_none()), ("Hiring", &["Maya Chen".to_string()][..], true));
     let seen = lookup.seen(&job);

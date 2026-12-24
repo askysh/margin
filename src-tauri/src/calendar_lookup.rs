@@ -31,24 +31,29 @@ pub struct Lookup {
     at: DateTime<Local>,
     /// The event of the offer that started this recording.
     offer: Option<Event>,
-    /// The meetings within 2 hours, the most likely one first.
-    events: OnceLock<Vec<Event>>,
+    /// The meetings within 2 hours, the most likely one first, and whether every calendar gave
+    /// its answer.
+    answer: OnceLock<(Vec<Event>, bool)>,
 }
 
 impl Lookup {
     pub fn new(at: DateTime<Local>, offer: Option<Event>) -> Self {
-        Lookup { at, offer, events: OnceLock::new() }
+        Lookup { at, offer, answer: OnceLock::new() }
     }
 
     /// Read the calendars. The answer holds for the whole recording. It may run the helper for
     /// some seconds, so never call it on the thread of Start.
     pub fn read(&self) -> &[Event] {
-        self.events.get_or_init(|| {
+        &self.answer().0
+    }
+
+    fn answer(&self) -> &(Vec<Event>, bool) {
+        self.answer.get_or_init(|| {
             let at = self.at.timestamp();
-            let mut events = calendar::events_near(at);
+            let (mut events, complete) = calendar::read_near(at);
             events.sort_by_key(|e| calendar::merge::rank(e, at));
-            tracing::info!(events = events.len(), "calendars read for this recording");
-            events
+            tracing::info!(events = events.len(), complete, "calendars read for this recording");
+            (events, complete)
         })
     }
 
@@ -76,7 +81,7 @@ impl Lookup {
     /// What decides the folder of the meeting. `event` is the one that the job got.
     pub fn seen(&self, event: &CalendarEvent) -> Seen {
         let chosen = self.offer.as_ref().or_else(|| self.read().iter().find(|e| e.title == event.title && e.local_start() == event.start && !event.start.is_empty()));
-        Seen::new(chosen, self.offer.is_some(), self.read(), self.at.timestamp())
+        Seen { unsure: !self.answer().1, ..Seen::new(chosen, self.offer.is_some(), self.read(), self.at.timestamp()) }
     }
 }
 

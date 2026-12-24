@@ -1019,7 +1019,7 @@ await check("settings: arrow keys move through the sections, Return opens one", 
   assert((await focusedText()) === "Calendar", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
   await page.keyboard.press("Enter");
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await page.keyboard.press("End");
   assert((await focusedText()) === "Start over", `End moved focus to ${await focusedText()}`);
 });
@@ -1029,7 +1029,7 @@ await check("settings: Back returns to the meeting you had open", async () => {
   assert(await page.locator(".row.selected").filter({ hasText: openTitle }).isVisible(), "sidebar selection lost");
   // ⌘, again opens the section you were on.
   await page.keyboard.press("Meta+Comma");
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await closeSettings();
 });
 await check("settings: Esc leaves, and a name typed just before is saved", async () => {
@@ -1796,7 +1796,7 @@ await check("reset also clears Ask history", async () => {
 });
 await check("after re-onboarding the kept meetings are back", async () => {
   // Keyboard only: Return takes each step with its default.
-  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "You're ready."]) {
+  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "Add your calendar?", "You're ready."]) {
     await page.keyboard.press("Enter");
     await page.getByText(heading).waitFor({ timeout: 5000 });
   }

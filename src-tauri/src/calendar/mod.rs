@@ -75,14 +75,22 @@ pub struct CalendarId {
 /// The meetings that touch these times, in every calendar that is on, each once. It asks no
 /// provider: the links are on the disk, and the helper reads the calendars of the Mac.
 pub fn events(times: Range<i64>) -> Vec<Event> {
+    read(times).0
+}
+
+/// The same, and whether every calendar gave its answer. When one did not, a meeting can be
+/// missing, and nobody knows which.
+pub fn read(times: Range<i64>) -> (Vec<Event>, bool) {
     let sources = sources::load();
     if !sources.on {
-        return vec![];
+        return (vec![], true);
     }
+    let mut complete = refresh::all_know(&sources, times.start);
     let mut all = refresh::stored_events(&sources);
     if sources.system_on() {
         // Twice, because a helper that ran longer than its time gives nothing (D105).
         let answer = system::events(&times).or_else(|t| if t == system::Trouble::Failed { system::events(&times) } else { Err(t) });
+        complete &= answer.is_ok();
         all.extend(answer.unwrap_or_default());
     }
     all.retain(|e| e.end > times.start && e.start < times.end);
@@ -90,12 +98,16 @@ pub fn events(times: Range<i64>) -> Vec<Event> {
         e.calendars.retain(|c| sources.shows(c));
     }
     all.retain(|e| !e.calendars.is_empty());
-    merge::merge(all)
+    (merge::merge(all), complete)
 }
 
 /// The meetings within 2 hours of a time, as core looks for them.
 pub fn events_near(at: i64) -> Vec<Event> {
-    events(at - 2 * 60 * 60..at + 2 * 60 * 60)
+    read_near(at).0
+}
+
+pub fn read_near(at: i64) -> (Vec<Event>, bool) {
+    read(at - 2 * 60 * 60..at + 2 * 60 * 60)
 }
 
 /// At launch. The first start after D118 takes the old switch over. From then on core reads no

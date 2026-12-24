@@ -113,7 +113,10 @@ env.PATH = ["/usr/bin", "/bin"].join(path.delimiter);
 let printed = "";
 const app = spawn(bin, ["--dev", "serve", port.bridge], { env, stdio: ["ignore", "pipe", "pipe"] });
 for (const s of [app.stdout, app.stderr]) s.on("data", (d) => (printed += d));
-const ui = spawn(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "preview", "--host", "127.0.0.1", "--port", port.ui, "--strictPort"], { cwd: root, stdio: "ignore" });
+const ui = spawn(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "preview", "--host", "127.0.0.1", "--port", port.ui, "--strictPort"], { cwd: root, stdio: ["ignore", "ignore", "pipe"] });
+let uiErrors = "";
+ui.stderr.on("data", (d) => (uiErrors += d));
+ui.on("exit", (code) => { if (code) console.log(`the UI server ended with ${code}: ${uiErrors.slice(0, 600)}`); });
 
 let passed = 0;
 const failures = [];
