@@ -395,6 +395,11 @@ pub mod ops {
         Ok(crate::added::add_all(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>()))
     }
 
+    /// Transcribe a Note again as a meeting with speakers. Returns the job id.
+    pub fn note_to_meeting(path: String) -> Res<String> {
+        crate::voicenote::to_meeting(Path::new(&path))
+    }
+
     pub fn save_notes(path: String, notes: String) -> Res<()> {
         let p = PathBuf::from(path);
         library::ensure_inside_output(&p)?;
@@ -642,6 +647,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
         "add_recordings" => out(ops::add_recordings(arg(a, "paths")?)),
+        "note_to_meeting" => out(ops::note_to_meeting(arg(a, "path")?)),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
@@ -728,6 +734,7 @@ pub mod tauri_cmds {
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(add_recordings(paths: Vec<String>) -> Vec<crate::added::Outcome>);
+    cmd!(note_to_meeting(path: String) -> String);
     cmd!(save_notes(path: String, notes: String) -> ());
     cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());

@@ -543,6 +543,7 @@ fn finish(job: &JobView, announce: bool) {
         return;
     }
     restore_notes(job, Path::new(output));
+    crate::voicenote::after(&job.id, Path::new(output));
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {

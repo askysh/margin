@@ -55,6 +55,7 @@ mod summaries;
 mod syncfolder;
 mod tray;
 mod updater;
+mod voicenote;
 #[cfg(windows)]
 mod win;
 
@@ -212,6 +213,7 @@ fn main() {
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
             commands::tauri_cmds::add_recordings,
+            commands::tauri_cmds::note_to_meeting,
             commands::tauri_cmds::save_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
