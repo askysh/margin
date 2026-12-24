@@ -13,6 +13,21 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// list of its folder. Margin writes to its data folder and to the meetings folder, and
 /// both are inside the user's own profile unless the user chose another place.
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+    write_when(path, bytes, mode, || Ok(true)).map(|_| ())
+}
+
+/// `write_atomic` for a file that another program writes too: only when the file still holds
+/// `expected` (`None`: there is no file). The new file is complete on the disk before the
+/// look, so only the rename comes after it. False says that the file changed.
+pub fn write_if_same(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> std::io::Result<bool> {
+    write_when(path, bytes, None, || match std::fs::read(path) {
+        Ok(now) => Ok(expected == Some(now.as_slice())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(expected.is_none()),
+        Err(e) => Err(e),
+    })
+}
+
+fn write_when(path: &Path, bytes: &[u8], mode: Option<u32>, may: impl Fn() -> std::io::Result<bool>) -> std::io::Result<bool> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = dir.join(format!(".{name}.margin-tmp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
@@ -31,31 +46,29 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Re
         drop(file);
         #[cfg(unix)]
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
-        replace(&tmp, path)
+        replace(&tmp, path, may)
     })();
-    if written.is_err() {
+    if !matches!(written, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     written
 }
 
-#[cfg(not(windows))]
-fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
-    std::fs::rename(tmp, path)
-}
-
 /// Windows refuses the rename while another program has the file open without the right to
-/// replace it. An editor or a virus scan does that for a moment. Try for half a second.
-#[cfg(windows)]
-fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
+/// replace it. An editor or a virus scan does that for a moment. Try for half a second, and
+/// ask `may` before each try.
+fn replace(tmp: &Path, path: &Path, may: impl Fn() -> std::io::Result<bool>) -> std::io::Result<bool> {
     let mut tries = 0;
     loop {
+        if !may()? {
+            return Ok(false);
+        }
         match std::fs::rename(tmp, path) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.is_file() && tries < 10 => {
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied && path.is_file() && tries < 10 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            result => return result,
+            result => return result.map(|()| true),
         }
     }
 }
@@ -135,6 +148,22 @@ pub fn with_file_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_another_program_changed_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("margin-write-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.json");
+        assert!(!write_if_same(&file, Some(b"old"), b"new").unwrap(), "the file is gone");
+        assert!(write_if_same(&file, None, b"one").unwrap());
+        assert!(!write_if_same(&file, None, b"two").unwrap(), "a file came");
+        assert!(!write_if_same(&file, Some(b"other"), b"two").unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"one");
+        assert!(write_if_same(&file, Some(b"one"), b"two").unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp file stays");
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn a_failed_write_leaves_no_temp_file() {
