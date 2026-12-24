@@ -77,10 +77,14 @@ pub fn run_worker_mode() -> i32 {
     let facts = crate::jobfacts::Worker::start(Some(cfg.transcription.model.clone()), Some(cfg.transcription.engine.clone()));
     // The jobs this worker ran: the ids that core reported, each one once.
     let mut ran: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The transcription model, while core may have it in memory (modellock.rs).
+    let mut model = None;
+    let state = paths::state_dir();
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
         ran.insert(job.id.clone());
         facts.update(job);
+        follow_model(&mut model, job.state, &state);
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -91,12 +95,31 @@ pub fn run_worker_mode() -> i32 {
             1
         }
     };
+    drop(model);
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
     // The one line that says the worker ended on its own. A worker that has no such line
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
+}
+
+/// Takes the transcription model before core loads it, and gives it back after (D114). Core
+/// calls the worker when a job starts to transcribe, before it loads the model, and again
+/// when the transcript is done or the job failed. Core's model is out of memory by then. So
+/// the worker may wait here while the app finishes its last piece, and never holds a second
+/// copy of the model.
+fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir: &Path) {
+    if state != JobState::Transcribing {
+        *hold = None;
+    } else if hold.is_none() {
+        let asked = std::time::Instant::now();
+        *hold = Some(crate::modellock::acquire_worker(dir));
+        let waited = asked.elapsed().as_secs_f64();
+        if waited >= 0.1 {
+            tracing::info!(waited, "waited for the app to release the model");
+        }
+    }
 }
 
 pub fn spawn_worker() {
@@ -621,6 +644,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_worker_has_the_model_only_while_a_job_transcribes() {
+        let dir = temp_dir("model");
+        let mut hold = None;
+        follow_model(&mut hold, JobState::Transcribing, &dir);
+        assert!(crate::modellock::worker_wants(&dir));
+        // A second call for the same job must not wait for itself.
+        follow_model(&mut hold, JobState::Transcribing, &dir);
+        assert!(hold.is_some());
+        for state in [JobState::TranscriptOnly, JobState::Diarizing, JobState::Complete, JobState::NeedsReview, JobState::Failed] {
+            follow_model(&mut hold, JobState::Transcribing, &dir);
+            follow_model(&mut hold, state, &dir);
+            assert!(!crate::modellock::worker_wants(&dir), "{state:?} keeps the model");
+            assert!(crate::modellock::try_rolling(&dir).is_some());
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

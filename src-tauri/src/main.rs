@@ -28,6 +28,7 @@ mod fsutil;
 mod jobfacts;
 mod library;
 mod logs;
+mod modellock;
 mod models;
 #[cfg(target_os = "macos")]
 mod notepad;

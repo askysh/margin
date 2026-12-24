@@ -52,6 +52,8 @@ pub struct LiveLine {
 pub struct RecorderView {
     pub recording: bool,
     pub stopping: bool,
+    /// True while Stop waits for the piece that rolling transcription is on (D114).
+    pub finishing: bool,
     pub kind: Option<Kind>,
     pub title: Option<String>,
     pub started_at: Option<String>,
@@ -79,6 +81,8 @@ struct Active {
     lines: Vec<LiveLine>,
     notes: String,
     stopping: bool,
+    /// Rolling transcription was on a piece when Stop came.
+    finishing: bool,
     /// Transcribes finished pieces while recording (rolling.rs).
     rolling: Option<crate::rolling::Session>,
     /// The Apple Speech live transcript, in place of core's (applespeech.rs, D56).
@@ -152,6 +156,7 @@ impl Recorder {
             None => RecorderView {
                 recording: false,
                 stopping: false,
+                finishing: false,
                 kind: None,
                 title: None,
                 started_at: None,
@@ -165,6 +170,7 @@ impl Recorder {
             Some(a) => RecorderView {
                 recording: true,
                 stopping: a.stopping,
+                finishing: a.finishing,
                 kind: Some(a.kind),
                 title: a.title.clone(),
                 started_at: Some(a.started_at.to_rfc3339()),
@@ -334,6 +340,7 @@ impl Recorder {
             lines: vec![],
             notes: String::new(),
             stopping: false,
+            finishing: false,
             rolling,
             apple,
             machine_at_start,
@@ -373,9 +380,12 @@ impl Recorder {
             }
             a.stop.store(true, Ordering::SeqCst);
             let rolling_on = a.rolling.is_some();
-            // A piece that starts in the last moment uses the title that the job gets.
+            // A piece that starts in the last moment uses the title that the job gets. No new
+            // piece starts after that, so Stop waits for one piece at most (D114).
             if let Some(r) = &a.rolling {
                 r.set_title(a.title.clone());
+                r.request_stop();
+                a.finishing = r.busy();
             }
             (a.handle.take(), a.rolling.take(), a.apple.take(), rolling_on)
         };
