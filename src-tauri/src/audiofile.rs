@@ -249,7 +249,10 @@ fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
     // sound. The shorter one is the sound that a player plays.
     let sound = sound_track(&moov).and_then(|mdia| mvhd(child(mdia, b"mdhd")?)).filter(|(_, scale, n)| *scale > 0 && *n > 0);
     let sound = sound.map(|(_, scale, n)| n as f64 / f64::from(scale));
-    let stated = secs.filter(|_| !in_parts).map(|whole| sound.map_or(whole, |sound| sound.min(whole)));
+    // A recording in parts can have the length of all parts in one box of its header.
+    let of_parts = child(&moov, b"mvex").and_then(|mvex| child(mvex, b"mehd")).and_then(|b| if b.first()? == &1 { be64(b, 4) } else { be32(b, 4).map(u64::from) });
+    let of_parts = of_parts.filter(|n| scale > 0 && *n > 0).map(|n| n as f64 / f64::from(scale));
+    let stated = if in_parts { of_parts } else { secs }.map(|whole| sound.filter(|_| !in_parts).map_or(whole, |sound| sound.min(whole)));
     Ok(Ok(compressed("m4a", needs_ffmpeg, secs, stated, since_1904(created))))
 }
 
@@ -448,7 +451,30 @@ fn mp3(file: &mut File, len: u64) -> Checked<Probe> {
         // No table of contents: a fixed bit rate, as recorders write.
         None => len.saturating_sub(start + at as u64) as f64 * 8.0 / f64::from(frame.bits),
     };
-    Ok(Ok(compressed("mp3", None, Some(secs), counted.map(|_| secs), None)))
+    Ok(Ok(compressed("mp3", None, Some(secs), (counted.is_some() || has_one_rate(file, start + at as u64, len, frame.bits)?).then_some(secs), None)))
+}
+
+/// A file with no table of contents says its length by its size, but only when each frame has
+/// the same bit rate. Look at the start and at seven places after it. A place with no frame in
+/// it is damage, and says nothing.
+fn has_one_rate(file: &mut File, start: u64, len: u64, bits: u32) -> std::io::Result<bool> {
+    for i in 0..8 {
+        let bytes = read_at(file, start + len.saturating_sub(start) / 8 * i, 32 * 1024)?;
+        let mut at = 0;
+        while at + 4 < bytes.len() {
+            match Mp3Frame::parse(&bytes[at..]) {
+                // A header can be chance, so it counts when another frame follows it.
+                Some(frame) if bytes.get(at + frame.size..).and_then(Mp3Frame::parse).is_some() => {
+                    if frame.bits != bits {
+                        return Ok(false);
+                    }
+                    at += frame.size;
+                }
+                _ => at += 1,
+            }
+        }
+    }
+    Ok(true)
 }
 
 struct Mp3Frame {

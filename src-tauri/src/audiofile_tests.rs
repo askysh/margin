@@ -160,6 +160,38 @@ fn raw_aac_and_mp3_give_a_length() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A length that the file only seems to say would make Margin report a loss that is not there.
+#[test]
+fn an_mp3_says_its_length_by_its_size_with_one_bit_rate_only() {
+    let dir = temp_dir("probe-rate");
+    let frame = |head: u8, size: usize| [&[0xFFu8, 0xFB, head, 0x00][..], &vec![0; size - 4]].concat();
+    let (slow, fast) = (frame(0x90, 417), frame(0xB0, 626));
+    let stated = |bytes: Vec<u8>| check(&write(&dir, "a.mp3", &bytes), NONE).unwrap().stated;
+    let secs = stated(slow.repeat(3000)).unwrap();
+    assert!((secs - 78.2).abs() < 0.5, "{secs}");
+    // A hole is damage, and not another rate.
+    let mut hole = slow.repeat(3000);
+    hole[600_000..900_000].fill(0);
+    assert_eq!(stated(hole), Some(secs));
+    assert_eq!(stated([slow.repeat(1500), fast.repeat(1500)].concat()), None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_recording_in_parts_says_its_length_when_its_header_has_it() {
+    let dir = temp_dir("probe-parts");
+    let in_parts = |mvex: &[u8]| {
+        let mut file = m4a(CREATED, 0, b"mp4a", 2);
+        let at = file.windows(4).position(|w| w == b"moov").unwrap() - 4;
+        let moov = boxed(b"moov", &[&file[at + 8..], &boxed(b"mvex", mvex)].concat());
+        file.truncate(at);
+        check(&write(&dir, "a.m4a", &[file, moov].concat()), NONE).unwrap().stated
+    };
+    assert_eq!(in_parts(&boxed(b"mehd", &[[0; 4], 95_000u32.to_be_bytes()].concat())), Some(95.0));
+    assert_eq!(in_parts(&boxed(b"trex", &[0; 24])), None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_wav_from_a_field_recorder_gives_its_date() {
     let bext = [&[0u8; 320][..], b"2026-12-2410:31:22", &[0; 264]].concat();

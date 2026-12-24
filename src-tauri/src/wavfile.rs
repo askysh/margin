@@ -26,7 +26,8 @@ pub struct Layout {
     pub data: u64,
     /// The length in the header.
     header: u32,
-    /// The header gives a length, and not the mark of a length that was never written.
+    /// The header gives a length that can be true: it is not the mark of a length that was never
+    /// written, and no sound follows after it.
     has_length: bool,
 }
 
@@ -82,7 +83,11 @@ pub fn layout(file: &mut File) -> std::io::Result<Option<Layout>> {
                     return Ok(None);
                 }
                 let there = len - body.min(len);
-                let never_written = is_mark(size, there) || (size == 0 && !only_chunks(file, body, len)?);
+                // Chunks can follow the sound, with or without a byte that fills an odd size. When
+                // something else follows, it is sound: the recorder stopped before it wrote the
+                // length again, or the length was over 4 GB and the header has the rest of it.
+                let end = body + u64::from(size);
+                let never_written = is_mark(size, there) || (u64::from(size) < there && !only_chunks(file, end + u64::from(size & 1), len)? && !only_chunks(file, end, len)?);
                 let data = if never_written { there } else { there.min(size.into()) };
                 let data = data - data % u64::from(block);
                 return Ok(Some(Layout { bytes_per_sec, block, data_at: body, data, header: size, has_length: !never_written }));
@@ -100,8 +105,7 @@ fn is_mark(size: u32, there: u64) -> bool {
     u64::from(size) > there && (size >= 0xFFFF_FF00 || matches!(size, 0x7FFF_F000 | 0x7FFF_FFFF | 0x8000_0000) || (0x7FFF_FF00..0x7FFF_FFFF).contains(&size))
 }
 
-/// After a sound chunk of length 0: the rest of the file is other chunks, or nothing. Then
-/// the length is true. Else the rest is the sound.
+/// The rest of the file is other chunks, or nothing.
 fn only_chunks(file: &mut File, from: u64, len: u64) -> std::io::Result<bool> {
     let mut at = from;
     for _ in 0..MAX_CHUNKS {
@@ -171,6 +175,24 @@ mod tests {
             set_true_lengths(&path).unwrap();
             assert_eq!(hound::WavReader::open(&path).unwrap().into_samples::<i16>().filter(|s| s.is_ok()).count(), 16_000, "{size:#x}");
             assert!(read(&path).is_true());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_header_that_says_too_little_does_not_hide_the_rest() {
+        let dir = temp_dir("wav-short-header");
+        let path = dir.join("a.wav");
+        for size in [2, 1000, 16_000] {
+            let sound = wav(&path, Some(size), b"");
+            assert_eq!((read(&path).data, read(&path).stated_secs()), (sound, None), "{size}");
+        }
+        // A chunk after an odd number of bytes, with the byte that fills it and without.
+        write_wav(&path, 1.0, 1);
+        let bytes = std::fs::read(&path).unwrap();
+        for fill in [&b"\0"[..], b""] {
+            std::fs::write(&path, [&bytes[..40], &999u32.to_le_bytes(), &bytes[44..44 + 999], fill, b"LIST\x04\0\0\0INFO"].concat()).unwrap();
+            assert_eq!(read(&path).data, 998);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
