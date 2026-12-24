@@ -84,11 +84,12 @@ export function ClaudeAccountsCard({ notify }: { notify: Notify }) {
 
 /** Settings → Integrations, with folders: the MCP snippet opens one folder, never all. */
 export function FolderSnippet({ notify }: { notify: Notify }) {
-  const { folders } = useFolders();
+  // The snippet opens the folder to a Claude app, so a folder with No Claude has none.
+  const folders = useFolders().folders.filter((f) => f.claude);
   const [id, setId] = useState(folders[0]?.id ?? "");
   const [snippet, setSnippet] = useState("");
   useEffect(() => { if (id) api.mcpSnippet(id).then(setSnippet).catch(() => setSnippet("")); }, [id]);
-  if (folders.length === 0) return <Row title="Minutes MCP server" help="Make a folder first. A Claude app gets one folder, never all your meetings." />;
+  if (folders.length === 0) return <Row title="Minutes MCP server" help="Choose a Claude account for a folder first. A Claude app gets one folder, never all your meetings." />;
   return (
     <>
       <Row title="Minutes MCP server" htmlFor="mcp-folder" help="Add this to the MCP config of the Claude app that may read this folder. Margin cannot see which account that app uses. If you gave a Claude app all your meetings before, replace that entry: it still opens every folder.">

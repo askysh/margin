@@ -246,7 +246,7 @@ export function AskPanel({ meeting, scope, onScope, onOpenMeeting, open, onOpen,
         {messages.map((m, i) => (
           <Fragment key={i}>
             <Turn message={m} onOpenMeeting={onOpenMeeting} />
-            {i === (thread?.fresh_from ?? 0) - 1 && <p className="ask-cut">The folder or its Claude account changed here. Claude does not see what is above.</p>}
+            {i === (thread?.fresh_from ?? 0) - 1 && <p className="ask-cut">The folder changed here, or a meeting left it. Claude does not see what is above.</p>}
           </Fragment>
         ))}
         {running && <Pending text={partial} activity={activity} startedAt={startedAt} />}
