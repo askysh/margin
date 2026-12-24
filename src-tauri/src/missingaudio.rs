@@ -7,6 +7,7 @@
 //! The meeting file does not change. What was found is kept in Margin's state, as core can
 //! delete old audio, and reading an hour of audio at each open is slow.
 
+use crate::capturewatch::Lost;
 use crate::{fsutil, paths};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,9 @@ pub struct Part {
     pub side: Side,
     pub from_secs: u64,
     pub to_secs: u64,
+    /// There is sound, and it can be of another output than the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -43,7 +47,7 @@ struct Kept {
     /// The sizes of the audio files that the parts came from.
     audio: Vec<u64>,
     /// When core lost the call output, in ms (capturewatch.rs).
-    call_lost: Vec<(u64, u64)>,
+    call_lost: Vec<Lost>,
     parts: Vec<Part>,
 }
 
@@ -54,16 +58,32 @@ pub fn of(path: &Path, date: &str) -> Vec<Part> {
 
 /// Find the missing parts of a meeting that just became ready. `call_lost` is what the
 /// recording saw on the call side.
-pub fn record(path: &Path, date: &str, call_lost: &[(u64, u64)]) {
+pub fn record(path: &Path, date: &str, call_lost: &[Lost]) {
     read_in(&store(), path, date, Some(call_lost));
+}
+
+/// Where the parts of the meeting at `path` are kept.
+pub fn kept_at(path: &Path) -> PathBuf {
+    kept_in(&store(), path)
+}
+
+/// The meeting is at `to` now. `kept` is its `kept_at` from before the move.
+pub fn moved(kept: &Path, to: &Path) {
+    let _ = std::fs::rename(kept, kept_at(to));
+}
+
+fn kept_in(store: &Path, path: &Path) -> PathBuf {
+    // One spelling for each file, because the meetings folder can be a link.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    store.join(format!("{:016x}.json", fnv(path.to_string_lossy().as_bytes())))
 }
 
 fn store() -> PathBuf {
     paths::state_dir().join("missing-audio")
 }
 
-fn read_in(store: &Path, path: &Path, date: &str, call_lost: Option<&[(u64, u64)]>) -> Vec<Part> {
-    let file = store.join(format!("{:016x}.json", fnv(path.to_string_lossy().as_bytes())));
+fn read_in(store: &Path, path: &Path, date: &str, call_lost: Option<&[Lost]>) -> Vec<Part> {
+    let file = kept_in(store, path);
     let kept: Option<Kept> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|k: &Kept| k.date == date);
     let audio = audio_of(path);
     let sizes: Vec<u64> = audio.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).collect();
@@ -106,18 +126,26 @@ fn audio_of(path: &Path) -> Vec<PathBuf> {
     }
 }
 
-fn parts_of(audio: &[PathBuf], call_lost: &[(u64, u64)]) -> Vec<Part> {
-    let part = |side: Side| move |(from, to): (u64, u64)| Part { side, from_secs: from / 1000, to_secs: to / 1000 };
+fn parts_of(audio: &[PathBuf], call_lost: &[Lost]) -> Vec<Part> {
+    let part = |side: Side| move |(from, to): (u64, u64)| Part { side, from_secs: from / 1000, to_secs: to / 1000, maybe: false };
     match audio {
         [voice, system] => {
             let mut parts: Vec<Part> = zero_runs(voice).into_iter().map(part(Side::You)).collect();
             // The other side counts only where the capture was lost.
-            let lost = joined(call_lost);
+            let lost = joined(call_lost.iter().map(|l| (l.from, l.to)).collect());
+            let mut certain = Vec::new();
             for (from, to) in zero_runs(system) {
                 let snap = |proof: u64, zeros: u64, inner: u64| if proof.abs_diff(zeros) <= SLACK_MS { zeros } else { inner };
                 let inside = lost.iter().map(|&(a, b)| (snap(a, from, from.max(a)), snap(b, to, to.min(b)))).filter(|&(a, b)| b >= a + MIN_MS);
-                parts.extend(inside.map(part(Side::Them)));
+                certain.extend(inside);
             }
+            // Another output was recorded there. Its sound proves nothing about the call.
+            let end = length_ms(system);
+            for (from, to) in joined(call_lost.iter().filter(|l| l.maybe).map(|l| (l.from, l.to.min(end))).collect()) {
+                let rest = without((from, to), &certain).into_iter().filter(|(a, b)| *b >= a + MIN_MS);
+                parts.extend(rest.map(part(Side::Them)).map(|p| Part { maybe: true, ..p }));
+            }
+            parts.extend(certain.into_iter().map(part(Side::Them)));
             parts.sort_by_key(|p| (p.from_secs, p.side != Side::You));
             parts
         }
@@ -127,8 +155,7 @@ fn parts_of(audio: &[PathBuf], call_lost: &[(u64, u64)]) -> Vec<Part> {
 }
 
 /// One proof can come twice: from the live check, and from core's own line.
-fn joined(times: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    let mut sorted = times.to_vec();
+fn joined(mut sorted: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     sorted.sort_unstable();
     let mut out: Vec<(u64, u64)> = Vec::new();
     for (from, to) in sorted {
@@ -138,6 +165,22 @@ fn joined(times: &[(u64, u64)]) -> Vec<(u64, u64)> {
         }
     }
     out
+}
+
+/// What is left of a time when `cuts`, in their order, are taken out.
+fn without((start, to): (u64, u64), cuts: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut left = Vec::new();
+    let mut from = start;
+    for &(a, b) in cuts.iter().filter(|(a, b)| *b > start && *a < to) {
+        left.push((from, a.max(from)));
+        from = from.max(b);
+    }
+    left.push((from, to.max(from)));
+    left
+}
+
+fn length_ms(path: &Path) -> u64 {
+    hound::WavReader::open(path).map_or(0, |r| u64::from(r.duration()) * 1000 / u64::from(r.spec().sample_rate.max(1)))
 }
 
 /// The runs of exact zeros of at least `MIN_MS`, in ms. Empty for a file that is not
@@ -217,8 +260,12 @@ mod tests {
         }
     }
 
+    fn lost(from: u64, to: u64) -> Lost {
+        Lost { from, to, maybe: false }
+    }
+
     fn part(side: Side, from_secs: u64, to_secs: u64) -> Part {
-        Part { side, from_secs, to_secs }
+        Part { side, from_secs, to_secs, maybe: false }
     }
 
     #[test]
@@ -247,7 +294,7 @@ mod tests {
         wav(&dir.0.join("m.system.wav"), &[(10.0, true), (30.0, false), (20.0, true), (80.0, false), (6.0, true)]);
         let store = dir.0.join("store");
         assert_eq!(read_in(&store, &meeting, "d", None), vec![part(Side::You, 41, 136)]);
-        let lost = [(70_000, 140_000)];
+        let lost = [lost(70_000, 140_000)];
         assert_eq!(read_in(&store, &meeting, "d", Some(&lost)), vec![part(Side::You, 41, 136), part(Side::Them, 70, 140)]);
         // Kept: the next read has the other side too.
         assert_eq!(read_in(&store, &meeting, "d", None).len(), 2);
@@ -265,10 +312,22 @@ mod tests {
         wav(&dir.0.join("m.voice.wav"), &[(100.0, true)]);
         wav(&dir.0.join("m.system.wav"), &[(10.0, true), (50.0, false), (40.0, true)]);
         // The live check saw it from 11 s on. Core's line says 9.4 to 60.3.
-        let lost = [(11_000, u64::MAX), (9_400, 60_300)];
+        let lost = [lost(11_000, u64::MAX), lost(9_400, 60_300)];
         assert_eq!(read_in(&dir.0.join("store"), &meeting, "d", Some(&lost)), vec![part(Side::Them, 10, 60)]);
         // A short part that core reports is a switch of the output.
-        assert!(read_in(&dir.0.join("other"), &meeting, "d", Some(&[(30_000, 30_800)])).is_empty());
+        assert!(read_in(&dir.0.join("other"), &meeting, "d", Some(&[Lost { from: 30_000, to: 30_800, maybe: false }])).is_empty());
+    }
+
+    #[test]
+    fn another_output_in_place_of_the_call_gives_a_part_that_may_be_missing() {
+        let dir = Dir::new("stand-in");
+        let meeting = dir.0.join("m.md");
+        wav(&dir.0.join("m.voice.wav"), &[(100.0, true)]);
+        // The output is lost at 20 s. From 30 s, another one is recorded, until the end.
+        wav(&dir.0.join("m.system.wav"), &[(20.0, true), (10.0, false), (70.0, true)]);
+        let lost = [Lost { from: 20_000, to: u64::MAX, maybe: true }];
+        let maybe = Part { maybe: true, ..part(Side::Them, 30, 100) };
+        assert_eq!(read_in(&dir.0.join("store"), &meeting, "d", Some(&lost)), vec![part(Side::Them, 20, 30), maybe]);
     }
 
     #[test]

@@ -347,7 +347,7 @@ fn lost_path(job_id: &str) -> PathBuf {
 
 /// The times at which the recording lost the call output (capturewatch.rs, D117). The
 /// meeting does not exist yet, so they wait with the job.
-pub fn save_call_lost(job_id: &str, parts: &[(u64, u64)]) {
+pub fn save_call_lost(job_id: &str, parts: &[crate::capturewatch::Lost]) {
     if parts.is_empty() {
         return;
     }
@@ -359,8 +359,8 @@ pub fn save_call_lost(job_id: &str, parts: &[(u64, u64)]) {
 /// Look for the missing parts of the meeting of a finished job. An old job of the archive
 /// has nothing to add, and its audio is read when the meeting is opened.
 fn record_missing(job_id: &str, output: &Path, announce: bool) {
-    let saved: Option<Vec<(u64, u64)>> = std::fs::read(lost_path(job_id)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if !announce && saved.is_none() {
+    let saved: Option<Vec<crate::capturewatch::Lost>> = std::fs::read(lost_path(job_id)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    if (!announce && saved.is_none()) || !jobs::load_job(job_id).as_ref().is_some_and(made_here) {
         return;
     }
     if let Ok(meeting) = library::read_summary_date(output) {
@@ -519,6 +519,12 @@ pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
         *cache = Some((stamp, finished));
     }
     cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
+/// Margin recorded this itself. An added file and a meeting from a Note have no moment of
+/// Stop (added.rs).
+pub fn made_here(job: &jobs::ProcessingJob) -> bool {
+    job.recording_finished_at.is_some()
+}
+
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was

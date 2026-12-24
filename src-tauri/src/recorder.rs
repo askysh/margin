@@ -95,11 +95,11 @@ struct Active {
     /// What the ticker's check of the files says now.
     capture: capturewatch::Shown,
     /// When the call output was lost, for the finished meeting (D117).
-    call_lost: Vec<(u64, u64)>,
+    call_lost: Vec<capturewatch::Lost>,
     /// The end of core's log at Start, so that only lines of this recording are read.
     core_log_from: u64,
-    /// The clock time of the first sample of the stems, from their length at a tick.
-    audio_origin: Option<DateTime<Local>>,
+    /// Where a clock time is in the audio of the call. Core's log has clock times.
+    timeline: capturewatch::Timeline,
     /// How loud each side of a call was in the last minutes (loudness.rs).
     loudness: Loudness,
 }
@@ -359,7 +359,7 @@ impl Recorder {
             capture: Default::default(),
             call_lost: Vec::new(),
             core_log_from,
-            audio_origin: None,
+            timeline: Default::default(),
             loudness: Loudness::default(),
         });
         *self.capture_error.lock().unwrap() = None;
@@ -424,17 +424,16 @@ impl Recorder {
         // The event that the hints of the pieces came from. Without pieces, core looks it up.
         let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut call_lost, core_log_from, audio_origin) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut call_lost, core_log_from, timeline) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line), &a.loudness);
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.audio_origin)
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.timeline.clone())
         };
         // Core writes the last lost part when the capture ends, so read its log once more.
-        let origin = audio_origin.unwrap_or(started_at).fixed_offset();
-        call_lost.extend(capturewatch::CoreLog::at(minutes_core::logging::log_path(), core_log_from).call_parts(origin));
+        call_lost.extend(capturewatch::CoreLog::at(minutes_core::logging::log_path(), core_log_from).call_parts().into_iter().map(|p| timeline.lost(p)));
 
         let result = (|| {
             let size = std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0);
@@ -798,7 +797,12 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
             (obs.mic_tail, obs.call_tail) = (mic_tail, call_tail);
             let news = core_log.read();
             obs.call_capture = news.call;
-            obs.call_part = news.part_ago(Local::now().fixed_offset());
+            if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+                if let Some(tail) = call_tail {
+                    a.timeline.note(Local::now().fixed_offset(), tail.end_ms);
+                }
+                obs.call_part = news.part.map(|p| a.timeline.lost(p));
+            }
             obs.mic_level = voice.map(capturewatch::level_of_rms);
             obs.system_level = system.map(capturewatch::system_level_of_rms);
             // Windows plays exact zeros when nothing plays, and loopback records them so.
@@ -812,7 +816,6 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
     } else {
         obs.mic_tail = last_second(wav).1;
     }
-    let origin = obs.call_tail.map(|t| Local::now() - chrono::Duration::milliseconds(t.end_ms as i64));
     let now = Instant::now();
     // The microphone track: the voice stem on a call, the meeting file in person. Twenty
     // seconds of samples are read only when the watch asks (D68).
@@ -861,7 +864,6 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
             let changed = (&a.capture.alert, &a.capture.note) != (&shown.alert, &shown.note);
             a.capture = shown;
             a.call_lost = watch.lost_call_parts().to_vec();
-            a.audio_origin = origin.or(a.audio_origin);
             changed
         }
         None => false,

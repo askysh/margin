@@ -16,6 +16,10 @@ describe("missingLine", () => {
   test("names the other side", () => {
     expect(missingLine([part("them", 70, 140)])).toBe("The other side is missing from 1:10 to 2:20.");
   });
+  test("another output in place of the call may be missing", () => {
+    const maybe = { ...part("them", 30, 100), maybe: true };
+    expect(missingLine([part("you", 30, 100), part("them", 20, 30), maybe])).toBe("The other side is missing from 0:20 to 0:30. Your side is missing from 0:30 to 1:40. The other side may be missing from 0:30 to 1:40.");
+  });
   test("a recording in person has no sides", () => {
     expect(missingLine([part("sound", 0, 3725)])).toBe("Sound is missing from 0:00 to 1:02:05.");
   });

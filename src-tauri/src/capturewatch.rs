@@ -33,7 +33,7 @@
 use crate::loudness::LOOPBACK_AUDIBLE;
 use chrono::{DateTime, FixedOffset};
 use minutes_core::remote_silence::{LevelSample, RemoteSilenceAlert, RemoteSilenceAlertKind, RemoteSilenceDetector, RemoteSilenceEvent, RemoteSilenceThresholds};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -105,6 +105,10 @@ const STALE_AFTER: Duration = Duration::from_secs(3);
 /// sign that the Core Audio tap was lost.
 pub const CALL_LOST_STEPS: [&str; 3] = ["system_audio_interrupted", "system_audio_lost", "system_audio_no_output_device"];
 pub const CALL_BACK_STEP: &str = "system_audio_route_changed";
+/// Core records another output, because the default one does not work. The call can play on
+/// the default one, so its sound can still be missing. The core that Margin pins now does not
+/// write this step, and a later one does.
+const STAND_IN_STEP: &str = "system_audio_stand_in";
 /// The step of a finished lost part, with its side, start and end. The core that Margin
 /// pins now does not write it, and a later one does.
 const PART_STEP: &str = "recording_part_lost";
@@ -114,6 +118,8 @@ const PART_STEP: &str = "recording_part_lost";
 pub enum CallCapture {
     Lost,
     Back,
+    /// Another output is recorded in its place.
+    StandIn,
 }
 
 /// What one line of core's log says about the call output, if it says something.
@@ -123,19 +129,41 @@ pub fn call_capture(line: &str) -> Option<CallCapture> {
     if step == CALL_BACK_STEP {
         return Some(CallCapture::Back);
     }
+    if step == STAND_IN_STEP {
+        return Some(CallCapture::StandIn);
+    }
     CALL_LOST_STEPS.contains(&step).then_some(CallCapture::Lost)
 }
 
-/// The start and the end of a part of the call side that core says it lost. It gives the
-/// clock time of both.
-pub fn lost_call_part(line: &str) -> Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)> {
+/// A part of the call side that core says it lost, in clock time. Core's line also has
+/// `seconds`. Margin does not use it: it counts the time in which the computer slept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LostTime {
+    pub from: DateTime<FixedOffset>,
+    pub to: DateTime<FixedOffset>,
+    /// Core recorded another output in this time, so there is sound, and the call can still
+    /// be missing.
+    pub stand_in: bool,
+}
+
+pub fn lost_call_part(line: &str) -> Option<LostTime> {
     let entry: serde_json::Value = serde_json::from_str(line).ok()?;
     let text = |key: &str| entry.get(key)?.as_str();
     if text("step")? != PART_STEP || text("side")? != "call" {
         return None;
     }
     let time = |key| DateTime::parse_from_rfc3339(text(key)?).ok();
-    Some((time("from")?, time("to")?))
+    Some(LostTime { from: time("from")?, to: time("to")?, stand_in: text("stand_in").is_some() })
+}
+
+/// A part of the call side that is not in the recording, in ms of its audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lost {
+    pub from: u64,
+    /// `u64::MAX` means until the end of the recording.
+    pub to: u64,
+    /// Another output was recorded, so the call can be missing and nobody knows.
+    pub maybe: bool,
 }
 
 /// What the new lines of core's log say about the call side.
@@ -143,23 +171,48 @@ pub fn lost_call_part(line: &str) -> Option<(DateTime<FixedOffset>, DateTime<Fix
 pub struct CoreNews {
     pub call: Option<CallCapture>,
     /// The last finished part that was lost.
-    pub part: Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)>,
+    pub part: Option<LostTime>,
 }
 
-impl CoreNews {
-    /// The finished part as the watch takes it: how long ago it ended, and its length.
-    pub fn part_ago(&self, now: DateTime<FixedOffset>) -> Option<PartAgo> {
-        let (from, to) = self.part?;
-        let ms = |d: chrono::Duration| d.num_milliseconds().max(0) as u64;
-        Some(PartAgo { ago_ms: ms(now - to), len_ms: ms(to - from) })
+/// Where a clock time is in the audio. The clock goes on while the computer sleeps, and the
+/// audio does not. So each jump between the two begins a new stretch.
+#[derive(Debug, Clone, Default)]
+pub struct Timeline(Vec<Stretch>);
+
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    clock: DateTime<FixedOffset>,
+    from_ms: u64,
+    to_ms: u64,
+}
+
+impl Timeline {
+    /// How far the clock and the audio can drift apart in one stretch. The files grow in
+    /// blocks, and the check of them is not exact.
+    const DRIFT_MS: i64 = 1_500;
+
+    /// The audio is `end_ms` long at `now`.
+    pub fn note(&mut self, now: DateTime<FixedOffset>, end_ms: u64) {
+        let ms = |d: chrono::Duration| d.num_milliseconds();
+        match self.0.last_mut() {
+            Some(last) if end_ms <= last.to_ms => {}
+            Some(last) if (ms(now - last.clock) - (end_ms - last.from_ms) as i64).abs() <= Self::DRIFT_MS => last.to_ms = end_ms,
+            None => self.0.push(Stretch { clock: now - chrono::Duration::milliseconds(end_ms as i64), from_ms: 0, to_ms: end_ms }),
+            Some(_) => self.0.push(Stretch { clock: now, from_ms: end_ms, to_ms: end_ms }),
+        }
     }
-}
 
-/// A lost part of the call side, measured from now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PartAgo {
-    pub ago_ms: u64,
-    pub len_ms: u64,
+    /// The position in the audio at `at`. A time in which nothing was written gives the place
+    /// where the audio goes on.
+    pub fn position(&self, at: DateTime<FixedOffset>) -> u64 {
+        let Some(i) = self.0.iter().rposition(|s| s.clock <= at) else { return 0 };
+        let end = self.0.get(i + 1).map_or(u64::MAX, |next| next.from_ms);
+        (self.0[i].from_ms + (at - self.0[i].clock).num_milliseconds().max(0) as u64).min(end)
+    }
+
+    pub fn lost(&self, part: LostTime) -> Lost {
+        Lost { from: self.position(part.from), to: self.position(part.to), maybe: part.stand_in }
+    }
 }
 
 /// Reads the lines that core adds to its log while a recording runs.
@@ -190,12 +243,10 @@ impl CoreLog {
         CoreNews { call: lines.lines().filter_map(call_capture).next_back(), part: lines.lines().filter_map(lost_call_part).next_back() }
     }
 
-    /// Each part of the call side that core reported as lost, in ms of the recording that
-    /// started at `origin`. The recorder reads them once after Stop, as core writes the
-    /// last one when the capture ends.
-    pub fn call_parts(&mut self, origin: DateTime<FixedOffset>) -> Vec<(u64, u64)> {
-        let ms = |at: DateTime<FixedOffset>| (at - origin).num_milliseconds().max(0) as u64;
-        self.new_lines().unwrap_or_default().lines().filter_map(lost_call_part).map(|(from, to)| (ms(from), ms(to))).collect()
+    /// Each part of the call side that core reported as lost. The recorder reads them once
+    /// after Stop, as core writes the last one when the capture ends.
+    pub fn call_parts(&mut self) -> Vec<LostTime> {
+        self.new_lines().unwrap_or_default().lines().filter_map(lost_call_part).collect()
     }
 
     /// The complete lines that are new.
@@ -274,6 +325,8 @@ enum Change {
 struct Gap {
     from: u64,
     to: u64,
+    /// Another output was recorded in this time (`Lost::maybe`).
+    maybe: bool,
 }
 
 /// How long one side is exact zeros, and whether that is a loss.
@@ -308,7 +361,7 @@ impl Silence {
             self.sound_ms = Some(sound);
             self.zero_since = None;
             let from = self.end_loss()?;
-            return Some(Change::Back(Gap { from, to: tail.from_ms.unwrap_or(sound) }));
+            return Some(Change::Back(Gap { from, to: tail.from_ms.unwrap_or(sound), maybe: false }));
         }
         self.zero_since.get_or_insert(now);
         let after = match proof {
@@ -327,6 +380,13 @@ impl Silence {
     fn zeros(&self, now: Instant, after: u64, need: u64) -> bool {
         let from = self.sound_ms.unwrap_or(0).max(self.count_from).max(after);
         self.zero_since.is_some_and(|since| now.saturating_duration_since(since) >= ZEROS_SEEN_FOR) && self.end_ms.saturating_sub(from) >= need
+    }
+
+    /// Take the last second of the file, and leave the loss as it is.
+    fn follow(&mut self, tail: Tail) {
+        self.end_ms = self.end_ms.max(tail.end_ms);
+        self.sound_ms = tail.sound_ms.or(self.sound_ms);
+        self.zero_since = None;
     }
 
     /// The side is not lost now. Gives where the loss began, if it was lost.
@@ -387,7 +447,7 @@ pub struct Observation {
     /// News from core's log about the call output, since the last tick.
     pub call_capture: Option<CallCapture>,
     /// A lost part of the call side that core reported since the last tick.
-    pub call_part: Option<PartAgo>,
+    pub call_part: Option<Lost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,9 +508,11 @@ pub struct Watch {
     theirs: Silence,
     /// The position at which core said that it lost the call output.
     call_lost_at: Option<u64>,
-    /// The parts of the call side that were lost, for the finished meeting. An end of
-    /// `u64::MAX` means until the end of the recording.
-    call_parts: Vec<(u64, u64)>,
+    /// Core records another output since the loss, so sound does not mean that the call is
+    /// recorded.
+    stand_in: bool,
+    /// The parts of the call side that were lost, for the finished meeting.
+    call_parts: Vec<Lost>,
     /// "Recorded again", and until when it shows.
     again: Option<(String, Instant)>,
     last_loss_notice: Option<Instant>,
@@ -504,6 +566,7 @@ impl Watch {
             mine: Silence::default(),
             theirs: Silence::default(),
             call_lost_at: None,
+            stand_in: false,
             call_parts: Vec::new(),
             again: None,
             last_loss_notice: None,
@@ -657,48 +720,61 @@ impl Watch {
         // A part that core measured itself. A short one is a switch of the output.
         let mut reported = None;
         if let Some(tail) = obs.call_tail.filter(|_| self.call) {
-            reported = obs.call_part.filter(|p| p.len_ms >= LOST_AFTER_MS).map(|p| {
-                let to = tail.end_ms.saturating_sub(p.ago_ms);
-                Gap { from: to.saturating_sub(p.len_ms), to }
-            });
+            reported = obs.call_part.filter(|p| p.to >= p.from + LOST_AFTER_MS).map(|p| Gap { from: p.from, to: p.to, maybe: p.maybe });
             match obs.call_capture {
                 Some(CallCapture::Lost) => {
                     self.call_lost_at.get_or_insert(tail.end_ms);
                 }
                 Some(CallCapture::Back) => {
                     self.call_lost_at = None;
-                    theirs_back = self.theirs.end_loss().map(|from| Gap { from, to: tail.end_ms });
+                    let maybe = std::mem::take(&mut self.stand_in);
+                    theirs_back = self.theirs.end_loss().map(|from| Gap { from, to: tail.end_ms, maybe });
                 }
+                Some(CallCapture::StandIn) if !self.stand_in => {
+                    self.stand_in = true;
+                    let from = *self.theirs.lost.get_or_insert(self.call_lost_at.unwrap_or(tail.end_ms));
+                    self.again = None;
+                    self.call_parts.push(Lost { from, to: u64::MAX, maybe: true });
+                }
+                Some(CallCapture::StandIn) => {}
                 None => {}
             }
             // Sound that came after the loss: the call is recorded, whatever the log said.
             if self.call_lost_at.zip(tail.sound_ms).is_some_and(|(lost, sound)| sound > lost + 1000) {
                 self.call_lost_at = None;
             }
-            match self.theirs.observe(now, tail, gap, Some(self.call_lost_at)) {
+            // The sound of the other output does not end the loss. Core says when it ends.
+            let change = if self.stand_in {
+                self.theirs.follow(tail);
+                None
+            } else {
+                self.theirs.observe(now, tail, gap, Some(self.call_lost_at))
+            };
+            match change {
                 Some(Change::Lost) => {
                     self.again = None;
-                    self.call_parts.push((self.theirs.lost.unwrap_or(0), u64::MAX));
+                    self.call_parts.push(Lost { from: self.theirs.lost.unwrap_or(0), to: u64::MAX, maybe: false });
                 }
                 Some(Change::Back(gap)) => theirs_back = Some(gap),
                 None => {}
             }
         }
         if let Some(gap) = theirs_back {
-            if let Some(part) = self.call_parts.last_mut() {
-                part.1 = gap.to;
+            for part in self.call_parts.iter_mut().filter(|p| p.to == u64::MAX) {
+                part.to = gap.to;
             }
         }
         // Core's own times are better than the ones that Margin saw.
         if let Some(gap) = reported {
-            self.call_parts.retain(|&(from, to)| from > gap.to || to < gap.from);
-            self.call_parts.push((gap.from, gap.to));
+            self.call_parts.retain(|p| p.from > gap.to || p.to < gap.from);
+            self.call_parts.push(Lost { from: gap.from, to: gap.to, maybe: gap.maybe });
             theirs_back = theirs_back.map(|_| gap);
         }
         // A part that core reports, and that was never warned about, still gets its line.
         let missed = reported.filter(|_| theirs_back.is_none() && self.theirs.lost.is_none());
         if let Some(gap) = missed {
-            self.again = Some((format!("The other side is missing from {} to {}.", clock(gap.from), clock(gap.to)), now + AGAIN_FOR));
+            let is = if gap.maybe { "may be" } else { "is" };
+            self.again = Some((format!("The other side {is} missing from {} to {}.", clock(gap.from), clock(gap.to)), now + AGAIN_FOR));
         }
         if let Some(text) = self.again_text(mine_back, theirs_back) {
             self.again = Some((text, now + AGAIN_FOR));
@@ -727,6 +803,7 @@ impl Watch {
             (true, true) => "Both sides are not recorded",
             (true, false) if self.call => "Your side is not recorded",
             (true, false) => "No sound is recorded",
+            _ if self.stand_in => "The other side may be missing",
             _ => "The other side is not recorded",
         };
         Some(Event::NotRecorded { title, body: self.lost_text()? })
@@ -743,6 +820,7 @@ impl Watch {
             (Some(at), None) if !self.call => format!("Margin records no sound since {at}. {MIC}"),
             (Some(at), None) if silent_call => format!("Your side is not recorded since {at}, and no sound comes from the call. {BOTH}"),
             (Some(at), None) => format!("Your side is not recorded since {at}. {MIC}"),
+            (None, Some(at)) if self.stand_in => format!("The other side may be missing since {at}. Margin records another speaker, because the usual one does not work. Check the speaker or headset of the call."),
             (None, Some(at)) => format!("The other side is not recorded since {at}. Check the speaker or headset of the call. Margin keeps trying."),
             (Some(mine), Some(theirs)) if mine == theirs => format!("Your side and the other side are not recorded since {mine}. {BOTH}"),
             (Some(mine), Some(theirs)) => format!("Your side is not recorded since {mine}, and the other side since {theirs}. {BOTH}"),
@@ -762,7 +840,8 @@ impl Watch {
             (None, Some(gap)) => ("The other side is", gap),
         };
         let (from, to) = (clock(gap.from), clock(gap.to));
-        Some(format!("{who} recorded again from {to}. It is missing from {from} to {to}."))
+        let is = if gap.maybe { "may be" } else { "is" };
+        Some(format!("{who} recorded again from {to}. It {is} missing from {from} to {to}."))
     }
 
     pub fn shown(&self, now: Instant) -> Shown {
@@ -791,7 +870,7 @@ impl Watch {
     }
 
     /// The parts of the call side that core lost, in ms. See `call_parts`.
-    pub fn lost_call_parts(&self) -> &[(u64, u64)] {
+    pub fn lost_call_parts(&self) -> &[Lost] {
         &self.call_parts
     }
 
@@ -1387,11 +1466,11 @@ mod tests {
         let text = "The other side is not recorded since 1:00. Check the speaker or headset of the call. Margin keeps trying.";
         assert_eq!(notes, vec![(65, "The other side is not recorded", text.to_string())]);
         assert_eq!(watch.alert().as_deref(), Some(text));
-        assert_eq!(watch.lost_call_parts(), vec![(60_000, u64::MAX)]);
+        assert_eq!(watch.lost_call_parts(), vec![lost(60_000, u64::MAX)]);
         side_tick(&mut watch, &mut clock, 90, true, Some(false), Some(CallCapture::Back));
         assert_eq!(watch.alert(), None);
         assert_eq!(watch.note(clock.at(90)).as_deref(), Some("The other side is recorded again from 1:30. It is missing from 1:00 to 1:30."));
-        assert_eq!(watch.lost_call_parts(), vec![(60_000, 90_000)]);
+        assert_eq!(watch.lost_call_parts(), vec![lost(60_000, 90_000)]);
     }
 
     #[test]
@@ -1555,22 +1634,67 @@ mod tests {
     fn a_lost_part_that_core_reports_is_read_from_its_log() {
         let (from, to) = ("2026-12-24T10:01:00+05:30", "2026-12-24T10:01:30+05:30");
         let line = part_line("call", from, to);
-        assert_eq!(lost_call_part(&line), Some((time(from), time(to))));
+        assert_eq!(lost_call_part(&line), Some(LostTime { from: time(from), to: time(to), stand_in: false }));
         assert_eq!(lost_call_part(&part_line("microphone", from, to)), None, "exact zeros prove your side");
         assert_eq!(lost_call_part(r#"{"step":"system_audio_lost"}"#), None);
-        let news = CoreNews { call: None, part: lost_call_part(&line) };
-        assert_eq!(news.part_ago(time("2026-12-24T10:01:31+05:30")), Some(PartAgo { ago_ms: 1_000, len_ms: 30_000 }));
+        let of = |stand_in: &str| lost_call_part(&line.replacen('{', &format!("{{\"stand_in\":{stand_in},"), 1)).unwrap().stand_in;
+        assert!(of(r#""Desk Speaker""#) && !of("null"));
         // After Stop: each part, in ms of a recording that started at 10:00.
         let path = std::env::temp_dir().join(format!("margin-parts-{}", std::process::id()));
         let second = part_line("call", "2026-12-24T10:02:00+05:30", "2026-12-24T10:02:10+05:30");
         std::fs::write(&path, format!("{line}\n{second}\n")).unwrap();
-        let parts = CoreLog::at(path.clone(), 0).call_parts(time("2026-12-24T10:00:00+05:30"));
-        assert_eq!(parts, vec![(60_000, 90_000), (120_000, 130_000)]);
+        let mut timeline = Timeline::default();
+        timeline.note(time("2026-12-24T10:00:01+05:30"), 1_000);
+        let parts: Vec<_> = CoreLog::at(path.clone(), 0).call_parts().into_iter().map(|p| timeline.lost(p)).collect();
+        assert_eq!(parts, vec![lost(60_000, 90_000), lost(120_000, 130_000)]);
         std::fs::remove_file(&path).unwrap();
     }
 
+    fn lost(from: u64, to: u64) -> Lost {
+        Lost { from, to, maybe: false }
+    }
+
+    /// Core's times go on while the computer sleeps. The audio does not.
+    #[test]
+    fn the_time_of_a_sleep_is_not_time_of_the_recording() {
+        let start = time("2026-12-24T10:00:00+05:30");
+        let at = |secs: i64| start + chrono::Duration::seconds(secs);
+        let mut timeline = Timeline::default();
+        assert_eq!(timeline.position(at(5)), 0);
+        for s in 1..=60 {
+            timeline.note(at(s), s as u64 * 1000);
+        }
+        // An hour of sleep. The files grow again 2 s after it.
+        for s in 1..=60 {
+            timeline.note(at(3_662 + s), 60_000 + s as u64 * 1000);
+        }
+        let part = |from, to| timeline.lost(LostTime { from: at(from), to: at(to), stand_in: false });
+        assert_eq!(part(30, 50), lost(30_000, 50_000), "before the sleep");
+        assert_eq!(part(50, 3_672), lost(50_000, 70_000), "over the sleep");
+        assert_eq!(part(3_682, 3_692), lost(80_000, 90_000), "after it");
+        assert!(part(70, 3_600).to - part(70, 3_600).from <= 1_000, "in the sleep");
+    }
+
+    /// Core records another output. It has sound, and the call can still be missing.
+    #[test]
+    fn sound_of_another_output_does_not_say_that_the_call_is_recorded() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        sides(&mut watch, &mut clock, 1..40, true, Some(true));
+        side_tick(&mut watch, &mut clock, 40, true, Some(false), Some(CallCapture::Lost));
+        let events = side_tick(&mut watch, &mut clock, 41, true, Some(true), Some(CallCapture::StandIn));
+        assert!(events.iter().any(|e| matches!(e, Event::NotRecorded { title: "The other side may be missing", .. })), "{events:?}");
+        sides(&mut watch, &mut clock, 42..70, true, Some(true));
+        assert_eq!(watch.alert().as_deref(), Some("The other side may be missing since 0:40. Margin records another speaker, because the usual one does not work. Check the speaker or headset of the call."));
+        assert!(watch.sides().unwrap().them_lost);
+        side_tick(&mut watch, &mut clock, 70, true, Some(true), Some(CallCapture::Back));
+        assert_eq!(watch.alert(), None);
+        assert_eq!(watch.note(clock.at(70)).as_deref(), Some("The other side is recorded again from 1:10. It may be missing from 0:40 to 1:10."));
+        assert_eq!(watch.lost_call_parts(), vec![Lost { from: 40_000, to: 70_000, maybe: true }]);
+    }
+
     /// One tick of a call where core reports a lost part of the call side.
-    fn part_tick(watch: &mut Watch, clock: &mut Clock, t: u64, core: Option<CallCapture>, part: PartAgo) -> Vec<Event> {
+    fn part_tick(watch: &mut Watch, clock: &mut Clock, t: u64, core: Option<CallCapture>, part: Lost) -> Vec<Event> {
         let mut obs = clock.growing(30, 0);
         obs.mic_tail = Some(tail(t, true));
         obs.call_tail = Some(tail(t, false));
@@ -1585,9 +1709,9 @@ mod tests {
         sides(&mut watch, &mut clock, 1..60, true, Some(true));
         side_tick(&mut watch, &mut clock, 60, true, Some(false), Some(CallCapture::Lost));
         sides(&mut watch, &mut clock, 61..90, true, Some(false));
-        part_tick(&mut watch, &mut clock, 90, Some(CallCapture::Back), PartAgo { ago_ms: 500, len_ms: 30_500 });
+        part_tick(&mut watch, &mut clock, 90, Some(CallCapture::Back), lost(59_000, 89_500));
         assert_eq!(watch.note(clock.at(90)).as_deref(), Some("The other side is recorded again from 1:29. It is missing from 0:59 to 1:29."));
-        assert_eq!(watch.lost_call_parts(), vec![(59_000, 89_500)]);
+        assert_eq!(watch.lost_call_parts(), vec![lost(59_000, 89_500)]);
         assert_eq!(watch.alert(), None);
     }
 
@@ -1597,12 +1721,12 @@ mod tests {
         let mut watch = Watch::new(true, clock.at(0));
         sides(&mut watch, &mut clock, 1..60, true, Some(true));
         // A switch of the output is a short part, and says nothing.
-        part_tick(&mut watch, &mut clock, 60, None, PartAgo { ago_ms: 0, len_ms: 800 });
+        part_tick(&mut watch, &mut clock, 60, None, lost(59_200, 60_000));
         assert_eq!(watch.note(clock.at(60)), None);
-        let events = part_tick(&mut watch, &mut clock, 61, None, PartAgo { ago_ms: 1_000, len_ms: 20_000 });
+        let events = part_tick(&mut watch, &mut clock, 61, None, lost(40_000, 60_000));
         assert!(!events.iter().any(|e| matches!(e, Event::NotRecorded { .. })), "it is over: no notification");
         assert_eq!(watch.note(clock.at(61)).as_deref(), Some("The other side is missing from 0:40 to 1:00."));
-        assert_eq!(watch.lost_call_parts(), vec![(40_000, 60_000)]);
+        assert_eq!(watch.lost_call_parts(), vec![lost(40_000, 60_000)]);
     }
 
     #[test]

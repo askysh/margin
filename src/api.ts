@@ -90,6 +90,8 @@ export interface MissingPart {
   side: "you" | "them" | "sound";
   from_secs: number;
   to_secs: number;
+  /** Another output was recorded in this time, so nobody knows if the call is there. */
+  maybe?: boolean;
 }
 
 /** The `recorder-tick` event, twice a second while a recording runs. */

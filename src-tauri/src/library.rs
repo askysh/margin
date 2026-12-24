@@ -71,7 +71,8 @@ pub struct MeetingDetail {
     pub made_from: Option<crate::added::First>,
     pub made_into: Option<crate::added::First>,
     /// The parts of the meeting that were not recorded, from its audio (missingaudio.rs,
-    /// D117). Empty when nothing is missing, or when the audio was never looked at.
+    /// D117). The command sets it, and only for a recording that Margin made: silence in an
+    /// added file is no fault of a microphone.
     pub missing: Vec<crate::missingaudio::Part>,
 }
 
@@ -497,9 +498,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     let speakers = people::speakers(&transcript, &map);
     let attendees = string_list(&fm, "attendees");
     let action_items = action_items(&fm, body);
-    let missing = crate::missingaudio::of(path, summary.date.as_deref().unwrap_or_default());
-    // The parts say when, so the general line about gaps says nothing more.
-    let capture_notice = crate::capturenotice::of(&fm).filter(|n| missing.is_empty() || !crate::capturenotice::is_general(n));
+    let capture_notice = crate::capturenotice::of(&fm);
     Ok(MeetingDetail {
         summary,
         attendees,
@@ -519,7 +518,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         summarizing: false,
         times: None,
         capture_notice,
-        missing,
+        missing: Vec::new(),
     })
 }
 

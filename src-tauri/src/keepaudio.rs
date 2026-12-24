@@ -11,8 +11,9 @@
 //! core put beside the meeting when the job was complete, with its two stems. So these stay:
 //!
 //! - The file of another program, also with the name of the meeting. A `.mov` is always one.
-//! - The audio of a meeting that the user renamed or moved, of another meetings folder, and
-//!   of the time before a Reset. No record names it.
+//! - The audio of a meeting that the user renamed or moved in another program, of another
+//!   meetings folder, and of the time before a Reset. No record names it. A move between
+//!   folders in Margin changes the record too (moves.rs).
 //! - The audio of a job that is not complete.
 //! - Everything, while the list of added recordings cannot be read.
 //!
@@ -63,7 +64,7 @@ impl Records {
                 records.busy.extend(job.output_path.as_deref().map(real));
                 continue;
             }
-            let made_here = job.recording_finished_at.is_some();
+            let made_here = crate::processing::made_here(&job);
             records.stored.entry(real(&job.audio_path)).and_modify(|all| *all &= made_here).or_insert(made_here);
         }
         Some(records)
@@ -113,7 +114,7 @@ fn is(value: &serde_yaml::Value, word: &str) -> bool {
 
 /// A property of the meeting file that core's cleanup respects too.
 fn has(meeting: &Path, key: &str, test: impl Fn(&serde_yaml::Value) -> bool) -> bool {
-    let Ok(content) = std::fs::read_to_string(meeting) else { return false };
+    let Ok(content) = crate::fsutil::read_meeting(meeting) else { return false };
     let (fm, _) = minutes_core::markdown::split_frontmatter(&content);
     let fm: serde_yaml::Value = serde_yaml::from_str(fm).unwrap_or_default();
     fm.get(key).is_some_and(test)
