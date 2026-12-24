@@ -433,6 +433,9 @@ pub fn remove_old(key: &str) -> Result<(), String> {
         Program::Code => {
             let bin = wall::claude_bin().ok_or("Claude Code is not installed.")?;
             let scope = if entry.project.is_some() { "local" } else { "user" };
+            if entry.project.as_ref().is_some_and(|p| !Path::new(p).is_dir()) {
+                return Err("The project folder of that entry is gone, so no Claude Code session starts it.".into());
+            }
             let words = ["mcp", "remove", "--scope", scope, &entry.name].map(String::from);
             run_claude(&bin, &words, entry.project.as_deref().map(Path::new), |command| wall::account_env(command, entry.config_dir.as_deref()))
         }
