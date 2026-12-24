@@ -611,6 +611,7 @@ fn the_real_worker() {
     cfg.diarization.engine = "none".into();
     cfg.summarization.engine = "none".into();
     crate::corecfg::save(&mut cfg).unwrap();
+    let cfg = || crate::processing::worker_config(crate::corecfg::load());
     let source = PathBuf::from(std::env::var_os("REVIEW_SPEECH").unwrap());
     // The recording that is there already: Obsidian deleted its note and left the sound.
     let entry = |title: &str| {
@@ -620,7 +621,7 @@ fn the_real_worker() {
         Entry { sha256: "x".into(), stamps: vec![], name: "a.wav".into(), audio, title: Some(title.into()), recorded_at: Local::now(), note: true, job_id: None, missing: None }
     };
     let id = queue(&entry("Garden")).unwrap();
-    jobs::process_pending_jobs(&cfg, |_| {}).unwrap();
+    jobs::process_pending_jobs(&cfg(), |_| {}).unwrap();
     let job = jobs::load_job(&id).unwrap();
     println!("{:?} {:?} {:?}", job.state, job.output_path, job.error);
     let md = PathBuf::from(job.output_path.unwrap());
@@ -630,7 +631,7 @@ fn the_real_worker() {
     append(&md, OWN);
     let before = both(&md);
     let new = voicenote::to_meeting(&md).unwrap().job_id;
-    jobs::process_pending_jobs(&cfg, |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
+    jobs::process_pending_jobs(&cfg(), |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
     let job = jobs::load_job(&new).unwrap();
     println!("{:?} {:?} {:?}", job.state, job.output_path, job.audio_path);
     assert_eq!((both(&md), job.state, job.mode), (before, JobState::Complete, CaptureMode::Meeting));
@@ -639,7 +640,7 @@ fn the_real_worker() {
     std::fs::remove_file(&md).unwrap();
     std::fs::write(&wav, b"the only copy of another recording").unwrap();
     let id = queue(&entry("Garden")).unwrap();
-    jobs::process_pending_jobs(&cfg, |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
+    jobs::process_pending_jobs(&cfg(), |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
     println!("{:?}", jobs::load_job(&id).map(|j| (j.state, j.output_path)));
     println!("the sound that was there: {:?}", files_with("the only copy of another recording"));
     assert!(!files_with("the only copy of another recording").is_empty(), "core wrote over it");

@@ -741,6 +741,24 @@ mod tests {
     /// Core runs `claude` for speaker names although the engine is "none". The worker's
     /// config must make that start fail, and core must then find no names.
     #[test]
+/// The notes for a file whose draft is `typed`. Core wrote the notes sent with Stop, as cleaned
+/// bullets. If the section of the file differs from that, someone (Obsidian, say, while Margin
+/// was closed) edited it since. Then both stay: the file's notes, and at the end the lines of
+/// the draft that they do not have.
+fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) -> String {
+    if core_wrote_these_notes(written, queued) || written.trim() == typed.trim() {
+        return typed;
+    }
+    let plain = |line: &str| line.trim().trim_start_matches(['-', '*', '•', '#']).trim().to_string();
+    let there: std::collections::HashSet<String> = written.lines().map(plain).collect();
+    let new: Vec<&str> = typed.lines().filter(|l| !plain(l).is_empty() && !there.contains(&plain(l))).collect();
+    if new.is_empty() {
+        return written.trim().to_string();
+    }
+    tracing::info!(lines = new.len(), "the notes changed in the file and in Margin; both stay");
+    format!("{}\n{}", written.trim(), new.join("\n"))
+}
+
     fn the_worker_never_sends_a_transcript_to_claude_behind_the_wall() {
         let mut cfg = minutes_core::config::Config::default();
         cfg.summarization.engine = "agent".into();
