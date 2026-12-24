@@ -230,7 +230,7 @@ pub fn summarize_in_background(path: String, untitled: bool) {
 }
 
 fn file_title(path: &std::path::Path) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = crate::fsutil::read_meeting(path).ok()?;
     let (fm, _) = minutes_core::markdown::split_frontmatter(&content);
     serde_yaml::from_str::<minutes_core::markdown::Frontmatter>(fm).ok().map(|f| f.title)
 }
@@ -242,7 +242,7 @@ fn file_title(path: &std::path::Path) -> Option<String> {
 /// title typed in the meeting view. A title changed since Stop is kept.
 fn title_from_summary(path: &std::path::Path, fallback: &str) {
     let refined = (|| -> Result<Option<String>, String> {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
         let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
         let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
         if fm.title != fallback {
@@ -365,7 +365,7 @@ pub fn strip_summary_chatter(content: &str) -> Option<String> {
 /// written when nothing changes, and not when the new text differs from the old one anywhere
 /// but in the Summary section. A failure leaves the summary as it is.
 pub fn clean_summary_locked(path: &std::path::Path) -> Result<bool, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     let Some(clean) = strip_summary_chatter(&content) else { return Ok(false) };
     if let Err(reason) = crate::library::only_section_changed(&content, &clean, "Summary", "a section other than Summary would change") {
         tracing::warn!(reason, "summary clean-up refused: it would change other parts of the meeting file");

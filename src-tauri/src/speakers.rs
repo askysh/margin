@@ -86,7 +86,7 @@ fn rename_locked(path: &Path, labels: &[String], new_name: &str, remember_voice:
 
 /// Write the name into the meeting file, and return the file as it was before.
 fn rename_in_file(path: &Path, labels: &[String], new_name: &str) -> Result<String, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     let updated = renamed(&content, labels, new_name)?;
     if updated != content {
         crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;

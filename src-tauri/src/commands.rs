@@ -469,7 +469,7 @@ pub mod ops {
         let report = crate::fsutil::with_file_lock(&p, || {
             // Core writes the whole file, and drops the frontmatter keys it does not know.
             // Read the file first, then put those keys back before the lock is released.
-            let before = std::fs::read_to_string(&p).ok();
+            let before = crate::fsutil::read_meeting(&p).ok();
             let report = minutes_core::resummarize::resummarize_meeting(
                 &p,
                 &cfg,

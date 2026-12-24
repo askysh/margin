@@ -72,6 +72,29 @@ pub fn with_file_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Read a meeting file. Core locks a meeting file for a moment while it writes it. On macOS
+/// that stops no reader. On Windows a read fails then (error 33), so try again for up to a
+/// second. A mapped view, as in growing.rs, is wrong here: core cannot replace or shorten a
+/// file that has one.
+pub fn read_meeting(path: impl AsRef<Path>) -> std::io::Result<String> {
+    when_free(|| std::fs::read_to_string(path.as_ref()))
+}
+
+/// Run `read` again while another handle has the file locked (Windows errors 32 and 33).
+pub fn when_free<T>(mut read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const TRIES: u32 = 40;
+    let mut tries = 0;
+    loop {
+        match read() {
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) && tries < TRIES => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +113,20 @@ mod tests {
         write_atomic(&ok, b"y", None).unwrap();
         assert_eq!(std::fs::read(&ok).unwrap(), b"y");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_meeting_file_that_is_locked_for_a_moment_is_still_read() {
+        let path = std::env::temp_dir().join(format!("margin-locked-{}.md", std::process::id()));
+        std::fs::write(&path, "text").unwrap();
+        let writer = std::fs::File::options().read(true).write(true).open(&path).unwrap();
+        writer.lock().unwrap();
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(writer);
+        });
+        assert_eq!(read_meeting(&path).unwrap(), "text");
+        free.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -346,7 +346,7 @@ fn truncate(s: &str, max: usize) -> &str {
 }
 
 fn meeting_prompt(path: &str, question: &str) -> Result<String, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| format!("Couldn't open the meeting: {e}"))?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Couldn't open the meeting: {e}"))?;
     let body = truncate(&content, MEETING_CONTEXT_BYTES);
     let more = if body.len() < content.len() { "\n(The file is longer than this. Read it for the rest.)" } else { "" };
     let file = relative(path);
