@@ -1,10 +1,11 @@
 //! What the arguments of `margin` ask for, decided before anything touches the user's data.
 //!
 //! `margin --version` once started a second full copy of the app on the real data. So
-//! `--version` and `--help` print and end, and a flag that Margin does not know ends with an
-//! error. The systems also pass arguments of their own at a normal launch, so those pass.
+//! `--version` and `--help` print and end. Every other argument starts Margin as before, also
+//! one that Margin does not know: macOS, Windows, an updater or a debugger can pass arguments
+//! of their own, and an app that does not start is worse than a flag with no effect.
 
-use crate::{extras, processing};
+use crate::processing;
 
 /// What `main` does with the arguments.
 #[derive(Debug, PartialEq)]
@@ -13,21 +14,15 @@ pub enum Launch {
     Run,
     /// Print this and end.
     Print(String),
-    /// Print this to stderr and end with an error.
-    Refuse(String),
 }
 
-/// The flags that Margin takes. A new one goes here, or Margin refuses it.
-const FLAGS: &[&str] = &["--dev", processing::WORKER_FLAG, extras::LOGIN_ARG];
-
-/// What the systems pass at a normal launch: the macOS process serial number, the user
-/// defaults that macOS, Xcode and a debugger set, and what Windows adds for a notification.
-const SYSTEM: &[&str] = &["-psn_", "-Apple", "-NS", "-com.apple.", "-Embedding", "-ToastActivated"];
+/// The modes that read the arguments after them on their own, when the mode comes first. So a
+/// `-h` there is theirs. The last three are the modes of Connect Claude.
+const MODES: &[&str] = &["--dev", processing::WORKER_FLAG, "--mcp", "--claude-job", "--claude-relay"];
 
 /// `args` are the arguments after the program name.
 pub fn launch(args: &[String]) -> Launch {
-    // The developer CLI reads its own arguments.
-    if args.first().is_some_and(|a| a == "--dev") {
+    if args.first().is_some_and(|a| MODES.contains(&a.as_str())) {
         return Launch::Run;
     }
     for arg in args {
@@ -37,12 +32,7 @@ pub fn launch(args: &[String]) -> Launch {
             _ => {}
         }
     }
-    // `--dev` works only as the first argument, and that case is over.
-    let unknown = args.iter().find(|a| a.starts_with('-') && (*a == "--dev" || !FLAGS.contains(&a.as_str())) && !SYSTEM.iter().any(|s| a.starts_with(s)));
-    match unknown {
-        Some(flag) => Launch::Refuse(format!("margin: unknown option {flag}. Run `margin --help`.")),
-        None => Launch::Run,
-    }
+    Launch::Run
 }
 
 const USAGE: &str = "\
@@ -81,15 +71,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unknown_flag_is_refused_with_a_short_message() {
-        for args in [&["--verbose"][..], &["-x"], &["--at-login", "--mpc"], &["--dev-mode"]] {
-            let Launch::Refuse(text) = of(args) else { panic!("{args:?} starts the app") };
-            let bad = args.last().unwrap();
-            assert_eq!(text, format!("margin: unknown option {bad}. Run `margin --help`."));
-        }
-    }
-
     /// Every launch that works today still works.
     #[test]
     fn real_launches_run() {
@@ -104,6 +85,11 @@ mod tests {
             &["--dev", "serve", "4545"],
             &["--dev", "rolling-job", "a.wav", "4", "--off"],
             &["--dev", "--help"],
+            // Connect Claude. The text after a mode is its own.
+            &["--mcp", "--connection", "ab"],
+            &["--mcp", "-h"],
+            &["--claude-job"],
+            &["--claude-relay", "--version"],
             // macOS adds these: a process serial number, and user defaults of the system,
             // the debugger and Xcode.
             &["-psn_0_12345"],
@@ -115,8 +101,15 @@ mod tests {
             // Windows starts a program for a notification with these.
             &["-Embedding"],
             &["-ToastActivated"],
+            &["-ServerName:App.AppX.mca"],
+            // A value that looks like a flag.
+            &["-NSScrollAnimationDuration", "-1"],
             // A file or a link is not a flag.
             &["meeting.md"],
+            // Nobody knows these. The app starts.
+            &["--hidden"],
+            &["-x"],
+            &["--at-login", "--verbose"],
         ];
         for args in real {
             assert_eq!(of(args), Launch::Run, "{args:?}");

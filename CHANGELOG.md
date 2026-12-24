@@ -79,7 +79,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Margin keeps one copy of the speech model in memory. With *Best*, a click on *Stop* or a
   new recording during a transcription could load the model twice, about 2 GB more (D114).
 - `margin --version` and `margin --help` print and end. Before, they started a second copy of
-  Margin on your data. An unknown option ends with a message.
+  Margin on your data.
 - A meeting in one room that you record with *Record call* no longer shows everyone as "You"
   (D106).
 - A name that is only a guess stays on the voice that it was guessed for. Lines that Margin

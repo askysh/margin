@@ -2308,9 +2308,10 @@ decision says what differs from the pull request.
   the worker starts.
 - Also: `margin --version` and `margin --help` started a second full copy of the app on the
   real data. They now print and end before Margin touches a file (`launch.rs`). An unknown
-  option ends with a message and code 2. macOS and Windows pass arguments of their own at a
-  normal launch (`-psn_…`, `-NS…`, `-Apple…`, `-com.apple.…`, `-Embedding`,
-  `-ToastActivated`), and those still start the app. A new flag goes into `launch::FLAGS`.
+  option starts the app, as before. macOS, Windows, an updater or a debugger can pass
+  arguments of their own, and no list of them is complete. An app that does not start is
+  worse than an option with no effect. A new mode that reads its own arguments goes into
+  `launch::MODES`.
 - Measured on 2026-12-24 on a MacBook Air M4 (16 GB): `margin --dev serve` in a sandbox, with
   synthetic calls in English and Hindi, large-v3-turbo, and the small live model from core's
   sidecar (a change for this measurement only, because a simulated capture has no sidecar).

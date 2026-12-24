@@ -67,8 +67,7 @@ fn main() {
     // Before anything reads or writes the user's data: `margin --version` must not start
     // a second copy of the app (launch.rs).
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-    let launch = launch::launch(&args);
-    if let launch::Launch::Print(text) = &launch {
+    if let launch::Launch::Print(text) = launch::launch(&args) {
         println!("{text}");
         return;
     }
@@ -79,10 +78,6 @@ fn main() {
     }
     if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
         std::process::exit(code);
-    }
-    if let launch::Launch::Refuse(message) = &launch {
-        eprintln!("{message}");
-        std::process::exit(2);
     }
 
     // Isolate minutes-core from any other Minutes install before anything reads its env.
