@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::audiofile::tests::{m4a, ogg_file, temp_dir, write_wav};
+
+/// 2.5 s of a made-up signal.
+const OPUS: &[u8] = include_bytes!("../testdata/tone16.opus");
 use std::cell::RefCell;
 
 /// 2026-12-24 10:00:00 UTC, in seconds since 1904.
@@ -91,6 +94,22 @@ fn a_file_with_no_date_inside_takes_the_file_time() {
     assert_eq!(entry.title, None, "a recorder wrote that name");
 }
 
+/// Core cannot read Opus, so what goes to the queue is a WAV. The content of the source is
+/// still what says whether Margin has the recording already.
+#[test]
+fn a_voice_note_is_queued_as_a_wav() {
+    let room = Room::new("add-opus");
+    std::fs::write(room.source("PTT-20261224-WA0001.opus"), OPUS).unwrap();
+    assert!(matches!(room.add("PTT-20261224-WA0001.opus"), Outcome::Added { note: true, .. }));
+    let audio = room.queued.borrow()[0].audio.clone();
+    assert_eq!(audio.extension().unwrap(), "wav");
+    assert_eq!(hound::WavReader::open(&audio).unwrap().duration(), 40_000);
+    assert_eq!(room.leftovers(), 1, "the one queued copy");
+    std::fs::write(room.source("again.ogg"), OPUS).unwrap();
+    assert!(matches!(room.add("again.ogg"), Outcome::Duplicate { .. }));
+    assert_eq!(room.queued.borrow().len(), 1);
+}
+
 #[test]
 fn a_short_recording_is_a_note_and_a_long_one_is_a_meeting() {
     let room = Room::new("add-note");
@@ -106,7 +125,7 @@ fn the_source_is_never_changed() {
     let room = Room::new("add-source");
     write_wav(&room.source("ok.wav"), 2.0, 1);
     write_wav(&room.source("same.wav"), 2.0, 1);
-    std::fs::write(room.source("voice.opus"), ogg_file(b"OpusHead\x01\x01\0\0\0\0\0\0\0\0\0", 48_000)).unwrap();
+    std::fs::write(room.source("voice.opus"), OPUS).unwrap();
     std::fs::write(room.source("broken.m4a"), b"\0\0\0\x10ftypM4A ").unwrap();
     let mut read_only = std::fs::metadata(room.source("ok.wav")).unwrap().permissions();
     read_only.set_readonly(true);
@@ -168,10 +187,13 @@ fn a_deleted_meeting_comes_back_by_hand_and_not_from_the_phone_folder() {
 #[test]
 fn a_refused_file_leaves_nothing_behind_and_says_why() {
     let room = Room::new("add-refused");
+    std::fs::write(room.source("lossless.m4a"), m4a(CREATED, 5, b"alac", 0)).unwrap();
+    // An Opus header with no sound after it.
     std::fs::write(room.source("voice.opus"), ogg_file(b"OpusHead\x01\x01\0\0\0\0\0\0\0\0\0", 48_000)).unwrap();
     std::fs::write(room.source("empty.m4a"), b"").unwrap();
     std::fs::create_dir(room.source("folder.m4a")).unwrap();
-    assert!(reason(&room.add("voice.opus")).contains("Install ffmpeg"));
+    assert!(reason(&room.add("lossless.m4a")).contains("Install ffmpeg"));
+    assert!(reason(&room.add("voice.opus")).contains("damaged"));
     assert!(reason(&room.add("empty.m4a")).contains("is empty"));
     assert!(reason(&room.add("folder.m4a")).contains("folder"));
     assert!(reason(&room.add("gone.m4a")).contains("not there"));
@@ -185,19 +207,19 @@ fn a_growing_file_is_not_added() {
     let room = Room::new("add-growing");
     let path = room.source("a.wav");
     write_wav(&path, 2.0, 1);
-    // `has_ffmpeg` runs between the first look at the file and the copy, only for Opus. So
-    // the file here is Opus, and it grows at that moment.
-    let opus = room.source("a.opus");
-    std::fs::write(&opus, ogg_file(b"OpusHead\x01\x01\0\0\0\0\0\0\0\0\0", 48_000)).unwrap();
+    // `has_ffmpeg` runs between the first look at the file and the copy, only for a type
+    // such as Apple Lossless. So the file here is one, and it grows at that moment.
+    let lossless = room.source("b.m4a");
+    std::fs::write(&lossless, m4a(CREATED, 5, b"alac", 0)).unwrap();
     let grow = || {
-        std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&opus).unwrap(), b"more").unwrap();
+        std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&lossless).unwrap(), b"more").unwrap();
         true
     };
-    let outcome = room.with(false, |d| Desk { has_ffmpeg: &grow, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&opus));
+    let outcome = room.with(false, |d| Desk { has_ffmpeg: &grow, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&lossless));
     assert!(matches!(&outcome, Outcome::NotNow { reason, .. } if reason.contains("still being written")), "{outcome:?}");
     assert_eq!((room.queued.borrow().len(), room.leftovers()), (0, 0));
     // When it is complete, the same file is added.
-    let ready = room.with(false, |d| Desk { has_ffmpeg: &|| true, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&opus));
+    let ready = room.with(false, |d| Desk { has_ffmpeg: &|| true, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&lossless));
     assert!(matches!(ready, Outcome::Added { .. }), "{ready:?}");
 }
 

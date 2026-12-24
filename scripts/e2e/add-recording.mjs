@@ -240,15 +240,14 @@ await check("the same recording again says so and opens the first one", async ()
 });
 await check("files that Margin cannot take are named, each with its reason", async () => {
   const opus = path.join(downloads, "PTT-20261224-WA0001.opus");
-  const page1 = Buffer.concat([Buffer.from("OggS\0\0"), Buffer.alloc(20), Buffer.from([1, 19]), Buffer.from("OpusHead\x01\x01"), Buffer.alloc(9)]);
-  page1.writeUInt32LE(48_000 * 20, 6); // 20 seconds
-  fs.writeFileSync(opus, page1);
+  // A voice note: Margin reads Opus by itself, also with no ffmpeg.
+  fs.copyFileSync(path.join(root, "src-tauri/testdata/tone16.opus"), opus);
   fs.writeFileSync(path.join(downloads, "empty.m4a"), "");
   await drop(opus, path.join(downloads, "empty.m4a"), cut("Budget review.wav", 12));
-  await page.getByText(/1 added, 2 not added|2 added, 1 not added/).waitFor();
+  await page.getByText("2 added, 1 not added").waitFor();
   assert((await page.locator(".add-report").innerText()).includes("“empty.m4a” is empty."), "no reason for the empty file");
   const lines = await page.locator(".add-report").innerText();
-  assert(lines.includes("Install ffmpeg") || !lines.includes("WA0001"), "no way out for Opus");
+  assert(!lines.includes("WA0001"), "the voice note was not added");
   await shot("refused");
   await button("OK").click();
 });

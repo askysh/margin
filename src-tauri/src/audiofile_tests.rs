@@ -68,10 +68,7 @@ fn an_m4a_gives_its_length_and_its_own_date() {
 #[test]
 fn a_format_that_needs_ffmpeg_is_refused_with_its_name_and_a_way_out() {
     let dir = temp_dir("probe-ffmpeg");
-    let opus = ogg_file(b"OpusHead\x01\x01\x38\x01\0\0\0\0\0\0\0", 48_000 * 20 + 312);
     for (path, codec) in [
-        (write(&dir, "voice.opus", &opus), "Opus"),
-        (write(&dir, "voice.ogg", &opus), "Opus"),
         (write(&dir, "lossless.m4a", &m4a(CREATED, 5, b"alac", 0)), "Apple Lossless"),
         (write(&dir, "amr.m4a", &m4a(CREATED, 5, b"samr", 0)), "AMR"),
         (write(&dir, "usac.m4a", &m4a(CREATED, 5, b"mp4a", 31)), "newer kind of AAC"),
@@ -80,8 +77,18 @@ fn a_format_that_needs_ffmpeg_is_refused_with_its_name_and_a_way_out() {
         assert!(why.contains(codec) && why.contains("Install ffmpeg") && why.contains("m4a, mp3 or wav"), "{why}");
         assert!(check(&path, &|| true).is_ok(), "ffmpeg reads {codec}");
     }
-    let probe = check(&dir.join("voice.opus"), &|| true).unwrap();
-    assert_eq!((probe.stored_as, probe.secs), ("ogg", Some(20.0)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_opus_file_needs_no_ffmpeg_and_is_stored_as_wav() {
+    let dir = temp_dir("probe-opus");
+    let opus = ogg_file(b"OpusHead\x01\x01\x38\x01\0\0\0\0\0\0\0", 48_000 * 20 + 312);
+    // The content says what it is, also with the extension of another type.
+    for name in ["voice.opus", "voice.ogg", "voice.oga", "voice.mp3", "voice.m4a"] {
+        let probe = check(&write(&dir, name, &opus), &|| panic!("looked for ffmpeg")).unwrap();
+        assert_eq!((probe.stored_as, probe.opus, probe.needs_ffmpeg), ("wav", true, None), "{name}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

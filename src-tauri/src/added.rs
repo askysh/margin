@@ -4,6 +4,8 @@
 //! The rules:
 //!
 //! - The source is opened for reading only. Margin copies it, and works on the copy.
+//! - Ogg Opus becomes a WAV before it is queued (opusfile.rs), because core cannot read it.
+//!   The identity stays the content of the source.
 //! - `state/added/added.json` (the ledger) has one entry for each recording, with the
 //!   SHA-256 of its content. It answers "did I add this already", also after a restart, a
 //!   rename or another folder. A name or a date cannot answer that.
@@ -16,7 +18,7 @@
 //!
 //! A recording shorter than 3 minutes becomes a Note: core's memo type, with no speakers.
 
-use crate::{audiofile, paths, processing, recordingname};
+use crate::{audiofile, opusfile, paths, processing, recordingname};
 use chrono::{DateTime, Local};
 use minutes_core::jobs::{self, JobState};
 use minutes_core::pid::CaptureMode;
@@ -166,6 +168,8 @@ impl Desk<'_> {
         let stamp = Stamp::of(&before);
         let steady = bytes == stamp.bytes && std::fs::metadata(source).is_ok_and(|after| Stamp::of(&after) == stamp);
         let outcome = if !steady { Err(not_now(CHANGED.into())) } else { self.take(source, &name, stamp, sha256, &probe, &part) };
+        // Also the WAV of an Opus file that did not reach the queue.
+        let _ = std::fs::remove_file(part.with_extension("wav.part"));
         let _ = std::fs::remove_file(&part);
         outcome.unwrap_or_else(|refusal| refusal)
     }
@@ -186,6 +190,22 @@ impl Desk<'_> {
             // The user deleted that meeting and gives the file again, so it is wanted.
             ledger.entries.retain(|e| e.sha256 != sha256);
         }
+        // The file to queue, and its length. Both are of the copy, except for Opus.
+        let wav = part.with_extension("wav.part");
+        let (ready, secs) = if probe.opus {
+            match opusfile::to_wav(part, &wav, audiofile::MAX_SECS) {
+                Ok(secs) => (wav.as_path(), Some(secs)),
+                Err(fault) => {
+                    let _ = std::fs::remove_file(&wav);
+                    return Err(match fault {
+                        opusfile::Fault::Refused(reason) => Outcome::Refused { name: name.to_string(), reason },
+                        opusfile::Fault::Io(e) => failed(e),
+                    });
+                }
+            }
+        } else {
+            (part, probe.secs)
+        };
         let stem = source.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let file_time = DateTime::<Local>::from(UNIX_EPOCH + std::time::Duration::from_millis(stamp.modified_ms));
         let entry = Entry {
@@ -195,12 +215,12 @@ impl Desk<'_> {
             audio: self.jobs_dir.join(format!("added-{}.{}", unique(), probe.stored_as)),
             title: recordingname::title(&stem),
             recorded_at: recordingname::recorded_at(probe.recorded_at, &stem, audiofile::plausible(file_time).unwrap_or_else(Local::now)),
-            note: probe.secs.is_some_and(|s| s < NOTE_BELOW_SECS),
+            note: secs.is_some_and(|s| s < NOTE_BELOW_SECS),
             job_id: None,
         };
         ledger.entries.push(entry.clone());
         self.save(&ledger).map_err(failed)?;
-        let queued = std::fs::create_dir_all(&self.jobs_dir).and_then(|()| std::fs::rename(part, &entry.audio)).and_then(|()| (self.queue)(&entry));
+        let queued = std::fs::create_dir_all(&self.jobs_dir).and_then(|()| std::fs::rename(ready, &entry.audio)).and_then(|()| (self.queue)(&entry));
         match queued {
             Ok(job_id) => {
                 if let Some(e) = ledger.entries.last_mut() {
