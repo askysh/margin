@@ -44,7 +44,8 @@
 //   Apple Speech and, in a build folder, Updates. The pass prints them as skipped.
 // - The call suggestion check opens the real default microphone with a stand-in program
 //   (mic-user.rs), which gets no sound. It is skipped on a PC with no microphone, such as
-//   a CI runner.
+//   a CI runner. On macOS the pass opens no microphone: a file lists the programs that have
+//   one (MARGIN_SIMULATE_CALLS), so it needs no permission and your own calls do not count.
 // - Open at login writes a value of the real Run key, with the test name
 //   "Margin Notes (test)" (MARGIN_HOME is set). The pass deletes it at the end.
 // - It needs Python 3 on the PATH, and rustc for the stand-in `claude` (fake-claude.rs).
@@ -101,9 +102,15 @@ if (seed) {
 const meetingsDir = path.join(home, "Documents/Meetings");
 // With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
 // core closes a decode group (about 30 s of speech), so each stem of the call gets one piece.
+// macOS: the programs with an open microphone, one on each line. Debug builds read this file
+// in place of the system (calldetect.rs).
+const callList = path.join(base, "calls.txt");
+fs.rmSync(callList, { force: true });
+const inCall = (program) => fs.writeFileSync(callList, `${program}\n`);
+const noCall = () => fs.rmSync(callList, { force: true });
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
-const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
+const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(windows ? {} : { MARGIN_SIMULATE_CALLS: callList }), ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
 const builtDir = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug");
 let bin = path.join(builtDir, windows ? "margin.exe" : "margin");
 // macOS: run a copy with a fake calendar helper beside it (see the header).
@@ -365,6 +372,16 @@ if (simulate) {
     await page.locator(".rule-live").waitFor();
     await page.locator(".row-live").waitFor();
   });
+  await macOnly("a call recording is kept while a call program has the microphone", async () => {
+    const sentinel = path.join(marginHome, "state/extend.sentinel");
+    fs.rmSync(sentinel, { force: true });
+    inCall("us.zoom.xos");
+    // The call detector looks every 5 s. The simulated capture does not take the signal away.
+    const until = Date.now() + 15000;
+    while (!fs.existsSync(sentinel) && Date.now() < until) await page.waitForTimeout(500);
+    assert(fs.existsSync(sentinel), "core's silence timers were not reset");
+    fs.rmSync(sentinel, { force: true });
+  });
   await check("live transcript streams with You / Them", async () => {
     await page.getByLabel("Meeting title").fill("QA live call");
     await page.locator(".row-live", { hasText: "QA live call" }).waitFor({ timeout: 3000 });
@@ -572,6 +589,13 @@ if (simulate) {
 // ---------------------------------------------------------------- a meeting arrives
 const notesFile = path.join(base, "notes.md");
 fs.writeFileSync(notesFile, "- download size is the #1 risk\n- offer Fast model, upgrade later\n## Follow-ups\n- [ ] ask legal about pricing\n");
+if (simulate) {
+  await macOnly("no question after Stop about the call that Margin recorded", async () => {
+    await page.waitForTimeout(12000);
+    assert((await page.locator(".call-banner").count()) === 0, "the recorded call is offered again");
+    noCall();
+  });
+}
 await check("stopped recording is processed while the app is open", async () => {
   dev("queue", audio, "QA launch sync", notesFile);
   await page.locator(".row-job").first().waitFor({ timeout: 10000 });
@@ -1303,8 +1327,16 @@ await macOnly("settings: the calendar switch is off, says macOS asks, and the QA
 // active.
 const callApp = "margin-e2e-call";
 const callProgram = path.join(base, "bin", windows ? `${callApp}.exe` : callApp);
-// macOS finds the process by its name. Windows finds it by its open microphone.
-const startCallApp = () => spawn(callProgram, ["300"], { stdio: "ignore" });
+// Windows finds it by its open microphone. macOS reads it from the list, by its file name.
+const startCallApp = () => {
+  if (!windows) {
+    inCall(callProgram);
+    return { kill: noCall };
+  }
+  const fake = spawn(callProgram, ["300"], { stdio: "ignore" });
+  procs.push(fake);
+  return fake;
+};
 const noMicrophone = windows && JSON.parse(dev("calls")).microphones === 0;
 const callCheck = noMicrophone
   ? async (name) => {
@@ -1315,9 +1347,7 @@ const callCheck = noMicrophone
 await callCheck("settings: call suggestions follow the switch", async () => {
   fs.mkdirSync(path.dirname(callProgram), { recursive: true });
   fs.rmSync(callProgram, { force: true });
-  // (A copy of /bin/sleep is killed by macOS. A symlink keeps its own name in `ps`.)
   if (windows) compileStandIn(callProgram, "mic-user.rs");
-  else fs.symlinkSync("/bin/sleep", callProgram);
   await goSection("Recording");
   await toggle(/Suggest recording when a call starts/).uncheck();
   await settled();
@@ -1329,8 +1359,7 @@ await callCheck("settings: call suggestions follow the switch", async () => {
   assert(withApp.includes(`apps = ["${listed}"]`), "no call_detection.apps line in the config");
   fs.writeFileSync(cfgPath, withApp);
   const fake = startCallApp();
-  procs.push(fake);
-  await page.waitForTimeout(17000); // macOS looks every 15 s, Windows every 5 s
+  await page.waitForTimeout(12000); // the call detector looks every 5 s
   assert((await page.locator(".call-banner").count()) === 0, "banner shown while switched off");
   await openSettings("Recording");
   await toggle(/Suggest recording when a call starts/).check();
@@ -1339,9 +1368,16 @@ await callCheck("settings: call suggestions follow the switch", async () => {
   const banner = page.locator(".call-banner", { hasText: `${callApp} looks active` });
   await banner.waitFor({ timeout: 20000 });
   await banner.getByRole("button", { name: "Dismiss" }).click();
-  await page.waitForTimeout(17000);
+  await page.waitForTimeout(12000);
   assert((await banner.count()) === 0, "the same call is offered again after Dismiss");
   fake.kill();
+});
+await macOnly("settings: a browser with the microphone is not called a call", async () => {
+  inCall("com.google.Chrome.helper");
+  const banner = page.locator(".call-banner", { hasText: "Your browser is using the microphone." });
+  await banner.waitFor({ timeout: 20000 });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  noCall();
 });
 if (summaries === "fake-ollama") {
   await check("settings: summary language and instructions reach the summarizer", async () => {

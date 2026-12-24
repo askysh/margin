@@ -34,6 +34,7 @@ mod library;
 mod logs;
 mod loudness;
 mod micwatch;
+mod micwatch_mac;
 mod modellock;
 mod models;
 #[cfg(target_os = "macos")]

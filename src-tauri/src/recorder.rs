@@ -95,6 +95,12 @@ struct Active {
     capture_alert: Option<String>,
     /// How loud each side of a call was in the last minutes (loudness.rs).
     loudness: Loudness,
+    /// When either side of a call last had sound, and when the call side did
+    /// (calldetect.rs).
+    sound_at: Instant,
+    call_sound_at: Option<Instant>,
+    /// Core's limit for silence, as a level from 0 to 100.
+    silence_level: u32,
 }
 
 #[derive(Default)]
@@ -148,8 +154,15 @@ impl Recorder {
         self.active.lock().unwrap().is_some()
     }
 
+    /// For how long neither side of a call recording had sound, and whether the call side
+    /// had some in the last `within`. Without a call recording: no time, and no sound.
+    pub fn sound(&self, within: Duration) -> (Duration, bool) {
+        self.active.lock().unwrap().as_ref().filter(|a| a.kind == Kind::Call).map_or((Duration::ZERO, false), |a| {
+            (a.sound_at.elapsed(), a.call_sound_at.is_some_and(|at| at.elapsed() <= within))
+        })
+    }
+
     /// The kind of the recording that runs, also while it stops.
-    #[cfg_attr(not(windows), allow(dead_code))] // Only the microphone watcher asks.
     pub fn kind(&self) -> Option<Kind> {
         self.active.lock().unwrap().as_ref().map(|a| a.kind)
     }
@@ -295,6 +308,7 @@ impl Recorder {
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
 
         let stop = Arc::new(AtomicBool::new(false));
+        let silence_level = cfg.recording.silence_threshold;
         let wav = pid::current_wav_path();
         let sim_lines = apple_locale.is_none();
         let handle = {
@@ -355,6 +369,9 @@ impl Recorder {
             machine_at_start,
             capture_alert: None,
             loudness: Loudness::default(),
+            sound_at: Instant::now(),
+            call_sound_at: None,
+            silence_level,
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
@@ -788,6 +805,16 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
             if let (Some(voice), Some(system)) = (voice, system) {
                 if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
                     a.loudness.push(voice, system);
+                }
+            }
+            if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+                let heard = |level: Option<u32>| level.is_some_and(|level| level > a.silence_level);
+                let (mic, call) = (heard(obs.mic_level), heard(obs.system_level));
+                if mic || call {
+                    a.sound_at = Instant::now();
+                }
+                if call {
+                    a.call_sound_at = Some(Instant::now());
                 }
             }
         }

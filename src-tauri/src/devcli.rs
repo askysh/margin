@@ -208,7 +208,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&crate::extras::login_state()).unwrap());
             Ok(())
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Some("calls") => calls(&args[1..], &cfg.call_detection.apps),
         Some("ask") => ask(&args[1..]),
         Some("permissions") => {
@@ -322,20 +322,32 @@ fn ask(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// What the microphone watcher sees (micwatch.rs), or what its looks cost.
-#[cfg(windows)]
+/// What the call detector sees (calldetect.rs), or what its looks cost. On macOS, `--all`
+/// lists each process that Core Audio knows.
+#[cfg(any(windows, target_os = "macos"))]
 fn calls(args: &[String], more: &[String]) -> Result<(), String> {
+    #[cfg(windows)]
+    use crate::micwatch::{look, Reader};
+    #[cfg(target_os = "macos")]
+    use crate::micwatch_mac::{look, Reader};
+    #[cfg(target_os = "macos")]
+    if args.first().map(String::as_str) == Some("--all") {
+        for process in crate::micwatch_mac::every_process()? {
+            println!("{process}");
+        }
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--measure") {
         let looks: u32 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000);
         // As the watcher looks, and as it does the first time a program has a microphone.
         let measure = |keep: bool| -> Result<f64, String> {
-            let mut programs = crate::micwatch::Programs::new();
+            let mut reader = Reader::default();
             let before = cpu_time();
             for _ in 0..looks {
                 if !keep {
-                    programs.clear();
+                    reader = Reader::default();
                 }
-                crate::micwatch::look(more, &mut programs)?;
+                look(more, &mut reader)?;
             }
             Ok((cpu_time() - before).as_secs_f64() * 1000.0 / f64::from(looks))
         };
@@ -343,10 +355,20 @@ fn calls(args: &[String], more: &[String]) -> Result<(), String> {
         println!("{}", serde_json::json!({ "looks": looks, "cpu_ms_each": each, "cpu_ms_new_program": new }));
         return Ok(());
     }
-    let found = crate::micwatch::look(more, &mut crate::micwatch::Programs::new())?;
+    let found = look(more, &mut Reader::default())?;
     let using: Vec<&str> = found.users.iter().map(|user| user.name()).collect();
-    println!("{}", serde_json::json!({ "microphones": found.microphones, "using": using }));
+    let read = if cfg!(windows) { "microphones" } else { "processes" };
+    println!("{}", serde_json::json!({ read: found.read, "using": using }));
     Ok(())
+}
+
+/// The CPU time that this process used.
+#[cfg(target_os = "macos")]
+fn cpu_time() -> std::time::Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: the value is written here.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time) };
+    std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
 
 /// The CPU time that this process used.
