@@ -10,9 +10,9 @@
 //   bun run build && (cd src-tauri && cargo build)
 //   scripts/e2e/make-fixtures.sh /tmp/margin-fixtures
 //   node scripts/e2e/calendar-rolling.mjs --audio /tmp/margin-fixtures/call.wav \
-//     --seed-models /tmp/margin-fixtures/models [--speed 3] [--piece-secs 60] [--only mac|link]
+//     --seed-models /tmp/margin-fixtures/models [--speed 3] [--piece-secs 60] [--only mac|link|hand]
 //
-// It makes two sandboxes under $E2E_DIR/calendar-rolling (default /tmp/margin-e2e). Each one runs
+// It makes three sandboxes under $E2E_DIR/calendar-rolling (default /tmp/margin-e2e). Each one runs
 // a copy of debug/margin with a fake calendar-events beside it, so your real calendar is never
 // read. `pgrep` and `osascript` are fakes too, because core asks Calendar.app when a helper fails.
 //
@@ -20,8 +20,11 @@
 //    another order at each question. Margin must ask once.
 // 2. "link": a calendar link, whose events are on the disk. The helper must not run at all. This
 //    is also the way of Windows, which has no helper.
+// 3. "hand": the same link, and a start by hand. Core must get an event with no title and no
+//    people, take every piece, and look for no event itself. Nothing of the event is in the
+//    meeting. The first two are a click on Margin's message (`rolling-job --offer`).
 //
-// Both assert that core took every piece and refused none, and that the meeting has the title and
+// The first two assert that core took every piece and refused none, and that the meeting has the title and
 // the people of the event. `the_hints_are_those_of_core_for_every_kind_of_name_and_title` in
 // calendar_lookup_tests.rs compares the copy of the rule with core for many names.
 //
@@ -38,7 +41,7 @@ const audio = opt("--audio");
 const seed = opt("--seed-models");
 const speed = Number(opt("--speed", "3"));
 const pieceSecs = opt("--piece-secs", "60");
-if (!audio || !seed) throw new Error("usage: calendar-rolling.mjs --audio <call.wav> --seed-models <dir> [--speed 3] [--piece-secs 60] [--only mac|link]");
+if (!audio || !seed) throw new Error("usage: calendar-rolling.mjs --audio <call.wav> --seed-models <dir> [--speed 3] [--piece-secs 60] [--only mac|link|hand]");
 if (process.platform !== "darwin") throw new Error("the calendar helper is macOS only");
 
 const base = path.join(process.env.E2E_DIR || "/tmp/margin-e2e", "calendar-rolling");
@@ -76,7 +79,7 @@ const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
 
-function scenario(name) {
+function scenario(name, byHand) {
   const dir = path.join(base, name);
   fs.rmSync(dir, { recursive: true, force: true });
   const [home, marginHome, bin] = ["home", "margin", "bin"].map((d) => path.join(dir, d));
@@ -95,9 +98,9 @@ function scenario(name) {
     ? { id: "system", kind: "system", provider: "macOS", label: "Calendars on this Mac", on: true, calendars: [] }
     : { id: "c1", kind: "link", provider: "Google", label: "Work", on: true, calendars: [{ id: "0", name: "Work", on: true, folder: "invites" }] };
   fs.writeFileSync(path.join(marginHome, "calendars.json"), JSON.stringify({ on: true, sources: [source] }));
-  if (name === "link") {
+  if (name !== "mac") {
     const event = { uid: "event-uid-1", title: EVENT_TITLE, start, end: start + 3600, online: true, people: PEOPLE.map((p) => ({ name: p, email: "" })), calendars: [{ source: "c1", calendar: "0" }] };
-    fs.writeFileSync(path.join(marginHome, "state/calendars/c1.json"), JSON.stringify({ updated: start, first_day: Math.floor(start / 86400) * 86400 - 86400, events: [event] }));
+    fs.writeFileSync(path.join(marginHome, "state/calendars/c1.json"), JSON.stringify({ updated: start + 300, complete: true, first_day: Math.floor(start / 86400) * 86400 - 86400, events: [event] }));
   }
   // The binary writes a fresh config on its first command. The app sets this key at its start.
   const listed = margin("list");
@@ -108,7 +111,7 @@ function scenario(name) {
   assert(/^enabled = false$/m.test(calendar) && /^use_event_title_for_meeting_title = true$/m.test(calendar), `calendar section: ${calendar}`);
   fs.writeFileSync(cfgPath, cfg);
 
-  const run = margin("rolling-job", path.resolve(audio), String(speed), "--untitled");
+  const run = margin("rolling-job", path.resolve(audio), String(speed), "--untitled", ...(byHand ? [] : ["--offer"]));
   assert(run.status === 0, `rolling-job failed: ${run.stderr.split("\n").slice(-5).join(" | ")}`);
   const result = JSON.parse(run.stdout.trim().split("\n").at(-1));
 
@@ -144,9 +147,9 @@ const summary = (s) => {
 
 const only = opt("--only");
 console.log(`speed ${speed}, pieces of ${pieceSecs} s`);
-for (const [name, reads] of [["mac", 1], ["link", 0]]) {
+for (const [name, reads] of [["mac", 1], ["link", 0], ["hand", 0]]) {
   if (only && only !== name) continue;
-  const run = scenario(name);
+  const run = scenario(name, name === "hand");
   console.log(`${name}:`);
   summary(run);
   check(`${name}: the calendar of the Mac was read ${reads} times, and core asked for nothing`, () => assert(run.reads === reads && run.calls === reads, `read ${run.reads} times, ${run.calls} calls`));
@@ -155,6 +158,12 @@ for (const [name, reads] of [["mac", 1], ["link", 0]]) {
     assert(run.taken === run.offered && run.named.length === 0, `offered ${run.offered}, taken ${run.taken}, refused ${run.named.join(", ")}`);
     assert(run.result.error == null && run.result.output, `job: ${run.result.state} ${run.result.error}`);
   });
+  if (name === "hand") {
+    check("hand: nothing of the event is in the meeting", () => {
+      for (const word of [EVENT_TITLE, "Maya Chen", "Daniel Okafor", "Lena Fischer"]) assert(run.meeting && !run.meeting.includes(word), `${word} is in the meeting`);
+    });
+    continue;
+  }
   check(`${name}: the meeting has the event title and its people`, () => {
     assert(run.title === EVENT_TITLE, `title: ${run.title}`);
     for (const person of PEOPLE) assert(run.meeting.includes(person), `${person} is not in the meeting`);

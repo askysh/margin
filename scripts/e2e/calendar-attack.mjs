@@ -6,9 +6,6 @@
 //   scripts/e2e/make-fixtures.sh /tmp/margin-fixtures
 //   node scripts/e2e/calendar-attack.mjs --simulate /tmp/margin-fixtures/call.wav \
 //     --seed-models /tmp/margin-fixtures/models
-//
-// A check with KNOWN fails today. The review of D118 describes each one. It counts as a failure
-// only with --strict, so that a fix can switch it on.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -19,8 +16,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const opt = (k) => (argv.includes(k) ? path.resolve(argv[argv.indexOf(k) + 1]) : null);
-const [simulate, seed, strict] = [opt("--simulate"), opt("--seed-models"), argv.includes("--strict")];
-if (!simulate || !seed) throw new Error("usage: calendar-attack.mjs --simulate <call.wav> --seed-models <dir> [--strict]");
+const [simulate, seed] = [opt("--simulate"), opt("--seed-models")];
+if (!simulate || !seed) throw new Error("usage: calendar-attack.mjs --simulate <call.wav> --seed-models <dir>");
 const port = process.env.E2E_BRIDGE_PORT || "4685";
 const bridge = `http://127.0.0.1:${port}`;
 
@@ -48,8 +45,9 @@ const env = {
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, look, tries = 300) {
-  for (let i = 0; i < tries; i++) {
+async function until(what, look, seconds = 60) {
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) {
     const v = await Promise.resolve().then(look).catch(() => null);
     if (v) return v;
     await sleep(200);
@@ -75,14 +73,14 @@ async function backend(cmd, args = {}) {
 const offers = async () => (await fetch(`${bridge}/events?since=0`).then((r) => r.json())).filter((e) => e.event === "calendar-upcoming").flatMap((e) => e.payload);
 
 let [passed, failed] = [0, 0];
-async function check(name, run, known = false) {
+async function check(name, run) {
   try {
     await run();
     passed++;
     console.log(`ok    ${name}`);
   } catch (e) {
-    if (!known || strict) failed++;
-    console.log(`${known ? "KNOWN" : "FAIL "} ${name}: ${String(e.message ?? e).slice(0, 500)}`);
+    failed++;
+    console.log(`FAIL  ${name}: ${String(e.message ?? e).slice(0, 500)}`);
   }
 }
 const assert = (ok, what) => { if (!ok) throw new Error(what); };
@@ -93,7 +91,8 @@ const NASTY = "../../../x\\n---\\ninjected: true\\ncalendar_event: \"other\\\"  
 try {
   await start();
   await backend("complete_onboarding");
-  events = vevent("one", NASTY, now, `ATTENDEE;CN="Lena^n- injected^': y":mailto:lena@example.net\r\nATTENDEE:mailto:"a:\\n b"@example.net\r\n`);
+  // An address like the second one is dropped, and an offer needs two people.
+  events = vevent("one", NASTY, now, `ATTENDEE;CN="Lena^n- injected^': y":mailto:lena@example.net\r\nATTENDEE:mailto:"a:\\n b"@example.net\r\nATTENDEE;CN=Sam:mailto:sam@example.net\r\n`);
   await backend("set_calendar_on", { on: true });
   await backend("add_calendar_link", { link: LINK, name: "Team" });
 
@@ -126,7 +125,7 @@ try {
     await sleep(3000);
     const again = (await offers()).filter((o) => o.title === "Planning").length;
     assert(again === 0, `Planning is offered again ${again} time after the restart`);
-  }, true);
+  });
   await check("a feed with 400 meetings at one time does not flood the person", async () => {
     // The link was only in memory, so the restart lost it.
     const at = Math.floor(Date.now() / 60000) * 60000;
@@ -136,7 +135,7 @@ try {
     const flood = (await offers()).filter((o) => o.title.startsWith("Flood"));
     const most = Math.max(0, ...Object.values(Object.groupBy(flood, (o) => o.title)).map((l) => l.length));
     assert(flood.length <= 10 && most <= 1, `${flood.length} offers and as many notifications in 5 s, and one meeting ${most} times`);
-  }, true);
+  });
 } finally {
   app?.kill();
   provider.close();
