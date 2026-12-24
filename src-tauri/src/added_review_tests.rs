@@ -1,6 +1,5 @@
 //! Attacks on "Add a recording" from the independent review of D108 and D115. Each test says
-//! what Margin promises. A test with "fails today" shows an open finding: remove its `ignore`
-//! with the fix.
+//! what Margin promises. Each one that failed then passes now.
 
 use super::*;
 use std::process::Command;
@@ -64,9 +63,15 @@ impl Home {
     }
 
     fn job(&self, id: &str, md: &Path, state: &str) {
+        self.job_that_stopped(id, md, state, None);
+    }
+
+    /// `stop` is the moment of Stop, which only a recording that Margin made has.
+    fn job_that_stopped(&self, id: &str, md: &Path, state: &str, stop: Option<&str>) {
         let job: jobs::ProcessingJob = serde_json::from_value(serde_json::json!({
             "id": id, "mode": "quick-thought", "content_type": "memo", "title": "T", "audio_path": md.with_extension("wav"), "output_path": md,
-            "state": state, "created_at": "2026-12-24T10:00:00Z", "started_at": null, "finished_at": null, "retry_count": 0
+            "state": state, "created_at": "2026-12-24T10:00:00Z", "started_at": null, "finished_at": null, "retry_count": 0,
+            "recording_finished_at": stop
         }))
         .unwrap();
         std::fs::create_dir_all(jobs::archive_dir()).unwrap();
@@ -74,7 +79,7 @@ impl Home {
     }
 
     fn added(&self, ids: &[&str]) {
-        let entry = |id: &&str| Entry { sha256: id.to_string(), stamps: vec![], name: "a.m4a".into(), audio: "/gone.wav".into(), title: None, recorded_at: Local::now(), note: true, job_id: Some(id.to_string()) };
+        let entry = |id: &&str| Entry { sha256: id.to_string(), stamps: vec![], name: "a.m4a".into(), audio: "/gone.wav".into(), title: None, recorded_at: Local::now(), note: true, job_id: Some(id.to_string()), missing: None };
         std::fs::create_dir_all(desk().dir).unwrap();
         desk().save(&Ledger { entries: ids.iter().map(entry).collect() }).unwrap();
     }
@@ -95,7 +100,11 @@ fn keep_audio_follows_both_rules() {
 #[ignore = "runs in the sandbox of its parent"]
 fn both_rules() {
     let home = Home::new();
-    let (old, new) = (home.meeting("made-by-0-0-12", 20, 0).1, home.meeting("made-this-week", 3, 3).1);
+    let ((md_old, old), new) = (home.meeting("made-by-0-0-12", 20, 0), home.meeting("made-this-week", 3, 3).1);
+    // Core keeps each job of 0.0.12. Without it, nothing says that Margin made this file.
+    home.job_that_stopped("made", &md_old, "complete", Some("2026-12-04T10:00:00Z"));
+    let (_, unknown) = home.meeting("no-record", 40, 0);
+    let (_, unknown_past) = home.meeting("no-record-long-ago", 40, 9);
     let (md, fresh) = home.meeting("added-today", 40, 0);
     let (md_past, past) = home.meeting("added-long-ago", 40, 9);
     let foreign = home.file(&home.meetings.join("made-this-week.m4a"), 90);
@@ -107,10 +116,52 @@ fn both_rules() {
     assert!(!old.exists(), "a recording of 0.0.12 goes on its day, also after a sync gave it a new time");
     assert!(new.exists() && fresh.exists() && foreign.exists() && foreign_old.exists());
     assert!(!past.exists());
+    assert!(unknown.exists() && !unknown_past.exists(), "with no record, the days count from the file");
+}
+
+/// After a Reset that keeps the meetings, after a move of the meetings folder, and for a
+/// meeting in a folder of its own, no record names the meeting.
+#[test]
+fn keep_audio_spares_a_new_recording_after_a_reset_and_after_a_move() {
+    in_sandbox("reset_and_move");
 }
 
 #[test]
-#[ignore = "fails today: finding 3 of the review"]
+#[ignore = "runs in the sandbox of its parent"]
+fn reset_and_move() {
+    let home = Home::new();
+    let (md, wav) = home.meeting("added", 40, 0);
+    home.job("a", &md, "complete");
+    home.added(&["a"]);
+    // A meeting in a folder inside the meetings folder.
+    let sub = home.meetings.join("Garden");
+    std::fs::create_dir(&sub).unwrap();
+    let move_to = |dir: &Path| {
+        for file in [&md, &wav] {
+            std::fs::copy(file, dir.join(file.file_name().unwrap())).unwrap();
+            let time = std::fs::metadata(file).unwrap().modified().unwrap();
+            std::fs::File::options().write(true).open(dir.join(file.file_name().unwrap())).unwrap().set_modified(time).unwrap();
+        }
+    };
+    move_to(&sub);
+    home.clean();
+    assert!(wav.exists() && sub.join("added.wav").exists(), "a subfolder");
+    // Another meetings folder.
+    let other = paths::home().join("other");
+    std::fs::create_dir(&other).unwrap();
+    move_to(&other);
+    let mut cfg = crate::corecfg::load();
+    cfg.output_dir = other.clone();
+    crate::corecfg::save(&mut cfg).unwrap();
+    home.clean();
+    assert!(other.join("added.wav").exists(), "another meetings folder");
+    // What a Reset leaves of the records.
+    std::fs::remove_dir_all(paths::state_dir()).unwrap();
+    home.clean();
+    assert!(other.join("added.wav").exists(), "after a Reset");
+}
+
+#[test]
 fn keep_audio_leaves_the_file_of_another_tool_beside_an_added_meeting() {
     in_sandbox("foreign_beside_added");
 }
@@ -128,7 +179,6 @@ fn foreign_beside_added() {
 }
 
 #[test]
-#[ignore = "fails today: finding 1 of the review"]
 fn keep_audio_leaves_a_note_that_waits_to_become_a_meeting() {
     in_sandbox("waiting_note");
 }
@@ -150,7 +200,6 @@ fn waiting_note() {
 }
 
 #[test]
-#[ignore = "fails today: finding 4 of the review"]
 fn keep_audio_spares_a_new_recording_when_its_list_cannot_be_read() {
     in_sandbox("damaged_list");
 }
@@ -168,7 +217,6 @@ fn damaged_list() {
 }
 
 #[test]
-#[ignore = "fails today: finding 4 of the review"]
 fn keep_audio_spares_a_new_recording_that_the_user_renamed() {
     in_sandbox("renamed_meeting");
 }
@@ -191,7 +239,6 @@ fn renamed_meeting() {
 // --- Turn into a meeting ---
 
 #[test]
-#[ignore = "fails today: finding 2 of the review"]
 fn a_note_that_becomes_a_meeting_keeps_the_sections_of_the_user() {
     in_sandbox("own_section");
 }
@@ -213,6 +260,43 @@ fn own_section() {
     crate::voicenote::after("a", &md);
     let after = std::fs::read_to_string(&md).unwrap();
     assert!(after.contains("Written by hand") || copy.exists(), "the text is in no file:\n{after}");
+    // The whole old file is in the Trash (the stand-in of a sandbox), and not deleted.
+    let trash = paths::app_root().join("trash").join("added (the Note before it became a meeting).md");
+    assert_eq!(std::fs::read_to_string(trash).unwrap(), before);
+    assert!(after.contains("\n## My thoughts\n\nWritten by hand in Obsidian.\n") && !copy.exists());
+}
+
+#[test]
+fn a_note_comes_back_when_the_meeting_has_no_speech_and_a_failed_run_keeps_its_text() {
+    in_sandbox("no_speech");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn no_speech() {
+    let home = Home::new();
+    let copy = paths::drafts_dir().join("a.before.md");
+    let (md, wav) = home.meeting("added", 1, 1);
+    let mut before = std::fs::read_to_string(&md).unwrap();
+    before.push_str("\n## My thoughts\n\nBy hand.\n");
+    let new = |status: &str| before.split("## Transcript").next().unwrap().replace("type: memo", &format!("type: meeting\nstatus: {status}")) + "## Transcript\n\n";
+    std::fs::write(&copy, &before).unwrap();
+    // The run failed after it wrote the file: the text goes back, and the copy waits.
+    std::fs::write(&md, new("complete")).unwrap();
+    crate::voicenote::after_failure("a", &md);
+    assert!(std::fs::read_to_string(&md).unwrap().contains("## My thoughts\n\nBy hand.\n") && copy.exists());
+    // The next launch looks at the same failed run. What the user deleted stays deleted.
+    std::fs::write(&md, new("complete")).unwrap();
+    crate::voicenote::after_failure("a", &md);
+    assert!(!std::fs::read_to_string(&md).unwrap().contains("By hand"));
+    // The retry finds no speech.
+    std::fs::write(&md, new("no-speech")).unwrap();
+    home.job("a", &md, "needs-review");
+    assert!(crate::voicenote::after("a", &md));
+    assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
+    let job = jobs::load_job("a").unwrap();
+    assert_eq!((job.state, job.content_type), (JobState::Complete, minutes_core::markdown::ContentType::Memo));
+    assert!(wav.exists() && !copy.exists());
 }
 
 // --- Promise 1 and 4: names, types and damaged files ---
@@ -279,7 +363,6 @@ fn a_bad_file_gets_a_reason_and_leaves_nothing() {
 
 /// Margin says what is wrong at once, and not some minutes later in a failed job.
 #[test]
-#[ignore = "fails today: finding 10 of the review"]
 fn a_cut_wav_is_not_queued() {
     let room = Room::new("review-cut-wav");
     write_wav(&room.source("a.wav"), 200.0, 1);
@@ -287,6 +370,7 @@ fn a_cut_wav_is_not_queued() {
     std::fs::write(room.source("a.wav"), &bytes[..bytes.len() / 2]).unwrap();
     let outcome = room.add("a.wav");
     let queued = room.queued.borrow().first().cloned();
+    assert!(matches!(&outcome, Outcome::Added { missing: Some(m), .. } if m.contains("added the 1 min 40 s") && m.contains("it has 3 min 20 s")), "{outcome:?}");
     if let Some(e) = queued {
         // The same reader as core, which fails the job at the first error.
         let broken = hound::WavReader::open(&e.audio).unwrap().into_samples::<i32>().any(|s| s.is_err());
@@ -296,7 +380,6 @@ fn a_cut_wav_is_not_queued() {
 
 /// Some recorders write the lengths of a WAV last, or never.
 #[test]
-#[ignore = "fails today: finding 10 of the review"]
 fn a_wav_with_no_length_gets_a_true_reason() {
     let room = Room::new("review-open-wav");
     for (name, size) in [("max.wav", u32::MAX), ("zero.wav", 0)] {
@@ -314,7 +397,6 @@ fn a_wav_with_no_length_gets_a_true_reason() {
 }
 
 #[test]
-#[ignore = "fails today: finding 9 of the review"]
 fn a_pipe_does_not_hang_margin() {
     let room = Room::new("review-pipe");
     let pipe = room.source("pipe.m4a");
@@ -333,7 +415,6 @@ fn a_pipe_does_not_hang_margin() {
 
 /// The length in the header is what the file says. The limit must hold for what it has.
 #[test]
-#[ignore = "fails today: finding 9 of the review"]
 fn the_length_limit_stops_the_decoder() {
     let room = Room::new("review-long");
     let (wav, aac, out) = (room.root.join("long.wav"), room.root.join("long.m4a"), room.root.join("out.wav"));
@@ -341,7 +422,7 @@ fn the_length_limit_stops_the_decoder() {
     afconvert(&["-f", "m4af", "-d", "aac", "-b", "16000"], &wav, &aac);
     let start = Instant::now();
     let result = crate::decode::to_wav(&aac, &out, 60.0);
-    let written = std::fs::metadata(&out).unwrap().len() as f64 / 32_000.0;
+    let written = std::fs::metadata(&out).map_or(0, |m| m.len()) as f64 / 32_000.0;
     println!("{result:?} after {:?}, {written:.0} s of sound written", start.elapsed());
     assert!(result.is_err());
     assert!(written < 120.0, "{written:.0} s on the disk with a limit of 60 s");
@@ -349,7 +430,6 @@ fn the_length_limit_stops_the_decoder() {
 
 /// A compressed file with a hole in it. What Margin keeps must be the whole, or it must say so.
 #[test]
-#[ignore = "fails today: finding 5 of the review"]
 fn a_damaged_middle_is_not_a_silent_cut() {
     let room = Room::new("review-hole");
     let (wav, aac) = (room.root.join("a.wav"), room.source("a.m4a"));
@@ -417,8 +497,7 @@ fn random_damage_in_a_compressed_file_never_panics() {
     assert!(panics.is_empty() && slow.is_empty(), "panics in rounds {:?}", panics.iter().map(|p| p.0).collect::<Vec<_>>());
 }
 
-/// The calls of `decode::symphonia`, which Windows uses for every compressed file. Returns the
-/// length in seconds.
+/// The calls of `decode::symphonia` with no guard. Returns the length in seconds.
 fn symphonia_secs(bytes: Vec<u8>) -> f64 {
     use symphonia::core::{audio::SampleBuffer, codecs::CODEC_TYPE_NULL, errors::Error, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
     let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
@@ -449,7 +528,6 @@ fn symphonia_secs(bytes: Vec<u8>) -> f64 {
 /// A file that makes Symphonia panic must cost that file only. The thread of the phone folder
 /// has no guard, so a panic there ends it until the next launch.
 #[test]
-#[ignore = "fails today: finding 8 of the review"]
 fn a_panic_in_the_decoder_costs_one_file() {
     let mut seed = 0xD1B5_4A32_D192_ED03u64;
     let mut next = move || {
@@ -490,10 +568,20 @@ fn a_panic_in_the_decoder_costs_one_file() {
     assert_eq!(through, 0, "`add` panicked");
 }
 
+/// The length in seconds of what `decode::symphonia` makes, the decoder of Windows.
+fn margin_secs(dir: &Path, bytes: &[u8]) -> f64 {
+    let (source, wav) = (dir.join("in.part"), dir.join("in.wav"));
+    std::fs::write(&source, bytes).unwrap();
+    let said = crate::decode::symphonia(&source, &wav, audiofile::MAX_SECS).unwrap_or(0.0);
+    let there = hound::WavReader::open(&wav).map_or(0.0, |r| f64::from(r.duration()) / f64::from(r.spec().sample_rate));
+    let _ = std::fs::remove_file(wav);
+    assert!((said - there).abs() < 0.01, "said {said} s, wrote {there} s");
+    there
+}
+
 /// HE-AAC says two rates, and the wrong one doubles the speed. Raw AAC has two versions of its
 /// header: MPEG-4 (FF F1) and MPEG-2 (FF F9), and macOS writes the second.
 #[test]
-#[ignore = "fails today: finding 10 of the review"]
 fn symphonia_reads_each_kind_of_aac() {
     let dir = temp_dir("review-he");
     let wav = dir.join("a.wav");
@@ -509,7 +597,7 @@ fn symphonia_reads_each_kind_of_aac() {
         afconvert(&["-f", name, "-d", kind], &wav, &out);
         let probe = audiofile::check(&out, &|| false);
         let mut bytes = std::fs::read(&out).unwrap();
-        got.push((name, kind, symphonia_secs(bytes.clone()), probe.map(|p| p.secs)));
+        got.push((name, kind, margin_secs(&dir, &bytes), probe.map(|p| p.secs)));
         if name == "adts" {
             // The same sound with the header of MPEG-4: one bit in each frame.
             let mut at = 0;
@@ -517,7 +605,7 @@ fn symphonia_reads_each_kind_of_aac() {
                 bytes[at + 1] &= !8;
                 at += usize::from(bytes[at + 3] & 3) << 11 | usize::from(bytes[at + 4]) << 3 | usize::from(bytes[at + 5] >> 5);
             }
-            got.push(("adts MPEG-4", kind, symphonia_secs(bytes), Ok(None)));
+            got.push(("adts MPEG-4", kind, margin_secs(&dir, &bytes), Ok(None)));
         }
     }
     println!("{got:?}");
@@ -541,7 +629,6 @@ fn three_hours() {
 
 /// Every "OggS" in a damaged file can start a page of up to 65 KB, and its checksum is read.
 #[test]
-#[ignore = "fails today: finding 9 of the review"]
 fn an_ogg_file_of_false_pages_ends_soon() {
     let dir = temp_dir("review-ogg-false");
     let head: Vec<u8> = OPUS[..200].to_vec();
@@ -575,7 +662,6 @@ fn a_chain_of_ogg_streams_stays_under_the_limit() {
 // --- Promise 3: lost and twice ---
 
 #[test]
-#[ignore = "fails today: finding 7 of the review"]
 fn a_damaged_list_does_not_make_every_recording_new() {
     let room = Room::new("review-list");
     write_wav(&room.source("a.wav"), 200.0, 1);
@@ -590,7 +676,6 @@ fn a_damaged_list_does_not_make_every_recording_new() {
 /// The queue step worked and the second write of the list did not (a full disk). The worker
 /// then finished the job, and core moved the audio beside the meeting.
 #[test]
-#[ignore = "fails today: finding 7 of the review"]
 fn a_job_that_ended_before_its_id_was_noted_is_not_added_twice() {
     let room = Room::new("review-noted");
     write_wav(&room.source("a.wav"), 200.0, 1);
@@ -605,9 +690,80 @@ fn a_job_that_ended_before_its_id_was_noted_is_not_added_twice() {
     assert!(matches!(again, Outcome::Duplicate { .. }), "{again:?}");
 }
 
+/// The app's own queue step: the job has the id that is in the list already, and the record is
+/// the one that core makes.
+#[test]
+fn the_job_has_the_id_from_the_list() {
+    in_sandbox("planned_id");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn planned_id() {
+    let _home = Home::new();
+    let audio = jobs::jobs_dir().join("added-1.wav");
+    std::fs::create_dir_all(jobs::jobs_dir()).unwrap();
+    std::fs::write(&audio, b"x").unwrap();
+    let entry = Entry { sha256: "s".into(), stamps: vec![], name: "a.m4a".into(), audio: audio.clone(), title: Some("T".into()), recorded_at: Local::now(), note: true, job_id: None, missing: None };
+    assert_eq!(queue(&entry).unwrap(), "added-1");
+    assert_eq!((entry.id(), job_with_audio(&audio).as_deref()), ("added-1", Some("added-1")));
+    let ours = jobs::load_job("added-1").unwrap();
+    let core = jobs::enqueue_capture_job(CaptureMode::QuickThought, entry.title.clone(), audio, None, None, Some(entry.recorded_at), None, None, None, ours.template_slug.clone()).unwrap();
+    let fields = |job: &jobs::ProcessingJob| {
+        let mut json = serde_json::to_value(job).unwrap();
+        for own in ["id", "created_at"] {
+            json.as_object_mut().unwrap().remove(own);
+        }
+        json
+    };
+    assert_eq!(fields(&ours), fields(&core));
+}
+
+/// Both the list and its copy are damaged. The phone folder adds nothing, the user can add by
+/// hand, and the damaged file is still there.
+#[test]
+fn a_lost_list_stops_the_phone_folder_and_says_so() {
+    let room = Room::new("review-lost");
+    write_wav(&room.source("a.wav"), 5.0, 1);
+    write_wav(&room.source("b.wav"), 5.0, 2);
+    room.add("a.wav");
+    for name in ["added/added.json", "added-copy.json"] {
+        std::fs::write(room.root.join(name), b"{ \"entries\": [").unwrap();
+    }
+    let phone = room.with(true, |d| d.add(&room.source("b.wav")));
+    assert!(matches!(&phone, Outcome::NotNow { reason, .. } if reason.contains("damaged")), "{phone:?}");
+    assert!(matches!(room.add("b.wav"), Outcome::Added { .. }));
+    let aside = std::fs::read_dir(&room.root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("added-damaged-")).count();
+    assert_eq!((aside, room.with(false, |d| d.ledger()).entries.len()), (1, 1));
+}
+
+#[test]
+fn the_app_turns_the_phone_folder_off_when_the_list_is_lost() {
+    in_sandbox("lost_in_the_app");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn lost_in_the_app() {
+    let home = Home::new();
+    home.added(&["a"]);
+    let phone = paths::home().join("phone");
+    std::fs::create_dir(&phone).unwrap();
+    crate::inbox::turn_on(&phone, None).unwrap();
+    let list = desk().ledger_path();
+    // The copy is good: the list comes back, and the folder stays on.
+    std::fs::write(&list, b"").unwrap();
+    mend_list();
+    assert!(desk().ledger().for_job("a").is_some() && crate::inbox::status().on);
+    for path in [list.clone(), paths::state_dir().join("added-copy.json")] {
+        std::fs::write(path, b"?").unwrap();
+    }
+    mend_list();
+    assert!(!crate::inbox::status().on && desk().list().read().unwrap().entries.is_empty());
+}
+
 /// The lock of an add is in one process. Two processes share the list.
 #[test]
-#[ignore = "fails today: finding 7 of the review"]
 fn two_processes_do_not_add_one_file_twice() {
     let room = Room::new("review-two");
     for i in 0..40 {
@@ -674,7 +830,6 @@ fn dates() {
 
 /// "Z" at the end of a time says UTC.
 #[test]
-#[ignore = "fails today: finding 11 of the review"]
 fn a_utc_time_in_a_name_is_utc() {
     let exe = std::env::current_exe().unwrap();
     let out = Command::new(exe).args(["--ignored", "--exact", "added::tests::review::utc_name"]).env("TZ", "Asia/Kolkata").output().unwrap();

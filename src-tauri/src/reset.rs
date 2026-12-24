@@ -48,7 +48,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         return Err("Stop the recording before resetting.".into());
     }
     // No recording can be added while the state goes away.
-    let _no_adding = crate::added::hold();
+    let _no_adding = crate::added::hold_all();
     if minutes_core::jobs::worker_active() || !minutes_core::jobs::active_jobs().is_empty() {
         return Err("A meeting is still being processed. Try again when it finishes.".into());
     }
@@ -89,7 +89,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         items.sort();
         items.dedup();
         if !items.is_empty() {
-            trash::delete_all(&items).map_err(|e| format!("Couldn't move meetings to the Trash: {e}"))?;
+            crate::trashcan::put(&items).map_err(|e| format!("Couldn't move meetings to the Trash: {e}"))?;
         }
     }
 
@@ -101,14 +101,22 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         }
     }
 
+    // The old file of a Note that did not become a meeting yet can have text that is nowhere
+    // else.
+    crate::voicenote::put_copies_away()?;
+
     // Chats live in state/chat. Stop any answer in progress so it isn't saved afterwards.
     crate::chat::forget_all();
 
-    // State: everything under state/, except models unless asked.
+    // State: everything under state/, except models unless asked. The lock of the added
+    // recordings is held now, and a new file would be another lock.
     let state = paths::state_dir();
     if let Ok(entries) = std::fs::read_dir(&state) {
         for entry in entries.flatten() {
             if entry.file_name() == "models" && !opts.delete_models {
+                continue;
+            }
+            if entry.file_name() == crate::addedlist::LOCK {
                 continue;
             }
             let p = entry.path();

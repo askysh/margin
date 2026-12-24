@@ -474,7 +474,9 @@ pub fn spawn_watcher() {
                                 // Announce a job once, when it ends. A later change of its view
                                 // (a draft or a title marker that `finish` removed) runs
                                 // `finish` again, with no second notice.
-                                let ended = before.map_or(true, |old| old.state != view.state);
+                                // "Needs review" that becomes complete is a Note that came
+                                // back (voicenote.rs), and no run ended.
+                                let ended = before.map_or(true, |old| old.state != view.state && old.state != JobState::NeedsReview);
                                 finish(view, !first && ended);
                             }
                         }
@@ -537,13 +539,16 @@ fn finish(job: &JobView, announce: bool) {
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
         copy_notes_to_failed(job, Path::new(output));
+        crate::voicenote::after_failure(&job.id, Path::new(output));
         return;
     }
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
     restore_notes(job, Path::new(output));
-    crate::voicenote::after(&job.id, Path::new(output));
+    if crate::voicenote::after(&job.id, Path::new(output)) {
+        return;
+    }
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {

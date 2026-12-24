@@ -61,6 +61,7 @@ mod speakers;
 mod summaries;
 mod syncfolder;
 mod tray;
+mod trashcan;
 mod updater;
 mod voicenote;
 mod wavfile;

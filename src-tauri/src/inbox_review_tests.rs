@@ -9,7 +9,6 @@ fn at(path: &Path, time: std::time::SystemTime) {
 /// A recorder that cuts its files at a fixed length, and a sync or an unzip that gives them
 /// one time: two recordings with the same size and time.
 #[test]
-#[ignore = "fails today: finding 6 of the review"]
 fn two_recordings_with_one_size_and_time_are_both_added() {
     let mut phone = Phone::new("review-same-stamp");
     let time = std::time::SystemTime::now() - Duration::from_secs(3600);
@@ -34,7 +33,6 @@ fn two_recordings_with_one_size_and_time_are_both_added() {
 
 /// A copy tool can make the file at its full size first and fill it later.
 #[test]
-#[ignore = "fails today: finding 6 of the review"]
 fn a_file_that_was_refused_while_it_was_empty_inside_is_tried_again() {
     let mut phone = Phone::new("review-full-size-first");
     phone.turn_on(Some(true));
@@ -54,7 +52,6 @@ fn a_file_that_was_refused_while_it_was_empty_inside_is_tried_again() {
 
 /// The same name and size, and other sound, in place of a file that the user did not want.
 #[test]
-#[ignore = "fails today: finding 6 of the review"]
 fn a_new_recording_under_the_name_of_a_skipped_one_is_added() {
     let mut phone = Phone::new("review-skipped-name");
     write_wav(&phone.file("REC001.wav"), 5.0, 1);

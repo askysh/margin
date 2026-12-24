@@ -284,6 +284,7 @@ fn the_outcomes_have_the_shape_that_the_page_reads() {
     assert_eq!(json["missing"], "is damaged");
 }
 
-/// The attacks of the independent review of D108.
+/// The attacks of the independent review of D108. They use `afconvert`, `hdiutil` and links.
+#[cfg(target_os = "macos")]
 #[path = "added_review_tests.rs"]
 mod review;
