@@ -1868,9 +1868,16 @@ await check("chip: draws the time, the level and silence from the recorder event
   // A drag moves the window and saves the place. It is not a click.
   const box = await face.boundingBox();
   await c.mouse.move(box.x + 20, box.y + 10);
+  await c.evaluate(() => {
+    window.pointerPath = [];
+    for (const type of ["pointerdown", "pointermove"]) window.addEventListener(type, (e) => window.pointerPath.push(`${type} ${e.clientY}/${e.screenY}`));
+  });
   await c.mouse.down();
   await c.mouse.move(box.x + 20, box.y + 30, { steps: 5 });
-  assert(await c.locator(".chip.dragging").count(), "no drag state");
+  // A slow computer draws the state later than the move.
+  await c.locator(".chip.dragging").waitFor({ timeout: 3000 }).catch(async () => {
+    throw new Error(`no drag state. In the window/on the screen: ${(await c.evaluate(() => window.pointerPath)).join(", ")}`);
+  });
   await shootChip(c, "drag");
   await c.mouse.up();
   await c.waitForTimeout(200);
