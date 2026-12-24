@@ -2364,10 +2364,11 @@ decision says what differs from the pull request.
     *Delete folder* and *Disconnect* end the connection, and it does not come back.
   - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
     checks apply.
-  - The id is not in another Claude config that Margin knows. A copied config folder, an
-    import from Claude Desktop, or one settings file that two accounts share would give the
-    folder to another account. Margin looks for the id in the text of the file, so the form
-    of the entry does not matter.
+  - The id is not in another Claude config that Margin knows. These are the config folders in
+    the list of accounts, and each place where Claude Desktop can keep its settings. A copied
+    config folder, an import from Claude Desktop, or one settings file that two accounts share
+    would give the folder to another account. Margin looks for the id in the text of the file,
+    so the form of the entry does not matter.
   - For Claude Code: `.claude.json` of the config folder does not name another person. The
     field is not documented, so it can only refuse. A file that cannot be read refuses too.
   - Each meeting is a normal file below the folder with one name. A meeting that waits to move
@@ -2393,7 +2394,9 @@ decision says what differs from the pull request.
   `folders.json` from a backup or a sync then gives no id its access back. Options for a
   Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
   connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
-  does not know the ids.
+  does not know the ids. The Reset also adds each id that it finds in the text of the file,
+  because the time alone is not sure when the clock changed. *Disconnect* adds the id before it
+  looks for the record.
 - **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
   meeting that agent programs must not get. Options: only the server respects it, or every
   way to Claude does. Pick: every way, with folders and without.
@@ -2401,6 +2404,9 @@ decision says what differs from the pull request.
     this computer is allowed, and a cloud model or another computer is not.
   - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
     restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    Claude can also read hidden files, such as the `.trash` of Obsidian, so Margin looks there
+    too. A rule for the CLI that denies hidden directories was not used, because no test with
+    the stand-in can show that the real CLI keeps to it.
     The message names the meeting. The other option was a copy of the folder without it.
     That is a second place with meeting text, which a move must then follow.
   - A value that nobody knows counts as restricted. So does a header that Margin cannot
@@ -2431,7 +2437,9 @@ decision says what differs from the pull request.
   as a Claude Code session that may run commands, can still read the meeting files.
 - An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
   copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
-  `src-tauri/tests/mcp_attacks.rs`.
+  `src-tauri/tests/mcp_attacks.rs`. A third review found a config folder that only one of two
+  lists had, and ids that a Reset and *Disconnect* did not end. Its tests are
+  `src-tauri/tests/mcp_attacks_3.rs`.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
