@@ -15,7 +15,7 @@
 
 use crate::folders::{self, Folder, Store};
 use chrono::{DateTime, Utc};
-use crate::paths;
+use crate::{paths, wall};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -86,6 +86,12 @@ fn write_dead(name: &str, text: &str) -> Result<(), String> {
 /// This id never works again.
 pub fn bury(id: &str) -> Result<(), String> {
     if valid_id(id) { write_dead(id, "") } else { Ok(()) }
+}
+
+/// Each id in a text, whatever its form: `folders.json` can be damaged.
+pub fn bury_named_in(text: &[u8]) -> Result<(), String> {
+    let words = text.split(|b| !b.is_ascii_alphanumeric()).filter_map(|w| std::str::from_utf8(w).ok());
+    words.filter(|w| valid_id(w)).try_for_each(bury)
 }
 
 /// No connection that exists now works again.
@@ -176,8 +182,10 @@ fn two_accounts(connected: &str, folder: &str) -> String {
     )
 }
 
-/// Kill the id. From this moment its entry gets nothing, also when the record comes back.
+/// Kill the id. From this moment its entry gets nothing, also when the record comes back. The
+/// record can be missing now, in an older `folders.json`, so the id is buried in every case.
 pub fn remove(id: &str) -> Result<(), String> {
+    bury(id)?;
     folders::edit(|store| {
         store.connections.retain(|c| c.id != id);
         Ok(())
@@ -194,22 +202,13 @@ pub fn claude_json(config_dir: Option<&str>) -> PathBuf {
     config_dir.map_or_else(paths::home, PathBuf::from).join(".claude.json")
 }
 
-/// Every config folder of Claude Code that Margin knows: the default one (`None`),
-/// `~/.claude` when it has a file of its own, `~/.claude-*`, and those of the folders and the
-/// settings.
+/// Every config folder of Claude Code that Margin knows: the default one (`None`), `~/.claude`
+/// when it has a settings file of its own, and the ones in the list of accounts.
 pub fn claude_dirs(store: &Store) -> Vec<Option<String>> {
-    let mut dirs: Vec<String> = std::fs::read_dir(paths::home())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n == ".claude" || n.starts_with(".claude-")) && e.path().join(".claude.json").symlink_metadata().is_ok())
-        .map(|e| e.path().display().to_string())
-        .collect();
-    dirs.extend(store.folders.iter().filter_map(|f| f.claude.as_ref()?.config_dir.clone()));
-    dirs.extend(store.claude_dirs.iter().cloned());
-    dirs.sort();
-    dirs.dedup();
-    std::iter::once(None).chain(dirs.into_iter().map(Some)).collect()
+    let home = paths::home();
+    let default = home.join(".claude");
+    let own = default.join(".claude.json").symlink_metadata().is_ok().then(|| default.display().to_string());
+    std::iter::once(None).chain(own.into_iter().chain(wall::config_dirs(&home, store)).map(Some)).collect()
 }
 
 /// The MCP entries of a Claude Code settings file, of every scope: the project (`None` for
@@ -236,7 +235,7 @@ pub fn elsewhere(store: &Store, connection: &Connection) -> Option<&'static str>
     // Two spellings of one config folder have one sign-in. Two folders with one file have two.
     let place = |file: &Path| file.parent().map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     let mut files: Vec<PathBuf> = claude_dirs(store).iter().map(|dir| claude_json(dir.as_deref())).collect();
-    files.push(crate::connect::desktop_file());
+    files.extend(crate::connect::desktop_files());
     for file in files.iter().filter(|file| place(file) != place(&own)) {
         match std::fs::read(file) {
             Ok(bytes) if has_text(&bytes, &connection.id) => return Some("The entry is also in another Claude config."),

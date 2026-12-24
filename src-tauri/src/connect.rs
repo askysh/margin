@@ -231,8 +231,10 @@ fn free_name(folder: &str, id: &str, program: Program, config_dir: Option<&str>)
 
 /// Kill the id, then take the entry out. `Ok(Some)` says that the entry is still there.
 pub fn disconnect(connection_id: &str) -> Result<Option<String>, String> {
-    let Some(connection) = folders::load().connections.into_iter().find(|c| c.id == connection_id) else { return Ok(None) };
-    connections::remove(&connection.id)?;
+    let connection = folders::load().connections.into_iter().find(|c| c.id == connection_id);
+    // The id dies first, also when this `folders.json` has no record of it.
+    connections::remove(connection_id)?;
+    let Some(connection) = connection else { return Ok(None) };
     Ok(remove_entry(&connection).err().map(|why| format!("Claude can no longer read the folder. The entry “{}” stays in Claude's settings and does nothing: {why}", connection.entry)))
 }
 
@@ -332,18 +334,30 @@ fn read_text(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Where Claude Desktop keeps its config file.
-fn desktop_dir() -> PathBuf {
+/// Where Claude Desktop can keep its config file, the place that it uses now first. On
+/// Windows, the packaged version has a place of its own, and the other version can have left
+/// a file in the normal one.
+fn desktop_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
-    return paths::home().join("Library/Application Support/Claude");
+    return vec![paths::home().join("Library/Application Support/Claude")];
     #[cfg(windows)]
     {
         let folder = |name: &str, fallback: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| paths::home().join(fallback));
         let packaged = folder("LOCALAPPDATA", "AppData/Local").join("Packages").join(DESKTOP_PACKAGE);
-        return if packaged.is_dir() { packaged.join("LocalCache/Roaming/Claude") } else { folder("APPDATA", "AppData/Roaming").join("Claude") };
+        let normal = folder("APPDATA", "AppData/Roaming").join("Claude");
+        return if packaged.is_dir() { vec![packaged.join("LocalCache/Roaming/Claude"), normal] } else { vec![normal] };
     }
     #[cfg(not(any(target_os = "macos", windows)))]
-    paths::home().join(".config/Claude")
+    vec![paths::home().join(".config/Claude")]
+}
+
+fn desktop_dir() -> PathBuf {
+    desktop_dirs().remove(0)
+}
+
+/// Every config file of Claude Desktop, for the look for a copied entry.
+pub fn desktop_files() -> Vec<PathBuf> {
+    desktop_dirs().into_iter().map(|dir| dir.join(DESKTOP_FILE)).collect()
 }
 
 pub fn desktop_file() -> PathBuf {
@@ -420,7 +434,7 @@ fn find_old() -> Vec<Found> {
     let mut found = Vec::new();
     for config_dir in connections::claude_dirs(&folders::load()) {
         let Ok(Some(text)) = read_text(&connections::claude_json(config_dir.as_deref())) else { continue };
-        let Ok(settings) = serde_json::from_str::<Value>(&text) else { continue };
+        let Ok(settings) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { continue };
         for (project, name, _) in connections::entries(&settings).into_iter().filter(|(_, name, entry)| is_minutes(name, entry)) {
             found.push(Found { program: Program::Code, config_dir: config_dir.clone(), project: project.map(String::from), name: name.to_string() });
         }

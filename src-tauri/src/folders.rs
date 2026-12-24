@@ -172,7 +172,10 @@ pub fn reset(keep_meetings: bool) {
     let store = load();
     let _ = std::fs::remove_dir_all(crate::connections::reads_dir());
     // Also the ids that this file does not name: it can be lost, and come back later.
-    if let Err(error) = crate::connections::bury_all() {
+    // And each id that it names, because the clock can have changed since the click.
+    let files = [store_path(), store_path().with_extension("json.unreadable")];
+    let named = files.iter().filter_map(|f| std::fs::read(f).ok()).try_for_each(|text| crate::connections::bury_named_in(&text));
+    if let Err(error) = crate::connections::bury_all().and(named) {
         tracing::error!(%error, "a connection from before the Reset can work again with an old folders.json");
     }
     let root = library::output_dir();
