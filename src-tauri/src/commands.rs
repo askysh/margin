@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{chat, claude_job, connect, connections, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
+use crate::{chat, claude_job, connect, connections, corecfg, extras, folders, forget, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -411,8 +411,19 @@ pub mod ops {
     pub fn trash_meeting(path: String) -> Res<()> {
         let p = moves::follow(Path::new(&path));
         processing::ensure_not_processing(&p)?;
+        library::ensure_inside_output(&p)?;
+        processing::settle_notes(&p);
+        // Read what the meeting is called while its file is there (forget.rs, D118).
+        let places = forget::Places::of_margin();
+        let shown = p.display().to_string();
+        let others: Vec<String> = library::list().into_iter().filter(|m| m.path != shown).map(|m| m.title).collect();
+        let meeting = forget::Meeting::read(&places, &p, &others, corecfg::load().identity.name.as_deref());
         library::trash(&p)?;
-        let _ = chat::clear(chat::About::Meeting(&p.display().to_string()));
+        let _ = chat::clear(chat::About::Meeting(&shown));
+        let _gate = moves::gate();
+        for step in forget::forget(&places, &meeting, recorder().is_recording()) {
+            tracing::warn!(step, "a meeting in the Trash is still named in Margin's folder");
+        }
         crate::events::refresh_tray();
         Ok(())
     }

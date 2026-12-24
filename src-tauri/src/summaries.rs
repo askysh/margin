@@ -220,6 +220,14 @@ fn apply_notes_draft(draft: &std::path::Path) {
     }
 }
 
+/// Notes of `path` that wait in a draft and whose run is over go into the file now.
+pub fn settle_notes_draft(path: &str) {
+    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_running(path) {
+        apply_notes_draft(&notes_draft_path(path));
+    }
+}
+
 /// At launch: notes typed during a summary that a Quit ended go into their files.
 pub fn recover_notes_drafts() {
     let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());

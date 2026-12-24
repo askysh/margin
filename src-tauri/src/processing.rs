@@ -444,9 +444,10 @@ pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
-/// processed again.
+/// processed again. A file that came back from the Trash is found by its mark (forget.rs).
 fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
-    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key)).max_by_key(|j| j.created_at)
+    let mark = crate::forget::mark(key);
+    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| p == mark || path_key(p) == key)).max_by_key(|j| j.created_at)
 }
 
 #[cfg(test)]
@@ -455,7 +456,7 @@ fn newest_for(all: &[jobs::ProcessingJob], key: &str) -> Option<JobTimes> {
 }
 
 /// One spelling per file: /tmp and /private/tmp, or a symlinked folder, name the same file.
-fn path_key(path: &str) -> String {
+pub(crate) fn path_key(path: &str) -> String {
     std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string())
 }
 
@@ -563,7 +564,7 @@ fn finish(job: &JobView, announce: bool) {
     }
     // A draft is still there when this job ended while Margin was closed.
     let fresh = announce || live_draft_path(&job.id).exists() || notes_draft_path(&job.id).exists();
-    restore_notes(job, Path::new(output));
+    restore_notes(&job.id, Path::new(output));
     // The folder comes before the summary: it decides which Claude account may see the
     // meeting (D107).
     let output = &crate::placement::place(&job.id, Path::new(output), fresh).display().to_string();
@@ -587,19 +588,28 @@ fn finish(job: &JobView, announce: bool) {
     }
 }
 
+/// Before a meeting goes to the Trash: notes that still wait in a draft go into its file, so
+/// they are there when the user puts it back. The job of a failed run keeps its draft.
+pub fn settle_notes(path: &Path) {
+    if let Some(job) = job_for(path).filter(|j| matches!(j.state, JobState::Complete | JobState::NeedsReview)) {
+        restore_notes(&job.id, path);
+    }
+    crate::summaries::settle_notes_draft(&path.display().to_string());
+}
+
 /// Put the notes draft (the exact notes, with edits made during processing) into the
 /// finished file, then drop the draft.
-fn restore_notes(job: &JobView, out: &Path) {
+fn restore_notes(job_id: &str, out: &Path) {
     let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let draft = notes_draft_path(&job.id);
+    let draft = notes_draft_path(job_id);
     let Ok(notes) = std::fs::read_to_string(&draft) else {
         return;
     };
     // Core wrote the notes sent with Stop, as cleaned bullets. If the section differs from
     // that, someone (Obsidian, say, while Margin was closed) edited it since: theirs wins.
-    let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
+    let queued = jobs::load_job(job_id).and_then(|j| j.user_notes);
     if !core_wrote_these_notes(&library::notes_section(out).unwrap_or_default(), queued.as_deref()) {
-        tracing::info!(job = %job.id, "notes changed since processing; keeping them");
+        tracing::info!(job = %job_id, "notes changed since processing; keeping them");
         let _ = std::fs::remove_file(&draft);
         return;
     }
@@ -607,7 +617,7 @@ fn restore_notes(job: &JobView, out: &Path) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
         }
-        Err(error) => tracing::warn!(%error, job = %job.id, "could not restore notes"),
+        Err(error) => tracing::warn!(%error, job = %job_id, "could not restore notes"),
     }
 }
 

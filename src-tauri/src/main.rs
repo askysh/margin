@@ -29,6 +29,7 @@ mod devserve;
 mod events;
 mod extras;
 mod folders;
+mod forget;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;

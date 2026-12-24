@@ -36,6 +36,9 @@ regex = "1"
 trash = "5"
 tiny_http = "0.12"
 hound = "3.5"
+# To take the rows of a meeting out of core's speaker corrections (forget.rs, D118). Core
+# already brings it.
+rusqlite = "0.43"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"
