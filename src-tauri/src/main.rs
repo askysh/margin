@@ -144,6 +144,7 @@ fn main() {
             let handle = app.handle().clone();
             let sink = handle.clone();
             events::set_sink(Box::new(move |name, payload| route(&sink, name, payload)));
+            apply_text_size(&handle);
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
@@ -325,6 +326,16 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || updater::install_and_restart(&app)).await.map_err(|e| e.to_string())?
 }
 
+/// The text size of Settings → General, as a zoom of the main window (D126). The recording
+/// chip is another window and keeps its size.
+fn apply_text_size(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.set_zoom(prefs::load().zoom()) {
+            tracing::warn!(%error, "the text size was not applied");
+        }
+    }
+}
+
 /// Where a backend event goes in the app: host actions (menu bar, shortcut, system
 /// notifications) are handled here; everything else goes to the window.
 fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
@@ -340,6 +351,8 @@ fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
         }
         _ => {
             match name {
+                // A new text size, from Settings or from its keys.
+                "app-prefs" => apply_text_size(app),
                 events::SHRINK_TO_CHIP => chip::shrink(app),
                 events::NOTEPAD_TOGGLE => notepad::toggle(app),
                 events::OPEN_LIVE => tray::show_main(app),

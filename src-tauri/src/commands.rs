@@ -141,6 +141,7 @@ pub mod ops {
         p.no_auto_update = !prefs.auto_update;
         p.no_recording_chip = !prefs.recording_chip;
         p.no_gpu = !prefs.use_gpu;
+        p.text_size = Some(crate::prefs::text_size_or_standard(prefs.text_size));
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
         p.live_transcript = locale.clone();

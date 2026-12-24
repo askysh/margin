@@ -53,6 +53,12 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// `NARROW_BELOW` is in the points of the page. A larger text size zooms the window, so the
+/// page is narrow at a larger window.
+fn narrow_below() -> f64 {
+    NARROW_BELOW * crate::prefs::load().zoom()
+}
+
 /// Enter the notepad view from a wide window, or leave it.
 pub fn toggle(app: &AppHandle) {
     switch(app, None);
@@ -74,7 +80,7 @@ fn switch(app: &AppHandle, want: Option<bool>) {
         }
         let Some(w) = ns(&window) else { return };
         let frame = w.frame();
-        let narrow = frame.size.width < NARROW_BELOW;
+        let narrow = frame.size.width < narrow_below();
         if want == Some(narrow) {
             return;
         }
@@ -121,7 +127,7 @@ fn fit(f: NSRect, visible: NSRect) -> NSRect {
 pub fn sync_menu(app: &AppHandle) {
     let (Some(window), Some(item)) = (app.get_webview_window("main"), app.try_state::<ViewItem>()) else { return };
     let narrow = match (window.inner_size(), window.scale_factor()) {
-        (Ok(size), Ok(scale)) => (size.width as f64 / scale) < NARROW_BELOW,
+        (Ok(size), Ok(scale)) => (size.width as f64 / scale) < narrow_below(),
         _ => return,
     };
     let _ = item.0.set_text(if narrow { "Leave Notepad View" } else { "Enter Notepad View" });

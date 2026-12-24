@@ -7,6 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
+import { TEXT_SIZES } from "../textSize";
 import { ClaudeAccountsCard } from "./ClaudeAccounts";
 import { CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, keys, SHOW_IN_FILES, TRAY } from "../platform";
 
@@ -20,7 +21,7 @@ const LIVE_CHOICES: Choice<string>[] = [
   { value: "en-US", label: "Apple Speech, English (US)" },
 ];
 
-export function GeneralSection({ s, save, options }: SettingsView) {
+export function GeneralSection({ s, save, options, prefs, changePrefs }: SettingsView) {
   const changeFolder = async () => {
     const chosen = await open({ directory: true, multiple: false, title: "Choose where to save meetings", defaultPath: s.output_dir });
     if (typeof chosen === "string") save({ output_dir: chosen });
@@ -30,6 +31,14 @@ export function GeneralSection({ s, save, options }: SettingsView) {
       <SectionHead title="General" about="Your name, where meetings are saved, privacy, and how Margin starts." />
       <Card>
         <NameRow s={s} save={save} />
+        <SelectRow
+          id="set-text-size"
+          label="Text size"
+          help={`Also ${keys("⌘+, ⌘− and ⌘0", "Ctrl+Plus, Ctrl+Minus and Ctrl+0")}. The recording chip keeps its size.`}
+          value={prefs.text_size ?? 100}
+          choices={TEXT_SIZES.map((n) => ({ value: n, label: n === 100 ? "100% (standard)" : `${n}%` }))}
+          onChange={(text_size) => changePrefs({ ...prefs, text_size })}
+        />
       </Card>
       <Card title="Meetings" note="Changing the folder affects new meetings. Meetings already saved stay where they are.">
         <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" /></>}>

@@ -15,6 +15,7 @@ import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
 import type { Find } from "./find";
+import { sizeForKey } from "./textSize";
 import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
@@ -494,6 +495,16 @@ export default function App() {
         </div>
       )}
       <KeyboardShortcuts
+        onTextSize={(key) => {
+          const size = sizeForKey(key, boot.prefs.text_size ?? 100);
+          if (size === null) return false;
+          const prefs = { ...boot.prefs, text_size: size };
+          // Set at once, so the next key press steps from here.
+          setBoot({ ...boot, prefs });
+          api.saveAppPrefs(prefs).catch((e) => notify(errorText(e), "error"));
+          notify(`Text size ${size}%`);
+          return true;
+        }}
         onSettings={openSettings}
         onStart={start}
         canStart={!recording && !busy && !resetting}
@@ -580,12 +591,15 @@ function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => 
  * ⌘⇧I record in person. On Windows the modifier is Ctrl, Ctrl+Shift+R records in person
  * (Windows cannot record a call yet), and Ctrl+Shift+N switches the notepad view. On
  * macOS the app menu has ⌘⇧N. */
-function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void }) {
+function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void; onTextSize: (key: string) => boolean }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (!hasModKey(e)) return;
       const key = e.key.toLowerCase();
-      if (key === ",") {
+      // Plus, minus and 0 change the text size, as in a browser.
+      if (onTextSize(key)) {
+        e.preventDefault();
+      } else if (key === ",") {
         e.preventDefault();
         onSettings();
       } else if (key === "f" && !e.shiftKey) {
@@ -609,7 +623,7 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar]);
+  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize]);
   return null;
 }
 

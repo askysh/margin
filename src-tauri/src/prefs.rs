@@ -32,6 +32,20 @@ pub struct Prefs {
     /// transcript or stops the app (win.rs `whisper_on_cpu`). Stored inverted so a missing
     /// key means the graphics card is used.
     pub no_gpu: bool,
+    /// The text size of the main window in percent (D126). None is 100.
+    pub text_size: Option<u32>,
+}
+
+/// The text sizes of Settings → General. src/textSize.ts has the same list.
+pub const TEXT_SIZES: [u32; 5] = [90, 100, 110, 125, 150];
+
+/// `size` when it is a choice, else 100.
+pub fn text_size_or_standard(size: u32) -> u32 {
+    if TEXT_SIZES.contains(&size) {
+        size
+    } else {
+        100
+    }
 }
 
 /// The preferences the UI can change.
@@ -50,6 +64,13 @@ pub struct AppPrefs {
     /// Windows: Whisper runs on the graphics card. Off sends it to the CPU.
     #[serde(default = "yes")]
     pub use_gpu: bool,
+    /// The text size in percent, one of `TEXT_SIZES`.
+    #[serde(default = "standard")]
+    pub text_size: u32,
+}
+
+fn standard() -> u32 {
+    100
 }
 
 fn whisper() -> String {
@@ -66,6 +87,11 @@ impl Prefs {
         cfg!(target_os = "macos") && !self.no_recording_chip
     }
 
+    /// The zoom of the main window: 1.0 is the standard text size.
+    pub fn zoom(&self) -> f64 {
+        f64::from(text_size_or_standard(self.text_size.unwrap_or(100))) / 100.0
+    }
+
     pub fn app(&self) -> AppPrefs {
         AppPrefs {
             sound_cues: !self.mute_cues,
@@ -74,6 +100,7 @@ impl Prefs {
             recording_chip: !self.no_recording_chip,
             live_transcript: self.live_transcript.clone().unwrap_or_else(whisper),
             use_gpu: !self.no_gpu,
+            text_size: text_size_or_standard(self.text_size.unwrap_or(100)),
         }
     }
 }
@@ -92,4 +119,21 @@ pub fn save(prefs: &Prefs) -> Result<(), String> {
     }
     let json = serde_json::to_vec_pretty(prefs).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&path, &json, None).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_size_that_is_no_choice_is_100() {
+        for (stored, size) in [(None, 100), (Some(90), 90), (Some(150), 150), (Some(500), 100), (Some(0), 100)] {
+            let p = Prefs { text_size: stored, ..Default::default() };
+            assert_eq!(p.app().text_size, size, "{stored:?}");
+            assert_eq!(p.zoom(), f64::from(size) / 100.0);
+        }
+        // The window's page of an older build sends no size.
+        let app: AppPrefs = serde_json::from_str(r#"{"sound_cues":true,"record_shortcut":false}"#).unwrap();
+        assert_eq!(app.text_size, 100);
+    }
 }

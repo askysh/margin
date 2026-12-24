@@ -95,6 +95,8 @@ export interface AppPrefs {
   live_transcript: string;
   /** Windows: Whisper runs on the graphics card. Off sends it to the CPU (D63). */
   use_gpu: boolean;
+  /** The text size of the main window in percent (D126). */
+  text_size?: number;
 }
 
 /** The updater's state. `ready` is a newer version that is downloaded. */
