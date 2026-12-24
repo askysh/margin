@@ -118,6 +118,8 @@ struct Active {
     /// The calendars as they were at Start (D118).
     calendar: Arc<crate::calendar_lookup::Lookup>,
     asked: Asked,
+    /// When the sides of a call last had sound (calldetect.rs).
+    heard: crate::calldetect::Sound,
 }
 
 #[derive(Default)]
@@ -171,8 +173,20 @@ impl Recorder {
         self.active.lock().unwrap().is_some()
     }
 
+    /// For how long neither side of a call recording had sound, and whether the call side
+    /// had some in the last `within`. Without a call recording: no time, and no sound.
+    pub fn sound(&self, within: Duration) -> (Duration, bool) {
+        self.active.lock().unwrap().as_ref().filter(|a| a.kind == Kind::Call).map_or((Duration::ZERO, false), |a| {
+            a.heard.now(Instant::now(), within)
+        })
+    }
+
+    /// The kind of the recording that runs, also while it stops.
+    pub fn kind(&self) -> Option<Kind> {
+        self.active.lock().unwrap().as_ref().map(|a| a.kind)
+    }
+
     /// (recording, stopping), without a copy of the live lines.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only the recording chip asks.
     pub fn status(&self) -> (bool, bool) {
         self.active.lock().unwrap().as_ref().map_or((false, false), |a| (true, a.stopping))
     }
@@ -355,6 +369,7 @@ impl Recorder {
 
         let core_log_from = capturewatch::CoreLog::from_end(minutes_core::logging::log_path()).position();
         let stop = Arc::new(AtomicBool::new(false));
+        let silence_level = cfg.recording.silence_threshold;
         let wav = pid::current_wav_path();
         let sim_lines = apple_locale.is_none();
         let handle = {
@@ -425,6 +440,7 @@ impl Recorder {
             loudness: Loudness::default(),
             calendar,
             asked: Asked::No,
+            heard: crate::calldetect::Sound::new(Instant::now(), silence_level),
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
@@ -887,6 +903,9 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
                 if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
                     a.loudness.push(voice, system);
                 }
+            }
+            if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+                a.heard.listen(Instant::now(), [(obs.sizes.voice, obs.mic_level), (obs.sizes.system, obs.system_level)]);
             }
         }
     } else {

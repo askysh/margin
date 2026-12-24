@@ -17,6 +17,8 @@ interface Props {
   orphanedDraft: string | null;
   onDismissDraft: () => void;
   onStart: (k: Kind, offer?: CalendarOffer) => void;
+  /** The meetings that the banner offers now. */
+  offers: CalendarOffer[];
   onOpen: (s: Selection) => void;
   onAdd: () => void;
   busy: boolean;
@@ -26,8 +28,9 @@ interface Props {
 const EVENTS = 3;
 
 /** The start page: what you need today (D123). With no meeting yet, it says what Margin does. */
-export function Home({ meetings, jobs, outputDir, orphanedDraft, onDismissDraft, onStart, onAdd, onOpen, busy }: Props) {
-  const events = useToday();
+export function Home({ meetings, jobs, outputDir, orphanedDraft, onDismissDraft, onStart, offers, onAdd, onOpen, busy }: Props) {
+  // The banner above has Record call for these. One meeting shows once.
+  const events = useToday().filter((e) => !offers.some((o) => o.title === e.title && o.start === e.start));
   const first = meetings.length === 0 && jobs.length === 0;
   const now = new Date();
   const list = homeList(meetings, jobs, now);

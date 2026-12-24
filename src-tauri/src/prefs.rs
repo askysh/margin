@@ -87,8 +87,7 @@ fn yes() -> bool {
 
 impl Prefs {
     pub fn recording_chip(&self) -> bool {
-        // No chip on Windows yet (chip_off.rs), so the window never hides for it.
-        cfg!(target_os = "macos") && !self.no_recording_chip
+        !self.no_recording_chip
     }
 
     /// The zoom of the main window: 1.0 is the standard text size.

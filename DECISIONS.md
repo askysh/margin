@@ -1057,7 +1057,7 @@ The full comparison is in `docs/parity/app.md`.
     WASAPI loopback in silverstein/minutes issue 253. Margin offered to contribute it
     there on 2026-11-17.
   - The recording chip. It needs a window above full-screen apps on every desktop.
-    Start does not hide the window on Windows.
+    Start does not hide the window on Windows (**changed by D119:** Windows has the chip).
   - The Apple Speech live transcript (D56). The live transcript is Whisper.
   - The updater (D38) and open at login (D16). The Store updates the app. Open at login
     needs a startup task in the package.
@@ -1277,7 +1277,7 @@ The full comparison is in `docs/parity/app.md`.
 - When a recording stops on its own, the window now gives the reason of core, as the
   notification does already.
 - Suggest recording when a call starts stays off on Windows, and Settings does not show the
-  switch. Three ways were looked at:
+  switch (**changed by D119:** it is on, by the third way below). Three ways were looked at:
   - A list of processes. Zoom and Teams stay open all day, so it says nothing about a call.
     Core's own check runs `ps`, which Windows does not have.
   - The record that Windows keeps of which app used the microphone, in the registry. On the
@@ -1286,7 +1286,8 @@ The full comparison is in `docs/parity/app.md`.
   - The audio sessions of the microphone, which name the process that records. Not tried.
     This is the way to look at next.
 - Core keeps a recording through a long silence while a call app is open. It finds no call
-  app on Windows. So *Stop after silence* counts in a call there, and Settings says so.
+  app on Windows. So *Stop after silence* counts in a call there, and Settings says so
+  (**changed by D119**, which also found that core does not keep it on macOS).
 - The end-to-end pass runs on Windows, against the Windows page, and
   `.github/workflows/windows-e2e.yml` runs it on each pull request. A runner has no real
   `%USERPROFILE%\.minutes`, so the pass can link that folder into its sandbox there (D62).
@@ -3317,3 +3318,164 @@ decision says what differs from the pull request.
   again, how far the transcription is. There is no click for the rest, because each line goes
   away or comes back by itself.
 - A summary that failed is a message and not a line. *Summarize* is then the main button.
+## Windows gets what the Mac has (0.0.13)
+
+### D119. Open at login, the call suggestion and the recording chip are on Windows too
+The call suggestion and the silent call recording below now apply to macOS too. The new facts
+are under *Both systems*.
+- New fact against D62: the owner's rule is that each feature exists on both systems.
+- **Open at login, two builds.** The installer and the Store package need different ways to
+  start at sign-in.
+  - The installer: options were a shortcut in the Startup folder, a scheduled task, or a
+    value of the `Run` key of the user. Pick: **the `Run` key**. It needs no administrator,
+    Task Manager lists it, and the uninstaller of the installer already deletes a value
+    with the name of the product. The path is in quotes.
+  - The Store package: a `Run` value in a package stays in the package. Pick: **the startup
+    task** of the manifest (`windows.startupTask`, with the parameter `--at-login`) and the
+    `StartupTask` API. It is off until the person turns it on. The identity of the package
+    does not change.
+- **The person's own switch wins.** Windows lets the person turn a startup entry off in Task
+  Manager and in Settings. A program cannot turn it on again. Margin shows the switch off
+  there and says where to turn it on. For a `Run` value, Windows keeps that answer under
+  `StartupApproved`, which Microsoft does not document. The package API says it in its
+  state.
+- The main window of the Windows build is now made hidden, and Margin shows it unless
+  Windows started it at sign-in. Before, it would show for a moment at each sign-in.
+- Checked on 2026-12-25. With a test package of another identity, made from the manifest,
+  the switch was off, then on, then off. With the state that Task Manager writes, Margin
+  showed it off and could not turn it on. A start with `--at-login` showed no window. Not
+  tried: a real sign-in, for both builds.
+- **Call suggestion: the open microphone, not the open program.** New fact against D104: the
+  audio sessions of the capture devices give the process and the state of each open stream,
+  to a program with no administrator rights. A call program with an active session is in a
+  call.
+  - Who counts: call programs by file name, and browsers. New Teams records in a WebView2
+    process, so Margin takes its parent. Margin, dictation, Voice Access and recorder
+    programs are not in the list, so they never count. A file name in
+    `call_detection.apps` of core's config counts too.
+  - A browser holds the microphone also for pages that are no call. So the words are *Your
+    browser is using the microphone*, and they do not claim a call.
+  - Looks or notifications: Windows can tell a program of a new session. Those messages come
+    on threads that Windows owns, and COM work there caused a serious fault in core before.
+    Pick: **one look every 5 s** on one thread of Margin, with its own apartment. No callback
+    is registered.
+  - Margin asks on the second look, so a test sound does not ask. One question for each
+    call. None while Margin records, and none after Stop for that call. How long a call lasts
+    with no stream is under *Both systems*.
+- CPU, measured on 2026-12-25 with a debug build: one look takes less than 1 ms of one core,
+  and about 12 ms when a new program has the microphone, because Margin then reads the list
+  of processes. It keeps the names, so it reads the list one time. The audio service of
+  Windows does about 0.4 ms of work more for each look. One look every 5 s is about 0.02 %
+  of one core.
+- Tried on 2026-12-25 with a test program that opens the microphone and takes no sound. The
+  banner came after about 9 s, and Windows kept the notification. In the test of the app,
+  the notification went to the notification centre with no banner on screen.
+- **Both systems (2026-12-25).** The owner's rule is that a fault goes to both systems, not
+  only a feature. Two facts about macOS:
+  - The sentence of *Stop after silence*, "A call that is still going keeps recording", was
+    false there. Core's `RecordingSafetyGuard` keeps a silent recording only when its intent
+    is Call and a call app runs. `record_to_wav_dual_source` sets that intent only with
+    `recording.auto_call_intent`, which is off by default, and Margin never sets it. So a
+    call with 30 quiet minutes ended after a one-minute warning.
+  - The suggestion used a list of open programs. Zoom and Teams stay open all day on a Mac
+    too, and a call in a browser was never found.
+- **macOS reads the process objects of Core Audio.** `kAudioHardwarePropertyProcessObjectList`
+  gives one object for each program that talks to Core Audio, with its process id, its bundle
+  id and `kAudioProcessPropertyIsRunningInput` (macOS 14.2 and later). The rules of Windows
+  are now in `calldetect.rs` for both systems. `micwatch.rs` and `micwatch_mac.rs` only read.
+  - Permission: Apple's documentation names none for these properties. It names a prompt for
+    a microphone and for a tap. On 2026-12-25 one read by a developer build saw 32 processes.
+    The privacy log of macOS showed only silent checks (`preflight=true`) by `coreaudiod`,
+    and no prompt.
+  - Names are bundle ids, and an id also covers the ids below it, such as
+    `com.google.Chrome.helper`. A helper with an id of its own belongs to the process that
+    macOS holds responsible for it: Safari records in `com.apple.WebKit.GPU`. The function
+    for that (`responsibility_get_pid_responsible_for_pid`) is not public, so Margin looks it
+    up at run time. Without it, a WebKit process counts as a browser.
+  - Margin's own capture is an open microphone, so Margin leaves out its own process and its
+    bundle id. Dictation, Siri, Voice Memos and other recorders are not in the list. A name
+    in core's `call_detection.apps` counts: a bundle id, an app name or a file name.
+  - The list of open programs is gone. A call program that Margin does not know, and that the
+    config does not list, gets no question. Before, the three default names of core got one.
+- **A program that closes the microphone on mute.** What is known: a study of 2022 (Yang and
+  others, *Are You Really Muted?*, PoPETs 2022) found that each native meeting app it tested
+  could read the microphone while muted. Nobody checked today's versions of the programs in
+  the list. A browser page can close the microphone or keep it open.
+  - Options: 30 s, as before. 2 minutes. 10 minutes or more. Also count a program that plays
+    sound as in a call.
+  - Pick: **2 minutes**, and while a call records, **sound on the call side** also says that
+    the call goes on. A person who only listens is then not cut, however long the mute.
+  - 30 s asked again after a short mute. A much longer time would miss the next call of a day
+    with calls back to back. A program that plays sound is not used: it can keep an output
+    open with no call, and then a call never ends.
+  - Cost: with no recording, a program that closes the microphone for more than 2 minutes
+    asks again. A new call in the same program within 2 minutes gets no question.
+- **A silent call recording.** Options for macOS: set `auto_call_intent` (core then keeps
+  each recording while Zoom is open, which is all day, and it never finds a browser), change
+  core, or send the same extend signal as on Windows. Pick: **the signal**. `Stop after
+  silence` keeps one sentence for both systems, and it is now true on both.
+  - A browser tab or a call window can hold the microphone after the call. **Margin stops
+    the signal after 1 hour with no sound on either side.** Core's limit then counts again,
+    so such a recording ends about an hour and the chosen limit after the last sound. Core's
+    longest recording of 8 hours stays. A room with noise is sound, for core and for Margin,
+    so there only the 8 hours end it, as before.
+- **CPU on macOS**, measured on 2026-12-25 on a MacBook Air M4 with 32 processes, debug
+  build, looks back to back: one look takes 0.2 to 0.5 ms of one core in Margin and 1.5 to
+  3 ms in `coreaudiod`. One look every 5 s is less than 0.1 % of one core. The old check ran
+  `ps`, about 26 ms, every 15 s.
+- Checked on macOS: unit tests with a fake list of programs, and the end-to-end pass with a
+  file in place of the system (`MARGIN_SIMULATE_CALLS`), so that it needs no microphone.
+  Not tried: a real call, and a real program with an open microphone.
+- **The recording chip.** New fact against D62: a window that is topmost, a tool window and
+  never active shows above a full-screen window on Windows 11, and takes no key from it. So
+  the reason of D62 does not stop a chip.
+  - It is the chip of D53, with the same page, words and default (on). As on macOS, a Start
+    hides the main window, and the chip shows while the window is not visible. Options were
+    to keep the window as before, or to do as macOS does. Pick: **as macOS does**, because
+    the chip is now there to bring the window back.
+  - The window has no frame, is always on top, is not in the taskbar or Alt+Tab, and is
+    never active (`WS_EX_NOACTIVATE`). A click on it leaves the keys with the call.
+  - It sits at the right edge of the work area of the monitor of the main window. The place
+    is a fraction of the height, as on macOS.
+  - *Hide Margin from screen sharing* hides it too.
+  - The rules for when it shows and where it sits moved from `chip.rs` to `chip_rules.rs`,
+    which both systems use.
+  - Cost: a window that is never active takes no keyboard. Tab, the arrow keys and Escape
+    do not reach the chip. Ctrl+Alt+Shift+R still stops the recording.
+  - Checked on 2026-12-25 (a debug build in a sandbox, one monitor at 100 %, a full-screen
+    test window in place of a call): Record call hides the window and shows the chip. The
+    test window keeps the keyboard, also after a click on the chip. Stop asks two times. A
+    drag moves the chip and keeps the place. *Open notes* and Minimize hide and show it. A
+    screen capture does not see it when *Hide Margin from screen sharing* is on.
+  - Not tried: a second monitor, another scale, virtual desktops, a real call program,
+    Narrator, and a program that takes the screen in exclusive mode.
+
+### D130. One question for a call that is in the calendar, and what counts as sound
+New fact: the calendar offer (D118), the call suggestion (D119) and the warning for a lost side
+(D117) are now in one version, on both systems.
+- **The calendar offer wins.** A meeting in Zoom gave two messages in the same minute. The offer
+  has the title, the people and the folder. The suggestion has none of them.
+  - Margin says nothing about a call when a meeting was offered and started less than 10 minutes
+    ago, or when the calendar has one that it offers now. This is also so after the person closed
+    the offer: it is the same meeting.
+  - An offer that comes after the suggestion takes its place in the window. A notification that
+    is on the screen stays, because Margin does not take notifications back.
+  - After the 10 minutes, a call is a new question. Cost: a different call in that time gets no
+    suggestion.
+- **A click on the suggestion is a start by hand.** The recording has no title and no folder,
+  and the question "Is this ...?" can follow (D118).
+- **The suggestion ends** when a recording starts in any way, and when the call is over. Before,
+  it stayed in the window until a click.
+- **A lost side is not sound.** Its file stops, and its last second stays. When that second was
+  loud, the hour of D119 never started, and a browser tab with the microphone kept the recording
+  for 8 hours. Now only a file that grew counts.
+- **When a recording ends by itself**, with a call program that still has the microphone: after
+  an hour with no sound on either side, and then the limit of *Stop after silence*. A lost call
+  side does not change this. Options were to wait longer while a side is lost, or to keep the
+  hour. Pick: **the hour**. The warning shows from the start, one word into the microphone starts
+  the hour again, and a recording with no sound on both sides has nothing to lose.
+- **The microphone of Margin** is never a call. The list has only call programs and browsers, and
+  a microphone that core opens in place of a lost one is in the same process.
+- **On Windows the window hides at Start**, as on macOS. Each warning about a side has a
+  notification, and the chip shows *Audio problem*. The calendar question waits: it is in the
+  window during the recording, and on the finished meeting.

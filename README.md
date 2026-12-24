@@ -50,18 +50,20 @@ Margin needs an Apple Silicon Mac with macOS 14.4 or later. It updates itself: i
 downloads a new version in the background and installs it when you restart or quit
 Margin, never during a recording. Settings → Updates turns the automatic check off.
 
-This page describes the Mac app. The Windows app is *Margin Notes*. It records calls and
-meetings in the room too. It has no calendar, no recording chip and no call suggestions.
+This page describes the Mac app. The Windows app is *Margin Notes*. It does the same, with
+Ctrl in place of ⌘. It has no Apple Speech, and it cannot read the calendars that are only
+in an app of the computer.
 
 ## What it does
 
-- **Setup in five steps.** Each step has a default, so Return alone finishes setup:
+- **Setup in six steps.** Each step has a default, so Return alone finishes setup:
   1. Your name.
   2. The meetings folder (`~/Documents/Meetings`, an Obsidian vault or any folder) and
      the model (Fast, Balanced or Best). The model download continues in the background.
   3. The Microphone and System Audio permissions, each with a one-line reason.
   4. Optional summaries.
-  5. The three ways to start a recording.
+  5. Optional calendars.
+  6. The three ways to start a recording.
 - **Recording.** *Record call* (⌘⇧R) records your microphone and the call audio. *Record
   in person* (⌘⇧I) records the microphone only.
   - The window hides, and a small recording chip shows the time at the right edge of the
@@ -132,7 +134,8 @@ meetings in the room too. It has no calendar, no recording chip and no call sugg
   they used. Each meeting keeps its own conversation.
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
-  app. A banner offers to record when a call app such as Zoom starts.
+  app. A banner offers to record when a call app such as Zoom, or a browser, starts to use
+  the microphone.
 - **Your calendars.** Off until you switch on *Start notes from my calendar* in Settings →
   Calendar, or add a calendar in setup. Add a Google account, private links from Google, Outlook
   and others, and on a Mac the calendars of the Mac. When a call or a meeting with two or more

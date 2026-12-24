@@ -20,7 +20,7 @@ import { useCues } from "./cues";
 import { useMenu } from "./menu";
 import type { Find } from "./find";
 import { sizeForKey } from "./textSize";
-import { hasCallSuggestions, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { hasModKey, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -58,12 +58,18 @@ export default function App() {
   onboardedRef.current = !!boot?.onboarded;
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [callApp, setCallApp] = useState<string | null>(null);
+  // A call that Margin offers to record. `app` is null when only a browser has the
+  // microphone: Margin does not know that it is a call (D119).
+  const [call, setCall] = useState<{ app: string | null } | null>(null);
   // The meetings that start now (calendar_watch.rs). Two can start at the same time.
   const [offers, setOffers] = useState<CalendarOffer[]>([]);
   // A recording that started another way (the menu bar, the notification) ends the offer.
   const isRecording = !!recorder?.recording;
-  useEffect(() => { if (isRecording) setOffers([]); }, [isRecording]);
+  useEffect(() => {
+    if (!isRecording) return;
+    setOffers([]);
+    setCall(null);
+  }, [isRecording]);
   // An offer ends with its meeting. A click some hours later must not record as that meeting.
   useEffect(() => {
     if (offers.length === 0) return;
@@ -172,8 +178,13 @@ export default function App() {
       }),
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
-      on<string | null>("call-detected", (a) => setCallApp(a)),
-      on<CalendarOffer[]>("calendar-upcoming", (now) => setOffers((was) => [...openOffers(was, Date.now() / 1000), ...now].slice(-3))),
+      on<string | null>("call-detected", (app) => setCall(app ? { app } : null)),
+      on("browser-mic", () => setCall({ app: null })),
+      on<CalendarOffer[]>("calendar-upcoming", (now) => {
+        // One question for one meeting. The offer of the calendar has the title and the folder.
+        setCall(null);
+        setOffers((was) => [...openOffers(was, Date.now() / 1000), ...now].slice(-3));
+      }),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
@@ -289,7 +300,7 @@ export default function App() {
 
   const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
-    setCallApp(null);
+    setCall(null);
     setOffers([]);
     try {
       const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
@@ -335,7 +346,7 @@ export default function App() {
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
   const showOffer = offers.length > 0 && !recording;
-  const showCall = !!callApp && !showOffer && !recording && hasCallSuggestions;
+  const showCall = !!call && !showOffer && !recording;
   const active = jobs.filter(isActiveJob);
   const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
@@ -417,9 +428,9 @@ export default function App() {
           )}
           {showCall && (
             <div className="call-banner" role="status">
-              <span>{callApp} looks active.</span>
-              <button className="link-btn" onClick={() => start("call")}>Record this call</button>
-              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCallApp(null)}>×</button>
+              <span>{call.app ? `${call.app} looks active.` : "Your browser is using the microphone."}</span>
+              <button className="link-btn" onClick={() => start("call")}>{call.app ? "Record this call" : "Record"}</button>
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCall(null)}>×</button>
             </div>
           )}
           {!showOffer && !showCall && <UpdateBanner recording={recording} notify={notify} />}
@@ -427,7 +438,7 @@ export default function App() {
             <div className="rec-control">
               <span className="rec-dot" aria-hidden />
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
-              {hasRecordingChip && boot.prefs.recording_chip && !recorder?.stopping && (
+              {boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
                   className="icon-btn shrink-btn"
                   aria-label="Shrink to the recording chip"
@@ -508,6 +519,7 @@ export default function App() {
               orphanedDraft={boot.orphaned_draft}
               onDismissDraft={() => { api.discardOrphanedDraft(); setBoot({ ...boot, orphaned_draft: null }); }}
               onStart={start}
+              offers={offers}
               onAdd={adder.choose}
               busy={busy}
             />

@@ -1,4 +1,5 @@
 import type { ActionItem, MeetingDetail } from "./api";
+import { isNote, noteParagraphs } from "./added";
 import { meetingPeople } from "./people";
 import { durationText } from "./times";
 import { meetingDate, withNames } from "./util";
@@ -65,7 +66,9 @@ export function meetingMarkdown(m: MeetingDetail, names: Map<string, string>, no
   const meta = [meetingDate(m.date), durationText(m.duration), meetingPeople(m.attendees, "").map((p) => p.name).join(", ")].filter(Boolean).join(" · ");
   const parts = [`# ${m.title}`, meta, summaryMarkdown(m, names)];
   if (notes.trim()) parts.push(`## Notes\n\n${notes.trim()}`);
-  if (m.transcript.length) parts.push(`## Transcript\n\n${transcriptMarkdown(m, names)}`);
+  // A Note has paragraphs and no speakers, as on its page (D108).
+  if (isNote(m)) parts.push(noteParagraphs(m.transcript, tsSeconds).join("\n\n"));
+  else if (m.transcript.length) parts.push(`## Transcript\n\n${transcriptMarkdown(m, names)}`);
   return parts.filter((p) => p.trim()).join("\n\n") + "\n";
 }
 

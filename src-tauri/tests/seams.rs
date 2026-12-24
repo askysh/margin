@@ -250,14 +250,69 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// A calendar provider on this computer, with one calendar. Answers with its address.
+fn a_feed() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = server.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let head = BufReader::new(stream.try_clone().unwrap());
+            head.lines().map_while(Result::ok).take_while(|l| !l.is_empty()).for_each(drop);
+            let body = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nX-WR-CALNAME:Team calendar\r\nEND:VCALENDAR\r\n";
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    at
+}
+
+/// A Note and its meeting know each other through Margin's records. The Trash takes the names
+/// out of them, and a file that comes back is known again (D108, D122).
+#[test]
+fn a_note_that_comes_back_from_the_trash_still_knows_its_meeting() {
+    let s = sandbox("restore");
+    let text = note("Pangolin plan", LOOSE_WORD, "");
+    let idea = a_note(&s, "n1", "pangolin-plan.md", &text);
+    let id = ask_for_meeting(&s, &idea);
+    core_ends(&s, &id, "the-meeting.md", &meeting("The meeting", WORK_WORD, "", false));
+    let made = s.root().join("the-meeting.md").display().to_string();
+    let from = |path: &str| s.margin.call("read_meeting", json!({ "path": path }))["made_from"]["path"].clone();
+    wait_for("the link", || (from(&made) == json!(idea)).then_some(()));
+
+    s.margin.call("trash_meeting", json!({ "path": idea }));
+    assert!(!Path::new(&idea).exists());
+    assert_eq!(from(&made), Value::Null);
+    let named: Vec<String> = files(&s.base.join("margin")).into_iter().filter(|(at, text)| !at.starts_with("trash/") && format!("{at} {text}").to_lowercase().contains("pangolin")).map(|(at, _)| at).collect();
+    assert_eq!(named, Vec::<String>::new(), "these still name the Note");
+
+    // The user puts it back, as from the Trash of the system.
+    std::fs::write(&idea, &text).unwrap();
+    assert_eq!(from(&made), json!(idea));
+    assert_eq!(s.margin.call("read_meeting", json!({ "path": idea }))["made_into"]["path"], json!(made));
+    assert_eq!(s.margin.call("note_to_meeting", json!({ "path": idea }))["path"], json!(made), "a second meeting from one Note");
+}
+
 /// One list of what each part of Margin keeps, and what a Reset leaves of it.
 #[test]
 fn a_reset_leaves_what_it_must_and_nothing_else() {
     for delete_meetings in [false, true] {
-        let s = sandbox(if delete_meetings { "reset-all" } else { "reset-keep" });
+        let mut s = sandbox(if delete_meetings { "reset-all" } else { "reset-keep" });
+        let _ = s.margin.server.kill();
+        let _ = s.margin.server.wait();
+        s.margin = Margin::start_with(&s.base, &[("MARGIN_CALENDAR_FAKE", &a_feed())]);
         let margin = s.base.join("margin");
         let (work, _) = s.two_folders();
         s.margin.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+        // A calendar link, which is in the stand-in for the Keychain, and the text size.
+        let link = json!({ "link": "https://calendar.example.com/private-0123456789/basic.ics", "name": "" });
+        s.margin.call("set_calendar_on", json!({ "on": true }));
+        s.margin.call("add_calendar_link", link.clone());
+        assert!(s.margin.try_call("add_calendar_link", link.clone()).is_err(), "the same link two times");
+        let mut prefs = s.margin.call("boot", json!({}))["prefs"].clone();
+        let size = prefs["text_size"].clone();
+        prefs["text_size"] = json!(125);
+        s.margin.call("save_app_prefs", json!({ "prefs": prefs }));
+        assert_eq!(s.margin.call("boot", json!({}))["prefs"]["text_size"], 125);
         // The meetings, with each file that belongs to one.
         let in_work = s.put("Work/w.md", &meeting("Plan", WORK_WORD, "", false));
         for file in ["Work/w.wav", "Work/w.voice.wav", "Work/w.system.wav", "Work/.w.embeddings", "Work/.w.md.pre-resummarize.1.bak", "Work/.w.md.before-retry.2.bak", "Work/.w.md.margin-tmp-1-1", "loose.m4a", "Hidden/h.ogg", "failed-captures/f.wav", "failed-captures/f.mp3"] {
@@ -288,8 +343,14 @@ fn a_reset_leaves_what_it_must_and_nothing_else() {
         let before = files(&margin);
 
         let options = json!({ "delete_meetings": delete_meetings, "delete_models": false, "forget_voices": false });
-        s.margin.call("reset_app", json!({ "options": options }));
+        let report = s.margin.call("reset_app", json!({ "options": options }));
+        assert_eq!(report["calendars_left"], Value::Null);
         let after = files(&margin);
+
+        // The link is gone, so it can be added again.
+        let calendars = s.margin.call("calendar_state", json!({}));
+        assert!(calendars["on"] == json!(false) && calendars["sources"] == json!([]), "{calendars}");
+        assert_eq!(s.margin.call("boot", json!({}))["prefs"]["text_size"], size);
 
         // The locks, the ids that ended and the models stay in both.
         assert_eq!(locks(&after), locks(&before));

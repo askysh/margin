@@ -47,8 +47,13 @@ pub fn environment(command: &mut Command, base: &Path) {
 
 impl Margin {
     pub fn start(base: &Path) -> Margin {
+        Margin::start_with(base, &[])
+    }
+
+    pub fn start_with(base: &Path, more: &[(&str, &str)]) -> Margin {
         let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
         environment(&mut command, base);
+        command.envs(more.iter().copied());
         let mut server = command.args(["--dev", "serve", "0"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         let mut lines = BufReader::new(server.stderr.take().unwrap()).lines().map_while(Result::ok);
         let port = lines.by_ref().find_map(|l| l.split("http://127.0.0.1:").nth(1)?.trim().parse().ok()).expect("the bridge");

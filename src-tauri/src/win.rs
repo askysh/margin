@@ -8,6 +8,7 @@
 //!   `claude.cmd` shim.
 //! - The shell opens a URL (`ShellExecuteW`), and Explorer shows a file.
 //! - The registry holds the microphone privacy switches.
+//! - Open at login is a value in the `Run` key, or the startup task of the Store package.
 //! - The account's display name comes from `GetUserNameExW`.
 //! - WebView2 has its own settings for the browser keys and the context menu.
 //! - The Vulkan loader reads a variable that hides the graphics drivers from Whisper.
@@ -22,13 +23,16 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
+use crate::extras::LoginItem;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
-use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+use windows_sys::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_ANY, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
+};
 use windows_sys::Win32::System::Threading::{
     GetCurrentThread, OpenThread, ResumeThread, SetThreadPriority, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
     THREAD_PRIORITY_BELOW_NORMAL, THREAD_SUSPEND_RESUME,
@@ -330,6 +334,47 @@ fn reg_string(root: HKEY, key: &str, value: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
+fn reg_has(root: HKEY, key: &str, value: &str) -> bool {
+    let (key, value) = (wide(key), wide(value));
+    // SAFETY: the strings end with a zero. With no buffer, only the answer comes back.
+    let rc = unsafe { RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_ANY, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+    rc == ERROR_SUCCESS
+}
+
+/// The first byte of a binary value.
+fn reg_first_byte(root: HKEY, key: &str, value: &str) -> Option<u8> {
+    let (key, value) = (wide(key), wide(value));
+    let mut buf = [0u8; 64];
+    let mut bytes = buf.len() as u32;
+    // SAFETY: the strings end with a zero, and `bytes` is the size of `buf`.
+    let rc = unsafe { RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), buf.as_mut_ptr() as *mut _, &mut bytes) };
+    (rc == ERROR_SUCCESS && bytes > 0).then_some(buf[0])
+}
+
+/// Write a string value. Windows makes the key when it is not there.
+fn reg_set_string(root: HKEY, key: &str, value: &str, data: &OsStr) -> std::io::Result<()> {
+    let (key, value, data) = (wide(key), wide(value), wide(data));
+    // SAFETY: the strings end with a zero, and the length is the size of `data` in bytes.
+    let rc = unsafe { RegSetKeyValueW(root, key.as_ptr(), value.as_ptr(), REG_SZ, data.as_ptr() as *const _, (data.len() * 2) as u32) };
+    if rc == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(rc as i32))
+    }
+}
+
+/// Delete a value. A value that is not there is not an error.
+fn reg_delete(root: HKEY, key: &str, value: &str) -> std::io::Result<()> {
+    let (key, value) = (wide(key), wide(value));
+    // SAFETY: the strings end with a zero and live for the call.
+    let rc = unsafe { RegDeleteKeyValueW(root, key.as_ptr(), value.as_ptr()) };
+    if rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(rc as i32))
+    }
+}
+
 /// The microphone switches in Settings, Privacy and security, Microphone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicConsent {
@@ -426,6 +471,96 @@ fn package_family_name() -> Option<String> {
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Some(String::from_utf16_lossy(&buf[..end]))
+}
+
+// ---------------------------------------------------------------- open at login
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Where Windows keeps the switch of Task Manager and of Settings, Apps, Startup for a `Run`
+/// value. Microsoft does not document it.
+const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// The name of the `Run` value. The uninstaller of the installer deletes the value with the
+/// product name, so it must stay the same as `productName` in tauri.windows.conf.json.
+const RUN_VALUE: &str = "Margin Notes";
+/// The startup task in windows/msix/AppxManifest.xml.
+const STARTUP_TASK: &str = "MarginNotesStartup";
+
+/// A test or a sandbox (`MARGIN_HOME`) has its own value, so it cannot change the entry of
+/// the Margin that the person uses. The registry does not follow `HOME`.
+fn run_value() -> &'static str {
+    if cfg!(test) || std::env::var_os("MARGIN_HOME").is_some() {
+        "Margin Notes (test)"
+    } else {
+        RUN_VALUE
+    }
+}
+
+/// Whether Windows starts Margin at sign-in, and who turned it off when it does not.
+pub fn login_item() -> LoginItem {
+    if package_family_name().is_some() {
+        return startup_task(None).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Windows gave no answer about the startup task");
+            LoginItem::Off
+        });
+    }
+    if !reg_has(HKEY_CURRENT_USER, RUN_KEY, run_value()) {
+        return LoginItem::Off;
+    }
+    match reg_first_byte(HKEY_CURRENT_USER, APPROVED_KEY, run_value()) {
+        Some(byte) if disabled_by_user(byte) => LoginItem::OffByUser,
+        _ => LoginItem::On,
+    }
+}
+
+/// Ask Windows to start Margin at sign-in, or to stop. When the person turned it off in
+/// Windows, it stays off: only they can turn it on there.
+pub fn set_login_item(on: bool) -> std::io::Result<()> {
+    if package_family_name().is_some() {
+        return startup_task(Some(on)).map(drop).map_err(|e| std::io::Error::other(e.to_string()));
+    }
+    if !on {
+        return reg_delete(HKEY_CURRENT_USER, RUN_KEY, run_value());
+    }
+    let exe = std::env::current_exe()?;
+    reg_set_string(HKEY_CURRENT_USER, RUN_KEY, run_value(), &run_command(&exe))
+}
+
+/// The command of the `Run` value. The path is in quotes, because it has spaces.
+fn run_command(exe: &std::path::Path) -> std::ffi::OsString {
+    let mut command = std::ffi::OsString::from("\"");
+    command.push(exe);
+    command.push("\" ");
+    command.push(crate::extras::LOGIN_ARG);
+    command
+}
+
+/// Task Manager writes 2 or 6 for on, and 3 or 7 for off.
+fn disabled_by_user(first_byte: u8) -> bool {
+    first_byte & 1 == 1
+}
+
+/// The startup task of the Store package, after `change` when there is one. It runs on a
+/// thread of its own: a WinRT call that waits must not run on the thread of the window.
+fn startup_task(change: Option<bool>) -> windows_core::Result<LoginItem> {
+    use windows::ApplicationModel::{StartupTask, StartupTaskState as State};
+    let run = move || -> windows_core::Result<LoginItem> {
+        let task = StartupTask::GetAsync(&windows_core::HSTRING::from(STARTUP_TASK))?.join()?;
+        match change {
+            // Windows shows no prompt to a desktop program. A task that the person turned
+            // off stays off.
+            Some(true) => drop(task.RequestEnableAsync()?.join()?),
+            // Only a task that is on: Disable must not replace "turned off by the person".
+            Some(false) if task.State()? == State::Enabled => task.Disable()?,
+            _ => {}
+        }
+        Ok(match task.State()? {
+            State::Enabled | State::EnabledByPolicy => LoginItem::On,
+            State::DisabledByUser => LoginItem::OffByUser,
+            State::DisabledByPolicy => LoginItem::OffByPolicy,
+            _ => LoginItem::Off,
+        })
+    };
+    std::thread::spawn(run).join().unwrap_or_else(|_| Err(windows_core::Error::empty()))
 }
 
 // ---------------------------------------------------------------- updates
@@ -595,6 +730,47 @@ mod tests {
         // Separators that end up first or side by side go too.
         let gaps = names(&["reload", "-", "copy", "-", "-", "print", "-", "paste"]);
         assert_eq!(menu_items_to_remove(&gaps), vec![6, 5, 4, 1, 0]);
+    }
+
+    #[test]
+    fn the_run_value_has_the_path_in_quotes_and_the_login_argument() {
+        let command = run_command(std::path::Path::new(r"C:\Users\Priya\AppData\Local\Margin Notes\margin.exe"));
+        assert_eq!(command, r#""C:\Users\Priya\AppData\Local\Margin Notes\margin.exe" --at-login"#);
+    }
+
+    #[test]
+    fn task_manager_marks_an_entry_that_is_off_with_an_odd_byte() {
+        assert!(!disabled_by_user(2) && !disabled_by_user(6));
+        assert!(disabled_by_user(3) && disabled_by_user(7));
+    }
+
+    /// The uninstaller of the installer deletes the `Run` value with the product name, and
+    /// the Store package starts the task that the manifest declares.
+    #[test]
+    fn the_names_match_the_installer_and_the_package() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+        assert_eq!(conf["productName"], RUN_VALUE);
+        let manifest = include_str!("../../windows/msix/AppxManifest.xml");
+        assert!(manifest.contains(&format!("TaskId=\"{STARTUP_TASK}\"")));
+        assert!(manifest.contains(&format!("uap10:Parameters=\"{}\"", crate::extras::LOGIN_ARG)));
+        assert_ne!(run_value(), RUN_VALUE, "a test must not touch the real value");
+    }
+
+    /// Writes, reads and deletes a value in a key of its own under HKEY_CURRENT_USER.
+    #[test]
+    fn a_registry_value_can_be_written_read_and_deleted() {
+        let key = format!(r"Software\Askysh\Margin Test {}", std::process::id());
+        assert!(!reg_has(HKEY_CURRENT_USER, &key, "v"));
+        reg_delete(HKEY_CURRENT_USER, &key, "v").expect("a value that is not there is not an error");
+        reg_set_string(HKEY_CURRENT_USER, &key, "v", OsStr::new("abc")).unwrap();
+        assert!(reg_has(HKEY_CURRENT_USER, &key, "v"));
+        assert_eq!(reg_string(HKEY_CURRENT_USER, &key, "v").as_deref(), Some("abc"));
+        assert_eq!(reg_first_byte(HKEY_CURRENT_USER, &key, "v"), None, "not a binary value");
+        reg_delete(HKEY_CURRENT_USER, &key, "v").unwrap();
+        assert!(!reg_has(HKEY_CURRENT_USER, &key, "v"));
+        let wide_key = wide(&key);
+        // SAFETY: the name ends with a zero. The key is the one that this test made.
+        unsafe { windows_sys::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, wide_key.as_ptr()) };
     }
 
     #[test]

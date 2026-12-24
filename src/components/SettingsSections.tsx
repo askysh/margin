@@ -9,7 +9,7 @@ import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
 import { TEXT_SIZES } from "../textSize";
 import { ClaudeAccountsCard } from "./ClaudeAccounts";
-import { DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCallSuggestions, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, keepsSilentCalls, keys, SHOW_IN_FILES, TRAY } from "../platform";
+import { DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -62,16 +62,15 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
           onChange={(on) => save({ hide_from_screen_share: on })}
         />
       </Card>
-      {hasOpenAtLogin && (
-        <Card title="Startup">
-          <ToggleRow
-            title="Open Margin when you log in"
-            help={`Margin waits in the ${TRAY}, ready for your first meeting.`}
-            checked={s.open_at_login ?? false}
-            onChange={(on) => save({ open_at_login: on })}
-          />
-        </Card>
-      )}
+      <Card title="Startup">
+        <ToggleRow
+          title={LOGIN_TITLE}
+          help={s.open_at_login_blocked ? LOGIN_BLOCKED[s.open_at_login_blocked] : `Margin waits in the ${TRAY}, ready for your first meeting.`}
+          checked={s.open_at_login ?? false}
+          disabled={!!s.open_at_login_blocked}
+          onChange={(on) => save({ open_at_login: on })}
+        />
+      </Card>
     </>
   );
 }
@@ -118,21 +117,19 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         <SelectRow
           id="set-silence"
           label="Stop after silence"
-          help={`Stops and saves a recording after this long with no sound${keepsSilentCalls ? ". A call that is still going keeps recording." : ", also in a call."}`}
+          help="Stops and saves a recording after this long with no sound. A call that is still going keeps recording."
           value={s.silence_stop_minutes ?? 30}
           choices={silence}
           onChange={(m) => save({ silence_stop_minutes: m })}
         />
       </Card>
       <Card title="Starting and stopping">
-        {hasCallSuggestions && (
-          <ToggleRow
-            title="Suggest recording when a call starts"
-            help="Shows a banner when Zoom, Teams or another call app opens."
-            checked={s.call_detection ?? true}
-            onChange={(on) => save({ call_detection: on })}
-          />
-        )}
+        <ToggleRow
+          title="Suggest recording when a call starts"
+          help="Shows a banner when Zoom, Teams, a browser or another call app starts to use the microphone."
+          checked={s.call_detection ?? true}
+          onChange={(on) => save({ call_detection: on })}
+        />
         <ToggleRow
           title="Keyboard shortcut in every app"
           help={<>Start and stop recording from any app with <kbd className="kbd">{GLOBAL_SHORTCUT}</kbd>. Inside Margin, {keys("⌘⇧R and ⌘⇧I work", "Ctrl+Shift+R works")} without this.</>}
@@ -146,7 +143,6 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           onChange={(on) => changePrefs({ ...prefs, sound_cues: on })}
         />
       </Card>
-      {(hasRecordingChip || hasAppleSpeech) && (
       <Card title="During a recording">
         <ToggleRow
           title="Show the recording chip"
@@ -154,16 +150,17 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           checked={prefs.recording_chip}
           onChange={(on) => changePrefs({ ...prefs, recording_chip: on })}
         />
-        <SelectRow
-          id="live-transcript"
-          label="Live transcript"
-          help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
-          value={prefs.live_transcript}
-          choices={LIVE_CHOICES}
-          onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
-        />
+        {hasAppleSpeech && (
+          <SelectRow
+            id="live-transcript"
+            label="Live transcript"
+            help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
+            value={prefs.live_transcript}
+            choices={LIVE_CHOICES}
+            onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
+          />
+        )}
       </Card>
-      )}
     </>
   );
 }

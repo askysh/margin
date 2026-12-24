@@ -220,7 +220,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     notes.trim() && { label: "Your notes", hint: "What you typed", done: "Notes copied.", text: () => notes.trim() + "\n" },
     note && { label: "Text", hint: "The words of this note", done: "Text copied.", text: () => noteParagraphs(m.transcript, tsSeconds).join("\n\n") + "\n" },
     !note && m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
-    { label: "Whole meeting", hint: "Title, summary, notes and transcript", done: "Meeting copied.", text: () => meetingMarkdown(m, names, notes) },
+    { label: note ? "Whole note" : "Whole meeting", hint: note ? "Title, summary, your notes and text" : "Title, summary, notes and transcript", done: note ? "Note copied." : "Meeting copied.", text: () => meetingMarkdown(m, names, notes) },
   ].filter((c) => !!c) as Parameters<typeof CopyMenu>[0]["choices"];
 
   const summarize = async () => {

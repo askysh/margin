@@ -103,10 +103,12 @@ if (process.platform === "darwin") {
   fs.copyFileSync(path.join(built, "margin"), bin);
   fs.writeFileSync(path.join(base, "bin", "calendar-events"), `#!/bin/sh\necho "$*" >> '${path.join(base, "helper-calls")}'\nexit 2\n`, { mode: 0o755 });
 }
+/** The programs with an open microphone, in place of the real ones (calldetect.rs). */
+const calls = path.join(base, "calls.txt");
 const env = {
   ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"), MARGIN_HOME: margin,
   MARGIN_SIMULATE_CAPTURE: simulate, MARGIN_ROLLING_PIECE_SECS: "8", MARGIN_LOG: "trace,ureq=trace,h2=off",
-  MARGIN_CALENDAR_FAKE: `127.0.0.1:${provider.address().port}`, MARGIN_CALENDAR_EVERY_MS: "700",
+  MARGIN_SIMULATE_CALLS: calls, MARGIN_CALENDAR_FAKE: `127.0.0.1:${provider.address().port}`, MARGIN_CALENDAR_EVERY_MS: "700",
   MARGIN_GOOGLE_CLIENT_ID: "test-client", MARGIN_GOOGLE_CLIENT_SECRET: "SECRET-client",
 };
 for (const k of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC)/i.test(k)) delete env[k];
@@ -358,6 +360,14 @@ await check("two meetings at one time are both offered, each once", async () => 
   await page.waitForTimeout(300);
   await shot("offer-2-narrow");
   await page.setViewportSize({ width: 1100, height: 780 });
+});
+await check("a call that starts with an offered meeting gets no second message", async () => {
+  fs.writeFileSync(calls, process.platform === "win32" ? "Zoom.exe\n" : "us.zoom.xos\n");
+  await page.waitForTimeout(12500); // the call detector looks every 5 s, and asks on the second look
+  assert(!events.some((e) => e.event === "call-detected" || e.payload?.call_app), "the call suggestion came too");
+  const log = printed + fs.readFileSync(path.join(margin, "state/logs/margin.log"), "utf8");
+  assert(log.includes("so the call suggestion stays quiet"), "the call detector did not see the call");
+  assert((await page.locator(".call-banner").count()) === 1 && (await page.locator(".call-offer").count()) === 2, "not one message with the two offers");
 });
 await check("Record call starts a recording with the title of the meeting", async () => {
   await page.getByRole("button", { name: "Record call: Hiring" }).click();

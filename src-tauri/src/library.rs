@@ -1533,6 +1533,23 @@ mod tests {
     }
 
     #[test]
+    fn a_note_from_an_added_file_is_found_by_its_day_and_its_words() {
+        let (dir, mut meetings) = dated_library("note", DATED);
+        // A Note has its words with no speaker, and it can be in a folder.
+        let path = dir.join("Work/voice.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "---\ntitle: Voice memo\ntype: memo\ndate: 2026-12-16T12:00:00+00:00\n---\n\n## Transcript\n\n[0:00] ask about the pricing\n").unwrap();
+        meetings.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let found = |query: &str| search_dated(&meetings, query, today, &|m| std::fs::read_to_string(&m.path).ok()).hits;
+        let files = |query: &str| found(query).iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(files("pricing last week"), ["tue.md", "voice.md"]);
+        assert_eq!(files("16 dec"), ["voice.md"]);
+        assert_eq!(found("ask about the pricing")[0].at.as_ref().unwrap().line, "[0:00] ask about the pricing");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn words_and_a_date_must_both_match() {
         let (files, dates, _) = dated_search("both", "pricing last week");
         assert_eq!(files, ["tue.md"]);

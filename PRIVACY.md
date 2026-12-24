@@ -35,6 +35,11 @@ Last change: 25 December 2026.
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
 
+While *Suggest recording when a call starts* is on, and while a call records, Margin asks
+the system which programs use the microphone. It reads the names of those programs. It gets
+no sound from them and needs no permission for this. The log file on your computer can name a
+call program, such as Zoom.
+
 Margin shows a recording state for the whole time it records. On Windows, the microphone
 icon of Windows also shows in the taskbar.
 

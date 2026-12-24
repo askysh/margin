@@ -243,7 +243,7 @@ To test:
 Summaries and Ask are optional and off by default. They use live generative AI. They need software that the user installs: the Claude command line program from Anthropic, or Ollama. The app works in full without them. To report AI text that is not appropriate, a user can open an issue at https://github.com/askysh/margin/issues or email mail@akashmishra.com. The same link is in the app, in Settings, About.
 
 The app downloads speech models only. These are data files. It does not download or run code.
-The app does not change any Windows setting. It needs no administrator rights.
+The app changes no Windows setting. It needs no administrator rights. It starts at sign-in only when the user turns on "Open Margin when you sign in" in Settings. The package has one startup task for this, off by default.
 Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user.
 ```
 

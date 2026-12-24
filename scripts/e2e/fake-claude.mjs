@@ -28,7 +28,12 @@ export function buildFakeClaude(bin) {
   const dir = path.dirname(bin);
   fs.copyFileSync(script, path.join(dir, "fake-claude.py"));
   fs.writeFileSync(path.join(dir, "python.txt"), findPython());
+  compileStandIn(bin, "fake-claude.rs");
+}
+
+/** Build a stand-in program of this folder from its one Rust file. Windows only. */
+export function compileStandIn(bin, source) {
   // rustc is not always on the PATH.
   const local = path.join(process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"), "bin", "rustc.exe");
-  execFileSync(fs.existsSync(local) ? local : "rustc", ["-o", bin, path.join(here, "fake-claude.rs")], { stdio: ["ignore", "pipe", "inherit"] });
+  execFileSync(fs.existsSync(local) ? local : "rustc", ["-o", bin, path.join(here, source)], { stdio: ["ignore", "pipe", "inherit"] });
 }

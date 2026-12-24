@@ -16,10 +16,11 @@ mod capturewatch;
 mod chat;
 #[cfg(target_os = "macos")]
 mod chip;
-// No recording chip on Windows yet (D61): the same calls, and each one does nothing.
-#[cfg(not(target_os = "macos"))]
-#[path = "chip_off.rs"]
+// The same calls on Windows (D119).
+#[cfg(windows)]
+#[path = "chip_win.rs"]
 mod chip;
+mod chip_rules;
 mod claude_job;
 mod commands;
 mod connect;
@@ -48,6 +49,8 @@ mod library;
 mod locks;
 mod logs;
 mod loudness;
+mod micwatch;
+mod micwatch_mac;
 mod missingaudio;
 mod modellock;
 mod mcp;
@@ -235,6 +238,7 @@ fn main() {
             commands::tauri_cmds::boot,
             commands::tauri_cmds::save_settings,
             commands::tauri_cmds::settings_options,
+            commands::tauri_cmds::login_state,
             commands::tauri_cmds::save_app_prefs,
             commands::tauri_cmds::folder_choices,
             commands::tauri_cmds::folder_sync_service,

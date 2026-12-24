@@ -225,9 +225,11 @@ try {
   await until("the count", async () => (await count("Hidden")) === "1");
   check("a hidden meeting leaves the list", (await row("Design review").count()) === 0 && (await count("All meetings")) === "6");
 
-  // Search: everywhere but Hidden, with the folder of each hit.
+  // Search: in the chosen folder, or with one click everywhere but Hidden, with the folder of
+  // each hit.
   await place("Personal").locator(".folder-open").click();
   await page.locator(".search input").fill("beta");
+  await page.getByRole("button", { name: "Search everywhere" }).click();
   await page.locator(".row-where").first().waitFor();
   check("a search says the folder of a hit", (await row("Weekly product sync").locator(".row-where").innerText()).trim() === "Work");
   await shoot(page, "4-search-light");

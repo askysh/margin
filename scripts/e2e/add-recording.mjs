@@ -112,7 +112,7 @@ const openPage = async (options = {}) => {
     });
   }
   await page.goto(`http://localhost:${port.ui}`);
-  await page.getByText("Ready when you are.").waitFor({ timeout: 15000 });
+  await page.locator(".page-home").waitFor({ timeout: 15000 });
   return page;
 };
 const agent = (os) => ({ userAgent: `Mozilla/5.0 (${os}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15` });
@@ -304,7 +304,7 @@ await check("a phone file that Margin cannot take shows in Settings", async () =
   fs.writeFileSync(path.join(phone, "voice.3gp"), "x");
   await until("the problem", async () => (await inbox()).problems.length === 1);
   await page.reload();
-  await page.getByText("Ready when you are.").waitFor();
+  await page.locator(".page-home").waitFor();
   await button("Settings").click();
   await button("Phone recordings").click();
   await page.getByText("voice.3gp").waitFor();

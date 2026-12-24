@@ -37,6 +37,23 @@ fn meeting_like(e: &Event) -> bool {
     e.online || e.people.len() >= 2
 }
 
+/// For this long after the start of a meeting that was offered, a call that starts is that
+/// meeting: people join a few minutes late.
+const SAME_CALL: i64 = 10 * 60;
+
+/// The call that starts now has an offer from the calendar: one that came some minutes ago, or
+/// one that the next look of the watcher brings. Then the call suggestion stays quiet
+/// (calldetect.rs), also when the person closed the offer.
+pub fn offers_now() -> bool {
+    let now = calendar::refresh::now();
+    let offered = LAST.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|(_, e)| covers_call(e, now));
+    offered || (calendar::sources::load().on && calendar::events(now - LATE..now + LEAD + 1).iter().any(|e| qualifies(e, now)))
+}
+
+fn covers_call(e: &Event, now: i64) -> bool {
+    now < e.end && now < e.start + SAME_CALL
+}
+
 /// The most meetings that one message offers. A feed can have hundreds at one time.
 const MAX_OFFERS: usize = 3;
 /// How long an offer is remembered after the start of its meeting. It is not offered again after
@@ -313,6 +330,14 @@ mod tests {
         let titles: Vec<String> = later_today(events, noon).into_iter().map(|e| e.title).collect();
         assert_eq!(titles, ["now", "next", "invited", "late"]);
         assert_eq!(calendar::suggest::id_of(&at("next", 2, 2)), calendar::suggest::id_of(&at("next", 2, 2)));
+    }
+
+    #[test]
+    fn a_call_that_starts_near_an_offered_meeting_is_that_meeting() {
+        let e = event("a", 0, None, 2);
+        assert!(covers_call(&e, NOW - 60) && covers_call(&e, NOW + SAME_CALL - 1));
+        assert!(!covers_call(&e, NOW + SAME_CALL), "later it can be another call");
+        assert!(!covers_call(&Event { end: NOW + 300, ..e }, NOW + 300), "the meeting ended");
     }
 
     #[test]

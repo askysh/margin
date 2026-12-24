@@ -71,17 +71,18 @@ window-vibrancy = "0.8"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"
 block2 = "0.6"
-# The recording chip's window level, Spaces and frame (chip.rs), and the red dot in the menu
-# bar (tray.rs). Tauri already uses these.
+# The recording chip's window level, Spaces and frame (chip.rs), the red dot in the menu
+# bar (tray.rs), and the bundle id of a process (micwatch_mac.rs). Tauri already uses these.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAttributedString", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSAttributedString", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDictionary", "NSGeometry", "NSRange", "NSString", "NSValue"] }
 
 # Windows only: Job Objects, the registry, the shell and thread priority (win.rs,
-# permissions.rs). minutes-core uses the same windows-sys release.
+# permissions.rs), and the recording chip's window (chip_win.rs). minutes-core uses the
+# same windows-sys release.
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The WebView2 settings that Tauri does not set: the browser keys and the context menu
 # (win.rs). Tauri uses the same releases.
 webview2-com = "0.39"
@@ -90,8 +91,9 @@ windows-core = "0.62"
 # With it, a Whisper thread that waits for the others sleeps. Without it, the thread spins,
 # and one busy program makes Whisper many times slower (DECISIONS.md D116).
 whisper-rs = { version = "0.16", default-features = false, features = ["openmp"] }
-# The microphone question for the Store package (win.rs). Tauri uses the same release.
-windows = { version = "0.62", features = ["Foundation", "Security_Authorization_AppCapabilityAccess"] }
+# The microphone question and the startup task of the Store package (win.rs). Tauri uses
+# the same release.
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Security_Authorization_AppCapabilityAccess", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [features]
 # Whisper on the GPU, on Windows, through Vulkan. Off here, so the macOS build and a

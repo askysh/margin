@@ -144,7 +144,7 @@ try {
     check(`Home lists today, newest first (${scheme})`, titles.join("|") === "Weekly product sync|Support triage|Roadmap check", titles.join("|"));
     check(`Home shows the state (${scheme})`, (await rows.nth(2).innerText()).includes("Being processed") && (await rows.nth(0).innerText()).includes("Ready"));
     check(`only the next event has Record call (${scheme})`, (await page.locator(".home-event").count()) === 2 && (await page.locator(".home-event button").count()) === 1);
-    check(`the two record choices are there (${scheme})`, (await page.locator(".home-record button").count()) === 2);
+    check(`the three ways to start are there (${scheme})`, (await page.locator(".home-record button").count()) === 3);
     await shoot(page, `home-day-${scheme}`);
     if (scheme === "light") {
       await rows.nth(0).click();
@@ -218,7 +218,7 @@ try {
   const before = await notes.inputValue();
   check("a notes hit has a band behind its line", before.includes("- pricing: wait for the survey"));
   await shoot(page, "search-jump-notes-light");
-  await notes.press("Control+End");
+  await notes.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   await notes.type("\nnot saved yet");
   await page.locator("[data-meeting]").filter({ hasText: "Weekly product sync" }).click();
   await page.locator(".found-band").waitFor();

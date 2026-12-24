@@ -161,9 +161,23 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | Core can need more than 2 minutes to move the audio beside the meeting, for example to a slow network drive. The meeting then goes to its folder without its audio. | Known. The audio stays where core puts it. |
 | D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |
 | D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Open. Not measured. |
-| D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
+| D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+| D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
+| D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
+| D119 | Not measured: the call suggestion with a real call in Teams, Zoom, FaceTime, another call program or a browser, on either system. Windows was tried with a test program that opens the microphone. macOS was tried with a fake list and one read with no program in a call. | Open. |
+| D119 | Some bundle ids of call programs and browsers are from memory and public reports, not from a Mac that has them: Zoom, Teams, Webex, Discord, Signal, Telegram, Skype, RingCentral, GoTo and most browsers. | Open. `margin --dev calls --all` during a call shows the real id. |
+| D119 | macOS names the program of a helper such as Safari's with a function that is not public. A macOS update can change it. | Known cost. Without it, a WebKit process counts as a browser. |
+| D119 | Not tested: that FaceTime records in `avconferenced`, and that the process list of Core Audio follows a microphone that a program opens and closes. | Open. A real call shows both. |
+| D119 | A call program that keeps the microphone open with no call asks as if a call started. A program that closes the microphone for 2 minutes with no recording asks again. A new call in the same program within 2 minutes gets no question. | Known cost. Open until it is seen with real programs. |
+| D119 | A browser tab or a call window that holds the microphone after a call keeps a silent call recording for about an hour more than the chosen limit. In a room with noise, only core's 8 hours end a recording. | Known cost. |
+| D119 | Windows can keep the notification back, for example with *Do not disturb*. With the window hidden, nothing else asks. | Known cost. In the test of 2026-12-25 no banner showed on screen, and the cause was not checked. |
+| D119 | Not tried: the chip on a second monitor, at another scale, with virtual desktops, with Narrator and over a real call program. | Open. A unit test covers the place at 150 %. |
+| D119 | A program that takes the screen in exclusive mode can cover the chip. | Known cost. Not tried. |
+| D130 | A different call that starts in the first 10 minutes of a meeting that the calendar offered gets no suggestion. | Known cost. |
+| D130 | A person who only listens for more than an hour, while the call side is lost, has a recording that ends by itself after the limit for silence. | Known cost. It has no sound, and the warning shows. |
+| D119 | The chip takes no keyboard, so Tab, the arrow keys and Escape do not reach it. | Known cost. Ctrl+Alt+Shift+R stops the recording. |
 
 ## Claude reads a folder (MCP)
 

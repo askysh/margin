@@ -160,7 +160,7 @@ try {
   const notes = page.locator(".your-notes textarea");
   const before = await notes.inputValue();
   await notes.focus();
-  await notes.press("Control+End");
+  await notes.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   await page.keyboard.press("Space");
   await page.keyboard.press("ArrowLeft");
   check("Space in the notes types a space", (await notes.inputValue()) === `${before} ` && (await audio()).paused);

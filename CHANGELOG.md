@@ -15,44 +15,18 @@ on) point to [DECISIONS.md](DECISIONS.md).
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
   nothing from the other side while you speak, and when the PC plays no sound at all for two
   minutes (D104).
-- Margin says when your side is not recorded, within seconds: in the window, in the
-  recording chip and in one notification. It says since when, and from when it works again.
-  On Windows it says the same when it loses the sound of the call (D117).
-- A finished meeting says which parts were not recorded, at the top and in the transcript,
-  for example "Your side is missing from 0:41 to 2:16." It says this only for a recording that
-  Margin made (D117).
-- During a call, a small meter for your side and one for the other side show which of the
-  two has sound (D117).
-- Calendars, on macOS and Windows. Settings → Calendar takes a Google account, private calendar
-  links from Google, Outlook and others, and on a Mac the calendars of the Mac. You can add
-  several of each. When a meeting starts, Margin names it and offers *Record call*, with the title
-  filled in. It never records by itself (D118).
-- A calendar can choose the folder of its meetings. When there is a doubt, the meeting stays in
-  *Not sorted* (D118).
-- A meeting goes into a folder by itself only when you start it from Margin's message. When you
-  start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
-  the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
-  takes nothing from your calendar (D107, D118).
-- The same meeting in two calendars shows once. Two meetings at the same time are both offered
-  (D118).
-- A calendar link and the key of an account are only in the Keychain or the Credential Manager.
-  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
-  Google's page that ends the access everywhere (D118).
-- Setup has a calendar step that you can skip.
-- *Text size* in Settings → General, from 90% to 150%. ⌘ or Ctrl with plus, minus and 0 do
-  the same (D126).
-- The player has a speed of 1×, 1.25×, 1.5× or 2×, and buttons to go back and forward 10
-  seconds. Space plays and pauses, and the arrow keys go 10 seconds (D127).
-- Select a wrong word in a transcript and choose *Add to names and words* to add the right
-  spelling. It helps your next meetings (D128).
-- The start page shows what you need today: the meetings of today with their state, and,
-  when *Start notes from my calendar* is on, your next events with *Record call* beside the
-  next one (D123).
-- Search understands days: "yesterday", "monday", "last week", "dec 15", "15/12" or
-  "december", alone or with words, such as "pricing last week". A line above the results
-  says which days it used (D120).
-- A click on a search result opens the meeting at the line that matched, and marks it for a
-  moment (D121).
+- Margin suggests to record when a call starts, now on Windows too, and for a call in a browser.
+  It looks at which programs use the microphone, so Zoom or Teams that is only open does not
+  count. For a browser it says *Your browser is using the microphone*. It asks one time for each
+  call, and not when your calendar already offers the meeting (D119, D130).
+- Margin Notes for Windows has the recording chip. When a recording starts, the window now
+  hides and a small chip shows the time at the right edge of the screen, with *Stop* and
+  *Notes*. It never takes the keyboard from the call. Settings → Recording → *Show the
+  recording chip* turns it off, and then the window stays, as before (D119).
+- Margin Notes for Windows has *Open Margin when you sign in* (Settings → General). It
+  starts in the notification area, with no window. It is off until you turn it on. When you
+  turn it off in Task Manager or in Windows Settings, the switch says where to turn it on
+  again (D119).
 - Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
   or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
   folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
@@ -62,19 +36,22 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - *Hide* takes a meeting out of the list, the search and the menu bar.
 - A folder can take meetings by who is invited, such as `@example.com`. With new rules, Margin
   offers to sort the meetings that you already have.
-- Settings → Summaries shows the email of each Claude account on this computer.
-- *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
-  search and read the meetings of that folder, and nothing else. It cannot change them. What
-  Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
-  (D113).
-- A meeting with `sensitivity: restricted` in its properties never goes to Claude: not for a
-  summary, not in Ask and not through *Connect Claude*. Ollama on this computer can still
-  write its summary (D113).
-- Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
-  offers to remove it.
-- Before you go back to a Margin version from before this one, choose *Disconnect* for each
-  connected Claude app. An older Margin does not know the connection. When Claude starts it,
-  the app opens, and Claude gets no meetings (D113).
+- Calendars, on macOS and Windows. Settings → Calendar takes a Google account, private calendar
+  links from Google, Outlook and others, and on a Mac the calendars of the Mac. You can add
+  several of each. When a meeting starts, Margin names it and offers *Record call*, with the title
+  filled in. It never records by itself (D118).
+- A meeting goes into a folder by itself only when you start it from Margin's message. When you
+  start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
+  the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
+  takes nothing from your calendar (D107, D118).
+- A calendar can choose the folder of its meetings. When there is a doubt, the meeting stays in
+  *Not sorted* (D118).
+- The same meeting in two calendars shows once. Two meetings at the same time are both offered
+  (D118).
+- A calendar link and the key of an account are only in the Keychain or the Credential Manager.
+  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
+  Google's page that ends the access everywhere (D118).
+- Setup has a calendar step that you can skip.
 - *Add a recording*: drop audio files on the window, or choose them from Home, from the menu
   of the Record button or from the menu bar. Margin takes m4a, mp3, wav, aac, Ogg and Opus
   files (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. It needs no
@@ -93,42 +70,55 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - *Keep audio* counts the days of an added recording from the day that you added it. It
   deletes only a file that Margin's own records name, so the audio of a meeting that you
   renamed or moved in another app stays (D108).
+- *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
+  search and read the meetings of that folder, and nothing else. It cannot change them. What
+  Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
+  (D113).
+- A meeting with `sensitivity: restricted` in its properties never goes to Claude: not for a
+  summary, not in Ask and not through *Connect Claude*. Ollama on this computer can still
+  write its summary (D113).
+- Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
+  offers to remove it.
+- Before you go back to a Margin version from before this one, choose *Disconnect* for each
+  connected Claude app. An older Margin does not know the connection. When Claude starts it,
+  the app opens, and Claude gets no meetings (D113).
+- Settings → Summaries shows the email of each Claude account on this computer.
+- Margin says when your side is not recorded, within seconds: in the window, in the
+  recording chip and in one notification. It says since when, and from when it works again.
+  On Windows it says the same when it loses the sound of the call (D117).
+- A finished meeting says which parts were not recorded, at the top and in the transcript,
+  for example "Your side is missing from 0:41 to 2:16." It says this only for a recording that
+  Margin made (D117).
+- During a call, a small meter for your side and one for the other side show which of the
+  two has sound (D117).
+- The start page shows what you need today: the meetings of today with their state, and,
+  when *Start notes from my calendar* is on, your next events with *Record call* beside
+  the next one (D123).
+- Search understands days: "yesterday", "monday", "last week", "dec 15", "15/12" or
+  "december", alone or with words, such as "pricing last week". A line above the results
+  says which days it used (D120).
+- A click on a search result opens the meeting at the line that matched, and marks it for a
+  moment (D121).
+- The player has a speed of 1×, 1.25×, 1.5× or 2×, and buttons to go back and forward 10
+  seconds. Space plays and pauses, and the arrow keys go 10 seconds (D127).
+- *Text size* in Settings → General, from 90% to 150%. ⌘ or Ctrl with plus, minus and 0 do
+  the same (D126).
+- Select a wrong word in a transcript and choose *Add to names and words* to add the right
+  spelling. It helps your next meetings (D128).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
-- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
-  icon itself does not change.
 - Each speaker has a quiet colour, in the chips and in the transcript. You stay green, and
   lines of no certain person stay grey. A name does not move the colours of the others
   (D112).
 - When you name a speaker, the people of the meeting who have no voice yet are there to
   click. A click fills the name box, and *Rename everywhere* confirms (D112).
+- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
+  icon itself does not change.
 - *Settings → About → Third-party notices* opens the licenses of the other software in
   Margin and of the speech models (D115).
 
 ### Changed
 
-- *Start notes from my calendar* moved from Settings → Recording to Settings → Calendar. When it
-  was on, the calendars of your Mac stay on (D118).
-- Margin sees a call link that is only in the notes of an event, such as a Google Meet link. It
-  offers no meeting that you declined (D118).
-- *Copy* gives formatted text, so a summary pastes well into mail, chat and documents. An
-  editor that takes only text gets Markdown (D125).
-- A long title that was cut in the middle of a word now ends at a whole word, with "…". The
-  file keeps its name (D124).
-- The smallest text is a little larger (D126).
-- Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
-  the settings of a folder (D113).
-- Only one Margin runs at a time. A second start shows the window of the first.
-- With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No
-  Claude* only when it runs on this computer with a model that is not a cloud model (D107).
-- With folders, Margin needs Claude Code 2.1.248 or later (D107).
-- With folders, Ask is about a meeting or a folder, not about all meetings.
-- Search says which folder a meeting is in.
-- A search looks in the folder that the list shows. One click searches everywhere. A hidden
-  meeting is found only when *Hidden* is chosen (D120).
-- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
-  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
-  the sidebar, the recording chip and Settings → About (D103).
 - Each person in a call has one name. Your side was often split between "You" and
   "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
   labels when it is safe, also in older meetings, and the files stay as they are. A rename
@@ -137,12 +127,40 @@ on) point to [DECISIONS.md](DECISIONS.md).
   no holes. Lines that Margin cannot give to one person come last (D106).
 - Search finds a meeting when it has all your words, in any order: in the title, the people
   or the text. Before, the words had to stand side by side, and people were not searched.
-- The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
-  "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+- A search looks in the folder that the list shows. One click searches everywhere. A hidden
+  meeting is found only when *Hidden* is chosen (D120).
+- Search says which folder a meeting is in.
+- *Copy* gives formatted text, so a summary pastes well into mail, chat and documents. An
+  editor that takes only text gets Markdown (D125).
 - The top of a meeting is shorter. The date, the times, the length and *Details* are one
   line, and wrap only when the window is narrow (D109).
+- The people of a meeting show as names, also when the calendar gives only an email address.
+  The address is in the tooltip. You show as *You*, and a long list ends in "+7 more" (D109).
 - When a meeting was ready shows there only for a few minutes, or when it took more than 10
   minutes after *Stop*. Later it is in *Details* (D112).
+- The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
+  "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+- After *Stop*, Margin finishes the piece that it transcribes at that moment, which takes a
+  few seconds, and says *Finishing the last minutes*. Before, *Stop* could wait 20 seconds
+  (D114).
+- When you record a new meeting while the last one is transcribed, the live view says so.
+  Margin transcribes the new meeting after that. The recording itself does not wait (D114).
+- *Start notes from my calendar* moved from Settings → Recording to Settings → Calendar. When it
+  was on, the calendars of your Mac stay on (D118).
+- Margin sees a call link that is only in the notes of an event, such as a Google Meet link. It
+  offers no meeting that you declined (D118).
+- With folders, Ask is about a meeting or a folder, not about all meetings.
+- With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No
+  Claude* only when it runs on this computer with a model that is not a cloud model (D107).
+- With folders, Margin needs Claude Code 2.1.248 or later (D107).
+- Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
+  the settings of a folder (D113).
+- Only one Margin runs at a time. A second start shows the window of the first.
+- A long title that was cut in the middle of a word now ends at a whole word, with "…". The
+  file keeps its name (D124).
+- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
+  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
+  the sidebar, the recording chip and Settings → About (D103).
 - *Copy*, *Summarize again*, *Hide transcript* and *More* are quiet buttons. They no longer
   look like the links above them (D112).
 - Names of people are underlined only under the pointer or the keyboard focus (D112).
@@ -150,8 +168,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
   (D112).
 - Short notes have about three ruled lines under them, not eight. The page adds lines as you
   type. A click below them puts the cursor at the end of your notes (D112).
-- The people of a meeting show as names, also when the calendar gives only an email address.
-  The address is in the tooltip. You show as *You*, and a long list ends in "+7 more" (D109).
+- The smallest text is a little larger (D126).
 - A meeting of an hour or more shows "1h 12m", not "72m 4s".
 - The calendar banner shows the time in the same style as the other times. Only one banner
   shows at a time. In a narrow window the banner has its own row.
@@ -159,28 +176,21 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - A message in Settings shows at the top, so it does not cover the setting that caused it.
 - In a narrow window, Settings keeps the names of its sections while there is room, and a
   click on a person opens the list of meetings.
-- After *Stop*, Margin finishes the piece that it transcribes at that moment, which takes a
-  few seconds, and says *Finishing the last minutes*. Before, *Stop* could wait 20 seconds
-  (D114).
-- When you record a new meeting while the last one is transcribed, the live view says so.
-  Margin transcribes the new meeting after that. The recording itself does not wait (D114).
 
 ### Fixed
 
-- A new meeting no longer writes over the sound file of a meeting with the same name whose
-  note you deleted in another app. The old file gets the name "… (kept 1)" (D108).
-- Your text in a meeting that failed is not lost on *Retry*. Margin keeps a hidden copy of the
-  file beside it (D108).
-- Notes that you typed in Margin while a meeting was not ready are not lost when you also
-  changed its notes in another app. Margin adds your lines at the end of them.
+- Windows: Margin transcribes during the meeting. Before, it could not read the audio while
+  it recorded, so all of the work was left until after Stop. The same fault turned off the
+  warning for a dead microphone (D104).
 - On Windows, Margin no longer transcribes many times slower while another program is busy, for
   example a browser or a call (D116).
+- A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
+  lines were in English, and showed no sign of it (D104).
+- On the Mac, *Stop after silence* ended a call that was still going, when both sides were
+  quiet for that long. While a call program or a browser uses the microphone, a call
+  recording now goes on, on both systems. After an hour with no sound at all, the limit counts again (D119).
 - With the model Fast, a meeting with a title no longer loses words. Fast could write the title
   in place of what people said (D105).
-- A meeting that you move to the Trash no longer leaves its title, its people or its text in
-  Margin's own folder: not in core's job records, drafts, Ask, the logs or the speaker
-  corrections. A recording that failed to process keeps its record, so that you can try it
-  again (D122).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
   *Stop* again. Margin threw away the text that it made during the meeting when the calendar
   listed the people in another order, and transcribed the whole call a second time. In 14 of
@@ -189,38 +199,43 @@ on) point to [DECISIONS.md](DECISIONS.md).
   *Start* (D105).
 - Margin keeps one copy of the speech model in memory. With *Best*, a click on *Stop* or a
   new recording during a transcription could load the model twice, about 2 GB more (D114).
-- `margin --version` and `margin --help` print and end. Before, they started a second copy of
-  Margin on your data.
+- A new meeting no longer writes over the sound file of a meeting with the same name whose
+  note you deleted in another app. The old file gets the name "… (kept 1)" (D108).
+- Your text in a meeting that failed is not lost on *Retry*. Margin keeps a hidden copy of the
+  file beside it (D108).
+- Notes that you typed in Margin while a meeting was not ready are not lost when you also
+  changed its notes in another app. Margin adds your lines at the end of them.
+- A meeting that you move to the Trash no longer leaves its title, its people or its text in
+  Margin's own folder: not in core's job records, drafts, Ask, the logs or the speaker
+  corrections. A recording that failed to process keeps its record, so that you can try it
+  again (D122).
+- When summaries were off, or written by Ollama, Margin could still send the start of a
+  transcript to Claude, to find the names of the speakers. This happened for a meeting with
+  a calendar event when Claude Code was installed. It does not happen any more (D107).
 - A meeting in one room that you record with *Record call* no longer shows everyone as "You"
   (D106).
 - A name that is only a guess stays on the voice that it was guessed for. Lines that Margin
   matched to no voice keep "You" or "Them" until you give the name yourself (D106).
-- The attendees of a calendar meeting ran together and went under the transcript.
+- Windows: a meeting no longer goes missing from the list. When Margin read the list at the
+  moment that a meeting file was being written, it left the meeting out until the next start
+  (D104).
+- Windows: a link to a meeting inside an Ask answer opens that meeting.
+- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
+  the text of a line.
 - A long title was cut in the middle of a word. It now takes two lines and then ends in "…".
   The full title is in the tooltip and shows while you edit it. This is also true during a
   recording.
-- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
-  the text of a line.
-- The list of meetings says so when it is empty.
+- The attendees of a calendar meeting ran together and went under the transcript.
 - The player showed "0:00 / 0:00" until the audio gave its length. It now shows the length
   from the meeting file.
 - A text box in Settings keeps a text that Margin refuses, and says why below it (D111).
 - A meeting that failed said that it opens when its transcript is ready.
+- The list of meetings says so when it is empty.
+- `margin --version` and `margin --help` print and end. Before, they started a second copy of
+  Margin on your data.
 - Setup did not fit a narrow window, and its rows and bars had different widths.
 - Long lines in *Details* were cut at the right.
 - Small green labels and grey text in the light theme were too pale to read well.
-- When summaries were off, or written by Ollama, Margin could still send the start of a
-  transcript to Claude, to find the names of the speakers. This happened for a meeting with
-  a calendar event when Claude Code was installed. It does not happen any more (D107).
-- Windows: Margin transcribes during the meeting. Before, it could not read the audio while
-  it recorded, so all of the work was left until after Stop. The same fault turned off the
-  warning for a dead microphone (D104).
-- Windows: a link to a meeting inside an Ask answer opens that meeting.
-- Windows: a meeting no longer goes missing from the list. When Margin read the list at the
-  moment that a meeting file was being written, it left the meeting out until the next start
-  (D104).
-- A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
-  lines were in English, and showed no sign of it (D104).
 
 ## [0.0.12] - 2026-11-30
 

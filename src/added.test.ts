@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { MeetingDetail } from "./api";
+import { meetingMarkdown } from "./meetingMarkdown";
 import { addReport, existingQuestion, jobTitle, noteParagraphs, reportTitle, type AddOutcome } from "./added";
 
 const added = (id: string, note = false): AddOutcome => ({ result: "added", name: `${id}.m4a`, job_id: id, note });
@@ -64,4 +66,9 @@ test("the question about old files says how many", () => {
   expect(existingQuestion(12).text).toContain("There are 12 recordings");
   expect(existingQuestion(12).add).toBe("Add all 12");
   expect(existingQuestion(1).text).toContain("There is 1 recording ");
+});
+
+test("the copy of a whole Note has paragraphs, and no times and no speakers", () => {
+  const note = { title: "Idea", kind: "memo", date: null, duration: null, attendees: [], sections: [], action_items: [], transcript: [{ speaker: "SPEAKER_0", ts: "0:00", text: "First part." }, { speaker: "SPEAKER_0", ts: "0:03", text: "More of it." }, { speaker: null, ts: "1:00", text: "Another part." }] };
+  expect(meetingMarkdown(note as unknown as MeetingDetail, new Map(), "- mine")).toBe("# Idea\n\n## Notes\n\n- mine\n\nFirst part. More of it.\n\nAnother part.\n");
 });

@@ -258,8 +258,8 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 ## Windows
 
 The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
-transcribes it and writes the meeting file. It has no recording chip, no Open at login, no
-Apple Speech, no notes from the calendar and no call suggestions. The
+transcribes it and writes the meeting file. It has no Apple Speech and no notes from the
+calendar. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
 the PC has no usable one ([Whisper on the GPU](#whisper-on-the-gpu)).
@@ -397,6 +397,72 @@ microphone with it. The two stems are beside the meeting, as on macOS. What diff
   `capturewatch.rs` say how the live view handles that.
 - A muted PC gives plain silence and no error. So does a call that plays on an output that
   Windows uses for nothing. Margin warns after a minute in which you speak.
+
+### Open Margin when you sign in
+
+The switch in Settings → General has two forms (D119, `win.rs`):
+
+- The installer and a bare `margin.exe` write a value of the `Run` key of the current user,
+  `"<path>\margin.exe" --at-login`, with the name `Margin Notes`. The uninstaller removes
+  the value with the name of the product. An update keeps it. With `MARGIN_HOME` set, the
+  name is `Margin Notes (test)`, so a test cannot change the entry of your own Margin.
+- The Store package has a startup task in its manifest. It is off until the person turns it
+  on. Margin asks Windows with the `StartupTask` API.
+
+With `--at-login`, Margin starts in the notification area and shows no window. When the
+person turns the entry off in Task Manager or in Windows Settings, the switch is off and
+says where to turn it on. Margin cannot turn it on again. To see what Margin reads:
+
+```bash
+margin --dev login          # {"on":false,"blocked":null}
+margin --dev login on
+```
+
+### Call suggestions
+
+`calldetect.rs` has the rules, the same on both systems (D119). It looks every 5 s at which
+programs have a microphone open. It asks on the second look, so 5 to 10 s after the start,
+and one time for each call. A call is over after 2 minutes with no open microphone. While a
+call records, sound on the call side also says that the call goes on. It does not ask while
+it records, and not after Stop for the same call.
+
+Only the reading of the system differs:
+
+- `micwatch.rs` (Windows) reads the audio sessions of the active microphones. The names that
+  count are file names, such as `huddle.exe`.
+- `micwatch_mac.rs` (macOS) reads the process objects of Core Audio. The names that count are
+  bundle ids, such as `com.google.Chrome`. An id also covers the ids below it. A helper
+  with an id of its own belongs to the process that macOS holds responsible for it.
+
+A name in `[call_detection] apps` of `config.toml` counts too: a file name on Windows. On
+macOS it is a bundle id, the name of the app, or the file name of the program. To see what
+Margin sees, and what one look costs:
+
+```bash
+margin --dev calls                    # {"processes":32,"using":["Zoom"]}
+margin --dev calls --measure 1000     # CPU time of one look, in ms
+margin --dev calls --all              # macOS: each process that Core Audio knows
+```
+
+Run `--all` during a real call to see the id of a program that Margin does not know.
+
+To test without a microphone, a debug build reads `MARGIN_SIMULATE_CALLS`: a file that lists
+the programs with an open microphone, one on each line. The end-to-end pass on macOS uses it.
+To play a call program on Windows, build `scripts/e2e/mic-user.rs` with `rustc`, under a
+name that `[call_detection] apps` of your sandbox lists. It opens the default microphone and
+takes no sound from it.
+
+### The recording chip
+
+`chip_rules.rs` says when the chip shows, and the page is the same on both systems.
+`chip_win.rs` makes the window on Windows (D119):
+
+- It is a tool window that is never active (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`), above
+  all others, at the right edge of the work area of the monitor of the main window.
+- Margin shows and hides it with `ShowWindow`. Tauri's `show` makes a window active.
+- Every 2 s it goes back on top, and to a screen that is there after a change of screens.
+- The page cannot take the keyboard, so the keys of the chip (Tab, the arrows, Escape) do
+  nothing on Windows. The window, the notification area and the shortcut do the same.
 
 ### Where the files are
 

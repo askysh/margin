@@ -41,8 +41,13 @@
 // - The page is the Windows one: its names, its keys and its features. `ON` holds the
 //   differences that the checks look for.
 // - `macOnly` leaves out the checks of what the Windows app does not have: the calendar,
-//   the recording chip, Open at login, call suggestions, Apple Speech and, in a build
-//   folder, Updates. The pass prints them as skipped.
+//   Apple Speech and, in a build folder, Updates. The pass prints them as skipped.
+// - The call suggestion check opens the real default microphone with a stand-in program
+//   (mic-user.rs), which gets no sound. It is skipped on a PC with no microphone, such as
+//   a CI runner. On macOS the pass opens no microphone: a file lists the programs that have
+//   one (MARGIN_SIMULATE_CALLS), so it needs no permission and your own calls do not count.
+// - Open at login writes a value of the real Run key, with the test name
+//   "Margin Notes (test)" (MARGIN_HOME is set). The pass deletes it at the end.
 // - It needs Python 3 on the PATH, and rustc for the stand-in `claude` (fake-claude.rs).
 import { webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
@@ -50,7 +55,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildFakeClaude, findPython } from "./fake-claude.mjs";
+import { buildFakeClaude, compileStandIn, findPython } from "./fake-claude.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -97,9 +102,15 @@ if (seed) {
 const meetingsDir = path.join(home, "Documents/Meetings");
 // With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
 // core closes a decode group (about 30 s of speech), so each stem of the call gets one piece.
+// macOS: the programs with an open microphone, one on each line. Debug builds read this file
+// in place of the system (calldetect.rs).
+const callList = path.join(base, "calls.txt");
+fs.rmSync(callList, { force: true });
+const inCall = (program) => fs.writeFileSync(callList, `${program}\n`);
+const noCall = () => fs.rmSync(callList, { force: true });
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
-const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
+const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(windows ? {} : { MARGIN_SIMULATE_CALLS: callList }), ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
 const builtDir = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug");
 let bin = path.join(builtDir, windows ? "margin.exe" : "margin");
 // macOS: run a copy with a fake calendar helper beside it (see the header).
@@ -133,6 +144,23 @@ if (realMinutes) {
   });
   // Ctrl-C and a kill from a script end the process without the exit event.
   for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(130));
+}
+// Windows: Open at login is in the registry, which does not follow the sandbox. With
+// MARGIN_HOME set, Margin uses a value of its own.
+const RUN = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+const RUN_VALUE = "Margin Notes (test)";
+const reg = (...args) => {
+  try {
+    return execFileSync("reg.exe", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+};
+const forgetLoginValue = () => [RUN, APPROVED].forEach((key) => reg("delete", key, "/v", RUN_VALUE, "/f"));
+if (windows) {
+  forgetLoginValue();
+  process.on("exit", forgetLoginValue);
 }
 // Ports can be moved so several runs (one per checkout) don't collide.
 const port = { bridge: process.env.E2E_BRIDGE_PORT || "4545", ui: process.env.E2E_UI_PORT || "4174", ollama: process.env.E2E_OLLAMA_PORT || "11435" };
@@ -201,8 +229,8 @@ const withSound = hasSound
     };
 // The names and keys that src/platform.ts gives the page.
 const ON = windows
-  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/ }
-  : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/ };
+  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/, login: /Open Margin when you sign in/ }
+  : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/, login: /Open Margin when you log in/ };
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -371,6 +399,16 @@ if (simulate) {
     await page.getByLabel("Meeting title").waitFor({ timeout: 10000 });
     await page.locator(".rule-live").waitFor();
     await page.locator(".row-live").waitFor();
+  });
+  await macOnly("a call recording is kept while a call program has the microphone", async () => {
+    const sentinel = path.join(marginHome, "state/extend.sentinel");
+    fs.rmSync(sentinel, { force: true });
+    inCall("us.zoom.xos");
+    // The call detector looks every 5 s. The simulated capture does not take the signal away.
+    const until = Date.now() + 15000;
+    while (!fs.existsSync(sentinel) && Date.now() < until) await page.waitForTimeout(500);
+    assert(fs.existsSync(sentinel), "core's silence timers were not reset");
+    fs.rmSync(sentinel, { force: true });
   });
   await check("live transcript streams with You / Them", async () => {
     await page.getByLabel("Meeting title").fill("QA live call");
@@ -584,6 +622,13 @@ missing = nothing;
 // ---------------------------------------------------------------- a meeting arrives
 const notesFile = path.join(base, "notes.md");
 fs.writeFileSync(notesFile, "- download size is the #1 risk\n- offer Fast model, upgrade later\n## Follow-ups\n- [ ] ask legal about pricing\n");
+if (simulate) {
+  await macOnly("no question after Stop about the call that Margin recorded", async () => {
+    await page.waitForTimeout(12000);
+    assert((await page.locator(".call-banner").count()) === 0, "the recorded call is offered again");
+    noCall();
+  });
+}
 await check("stopped recording is processed while the app is open", async () => {
   dev("queue", audio, "QA launch sync", notesFile);
   await page.locator(".row-job").first().waitFor({ timeout: 10000 });
@@ -1228,12 +1273,11 @@ await check("settings: new choices start at calm defaults", async () => {
   const value = (label) => page.getByLabel(label, { exact: true }).inputValue();
   await openSettings("General");
   assert((await value("Keep audio")) === "0", "audio is not kept forever");
-  if (!windows) assert(!(await toggle(/Open Margin when you log in/).isChecked()), "open at login on");
+  assert(!(await toggle(ON.login).isChecked()), "open at login on");
   await goSection("Recording");
   assert((await value("Microphone")) === "", "microphone is not the system default");
   assert((await value("Stop after silence")) === "30", "silence limit is not 30 minutes");
-  if (windows) assert((await toggle(/Suggest recording when a call starts/).count()) === 0, "Windows does not suggest recording a call");
-  else assert(await toggle(/Suggest recording when a call starts/).isChecked(), "call suggestions off");
+  assert(await toggle(/Suggest recording when a call starts/).isChecked(), "call suggestions off");
   await goSection("Transcription");
   assert((await value("Language spoken in meetings")) === "auto", "language is not auto-detect");
   assert(await toggle(/Tell speakers apart/).isChecked(), "speaker separation off");
@@ -1286,20 +1330,41 @@ await check("settings: names to spell right go to core's vocabulary", async () =
   assert(voc.match(/Priya Raman/gi).length === 1, "duplicate term kept");
   assert(voc.includes('source = "manual"'), "terms not marked as yours");
 });
-await macOnly("settings: open at login adds and removes a login item", async () => {
+const loginItemThere = () => (windows ? reg("query", RUN, "/v", RUN_VALUE) !== "" : fs.existsSync(loginPlist));
+await check("settings: open at login adds and removes a login item", async () => {
   await goSection("General");
-  const sw = toggle(/Open Margin when you log in/);
+  const sw = toggle(ON.login);
   await sw.check();
   await settled();
-  assert(fs.existsSync(loginPlist), "no LaunchAgent written");
-  execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
-  assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  assert(loginItemThere(), "no login item written");
+  if (windows) {
+    const value = reg("query", RUN, "/v", RUN_VALUE);
+    assert(value.toLowerCase().includes(`"${bin.toLowerCase()}" --at-login`), `the Run value is ${value.trim()}`);
+  } else {
+    execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
+    assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  }
   await sw.uncheck();
   await settled();
-  assert(!fs.existsSync(loginPlist), "LaunchAgent not removed");
+  assert(!loginItemThere(), "login item not removed");
   await sw.check(); // left on: Reset must turn it off
   await settled();
 });
+if (windows) {
+  await check("settings: open at login shows that Windows has it turned off", async () => {
+    // What Task Manager writes when the person turns the entry off.
+    reg("add", APPROVED, "/v", RUN_VALUE, "/t", "REG_BINARY", "/d", "030000000000000000000000", "/f");
+    const sw = toggle(ON.login);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ timeout: 5000 });
+    assert(!(await sw.isChecked()), "the switch is on");
+    assert(await sw.isDisabled(), "the switch is not disabled");
+    reg("delete", APPROVED, "/v", RUN_VALUE, "/f");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ state: "detached", timeout: 5000 });
+    assert(await sw.isChecked(), "the switch did not come back");
+  });
+}
 await check("settings: hiding from screen sharing is off, and the switch reaches the windows", async () => {
   // The bridge has no windows. It queues the request that the app sends to its windows.
   const asked = async () => (await bridgeEvents()).filter((e) => e.event === "__screen-share-refresh").map((e) => e.payload);
@@ -1356,36 +1421,62 @@ await check("settings: the calendar has its own page, and the switch works witho
   await calendar.click();
   await settingsPage().getByText("Add a calendar", { exact: true }).waitFor({ state: "detached" });
 });
-await macOnly("settings: call suggestions follow the switch", async () => {
-  // A stand-in process for a call app. (A copy of /bin/sleep is killed by macOS; a symlink
-  // keeps its own name in `ps`.) It has a name that only the sandbox config lists. With
-  // Zoom's name, a Margin that the owner has open sees it too, and tells them that Zoom
-  // looks active.
-  const callApp = "margin-e2e-call";
-  const zoom = path.join(base, "bin", callApp);
-  fs.mkdirSync(path.dirname(zoom), { recursive: true });
-  fs.rmSync(zoom, { force: true });
-  fs.symlinkSync("/bin/sleep", zoom);
+// A stand-in for a call app, with a name that only the sandbox config lists. With Zoom's
+// name, a Margin that the owner has open sees it too, and tells them that Zoom looks
+// active.
+const callApp = "margin-e2e-call";
+const callProgram = path.join(base, "bin", windows ? `${callApp}.exe` : callApp);
+// Windows finds it by its open microphone. macOS reads it from the list, by its file name.
+const startCallApp = () => {
+  if (!windows) {
+    inCall(callProgram);
+    return { kill: noCall };
+  }
+  const fake = spawn(callProgram, ["300"], { stdio: "ignore" });
+  procs.push(fake);
+  return fake;
+};
+const noMicrophone = windows && JSON.parse(dev("calls")).microphones === 0;
+const callCheck = noMicrophone
+  ? async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name} (no microphone)`);
+    }
+  : check;
+await callCheck("settings: call suggestions follow the switch", async () => {
+  fs.mkdirSync(path.dirname(callProgram), { recursive: true });
+  fs.rmSync(callProgram, { force: true });
+  if (windows) compileStandIn(callProgram, "mic-user.rs");
   await goSection("Recording");
   await toggle(/Suggest recording when a call starts/).uncheck();
   await settled();
   assert(inSection("call_detection", "enabled = false"), "call_detection.enabled not false");
   await closeSettings();
   const cfgPath = path.join(marginHome, "config.toml");
-  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${callApp}"]`);
-  assert(withApp.includes(`apps = ["${callApp}"]`), "no call_detection.apps line in the config");
+  const listed = path.basename(callProgram);
+  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${listed}"]`);
+  assert(withApp.includes(`apps = ["${listed}"]`), "no call_detection.apps line in the config");
   fs.writeFileSync(cfgPath, withApp);
-  const fake = spawn(zoom, ["300"], { stdio: "ignore" });
-  procs.push(fake);
-  await page.waitForTimeout(17000); // the detector polls every 15 s
+  const fake = startCallApp();
+  await page.waitForTimeout(12000); // the call detector looks every 5 s
   assert((await page.locator(".call-banner").count()) === 0, "banner shown while switched off");
   await openSettings("Recording");
   await toggle(/Suggest recording when a call starts/).check();
   await settled();
   await closeSettings();
-  await page.locator(".call-banner", { hasText: `${callApp} looks active` }).waitFor({ timeout: 20000 });
+  const banner = page.locator(".call-banner", { hasText: `${callApp} looks active` });
+  await banner.waitFor({ timeout: 20000 });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  await page.waitForTimeout(12000);
+  assert((await banner.count()) === 0, "the same call is offered again after Dismiss");
   fake.kill();
-  await page.locator(".call-banner").getByRole("button", { name: "Dismiss" }).click();
+});
+await macOnly("settings: a browser with the microphone is not called a call", async () => {
+  inCall("com.google.Chrome.helper");
+  const banner = page.locator(".call-banner", { hasText: "Your browser is using the microphone." });
+  await banner.waitFor({ timeout: 20000 });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  noCall();
 });
 if (summaries === "fake-ollama") {
   missing = noFollowUp;
@@ -1701,7 +1792,7 @@ const eventSince = async (name, since, timeout = 10000) => {
   }
 };
 
-await macOnly("settings: the recording chip is on by default and is saved", async () => {
+await check("settings: the recording chip is on by default and is saved", async () => {
   await openSettings("Recording");
   const sw = toggle(/Show the recording chip/);
   assert(await sw.isChecked(), "the recording chip is not on by default");
@@ -1714,7 +1805,7 @@ await macOnly("settings: the recording chip is on by default and is saved", asyn
   assert(prefs().no_recording_chip === false, `switch on not saved: ${JSON.stringify(prefs())}`);
   await closeSettings();
 });
-await macOnly("chip: draws the time, the level and silence from the recorder events", async () => {
+await check("chip: draws the time, the level and silence from the recorder events", async () => {
   const c = await openChip();
   assert(await c.locator(".chip.off").count(), "the chip shows with no recording");
   const emit = (event, payload) => c.evaluate(([e, p]) => window.__E2E__.emit(e, p), [event, payload]);
@@ -1795,7 +1886,7 @@ await macOnly("chip: draws the time, the level and silence from the recorder eve
 });
 // The chip follows a real (simulated) recording.
 if (simulate) {
-await macOnly("chip: Start hides the window, and the live view can shrink to the chip", async () => {
+await check("chip: Start hides the window, and the live view can shrink to the chip", async () => {
   const since = await latestSeq();
   await page.keyboard.press(`${ON.mod}+Shift+I`);
   await page.locator(".page-live").waitFor({ timeout: 10000 });
@@ -1805,7 +1896,7 @@ await macOnly("chip: Start hides the window, and the live view can shrink to the
   await eventSince("shrink-to-chip", again);
 });
 let chip = null;
-await macOnly("chip: follows the recording, and Notes brings back the live notes", async () => {
+await check("chip: follows the recording, and Notes brings back the live notes", async () => {
   chip = await openChip();
   await chip.locator(".chip:not(.off)").waitFor({ timeout: 5000 });
   const t0 = await chip.locator(".time").innerText();
@@ -1826,7 +1917,7 @@ await macOnly("chip: follows the recording, and Notes brings back the live notes
   await page.keyboard.type("\nthe last line"); // Return continues the list with "- "
   await page.waitForTimeout(800); // the live view saves the draft after 350 ms
 });
-await macOnly("chip: Stop needs two clicks, says Saving, and keeps the notes", async () => {
+await check("chip: Stop needs two clicks, says Saving, and keeps the notes", async () => {
   const stopBtn = () => chip.getByRole("button", { name: /stop recording/i });
   await audioRecorded();
   await chip.locator(".face").hover();
@@ -1963,7 +2054,7 @@ await check("reset keeps meetings and models, then runs setup again", async () =
   assert(!fs.existsSync(path.join(marginHome, "config.toml")), "config not removed");
   assert(!fs.existsSync(path.join(marginHome, "prefs.json")), "prefs not removed");
   assert(fs.existsSync(path.join(marginHome, "state/models")), "models removed");
-  assert(!fs.existsSync(loginPlist), "open at login not turned off");
+  assert(!loginItemThere(), "open at login not turned off");
   assert(meetingFiles().length === before, `meetings changed: ${before} -> ${meetingFiles().length}`);
 });
 await check("reset also clears Ask history", async () => {
