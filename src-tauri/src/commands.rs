@@ -276,8 +276,18 @@ pub mod ops {
         calendar::settings::replace_link(calendar::net::Wire::of_the_app(), &id, &link)
     }
 
-    pub fn remove_calendar_source(id: String) -> Res<calendar::settings::View> {
-        calendar::settings::remove(&id)
+    pub fn remove_calendar_source(id: String) -> Res<calendar::settings::Removed> {
+        calendar::settings::remove(calendar::net::Wire::of_the_app(), &id)
+    }
+
+    /// Waits until the person is done in the browser. `again` is the id of a source.
+    pub fn google_sign_in(again: Option<String>) -> Res<calendar::settings::View> {
+        calendar::settings::sign_in(again.as_deref(), crate::calendar_watch::open_url)
+    }
+
+    pub fn cancel_sign_in() -> Res<()> {
+        calendar::google::cancel();
+        Ok(())
     }
 
     pub fn set_calendar(source: String, calendar: String, on: bool, folder: calendar::sources::Choice) -> Res<calendar::settings::View> {
@@ -775,6 +785,9 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "add_calendar_link" => out(ops::add_calendar_link(arg(a, "link")?, arg(a, "name")?)),
         "replace_calendar_link" => out(ops::replace_calendar_link(arg(a, "id")?, arg(a, "link")?)),
         "remove_calendar_source" => out(ops::remove_calendar_source(arg(a, "id")?)),
+        // The bridge opens no browser. The test does what the person does, at a stand-in.
+        "google_sign_in" => out(calendar::settings::sign_in(arg::<Option<String>>(a, "again")?.as_deref(), |url| crate::events::emit("open-url", url))),
+        "cancel_sign_in" => out(ops::cancel_sign_in()),
         "set_calendar" => out(ops::set_calendar(arg(a, "source")?, arg(a, "calendar")?, arg(a, "on")?, arg(a, "folder")?)),
         "recorder_view" => out(ops::recorder_view()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
@@ -875,7 +888,9 @@ pub mod tauri_cmds {
     cmd!(set_calendar_on(on: bool) -> calendar::settings::View);
     cmd!(add_calendar_link(link: String, name: String) -> calendar::settings::View);
     cmd!(replace_calendar_link(id: String, link: String) -> calendar::settings::View);
-    cmd!(remove_calendar_source(id: String) -> calendar::settings::View);
+    cmd!(remove_calendar_source(id: String) -> calendar::settings::Removed);
+    cmd!(google_sign_in(again: Option<String>) -> calendar::settings::View);
+    cmd!(cancel_sign_in() -> ());
     cmd!(set_calendar(source: String, calendar: String, on: bool, folder: crate::calendar::sources::Choice) -> crate::calendar::settings::View);
     cmd!(settings_options() -> ops::SettingsOptions);
     cmd!(save_app_prefs(prefs: prefs::AppPrefs) -> prefs::AppPrefs);

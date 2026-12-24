@@ -5,7 +5,7 @@ use super::net::Wire;
 use super::refresh::{self, Problem};
 use super::secrets::{self, Secret};
 use super::sources::{self, Calendar, Choice, Kind, Source, Sources, SYSTEM};
-use super::{clean, system};
+use super::{clean, google, system};
 use crate::calendar_access::Access;
 use serde::Serialize;
 use std::sync::Mutex;
@@ -16,6 +16,10 @@ pub struct View {
     pub on: bool,
     /// This computer has calendars of its own that Margin can read.
     pub has_system: bool,
+    /// This build can sign in to Google.
+    pub google: bool,
+    /// Google has not checked the app yet, so its warning page shows.
+    pub google_warns: bool,
     pub sources: Vec<SourceView>,
 }
 
@@ -32,6 +36,8 @@ pub struct SourceView {
     pub problem: Option<&'static str>,
     /// The person must do something. Else Margin tries again itself.
     pub ended: bool,
+    /// What helps: "allow", "paste" a new link, or "sign-in".
+    pub fix: Option<&'static str>,
     pub calendars: Vec<Calendar>,
 }
 
@@ -43,7 +49,14 @@ pub fn view() -> View {
     let shown = |s: &Source| {
         let cache = refresh::cache(&s.id);
         let no_access = s.kind == Kind::System && s.on && *NO_ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = no_access || cache.problem.is_some_and(|p| !matches!(p, Problem::Offline | Problem::Busy));
         SourceView {
+            fix: ended.then_some(match s.kind {
+                Kind::System => "allow",
+                Kind::Link => "paste",
+                Kind::Google => "sign-in",
+            }),
+            ended,
             id: s.id.clone(),
             kind: s.kind,
             provider: s.provider.clone(),
@@ -51,11 +64,10 @@ pub fn view() -> View {
             on: s.on,
             updated: cache.updated,
             problem: if no_access { Access::Denied.message() } else { cache.problem.map(Problem::text) },
-            ended: no_access || cache.problem.is_some_and(|p| !matches!(p, Problem::Offline | Problem::Busy)),
             calendars: s.calendars.clone(),
         }
     };
-    View { on: sources.on, has_system: cfg!(target_os = "macos"), sources: sources.sources.iter().map(shown).collect() }
+    View { on: sources.on, has_system: cfg!(target_os = "macos"), google: google::client().is_some(), google_warns: !google::is_checked(), sources: sources.sources.iter().map(shown).collect() }
 }
 
 /// Settings opened: ask every provider, and list the calendars of the Mac again.
@@ -136,8 +148,15 @@ pub fn set_calendar(source: &str, calendar: &str, on: bool, folder: Choice) -> R
     }
     sources::edit(|s| {
         let c = s.get_mut(source)?.calendars.iter_mut().find(|c| c.id == calendar).ok_or("That calendar is gone.")?;
+        let newly_on = on && !c.on;
         (c.on, c.folder) = (on, folder);
-        Ok(())
+        Ok(newly_on)
+    })
+    .map(|newly_on| {
+        // Margin asks an account only for the calendars with a tick.
+        if newly_on && source != SYSTEM {
+            refresh::soon();
+        }
     })?;
     Ok(view())
 }
@@ -243,7 +262,7 @@ fn links(sources: &Sources) -> impl Iterator<Item = (&str, Secret)> {
 }
 
 /// Ids are random, so a new source never gets the events or the link of an old one.
-fn new_id(sources: &Sources) -> String {
+pub fn new_id(sources: &Sources) -> String {
     loop {
         let id = format!("c{:016x}", super::random());
         if sources.get(&id).is_none() {
@@ -252,28 +271,65 @@ fn new_id(sources: &Sources) -> String {
     }
 }
 
-/// Take a source out: the link first, so it is gone also when a later step fails.
-pub fn remove(id: &str) -> Result<View, String> {
+/// What a removal answers.
+#[derive(Debug, Serialize)]
+pub struct Removed {
+    pub view: View,
+    /// What the person still has to do.
+    pub note: Option<&'static str>,
+}
+
+/// Take a source out: the link or the key first, so it is gone also when a later step fails.
+/// An account also gives its access back to Google.
+pub fn remove(wire: Wire, id: &str) -> Result<Removed, String> {
     if id == SYSTEM {
         return Err("Switch the calendars of this Mac off instead.".into());
     }
-    secrets::forget(id).map_err(|_| if cfg!(windows) { "Margin could not delete the link from the Credential Manager. Try again." } else { "Margin could not delete the link from the Keychain. Try again." })?;
+    let account = sources::load().get(id).is_some_and(|s| s.kind == Kind::Google);
+    let key = secrets::load(id).ok();
+    let not_gone = if cfg!(windows) { "Margin could not delete this from the Credential Manager. Try again." } else { "Margin could not delete this from the Keychain. Try again." };
+    secrets::forget(id).map_err(|_| not_gone)?;
+    google::forget_access(id);
     sources::edit(|s| {
         s.sources.retain(|s| s.id != id);
         Ok(())
     })?;
     refresh::forget(id);
-    Ok(view())
+    let heard = !account || key.is_none_or(|key| google::revoke(wire, &key));
+    let note = (!heard).then_some("Margin removed the account here, but could not tell Google. Remove Margin at myaccount.google.com/connections too.");
+    Ok(Removed { view: view(), note })
 }
 
-/// Reset: the links, the events and the settings.
+/// Sign in to Google. `again` is the id of the source to repair. It waits for the browser.
+pub fn sign_in(again: Option<&str>, open: impl FnOnce(&str)) -> Result<View, String> {
+    if !sources::load().on {
+        return Err("Switch on Start notes from my calendar first.".into());
+    }
+    let client = google::client().ok_or("This version of Margin cannot sign in to Google. Add a calendar link instead.")?;
+    match google::sign_in_of_the_app(&client, again, open) {
+        // Cancel is not an error.
+        Ok(()) | Err(google::Refusal::Cancelled) => Ok(view()),
+        Err(why) => Err(why.text()),
+    }
+}
+
+/// Reset: the links, the accounts, the events and the settings.
 pub fn reset() {
+    google::cancel();
+    let accounts = sources::load().sources.into_iter().filter(|s| s.kind == Kind::Google);
+    let keys: Vec<(String, Secret)> = accounts.filter_map(|s| Some((s.id.clone(), secrets::load(&s.id).ok()?))).collect();
     if secrets::forget_all().is_err() {
         tracing::error!("Reset could not delete a calendar link from the store of the system");
     }
     // The file goes first. An answer that comes now finds no source and is not saved.
     sources::delete_file();
     refresh::forget_all();
+    for (id, key) in keys {
+        google::forget_access(&id);
+        if !google::revoke(Wire::of_the_app(), &key) {
+            tracing::warn!("Reset could not give the access to a calendar account back");
+        }
+    }
 }
 
 #[cfg(test)]

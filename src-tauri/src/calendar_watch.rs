@@ -133,7 +133,7 @@ fn start_with<T>(title: &str, link: Option<&str>, record: impl FnOnce(Option<Str
 }
 
 /// The system opens the URL. No shell reads it.
-fn open_url(url: &str) {
+pub fn open_url(url: &str) {
     #[cfg(target_os = "macos")]
     let opened = std::process::Command::new("/usr/bin/open").arg(url).status().map(|_| ());
     #[cfg(windows)]
@@ -141,7 +141,7 @@ fn open_url(url: &str) {
     #[cfg(not(any(target_os = "macos", windows)))]
     let opened: std::io::Result<()> = Err(std::io::Error::other(format!("no browser for {} characters", url.len())));
     if let Err(error) = opened {
-        tracing::warn!(%error, "could not open the event's call link");
+        tracing::warn!(%error, "could not open a link in the browser");
     }
 }
 

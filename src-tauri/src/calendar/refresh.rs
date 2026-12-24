@@ -9,11 +9,11 @@
 use super::ics::{self, Zone};
 use super::net::{self, Ask, Wire};
 use super::secrets::{self, Secret};
-use super::sources::{self, Kind, Source};
-use super::{CalendarId, Event};
+use super::sources::{self, Calendar, Kind, Source};
+use super::{google, CalendarId, Event};
 use crate::events as app_events;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
@@ -41,14 +41,18 @@ pub enum Problem {
     NotACalendar,
     Address,
     TooLarge,
-    /// The Keychain or the Credential Manager does not give the link.
+    /// The Keychain or the Credential Manager does not give the link or the key.
     Locked,
+    /// An account gives no access any more.
+    SignIn,
+    /// The company of the account does not allow the app.
+    Blocked,
 }
 
 impl Problem {
     /// The provider said something final. A new try gives the same answer.
     fn ended(self) -> bool {
-        matches!(self, Problem::Gone | Problem::NotACalendar | Problem::Address | Problem::TooLarge)
+        matches!(self, Problem::Gone | Problem::NotACalendar | Problem::Address | Problem::TooLarge | Problem::SignIn | Problem::Blocked)
     }
 
     pub fn text(self) -> &'static str {
@@ -57,8 +61,10 @@ impl Problem {
             Problem::Gone | Problem::NotACalendar => "This link no longer works. Copy it again from your calendar.",
             Problem::Address => "This link leads to an address that Margin does not open. Copy it again from your calendar.",
             Problem::TooLarge => "This calendar is too large for Margin.",
-            Problem::Locked if cfg!(windows) => "Margin cannot read this link from the Credential Manager. Paste it again.",
-            Problem::Locked => "Margin cannot read this link from the Keychain. Paste it again.",
+            Problem::Locked if cfg!(windows) => "Margin cannot open this calendar, because the Credential Manager does not answer.",
+            Problem::Locked => "Margin cannot open this calendar, because the Keychain is locked or said no.",
+            Problem::SignIn => "Margin has no access to this account any more. Sign in again.",
+            Problem::Blocked => "Your company does not allow this app. Ask your admin, or add a calendar link.",
         }
     }
 }
@@ -71,20 +77,22 @@ pub struct Cache {
     pub updated: Option<i64>,
     pub problem: Option<Problem>,
     /// Errors since the last good answer.
-    failures: u32,
+    pub failures: u32,
     /// The notification about this problem went out.
-    told: bool,
+    pub told: bool,
     /// The first day of `events`. On another day the file is read again.
-    first_day: i64,
-    etag: Option<String>,
-    modified: Option<String>,
-    digest: String,
+    pub first_day: i64,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+    pub digest: String,
+    /// For an account: the mark of each calendar, for "nothing changed".
+    pub marks: BTreeMap<String, String>,
     pub events: Vec<Event>,
 }
 
 /// Yesterday, today and the next 7 days. Yesterday, because a meeting that ran past midnight
 /// still needs its event.
-fn days(now: i64) -> Range<i64> {
+pub fn days(now: i64) -> Range<i64> {
     let first = now - now.rem_euclid(DAY) - DAY;
     first..first + 9 * DAY
 }
@@ -155,12 +163,14 @@ pub fn stored_events(sources: &sources::Sources) -> Vec<Event> {
 #[derive(Debug, PartialEq)]
 pub struct Fresh {
     pub cache: Cache,
-    /// The name of the calendar. None when nothing changed.
+    /// The name of the calendar behind a link. None when nothing changed.
     pub name: Option<String>,
+    /// The calendars of an account, with the ticks and folders of the person.
+    pub calendars: Option<Vec<Calendar>>,
 }
 
 /// Why there is none, and how many seconds the provider asks to wait.
-type Failed = (Problem, Option<u64>);
+pub type Failed = (Problem, Option<u64>);
 
 /// Ask for the file behind a link. `old` is what Margin has from the last time.
 pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> Result<Fresh, Failed> {
@@ -179,7 +189,7 @@ pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> R
     })?;
     match reply.status {
         200 => {}
-        304 if same_day => return Ok(Fresh { cache: Cache { updated: Some(now), problem: None, failures: 0, told: false, ..old.clone() }, name: None }),
+        304 if same_day => return Ok(Fresh { cache: Cache { updated: Some(now), problem: None, failures: 0, told: false, ..old.clone() }, name: None, calendars: None }),
         429 | 500..=599 => return Err((Problem::Busy, reply.retry_after)),
         _ => return Err((Problem::Gone, None)),
     }
@@ -193,7 +203,7 @@ pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> R
         ..Cache::default()
     };
     if same_day && digest == old.digest {
-        return Ok(Fresh { cache: Cache { events: old.events.clone(), ..known }, name: None });
+        return Ok(Fresh { cache: Cache { events: old.events.clone(), ..known }, name: None, calendars: None });
     }
     let feed = ics::read(&reply.body, days, owner_of(link).as_deref(), &Zone::System).map_err(|_| (Problem::NotACalendar, None))?;
     if feed.broken > 0 {
@@ -202,7 +212,7 @@ pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> R
     let calendar = CalendarId { source: id.into(), calendar: LINK_CALENDAR.into() };
     let events = feed.events.into_iter().map(|e| without_link(Event { calendars: vec![calendar.clone()], ..e }, link)).collect();
     let name = Some(feed.name.filter(|n| !shows_link(n, link)).unwrap_or_default());
-    Ok(Fresh { cache: Cache { events, ..known }, name })
+    Ok(Fresh { cache: Cache { events, ..known }, name, calendars: None })
 }
 
 /// The id of the one calendar that a link has.
@@ -299,7 +309,15 @@ fn ask(wire: Wire, source: &Source, at: i64) {
             Ok(link) => ask_link(wire, &source.id, &link, &old, at),
             Err(_) => Err((Problem::Locked, None)),
         },
+        Kind::Google => match google::client() {
+            Some(client) => google::ask_account(wire, &client, source, &old, at),
+            // A build with no client id. The events that are here still count.
+            None => Err((Problem::Busy, None)),
+        },
     };
+    if let Ok(Fresh { calendars: Some(now), .. }) = &answer {
+        let _ = sources::edit(|s| Ok(s.get_mut(&source.id)?.update_calendars(now.clone())));
+    }
     let (new, wait, news) = settle(old.clone(), answer);
     due().insert(source.id.clone(), at + wait);
     if let Some(problem) = new.problem {
@@ -308,7 +326,7 @@ fn ask(wire: Wire, source: &Source, at: i64) {
     store(&source.id, &new);
     if news {
         app_events::notify(app_events::Notice {
-            title: "A calendar link stopped working".into(),
+            title: if source.kind == Kind::Google { "Sign in to Google again" } else { "A calendar link stopped working" }.into(),
             body: format!("Margin gets no new meetings from “{}”. Look at Calendar in Settings.", source.label),
             meeting: None,
             call_app: None,
@@ -319,14 +337,23 @@ fn ask(wire: Wire, source: &Source, at: i64) {
     super::changed();
 }
 
+/// Ask one source now, on this thread: an account that just signed in.
+pub fn ask_now(wire: Wire, id: &str) {
+    if let Some(source) = sources::load().get(id) {
+        ask(wire, source, now());
+    }
+}
+
 /// What to keep after an answer, how long to wait, and whether to tell the person. The person
-/// hears about a link that ended once, after the second try: one wrong answer is no news.
+/// hears once that a source ended. For a link that is after the second try, because one wrong
+/// answer is no news. An account that ended says so clearly.
 fn settle(old: Cache, answer: Result<Fresh, Failed>) -> (Cache, i64, bool) {
     match answer {
         Ok(fresh) => (fresh.cache, wait_after(0, None), false),
         Err((problem, asked)) => {
             let failures = old.failures + 1;
-            let news = problem.ended() && failures >= 2 && !old.told;
+            let sure = failures >= 2 || matches!(problem, Problem::SignIn | Problem::Blocked);
+            let news = problem.ended() && sure && !old.told;
             // The events stay. They are still right for some days.
             let cache = Cache { problem: Some(problem), failures, told: old.told || news, ..old };
             (cache, wait_after(failures, asked), news)

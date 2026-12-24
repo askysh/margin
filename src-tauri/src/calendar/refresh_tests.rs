@@ -91,9 +91,16 @@ fn a_link_that_ends_is_told_once_and_its_events_stay() {
     let (third, _, news) = settle(read, Err((Problem::NotACalendar, None)));
     assert!(!news && third.updated == Some(NOW));
     // It works again, and ends again: that is news.
-    let (well, _, _) = settle(third, Ok(Fresh { cache: Cache { updated: Some(NOW), ..Cache::default() }, name: None }));
+    let (well, _, _) = settle(third, Ok(Fresh { cache: Cache { updated: Some(NOW), ..Cache::default() }, name: None, calendars: None }));
     let (again, _, _) = settle(well, Err((Problem::Gone, None)));
     assert!(settle(again, Err((Problem::Gone, None))).2);
+}
+
+#[test]
+fn an_account_that_ended_is_told_at_once_and_once() {
+    let (first, _, news) = settle(Cache::default(), Err((Problem::SignIn, None)));
+    assert!(news);
+    assert!(!settle(first, Err((Problem::SignIn, None))).2);
 }
 
 #[test]

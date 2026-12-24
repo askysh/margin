@@ -233,6 +233,8 @@ fn main() {
             commands::tauri_cmds::replace_calendar_link,
             commands::tauri_cmds::remove_calendar_source,
             commands::tauri_cmds::set_calendar,
+            commands::tauri_cmds::google_sign_in,
+            commands::tauri_cmds::cancel_sign_in,
             chip::chip_hello,
             chip::chip_width,
             chip::chip_drag_start,

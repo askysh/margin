@@ -17,6 +17,8 @@ pub enum Kind {
     System,
     /// A private calendar link.
     Link,
+    /// A Google account that signed in. Its label is the address of the account.
+    Google,
 }
 
 /// "Put meetings in", for one calendar.
