@@ -285,6 +285,36 @@ unsafe fn trim_context_menu(
     Ok(())
 }
 
+// ---------------------------------------------------------------- locked files
+
+/// `count` bytes of `file` from `offset`, through a mapped view (growing.rs). They must be
+/// inside the file, and nobody may make the file shorter meanwhile.
+pub fn read_mapped(file: &std::fs::File, offset: u64, count: usize) -> std::io::Result<Vec<u8>> {
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
+    /// A view starts on a multiple of this (the allocation granularity of Windows).
+    const UNIT: u64 = 64 * 1024;
+    let start = offset / UNIT * UNIT;
+    let skip = (offset - start) as usize;
+    // SAFETY: the handles and the view are checked, and released once. The view holds
+    // `skip + count` bytes, and the copy ends before it is released.
+    unsafe {
+        let mapping = CreateFileMappingW(file.as_raw_handle() as HANDLE, std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null());
+        if mapping.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, (start >> 32) as u32, start as u32, skip + count);
+        let result = if view.Value.is_null() {
+            Err(std::io::Error::last_os_error())
+        } else {
+            let bytes = std::slice::from_raw_parts((view.Value as *const u8).add(skip), count).to_vec();
+            UnmapViewOfFile(view);
+            Ok(bytes)
+        };
+        CloseHandle(mapping);
+        result
+    }
+}
+
 // ---------------------------------------------------------------- the registry
 
 fn reg_string(root: HKEY, key: &str, value: &str) -> Option<String> {

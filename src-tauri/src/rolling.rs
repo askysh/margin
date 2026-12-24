@@ -47,6 +47,7 @@
 //! `margin --dev rolling <wav> [segment-secs] [out.md]` is the research prototype that
 //! measured this design. It is kept below `Session`.
 
+use crate::growing::Growing;
 use crate::{corecfg, events, piece_cut, prefs};
 use minutes_core::config::Config;
 use minutes_core::transcribe::DecodeHints;
@@ -687,11 +688,10 @@ impl Tail {
 
     /// Counts the samples in the file, and fills `window` up to `cap` samples.
     fn sync(&mut self, cap: usize) {
-        use std::io::{Read, Seek, SeekFrom};
         if self.unusable {
             return;
         }
-        let Ok(mut file) = std::fs::File::open(&self.path) else { return };
+        let Ok(mut file) = Growing::open(&self.path) else { return };
         if self.data_at.is_none() {
             match wav_data_offset(&mut file) {
                 Ok(Some(at)) => self.data_at = Some(at),
@@ -704,17 +704,13 @@ impl Tail {
             }
         }
         let data_at = self.data_at.unwrap_or(0);
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        self.on_disk = len.saturating_sub(data_at) / 2;
+        self.on_disk = file.len().saturating_sub(data_at) / 2;
         let have_end = self.next_start + self.window.len() as u64;
         let want_end = self.on_disk.min(self.next_start + cap as u64);
-        if want_end <= have_end || file.seek(SeekFrom::Start(data_at + have_end * 2)).is_err() {
+        if want_end <= have_end {
             return;
         }
-        let mut buf = vec![0u8; ((want_end - have_end) * 2) as usize];
-        if file.read_exact(&mut buf).is_err() {
-            return;
-        }
+        let Ok(buf) = file.read(data_at + have_end * 2, ((want_end - have_end) * 2) as usize) else { return };
         self.window.extend(buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
     }
 
@@ -744,23 +740,20 @@ impl Tail {
     /// Samples `[start, end)` of the source, read again from its file, in the same
     /// canonical form as `window`.
     fn read_range(&self, start: u64, end: u64) -> Result<Vec<f32>, String> {
-        use std::io::{Read, Seek, SeekFrom};
         let data_at = self.data_at.ok_or("the file has no sample data yet")?;
-        let mut file = std::fs::File::open(&self.path).map_err(|e| e.to_string())?;
-        file.seek(SeekFrom::Start(data_at + start * 2)).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; ((end - start) * 2) as usize];
-        file.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        let bytes = ((end - start) * 2) as usize;
+        let buf = Growing::open(&self.path).and_then(|mut file| file.read(data_at + start * 2, bytes)).map_err(|e| e.to_string())?;
+        if buf.len() < bytes {
+            return Err("the file ends before the piece".into());
+        }
         Ok(buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
     }
 }
 
 /// The offset of the sample data, `Ok(None)` while the header is incomplete, or an error
 /// when the file is not 16 kHz mono 16-bit PCM.
-fn wav_data_offset(file: &mut std::fs::File) -> Result<Option<u64>, String> {
-    use std::io::Read;
-    let mut header = [0u8; 512];
-    let n = file.read(&mut header).map_err(|e| e.to_string())?;
-    let header = &header[..n];
+fn wav_data_offset(file: &mut Growing) -> Result<Option<u64>, String> {
+    let header = file.read(0, 512).map_err(|e| e.to_string())?;
     let Some(fmt) = header.windows(4).position(|w| w == b"fmt ") else { return Ok(None) };
     let Some(data) = header.windows(4).position(|w| w == b"data") else { return Ok(None) };
     let field = |at: usize, len: usize| header.get(fmt + 8 + at..fmt + 8 + at + len);

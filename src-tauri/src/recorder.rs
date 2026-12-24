@@ -11,6 +11,7 @@
 //! from the job's title, so the two must be the same. Without pieces, the job gets the
 //! title at Stop. The recorder passes each title change to the rolling session.
 
+use crate::growing::Growing;
 use crate::{capturewatch, corecfg, events, paths, processing};
 use chrono::{DateTime, Local};
 use minutes_core::capture::{self, RecordingIntent, RecordingStartedContext};
@@ -852,23 +853,17 @@ fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64) -> Option<&'
 /// the `data` chunk id. `duration_ms` is held between 200 ms and 30 s. `None` when less than
 /// 100 ms is there.
 fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<Vec<f32>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let mut header = [0u8; 256];
-    let n = file.read(&mut header).ok()?;
-    let data_at = header[..n].windows(4).position(|w| w == b"data")? as u64 + 8;
-    let total_ms = len.saturating_sub(data_at) / 32;
+    let mut file = Growing::open(path).ok()?;
+    let data_at = file.read(0, 256).ok()?.windows(4).position(|w| w == b"data")? as u64 + 8;
+    let total_ms = file.len().saturating_sub(data_at) / 32;
     let end_ms = total_ms.saturating_sub(lag_ms);
     let start_ms = end_ms.saturating_sub(duration_ms.clamp(200, 30_000));
     let bytes = ((end_ms - start_ms) * 32) as usize;
     if bytes < 3200 {
         return None;
     }
-    file.seek(SeekFrom::Start(data_at + start_ms * 32)).ok()?;
-    let mut buf = vec![0u8; bytes];
-    let read = file.read(&mut buf).ok()?;
-    Some(buf[..read - read % 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+    let buf = file.read(data_at + start_ms * 32, bytes).ok()?;
+    Some(buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
 }
 
 /// RMS of the window that `window_samples_from_end` reads.
