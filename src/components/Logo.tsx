@@ -1,9 +1,9 @@
 import { MARK, MARK_TINY } from "./logoMark";
 
-/** The Margin mark: a sound line in the margin crosses the green rule and turns into
- * handwriting. It is the app icon without its tile, drawn from the same geometry
+/** The Margin mark. The green line is the margin. The stroke is a sound that becomes an M.
+ * It is the app icon without its tile, drawn from the same geometry
  * (scripts/make-icons.swift), and takes its colours from the theme so it suits light and
- * dark. Square, `size` px a side; under 40 px it switches to the simpler small-size mark.
+ * dark. Square, `size` px a side; under 40 px it switches to the menu bar drawing.
  * Decorative: put the name in nearby text. */
 export function Logo({ size = 32 }: { size?: number }) {
   const m = size < 40 ? MARK_TINY : MARK;
