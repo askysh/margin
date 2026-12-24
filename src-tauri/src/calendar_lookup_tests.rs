@@ -86,7 +86,11 @@ impl Sandbox {
 
     /// The rolling thread: the hints of the pieces, and the event for the job.
     fn pieces(&self, title: Option<&str>) -> (String, CalendarEvent) {
-        let result: serde_json::Value = serde_json::from_str(&self.run("pieces", title)).unwrap();
+        self.pieces_of("pieces", title)
+    }
+
+    fn pieces_of(&self, what: &str, title: Option<&str>) -> (String, CalendarEvent) {
+        let result: serde_json::Value = serde_json::from_str(&self.run(what, title)).unwrap();
         (result["hints"].as_str().unwrap().to_string(), serde_json::from_value(result["event"].clone()).unwrap())
     }
 
@@ -133,8 +137,16 @@ fn child() {
     let title = title.as_deref();
     let mut cfg = crate::corecfg::load();
     let result = match what.as_str() {
-        "pieces" => {
-            let lookup = Lookup::new(at, None);
+        "pieces" | "by-hand" => {
+            // A click on Margin's message for the first meeting, or a start by hand.
+            let count = PathBuf::from(std::env::var_os("HOME").unwrap()).join("count");
+            let nearest = || {
+                let _ = std::fs::remove_file(&count);
+                calendar::events_near(at.timestamp()).into_iter().next()
+            };
+            // A busy computer can be slower than the time limit of the helper.
+            let offer = (what == "pieces").then(|| (0..5).find_map(|_| nearest())).flatten();
+            let lookup = Lookup::new(at, offer);
             // The hints are made again when the settings change. The event stays.
             let (first, again) = (lookup.hints(title, &cfg), lookup.hints(title, &cfg));
             assert_eq!((&first.0, &first.1.attendees), (&again.0, &again.1.attendees));
@@ -173,8 +185,9 @@ fn compare(at: DateTime<Local>, cfg: &mut Config) -> String {
         cfg.identity.name = [None, Some("Owner Person".to_string()), Some("Maya Chen".to_string()), Some(" ".to_string())][round % 4].clone();
         cfg.identity.aliases = if round % 5 == 0 { vec!["O. Person".into(), "owner / me".into(), " ".into()] } else { vec![] };
         cfg.identity.emails = vec!["owner@example.net".into()];
-        // Core uses an event only when it shares a word with a typed title.
-        let title = title.filter(|t| t.trim().is_empty() || share_a_word(t, &event.title));
+        // Core's lookup uses an event only when it shares a word with a typed title. The final
+        // pass of a job does not look, so this is only for the comparison.
+        let title = title.filter(|t| t.trim().is_empty() || ["maya", "plan"].iter().any(|w| event.title.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|e| e == *w)));
         std::fs::write(dir.join("job-event"), serde_json::to_string(&event).unwrap()).unwrap();
         let own = hints_of(&event, title, cfg, minutes_core::vocabulary::load().ok());
         let core = hints_of_core(title, at, cfg);
@@ -230,9 +243,6 @@ fn a_calendar_that_changes_during_the_meeting_does_not_change_the_hints() {
         let hints = assert_accepted("event-changed", None, &[&two, later]);
         assert!(hints.contains("Weekly review"), "{hints}");
     }
-    // A recording that started before its event was in the calendar.
-    let hints = assert_accepted("event-only-at-stop", None, &[&[], &two]);
-    assert!(!hints.contains("Weekly review"), "{hints}");
 }
 
 #[test]
@@ -242,15 +252,16 @@ fn two_copies_of_one_event_are_one_event() {
     assert!(hints.contains("Maya Chen") && hints.contains("Sam Patel"), "{hints}");
 }
 
-/// The closest event for a recording with no title, and the one that shares a word for a
-/// recording with a title. A later title never comes here: the job is queued with the title
-/// of the first piece (D96).
+/// A start by hand at the time of a meeting: core gets no title and no person, in the pieces and
+/// in the final pass, with a title and without one.
 #[test]
-fn a_title_chooses_the_event() {
-    let events = [event("Design review", 0, &["Maya Chen"]), event("Hiring", 30, &["Daniel Okafor"])];
-    for (title, name) in [(None, Some("Maya Chen")), (Some("Hiring plan"), Some("Daniel Okafor")), (Some("Lunch"), None)] {
-        let hints = assert_accepted("title", title, &[&events]);
-        assert_eq!(["Maya Chen", "Daniel Okafor"].into_iter().find(|n| hints.contains(n)), name, "{hints}");
+fn a_start_by_hand_gives_core_an_empty_event() {
+    let s = Sandbox::new("by-hand", true, &[&[event("Weekly review", 0, &["Maya Chen"])]]);
+    let (untitled, titled) = (s.pieces_of("by-hand", None), s.pieces_of("by-hand", Some("Weekly plan")));
+    for (title, (hints, event)) in [(None, untitled), (Some("Weekly plan"), titled)] {
+        assert_eq!((event.title.as_str(), event.start.as_str(), event.attendees.len()), ("", "", 0));
+        assert!(!hints.contains("Maya") && !hints.contains("review"), "{hints}");
+        assert_eq!(hints, s.final_pass(title, &event));
     }
 }
 
@@ -273,20 +284,41 @@ fn with_the_calendar_off_nothing_is_read_and_the_job_says_no_event() {
     assert_eq!(hints, s.final_pass(Some("Plan"), &event));
 }
 
-/// The event of an offer is the event of the meeting, whatever else is in the calendar.
+/// The event of an offer is the event of the meeting, whatever else is in the calendar. After a
+/// start by hand, the answer of the user changes the folder and nothing for core.
 #[test]
-fn the_offer_that_the_person_clicked_is_the_event() {
+fn the_offer_or_the_answer_of_the_user_is_the_event() {
     let at = start();
     let one = |title: &str| Event { title: title.into(), start: at.timestamp(), end: at.timestamp() + 1800, people: vec![calendar::Person { name: "Maya Chen".into(), email: "maya@example.com".into() }], ..Event::default() };
     let lookup = Lookup { at, offer: Some(one("Hiring")), answer: OnceLock::from((vec![one("Design review"), one("Hiring")], true)) };
-    let job = lookup.job_event(Some("Another title"));
+    let job = lookup.job_event();
     assert_eq!((job.title.as_str(), job.attendees.as_slice(), job.url.is_none()), ("Hiring", &["Maya Chen".to_string()][..], true));
-    let seen = lookup.seen(&job);
-    assert_eq!((seen.event.unwrap().title.as_str(), seen.offered, seen.others.len()), ("Hiring", true, 1));
-    // By hand: the closest one, and the other one is a doubt for the folder.
+    let seen = lookup.seen(None);
+    assert_eq!((seen.event.unwrap().title.as_str(), seen.chosen, lookup.choices().len()), ("Hiring", true, 0));
+
     let lookup = Lookup { offer: None, ..lookup };
-    let seen = lookup.seen(&lookup.job_event(None));
-    assert_eq!((seen.event.unwrap().title.as_str(), seen.offered, seen.others.len()), ("Design review", false, 1));
+    assert_eq!((lookup.seen(None).event, lookup.seen(None).chosen), (None, false));
+    assert_eq!(lookup.choices().iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Design review", "Hiring"]);
+    let picked = lookup.seen(lookup.choices().first());
+    assert_eq!((picked.event.unwrap().title.as_str(), picked.chosen), ("Design review", true));
+    assert_eq!(lookup.job_event().title, "", "core gets nothing");
+}
+
+/// "Is this Weekly review?" comes only when the answer can be right.
+#[test]
+fn a_question_needs_a_sure_meeting_at_that_time() {
+    let at = start();
+    let one = |title: &str, minutes: i64| Event { title: title.into(), start: at.timestamp() + minutes * 60, end: at.timestamp() + minutes * 60 + 1800, online: true, ..Event::default() };
+    let ask = |events: Vec<Event>, complete| Lookup { at, offer: None, answer: OnceLock::from((events, complete)) }.choices().into_iter().map(|e| e.title).collect::<Vec<_>>();
+    assert_eq!(ask(vec![one("Now", 0)], true), ["Now"]);
+    assert!(ask(vec![one("Now", 0)], false).is_empty(), "a calendar gave no answer");
+    assert_eq!(ask(vec![one("Soon", 10), one("Later", 11), one("Over", -30)], true), ["Soon"]);
+    let waiting = |title: &str| Event { waiting: true, ..one(title, 0) };
+    let free = |title: &str| Event { free: true, ..one(title, 0) };
+    assert!(ask(vec![waiting("Invite"), free("Away")], true).is_empty(), "never the only one");
+    assert_eq!(ask(vec![waiting("Invite"), free("Away"), one("Now", 0)], true), ["Now", "Invite", "Away"]);
+    assert!(ask(vec![Event { online: false, ..one("Focus", 0) }, one("", 0)], true).is_empty(), "a block of time, and a meeting with no name");
+    assert_eq!(ask((0..9).map(|n| one(&n.to_string(), 0)).collect(), true).len(), 3);
 }
 
 /// Core looks up the calendar only when the job has no event, and makes the hints of the

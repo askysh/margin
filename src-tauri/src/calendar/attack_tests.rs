@@ -1,11 +1,11 @@
 //! The second review of D118: attacks on the promises of the calendar. Every server is local and
-//! every feed is made up. A test that fails today is `#[ignore]`d, and the reason names the hole.
-//! Run those with `cargo test calendar::attack_tests -- --ignored`.
+//! every feed is made up. 18 of them failed when the review wrote them. Do not weaken one to make
+//! it pass.
 
 use super::ics::{self, Zone};
 use super::merge::{self, Seen};
 use super::net::tests::{server, text, Server};
-use super::net::{is_public, Limits, Trouble, Wire, FEED};
+use super::net::{is_public, Limits, Trouble, FEED};
 use super::refresh::{self, Cache};
 use super::secrets::{self, Secret};
 use super::sources::{self, Calendar, Choice, Kind, Source, Sources};
@@ -51,7 +51,7 @@ fn two_folders() -> folders::Store {
 }
 
 fn link_source(id: &str, folder: Choice) -> Source {
-    Source { id: id.into(), kind: Kind::Link, provider: "Google".into(), label: id.into(), on: true, calendars: vec![Calendar { id: "0".into(), name: id.into(), on: true, folder }] }
+    Source { id: id.into(), kind: Kind::Link, provider: "Google".into(), label: id.into(), on: true, calendars: vec![Calendar { id: "0".into(), name: id.into(), on: true, folder, gone: None }] }
 }
 
 /// A computer with a work calendar (→ Work) and a home calendar (→ Personal).
@@ -65,11 +65,25 @@ fn work_and_home() -> Sources {
     sources::load()
 }
 
+fn by_hand(now: i64) -> Lookup {
+    Lookup::new(chrono::Local.timestamp_opt(now, 0).unwrap(), None)
+}
+
 /// The folder of a recording that starts by hand, with no title, now: the way of the app from
 /// Start to the folder.
 fn folder_by_hand(sources: &Sources, now: i64) -> Option<String> {
-    let lookup = Lookup::new(chrono::Local.timestamp_opt(now, 0).unwrap(), None);
-    lookup.seen(&lookup.job_event(None)).folder(sources, &two_folders())
+    by_hand(now).seen(None).folder(sources, &two_folders())
+}
+
+/// The meetings that Margin asks about after a start by hand.
+fn asked(now: i64) -> Vec<String> {
+    by_hand(now).choices().into_iter().map(|e| e.title).collect()
+}
+
+/// The folder after a click on Margin's message for the first meeting of now.
+fn folder_by_click(sources: &Sources, now: i64) -> Option<String> {
+    let event = super::events_near(now).remove(0);
+    Lookup::new(chrono::Local.timestamp_opt(now, 0).unwrap(), Some(event)).seen(None).folder(sources, &two_folders())
 }
 
 /// Give a source the answer of its provider.
@@ -89,7 +103,6 @@ fn used_mb() -> u64 {
 
 /// The provider answers slowly. The person clicks Remove in between.
 #[test]
-#[ignore = "fails: replace_link saves the link after Remove, so an entry with no source stays in the Keychain"]
 fn a_link_that_is_replaced_during_remove_does_not_stay_in_the_keychain() {
     sandbox::run("calendar::attack_tests::a_link_that_is_replaced_during_remove_does_not_stay_in_the_keychain", || {
         settings::set_on(true).unwrap();
@@ -97,7 +110,7 @@ fn a_link_that_is_replaced_during_remove_does_not_stay_in_the_keychain() {
         let id = victim.clone();
         let server = server(move |_, r| {
             if let Some(id) = id.lock().unwrap().take() {
-                settings::remove(Wire::default(), &id).unwrap();
+                settings::remove(&id).unwrap();
             }
             r.respond(text(200, &feed(""), &[])).unwrap();
         });
@@ -111,7 +124,6 @@ fn a_link_that_is_replaced_during_remove_does_not_stay_in_the_keychain() {
 
 /// Reset waits for no request that is on its way.
 #[test]
-#[ignore = "fails: add_link saves the link and the source after a Reset"]
 fn a_link_that_is_added_during_reset_does_not_come_back() {
     sandbox::run("calendar::attack_tests::a_link_that_is_added_during_reset_does_not_come_back", || {
         settings::set_on(true).unwrap();
@@ -128,7 +140,6 @@ fn a_link_that_is_added_during_reset_does_not_come_back() {
 /// `without_link` cleans the title, the UID, the names and the link of the call. A server can
 /// put the address in other places too.
 #[test]
-#[ignore = "fails: Last-Modified, the address of a guest and the organizer are saved as they come"]
 fn a_link_is_not_saved_from_the_other_fields_of_an_answer() {
     let now = refresh::now();
     let link = Secret::new("https://calendar.example.com/private-SECRET0123456789/basic.ics");
@@ -142,7 +153,6 @@ fn a_link_is_not_saved_from_the_other_fields_of_an_answer() {
 
 /// The key of an account changes during Remove: Google can send a new one with each answer.
 #[test]
-#[ignore = "fails: access_for saves the new key after Remove, with no source"]
 fn a_new_key_that_comes_during_remove_is_not_kept() {
     sandbox::run("calendar::attack_tests::a_new_key_that_comes_during_remove_is_not_kept", || {
         sources::edit(|s| {
@@ -155,7 +165,7 @@ fn a_new_key_that_comes_during_remove_is_not_kept() {
         let server = server(move |path, r| {
             if path.ends_with("/token") {
                 // The part of Remove before it tells Google.
-                std::thread::spawn(|| settings::remove(Wire { fake: Some("127.0.0.1:9".parse().unwrap()) }, "g").unwrap()).join().unwrap();
+                std::thread::spawn(|| settings::remove("g").unwrap()).join().unwrap();
                 return r.respond(text(200, r#"{"access_token":"SECRET-a","refresh_token":"SECRET-new","expires_in":3599}"#, &[])).unwrap();
             }
             r.respond(text(200, r#"{"items":[]}"#, &[])).unwrap();
@@ -257,7 +267,6 @@ fn the_door_is_closed_soon_after_the_answer() {
 
 /// Google ends every key of the app for the account, so a revoke here also ends the row.
 #[test]
-#[ignore = "fails: a second sign-in with one tick missing revokes the account that already works"]
 fn a_second_sign_in_with_one_tick_missing_does_not_end_the_account() {
     sandbox::run("calendar::attack_tests::a_second_sign_in_with_one_tick_missing_does_not_end_the_account", || {
         settings::set_on(true).unwrap();
@@ -306,7 +315,6 @@ fn a_small_answer_that_unpacks_to_much_is_too_large() {
 /// copies need about 48 GB.
 #[cfg(unix)]
 #[test]
-#[ignore = "fails: a feed of 28 kB takes 600 to 900 MB, because each event copies the changes of its zone"]
 fn a_zone_with_many_changes_does_not_fill_the_memory() {
     sandbox::run("calendar::attack_tests::a_zone_with_many_changes_does_not_fill_the_memory", || {
         let now = refresh::now();
@@ -340,7 +348,6 @@ fn a_zone_with_many_changes_does_not_fill_the_memory() {
 /// `MAX_EVENTS` counts what is in the file, and not what the rules make of it. All of them go to
 /// the disk, and the watcher reads that file every 30 seconds.
 #[test]
-#[ignore = "fails: one event of 200 bytes becomes 10000 events, and a feed can have 5000 of those"]
 fn the_rules_of_a_feed_do_not_make_more_events_than_the_limit() {
     let now = refresh::now();
     let minutes = (0..60).map(|m| m.to_string()).collect::<Vec<_>>().join(",");
@@ -351,7 +358,6 @@ fn the_rules_of_a_feed_do_not_make_more_events_than_the_limit() {
 
 /// A rule with a COUNT starts at its first day, and one that never matches runs to today.
 #[test]
-#[ignore = "fails: a rule with a COUNT that never matches takes 8.5 ms in an optimized build, so 43 s for a feed of 5000"]
 fn rules_that_never_match_do_not_hold_the_feed_back() {
     let now = refresh::now();
     let rule = |n: usize| format!("BEGIN:VEVENT\nUID:{n}\nSUMMARY:S\nDTSTART:00010101T000000Z\nRRULE:FREQ=HOURLY;COUNT=9;BYMONTH=2;BYMONTHDAY=30\nEND:VEVENT\n");
@@ -388,7 +394,6 @@ fn a_file_that_makes_no_sense_gives_no_panic() {
 
 /// The watcher does this every 30 seconds, and a Start does it too.
 #[test]
-#[ignore = "fails in a debug build: merge compares each event with each other one. An optimized build needs 0.2 s, and about 5 s for 5000"]
 fn a_thousand_events_at_one_time_are_merged_quickly() {
     let all: Vec<Event> = (0..1000).map(|n| event(&format!("Meeting number {n}"), 0, "work")).collect();
     let started = Instant::now();
@@ -401,7 +406,6 @@ fn a_thousand_events_at_one_time_are_merged_quickly() {
 
 /// The home calendar has a private meeting now, and Margin cannot read that event.
 #[test]
-#[ignore = "fails: an event that could not be read is no doubt, so a private recording goes to Work"]
 fn an_event_that_could_not_be_read_is_a_doubt() {
     sandbox::run("calendar::attack_tests::an_event_that_could_not_be_read_is_a_doubt", || {
         let (sources, now) = (work_and_home(), refresh::now());
@@ -410,25 +414,29 @@ fn an_event_that_could_not_be_read_is_a_doubt() {
         let large = vevent("Doctor", now, &format!("{GUESTS}DESCRIPTION:{}\n", "x".repeat(300_000)));
         answered("home", "https://a.example.com/h.ics", &feed(&large), now);
         assert_eq!(folder_by_hand(&sources, now), None);
+        // A long description is cut, so the event is there. One with no start is not.
+        assert_eq!(asked(now), ["Doctor", "Standup"]);
+        answered("home", "https://a.example.com/h.ics", &feed("BEGIN:VEVENT\nUID:x\nSUMMARY:Doctor\nEND:VEVENT\n"), now);
+        assert_eq!((folder_by_hand(&sources, now), asked(now), folder_by_click(&sources, now)), (None, vec![], None));
+        answered("home", "https://a.example.com/h.ics", &feed(""), now);
+        assert_eq!((folder_by_hand(&sources, now), asked(now), folder_by_click(&sources, now)), (None, vec!["Standup".to_string()], Some("w".into())));
     });
 }
 
 /// The link of the home calendar ended 6 days ago. Margin knows nothing about the days since.
 #[test]
-#[ignore = "fails: a calendar with a problem counts as complete for 8 days, so a private recording goes to Work"]
 fn a_calendar_that_stopped_answering_days_ago_is_a_doubt() {
     sandbox::run("calendar::attack_tests::a_calendar_that_stopped_answering_days_ago_is_a_doubt", || {
         let (sources, now) = (work_and_home(), refresh::now());
         answered("work", "https://a.example.com/w.ics", &feed(&vevent("Standup", now, GUESTS)), now);
         let old = now - 6 * DAY;
-        refresh::keep("home", &Cache { updated: Some(old), problem: Some(refresh::Problem::Gone), failures: 100, first_day: refresh::days(old).start, ..Cache::default() });
-        assert_eq!(folder_by_hand(&sources, now), None);
+        refresh::keep("home", &Cache { updated: Some(old), problem: Some(refresh::Problem::Gone), failures: 100, first_day: refresh::days(old).start, complete: true, ..Cache::default() });
+        assert_eq!((folder_by_hand(&sources, now), asked(now), folder_by_click(&sources, now)), (None, vec![], None));
     });
 }
 
 /// One calendar of an account answers 404. The others hide that.
 #[test]
-#[ignore = "fails: a calendar of an account that answers 404 is skipped, and the answer still counts as complete"]
 fn a_calendar_of_an_account_that_did_not_answer_is_a_doubt() {
     sandbox::run("calendar::attack_tests::a_calendar_of_an_account_that_did_not_answer_is_a_doubt", || {
         let now = refresh::now();
@@ -443,7 +451,7 @@ fn a_calendar_of_an_account_that_did_not_answer_is_a_doubt() {
             };
             r.respond(text(status, &body, &[])).unwrap();
         });
-        let calendar = |id: &str, folder: &str| Calendar { id: id.into(), name: id.into(), on: true, folder: Choice::Folder(folder.into()) };
+        let calendar = |id: &str, folder: &str| Calendar { id: id.into(), name: id.into(), on: true, folder: Choice::Folder(folder.into()), gone: None };
         sources::edit(|s| {
             s.on = true;
             s.sources = vec![Source { kind: Kind::Google, calendars: vec![calendar("job", "w"), calendar("home", "p")], ..link_source("g", Choice::Invites) }];
@@ -453,21 +461,22 @@ fn a_calendar_of_an_account_that_did_not_answer_is_a_doubt() {
         secrets::save("g", &Secret::new("SECRET-r")).unwrap();
         refresh::ask_now(server.wire, "g");
         assert_eq!(refresh::cache("g").events.len(), 1, "the job calendar answered");
-        assert_eq!(folder_by_hand(&sources::load(), now), None);
+        assert_eq!((folder_by_hand(&sources::load(), now), asked(now), folder_by_click(&sources::load(), now)), (None, vec![], None));
     });
 }
 
 /// A stranger sends an invite, and the provider puts it in the work calendar. Nobody answered it.
 /// The person records a private call by hand at that time.
 #[test]
-#[ignore = "fails: an invite that the person never answered moves a private recording to Work"]
 fn an_invite_from_a_stranger_does_not_choose_the_folder() {
     sandbox::run("calendar::attack_tests::an_invite_from_a_stranger_does_not_choose_the_folder", || {
         let (sources, now) = (work_and_home(), refresh::now());
         let invite = "ORGANIZER:mailto:stranger@example.net\nATTENDEE;PARTSTAT=ACCEPTED:mailto:stranger@example.net\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:maya@example.com\n";
         answered("work", "https://calendar.example.com/ical/maya%40example.com/private-0123456789/basic.ics", &feed(&vevent("Offer", now, invite)), now);
         answered("home", "https://a.example.com/h.ics", &feed(""), now);
-        assert_eq!(folder_by_hand(&sources, now), None);
+        assert_eq!((folder_by_hand(&sources, now), asked(now)), (None, vec![]), "never the only one");
+        answered("home", "https://a.example.com/h.ics", &feed(&vevent("Doctor", now, GUESTS)), now);
+        assert_eq!((folder_by_hand(&sources, now), asked(now)), (None, vec!["Doctor".to_string(), "Offer".to_string()]), "a choice beside a meeting");
     });
 }
 
@@ -482,7 +491,7 @@ fn an_invite_from_a_stranger_beside_a_work_meeting_gives_no_folder() {
     for invite in forged {
         let all = merge::merge(vec![standup.clone(), invite.clone()]);
         for first in &all {
-            assert_eq!(Seen::new(Some(first), false, &all, 60).folder(&sources, &two_folders()), None, "{invite:?}");
+            assert_eq!(Seen::new(Some(first), false, true, 60).folder(&sources, &two_folders()), None, "{invite:?}");
         }
     }
 }
@@ -490,33 +499,30 @@ fn an_invite_from_a_stranger_beside_a_work_meeting_gives_no_folder() {
 /// "A time that shows as free does not count" is for the second meeting. The only event at that
 /// time still decides, also when it is a note of a colleague.
 #[test]
-#[ignore = "fails: an event that shows the time as free chooses the folder when it is the only one"]
 fn an_event_that_shows_as_free_does_not_choose_the_folder() {
     sandbox::run("calendar::attack_tests::an_event_that_shows_as_free_does_not_choose_the_folder", || {
         let (sources, now) = (work_and_home(), refresh::now());
         answered("work", "https://a.example.com/w.ics", &feed(&vevent("Lena is away", now, &format!("{GUESTS}TRANSP:TRANSPARENT\n"))), now);
         answered("home", "https://a.example.com/h.ics", &feed(""), now);
-        assert_eq!(folder_by_hand(&sources, now), None);
+        assert_eq!((folder_by_hand(&sources, now), asked(now)), (None, vec![]));
     });
 }
 
 /// The banner and the notification stay until somebody closes them.
 #[test]
-#[ignore = "fails: a click on an offer from this morning gives the folder of this morning's meeting"]
 fn an_offer_that_is_over_does_not_choose_the_folder() {
     let sources = Sources { on: true, sources: vec![link_source("work", Choice::Folder("w".into()))] };
     let morning = event("Standup", 0, "work");
-    assert_eq!(Seen::new(Some(&morning), true, &[], 5 * 60 * 60).folder(&sources, &two_folders()), None);
+    assert_eq!(Seen::new(Some(&morning), true, true, 5 * 60 * 60).folder(&sources, &two_folders()), None);
 }
 
 /// macOS and Google can answer with an empty or a short list, for example while an account
 /// syncs or signs in again. The next list has the calendar again.
 #[test]
-#[ignore = "fails: a calendar that is missing from one answer loses its tick and its folder, and No folder becomes By who is invited"]
 fn a_calendar_that_was_missing_once_keeps_its_choice() {
     let mut source = link_source("s", Choice::None);
     source.calendars[0].on = false;
-    let listed = vec![Calendar { id: "0".into(), name: "Private".into(), on: true, folder: Choice::default() }];
+    let listed = vec![Calendar { id: "0".into(), name: "Private".into(), on: true, folder: Choice::default(), gone: None }];
     source.update_calendars(vec![]);
     source.update_calendars(listed);
     assert_eq!((source.calendars[0].on, &source.calendars[0].folder), (false, &Choice::None));
@@ -539,12 +545,11 @@ fn text_from_a_feed_is_one_line_and_not_too_long() {
 
 /// A person with no name goes into the meeting file and the hints with the address.
 #[test]
-#[ignore = "fails: an address, a call link and a direction mark are not limited or cleaned"]
 fn an_address_and_a_title_from_a_feed_are_cleaned_too() {
     let now = refresh::now();
     let body = feed(&vevent("x", now, &format!("ATTENDEE:mailto:{}@example.com\n", "a".repeat(100_000))).replace("SUMMARY:x", "SUMMARY:Sync\u{202e}gnp.exe"));
     let e = ics::read(body.as_bytes(), refresh::days(now), None, &Zone::System).unwrap().events.remove(0);
-    let longest = e.names().iter().map(String::len).max().unwrap();
+    let longest = e.names().iter().map(String::len).max().unwrap_or(0);
     assert!(longest <= 320 && !e.title.contains('\u{202e}'), "a name of {longest} letters, title {:?}", e.title);
 }
 
@@ -552,13 +557,12 @@ fn an_address_and_a_title_from_a_feed_are_cleaned_too() {
 
 /// "The events that you do not record never go to Claude."
 #[test]
-#[ignore = "fails: a recording with no title gets the title and the people of a meeting up to 2 hours away"]
 fn a_meeting_that_was_not_recorded_is_not_in_the_recording() {
     sandbox::run("calendar::attack_tests::a_meeting_that_was_not_recorded_is_not_in_the_recording", || {
         let (_, now) = (work_and_home(), refresh::now());
         answered("work", "https://a.example.com/w.ics", &feed(""), now);
         answered("home", "https://a.example.com/h.ics", &feed(&vevent("Doctor", now + 100 * 60, GUESTS)), now);
-        let given = Lookup::new(chrono::Local.timestamp_opt(now, 0).unwrap(), None).job_event(None);
+        let given = by_hand(now).job_event();
         assert_eq!((given.title.as_str(), given.attendees.len()), ("", 0), "the meeting starts in 100 minutes");
     });
 }

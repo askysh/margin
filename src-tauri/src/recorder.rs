@@ -65,6 +65,19 @@ pub struct RecorderView {
     /// A sentence about a problem with the audio now, for the chip and the live view to
     /// show as it is, or `None` (capturewatch.rs, D99).
     pub capture_alert: Option<String>,
+    /// "Is this Weekly review?", after a start by hand at the time of a meeting (D118).
+    pub question: Option<crate::calendar::suggest::Question>,
+}
+
+/// The question about the calendar event of this recording, and the answer of the user.
+#[derive(Default)]
+enum Asked {
+    /// Not asked, or the calendars are not read yet.
+    #[default]
+    No,
+    Open(crate::calendar::suggest::Question),
+    Dismissed,
+    Picked(crate::calendar::Event),
 }
 
 struct Active {
@@ -89,6 +102,7 @@ struct Active {
     capture_alert: Option<String>,
     /// The calendars as they were at Start (D118).
     calendar: Arc<crate::calendar_lookup::Lookup>,
+    asked: Asked,
 }
 
 /// Windows cannot record the other people on a call yet (D61).
@@ -166,6 +180,7 @@ impl Recorder {
                 notes: String::new(),
                 rolling: None,
                 capture_alert: None,
+                question: None,
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -179,6 +194,10 @@ impl Recorder {
                 notes: a.notes.clone(),
                 rolling: a.rolling.as_ref().map(|r| r.progress()),
                 capture_alert: a.capture_alert.clone().filter(|_| !a.stopping),
+                question: match &a.asked {
+                    Asked::Open(question) if !a.stopping => Some(question.clone()),
+                    _ => None,
+                },
             },
         }
     }
@@ -192,6 +211,41 @@ impl Recorder {
             // Crash safety: keep the draft on disk while recording.
             let _ = crate::fsutil::write_atomic(&paths::drafts_dir().join("current.md"), text.as_bytes(), Some(0o600));
         }
+    }
+
+    /// Ask which meeting this is, once the calendars are read.
+    fn ask(&self, session: u64, lookup: &crate::calendar_lookup::Lookup) {
+        let choices = lookup.choices();
+        let Some(question) = crate::calendar::suggest::question(&choices, lookup.started()) else { return };
+        match self.active.lock().unwrap().as_mut().filter(|a| a.session == session && matches!(a.asked, Asked::No)) {
+            Some(a) => a.asked = Asked::Open(question),
+            None => return,
+        }
+        events::emit("recorder", self.view());
+    }
+
+    /// The user says that the recording is of this event. The title goes to the recording, as if
+    /// the user typed it. The people and the folder wait until the meeting is ready, and nothing
+    /// goes to the decoder, so the pieces that are done stay valid (D105).
+    pub fn pick_meeting(&self, id: &str) -> Result<Option<String>, String> {
+        let gone = || "This question is not open any more.".to_string();
+        let title = {
+            let mut guard = self.active.lock().unwrap();
+            let a = guard.as_mut().filter(|a| !a.stopping && matches!(a.asked, Asked::Open(_))).ok_or_else(gone)?;
+            let event = crate::calendar::suggest::pick(&a.calendar.choices(), id).cloned().ok_or_else(gone)?;
+            let title = a.title.clone().or(Some(event.title.clone()));
+            a.asked = Asked::Picked(event);
+            title
+        };
+        self.set_title(title.clone());
+        Ok(title)
+    }
+
+    pub fn dismiss_question(&self) {
+        if let Some(a) = self.active.lock().unwrap().as_mut().filter(|a| matches!(a.asked, Asked::Open(_))) {
+            a.asked = Asked::Dismissed;
+        }
+        events::emit("recorder", self.view());
     }
 
     /// The title now. Rolling transcription uses it until its first piece starts, and
@@ -325,7 +379,7 @@ impl Recorder {
         // take some seconds.
         let calendar = Arc::new(crate::calendar_lookup::Lookup::new(started_at, offer));
         let reader = calendar.clone();
-        let _ = std::thread::Builder::new().name("margin-calendar-lookup".into()).spawn(move || reader.read().len());
+        let _ = std::thread::Builder::new().name("margin-calendar-lookup".into()).spawn(move || recorder().ask(session, &reader));
         let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone(), started_at, calendar.clone());
         let apple = apple_locale.and_then(|locale| {
             let sources = match (kind, capture::stem_paths_for(&wav)) {
@@ -350,6 +404,7 @@ impl Recorder {
             machine_at_start,
             capture_alert: None,
             calendar,
+            asked: Asked::No,
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
@@ -410,13 +465,13 @@ impl Recorder {
         // The event that the hints of the pieces came from.
         let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines, kind, machine_at_start, calendar) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start, calendar, asked) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.calendar.clone())
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.calendar.clone(), std::mem::take(&mut a.asked))
         };
 
         let result = (|| {
@@ -436,10 +491,17 @@ impl Recorder {
             let JobTitles { queued, typed } = titles;
             // Measured before the queue moves the audio. The facts keep seconds, never paths.
             let audio_secs = crate::jobfacts::audio_secs(&wav, kind == Kind::Call);
-            // With no pieces, the title at Stop chooses the event. The job always gets one, so
-            // core reads no calendar itself (D118).
-            let event = event.unwrap_or_else(|| calendar.job_event(queued.as_deref()));
-            let seen = calendar.seen(&event);
+            // The job always gets an event, so core reads no calendar itself. After a start by
+            // hand it is an empty one, also when the user picked a meeting since (D118).
+            let event = event.unwrap_or_else(|| calendar.job_event());
+            let picked = if let Asked::Picked(event) = &asked { Some(event.clone()) } else { None };
+            let pending = crate::calendar::suggest::Pending {
+                seen: calendar.seen(picked.as_ref()),
+                choices: if matches!(asked, Asked::No | Asked::Open(_)) { calendar.choices() } else { vec![] },
+                picked,
+                named: queued.is_some() || typed.is_some(),
+                at: started_at.timestamp(),
+            };
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
                 queued,
@@ -493,7 +555,7 @@ impl Recorder {
                 model: Some(cfg.transcription.model.clone()),
                 engine: Some(cfg.transcription.engine.clone()),
             }));
-            crate::placement::remember(&job.id, &seen);
+            crate::calendar::suggest::remember(&job.id, &pending);
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
             let _ = pid::set_processing_status(

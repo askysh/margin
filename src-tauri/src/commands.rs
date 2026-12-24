@@ -276,8 +276,39 @@ pub mod ops {
         calendar::settings::replace_link(calendar::net::Wire::of_the_app(), &id, &link)
     }
 
-    pub fn remove_calendar_source(id: String) -> Res<calendar::settings::Removed> {
-        calendar::settings::remove(calendar::net::Wire::of_the_app(), &id)
+    pub fn remove_calendar_source(id: String) -> Res<calendar::settings::View> {
+        calendar::settings::remove(&id)
+    }
+
+    /// Google's page of the apps that can read an account.
+    pub fn open_google_connections() -> Res<()> {
+        crate::calendar_watch::open_url(calendar::google::CONNECTIONS);
+        Ok(())
+    }
+
+    /// The user says which meeting the recording is. The answer is the title now.
+    pub fn pick_live_meeting(id: String) -> Res<Option<String>> {
+        recorder().pick_meeting(&id)
+    }
+
+    pub fn dismiss_live_question() -> Res<()> {
+        recorder().dismiss_question();
+        Ok(())
+    }
+
+    /// "Is this Weekly review?", for a finished meeting that started by hand.
+    pub fn meeting_question(path: String) -> Res<Option<calendar::suggest::Question>> {
+        Ok(calendar::suggest::about(Path::new(&path)))
+    }
+
+    /// Yes. `folder` is the id of the folder that the window showed.
+    pub fn answer_question(path: String, id: String, folder: Option<String>) -> Res<()> {
+        calendar::suggest::answer(Path::new(&path), &id, folder.as_deref())
+    }
+
+    pub fn dismiss_question(path: String) -> Res<()> {
+        calendar::suggest::dismiss(Path::new(&path));
+        Ok(())
     }
 
     /// Waits until the person is done in the browser. `again` is the id of a source.
@@ -376,7 +407,7 @@ pub mod ops {
     /// works. The job watcher sees the changed record and pushes the `jobs` event.
     pub fn dismiss_job(id: String) -> Res<()> {
         minutes_core::jobs::dismiss_job_notice(&id).map_err(|e| e.to_string())?;
-        placement::forget_event(&id);
+        calendar::suggest::forget(&id);
         Ok(())
     }
 
@@ -436,7 +467,9 @@ pub mod ops {
     pub fn set_meeting_title(path: String, title: String) -> Res<()> {
         moves::at_current(Path::new(&path), |p| {
             processing::ensure_not_processing(p)?;
-            library::set_title(p, &title)
+            library::set_title(p, &title)?;
+            calendar::suggest::named(p);
+            Ok(())
         })?;
         crate::events::refresh_tray();
         Ok(())
@@ -785,6 +818,12 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "set_system_calendars" => out(ops::set_system_calendars(arg(a, "on")?)),
         "add_calendar_link" => out(ops::add_calendar_link(arg(a, "link")?, arg(a, "name")?)),
         "replace_calendar_link" => out(ops::replace_calendar_link(arg(a, "id")?, arg(a, "link")?)),
+        "open_google_connections" => out(Ok::<_, String>(crate::events::emit("open-url", calendar::google::CONNECTIONS))),
+        "pick_live_meeting" => out(ops::pick_live_meeting(arg(a, "id")?)),
+        "dismiss_live_question" => out(ops::dismiss_live_question()),
+        "meeting_question" => out(ops::meeting_question(arg(a, "path")?)),
+        "answer_question" => out(ops::answer_question(arg(a, "path")?, arg(a, "id")?, arg(a, "folder")?)),
+        "dismiss_question" => out(ops::dismiss_question(arg(a, "path")?)),
         "remove_calendar_source" => out(ops::remove_calendar_source(arg(a, "id")?)),
         // The bridge opens no browser. The test does what the person does, at a stand-in.
         "google_sign_in" => out(calendar::settings::sign_in(arg::<Option<String>>(a, "again")?.as_deref(), |url| crate::events::emit("open-url", url))),
@@ -889,7 +928,13 @@ pub mod tauri_cmds {
     cmd!(set_calendar_on(on: bool) -> calendar::settings::View);
     cmd!(add_calendar_link(link: String, name: String) -> calendar::settings::View);
     cmd!(replace_calendar_link(id: String, link: String) -> calendar::settings::View);
-    cmd!(remove_calendar_source(id: String) -> calendar::settings::Removed);
+    cmd!(remove_calendar_source(id: String) -> calendar::settings::View);
+    cmd!(open_google_connections() -> ());
+    cmd!(pick_live_meeting(id: String) -> Option<String>);
+    cmd!(dismiss_live_question() -> ());
+    cmd!(meeting_question(path: String) -> Option<calendar::suggest::Question>);
+    cmd!(answer_question(path: String, id: String, folder: Option<String>) -> ());
+    cmd!(dismiss_question(path: String) -> ());
     cmd!(google_sign_in(again: Option<String>) -> calendar::settings::View);
     cmd!(cancel_sign_in() -> ());
     cmd!(set_calendar(source: String, calendar: String, on: bool, folder: crate::calendar::sources::Choice) -> crate::calendar::settings::View);

@@ -772,6 +772,33 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Put a calendar event into a finished meeting: its people and its name, and with `title` also
+/// the title. Core writes the same keys for a recording that started from an event. A person who
+/// is in the file already stays.
+pub fn set_event(path: &Path, title: Option<&str>, people: &[String], event: &str) -> Result<(), String> {
+    ensure_inside_output(path)?;
+    let event = minutes_core::pipeline::meaningful_calendar_title(event);
+    let title = title.and_then(minutes_core::pipeline::meaningful_calendar_title);
+    crate::fsutil::with_file_lock(path, || {
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let updated = crate::frontmatter::edit(&content, |fm| {
+            if let Some(title) = title {
+                fm.title = title;
+            }
+            for person in people {
+                if !fm.attendees.iter().any(|a| a.eq_ignore_ascii_case(person)) {
+                    fm.attendees.push(person.clone());
+                }
+            }
+            fm.calendar_event = event;
+        })?;
+        write_if_changed(path, &content, &updated)
+    })
+    .map_err(|e| format!("Couldn't change the meeting: {e}"))?;
+    let _ = minutes_core::derived::refresh_derived_views(path, &corecfg::load(), &Default::default());
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchHit {
     pub path: String,

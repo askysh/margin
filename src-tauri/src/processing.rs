@@ -561,12 +561,10 @@ fn finish(job: &JobView, announce: bool) {
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
-    // A draft is still there when this job ended while Margin was closed.
-    let fresh = announce || live_draft_path(&job.id).exists() || notes_draft_path(&job.id).exists();
     restore_notes(job, Path::new(output));
     // The folder comes before the summary: it decides which Claude account may see the
     // meeting (D107).
-    let output = &crate::placement::place(&job.id, Path::new(output), fresh).display().to_string();
+    let output = &crate::placement::place(&job.id, Path::new(output)).display().to_string();
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {

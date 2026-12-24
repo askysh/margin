@@ -514,16 +514,31 @@ fn a_new_meeting_waits_for_its_folder() {
     let calls = s.calls();
     assert_eq!(calls.iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [HOME, HOME], "the summary and the title");
 
-    // A rule decides: one match, then two.
+    // A start by hand never sorts itself, also when one rule matches the people in the file.
+    let by_hand = write("by-hand.md", LOOSE_WORD, &["daniel@example.com"]);
+    s.start_job("203", &by_hand, false);
+    s.end_job("203", &by_hand);
+    // After a click on Margin's message, the rules decide by who is invited: one match, then two.
+    let clicked = |job: &str, who: &[&str]| {
+        let people: Vec<_> = who.iter().map(|email| json!({ "name": "", "email": email })).collect();
+        let event = json!({ "title": "Sync", "start": 0, "end": 1800, "people": people, "calendars": [{ "source": "s", "calendar": "0" }] });
+        let known = json!({ "seen": { "event": event, "chosen": true, "unsure": false } });
+        std::fs::write(s.base.join(format!("margin/drafts/{job}.event")), known.to_string()).unwrap();
+    };
+    std::fs::write(s.base.join("margin/calendars.json"), json!({ "on": true, "sources": [{ "id": "s", "kind": "link", "provider": "Google", "label": "Team", "on": true, "calendars": [{ "id": "0", "name": "Team", "on": true, "folder": "invites" }] }] }).to_string()).unwrap();
     let ruled = write("ruled.md", WORK_WORD, &["daniel@example.com"]);
     s.start_job("201", &ruled, false);
+    clicked("201", &["daniel@example.com"]);
     s.end_job("201", &ruled);
     wait_for("the summary", || s.read("Work/ruled.md").contains(&format!("Written by {WORK}")).then_some(()));
     let both = write("both.md", LOOSE_WORD, &["daniel@example.com", "daniel@example.org"]);
     s.start_job("202", &both, false);
+    clicked("202", &["daniel@example.com", "daniel@example.org"]);
     s.end_job("202", &both);
+    wait_for("the end of the job", || (!s.base.join("margin/drafts/202.event").exists()).then_some(()));
     std::thread::sleep(Duration::from_millis(500));
     assert!(s.root().join("both.md").exists(), "two folders match: Not sorted");
+    assert!(s.root().join("by-hand.md").exists(), "no click: Not sorted");
     assert_eq!(s.calls().len(), 3);
     s.check_wall();
     // The job record follows, so the times and the facts still show, and a retry writes there.

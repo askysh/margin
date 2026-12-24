@@ -44,6 +44,8 @@ pub struct CalendarOffer {
     pub title: String,
     /// "YYYY-MM-DD HH:MM", local.
     pub start: String,
+    /// The end of the meeting, in seconds since 1970. The offer ends then too.
+    pub end: i64,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]

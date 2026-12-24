@@ -904,7 +904,7 @@ fn write_i16(path: &Path, samples: &[i16]) -> Result<(), String> {
 
 // ---------------------------------------------------------------- measurement
 
-/// `margin --dev rolling-job <wav> [speed] [--off] [--untitled]`: what a recording of `<wav>`
+/// `margin --dev rolling-job <wav> [speed] [--off] [--untitled] [--offer]`: what a recording of `<wav>`
 /// (and its call stems) does from Start to Complete, without a microphone.
 ///
 /// The files grow at `speed` × real time at the path the recorder uses, while the real
@@ -912,11 +912,11 @@ fn write_i16(path: &Path, samples: &[i16]) -> Result<(), String> {
 /// the job with the checkpoint and processes it in this process. It prints the time after
 /// Stop to transcript-ready and to Complete. With `--off` there is no rolling session and
 /// the files are written at once. With `--untitled` the recording has no title, as one that
-/// the person never named. Core then picks the calendar event itself, and with the calendar
-/// on it can name the meeting after the event (scripts/e2e/calendar-rolling.mjs).
+/// the person never named. With `--offer` it is of the calendar event that is on now, as after a
+/// click on Margin's message (scripts/e2e/calendar-rolling.mjs).
 pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     use minutes_core::{jobs, pid};
-    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off] [--untitled]")?);
+    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off] [--untitled] [--offer]")?);
     let speed: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let off = args.iter().any(|a| a == "--off");
     let untitled = args.iter().any(|a| a == "--untitled");
@@ -937,7 +937,9 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let title = (!untitled).then(|| "Rolling measurement".to_string());
     // The same time goes to the session and to the job, as in the app.
     let started_at = chrono::Local::now();
-    let calendar = Arc::new(crate::calendar_lookup::Lookup::new(started_at, None));
+    // `--offer` is a click on Margin's message for the first meeting of now.
+    let offer = args.iter().any(|a| a == "--offer").then(|| crate::calendar::events_near(started_at.timestamp()).into_iter().next()).flatten();
+    let calendar = Arc::new(crate::calendar_lookup::Lookup::new(started_at, offer));
     let session = if off { None } else { start(call, &dest, title.clone(), started_at, calendar.clone()) };
     eprintln!("rolling {}", if session.is_some() { "on" } else { "off" });
     let total = tracks[0].0.len();
@@ -967,7 +969,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let progress = session.as_ref().map(|s| s.progress());
     let finished = session.map(|s| s.finish(STOP_WAIT));
     let checkpoint = finished.as_ref().and_then(|done| done.checkpoint.clone());
-    let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event).or_else(|| Some(calendar.job_event(title.as_deref())));
+    let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event).or_else(|| Some(calendar.job_event()));
     let waited = stop.elapsed().as_secs_f64();
     eprintln!("stop waited {waited:.1}s for the piece in progress; before Stop: {progress:?}");
     let job = jobs::queue_live_capture_with_transcript_checkpoint(
