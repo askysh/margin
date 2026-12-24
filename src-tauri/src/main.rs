@@ -26,6 +26,7 @@ mod extras;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;
+mod launch;
 mod library;
 mod logs;
 mod modellock;
@@ -60,6 +61,27 @@ mod win;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 fn main() {
+    // Before anything reads or writes the user's data: `margin --version` must not start
+    // a second copy of the app (launch.rs).
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let launch = launch::launch(&args);
+    if let launch::Launch::Print(text) = &launch {
+        println!("{text}");
+        return;
+    }
+    // minutes-core re-executes this binary for a few sandboxed worker roles, with arguments
+    // of its own. It marks them in the environment, and they inherit the parent's folders.
+    if let Some(code) = minutes_core::graph_worker::maybe_run_policy_projection_worker() {
+        std::process::exit(code);
+    }
+    if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
+        std::process::exit(code);
+    }
+    if let launch::Launch::Refuse(message) = &launch {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
+
     // Isolate minutes-core from any other Minutes install before anything reads its env.
     paths::install_env();
     // Before any thread starts, and before Whisper looks for a graphics card.
@@ -68,13 +90,6 @@ fn main() {
         win::whisper_on_cpu();
     }
 
-    // minutes-core re-executes this binary for a few sandboxed worker roles.
-    if let Some(code) = minutes_core::graph_worker::maybe_run_policy_projection_worker() {
-        std::process::exit(code);
-    }
-    if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
-        std::process::exit(code);
-    }
     minutes_core::install_whisper_logging_hooks();
     init_logging();
     extend_path();
@@ -92,7 +107,6 @@ fn main() {
         extras::use_state_cwd();
         minutes_core::exit_without_cxx_teardown(processing::run_worker_mode());
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--dev") {
         minutes_core::exit_without_cxx_teardown(devcli::run(&args[1..]));
     }
