@@ -187,10 +187,8 @@ fn notes_left(root: &Path) -> bool {
 }
 
 fn has_notes(dir: &Path) -> bool {
-    match notes_below(dir) {
-        Ok(notes) => !notes.is_empty(),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-    }
+    let (notes, blind) = notes_below(dir);
+    !notes.is_empty() || blind.is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
 }
 
 // ---------------------------------------------------------------- places
@@ -310,22 +308,29 @@ pub fn files_below(dir: &Path) -> Vec<PathBuf> {
 /// Every file below a folder that can hold the text of a meeting, for the question "is anything
 /// there that Claude could read". `files_below` lists what the app shows. This also enters
 /// hidden directories, such as the `.trash` of Obsidian, and has the hidden copies that core
-/// and Margin make (`.name.md.pre-resummarize.1.bak`, `.minutes-artifact-1.tmp`).
-pub fn notes_below(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let (mut out, mut stack) = (Vec::new(), vec![dir.to_path_buf()]);
+/// and Margin make (`.name.md.pre-resummarize.1.bak`, `.minutes-artifact-1.tmp`). The second
+/// part is the first error, when a part of the folder could not be read.
+pub fn notes_below(dir: &Path) -> (Vec<PathBuf>, Option<std::io::Error>) {
+    let (mut out, mut stack, mut blind) = (Vec::new(), vec![dir.to_path_buf()], None);
     while let Some(next) = stack.pop() {
-        for entry in std::fs::read_dir(&next)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if entry.file_type()?.is_dir() {
-                stack.push(entry.path());
-            } else if name.ends_with(".md") || name.contains(".md.") || name.starts_with(".minutes-artifact-") {
-                out.push(entry.path());
+        let mut look = || -> std::io::Result<()> {
+            for entry in std::fs::read_dir(&next)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if entry.file_type()?.is_dir() {
+                    stack.push(entry.path());
+                } else if name.ends_with(".md") || name.contains(".md.") || name.starts_with(".minutes-artifact-") {
+                    out.push(entry.path());
+                }
             }
+            Ok(())
+        };
+        if let Err(e) = look() {
+            blind.get_or_insert(e);
         }
     }
     out.sort();
-    Ok(out)
+    (out, blind)
 }
 
 fn same_name(a: &str, b: &str) -> bool {
@@ -699,7 +704,7 @@ pub(crate) mod tests {
             std::fs::create_dir_all(dir.join(at).parent().unwrap()).unwrap();
             std::fs::write(dir.join(at), "x").unwrap();
         }
-        assert_eq!(notes_below(&dir).unwrap().len(), 7, "{:?}", notes_below(&dir));
+        assert_eq!(notes_below(&dir).0.len(), 7, "{:?}", notes_below(&dir));
         assert!(notes_left(&dir), "in deep and in .trash");
         std::fs::remove_dir_all(dir.join("deep")).unwrap();
         std::fs::remove_dir_all(dir.join(".trash")).unwrap();
