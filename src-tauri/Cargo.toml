@@ -68,7 +68,7 @@ webview2-com = "0.39"
 windows-core = "0.62"
 # The microphone question and the startup task of the Store package (win.rs). Tauri uses
 # the same release.
-windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Security_Authorization_AppCapabilityAccess"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Security_Authorization_AppCapabilityAccess", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [features]
 # Whisper on the GPU, on Windows, through Vulkan. Off here, so the macOS build and a

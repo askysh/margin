@@ -148,6 +148,12 @@ impl Recorder {
         self.active.lock().unwrap().is_some()
     }
 
+    /// The kind of the recording that runs, also while it stops.
+    #[cfg_attr(not(windows), allow(dead_code))] // Only the microphone watcher asks.
+    pub fn kind(&self) -> Option<Kind> {
+        self.active.lock().unwrap().as_ref().map(|a| a.kind)
+    }
+
     /// (recording, stopping), without a copy of the live lines.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only the recording chip asks.
     pub fn status(&self) -> (bool, bool) {

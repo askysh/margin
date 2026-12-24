@@ -7,7 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasCallSuggestions, hasGpuSwitch, hasRecordingChip, keepsSilentCalls, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
+import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, CALL_SUGGEST_HELP, hasGpuSwitch, hasRecordingChip, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -107,21 +107,19 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         <SelectRow
           id="set-silence"
           label="Stop after silence"
-          help={`Stops and saves a recording after this long with no sound${keepsSilentCalls ? ". A call that is still going keeps recording." : ", also in a call."}`}
+          help="Stops and saves a recording after this long with no sound. A call that is still going keeps recording."
           value={s.silence_stop_minutes ?? 30}
           choices={silence}
           onChange={(m) => save({ silence_stop_minutes: m })}
         />
       </Card>
       <Card title="Starting and stopping">
-        {hasCallSuggestions && (
-          <ToggleRow
-            title="Suggest recording when a call starts"
-            help="Shows a banner when Zoom, Teams or another call app opens."
-            checked={s.call_detection ?? true}
-            onChange={(on) => save({ call_detection: on })}
-          />
-        )}
+        <ToggleRow
+          title="Suggest recording when a call starts"
+          help={CALL_SUGGEST_HELP}
+          checked={s.call_detection ?? true}
+          onChange={(on) => save({ call_detection: on })}
+        />
         {hasCalendar && (
           <ToggleRow title={CALENDAR_TITLE} help={CALENDAR_HELP} checked={s.calendar ?? false} onChange={(on) => save({ calendar: on })} />
         )}

@@ -1277,7 +1277,7 @@ The full comparison is in `docs/parity/app.md`.
 - When a recording stops on its own, the window now gives the reason of core, as the
   notification does already.
 - Suggest recording when a call starts stays off on Windows, and Settings does not show the
-  switch. Three ways were looked at:
+  switch (**changed by D119:** it is on, by the third way below). Three ways were looked at:
   - A list of processes. Zoom and Teams stay open all day, so it says nothing about a call.
     Core's own check runs `ps`, which Windows does not have.
   - The record that Windows keeps of which app used the microphone, in the registry. On the
@@ -1286,7 +1286,8 @@ The full comparison is in `docs/parity/app.md`.
   - The audio sessions of the microphone, which name the process that records. Not tried.
     This is the way to look at next.
 - Core keeps a recording through a long silence while a call app is open. It finds no call
-  app on Windows. So *Stop after silence* counts in a call there, and Settings says so.
+  app on Windows. So *Stop after silence* counts in a call there, and Settings says so
+  (**changed by D119**).
 - The end-to-end pass runs on Windows, against the Windows page, and
   `.github/workflows/windows-e2e.yml` runs it on each pull request. A runner has no real
   `%USERPROFILE%\.minutes`, so the pass can link that folder into its sandbox there (D62).
@@ -2370,3 +2371,33 @@ decision says what differs from the pull request.
   the switch was off, then on, then off. With the state that Task Manager writes, Margin
   showed it off and could not turn it on. A start with `--at-login` showed no window. Not
   tried: a real sign-in, for both builds.
+- **Call suggestion: the open microphone, not the open program.** New fact against D104: the
+  audio sessions of the capture devices give the process and the state of each open stream,
+  to a program with no administrator rights. A call program with an active session is in a
+  call.
+  - Who counts: call programs by file name, and browsers. New Teams records in a WebView2
+    process, so Margin takes its parent. Margin, dictation, Voice Access and recorder
+    programs are not in the list, so they never count. A file name in
+    `call_detection.apps` of core's config counts too.
+  - A browser holds the microphone also for pages that are no call. So the words are *Your
+    browser is using the microphone*, and they do not claim a call.
+  - Looks or notifications: Windows can tell a program of a new session. Those messages come
+    on threads that Windows owns, and COM work there caused a serious fault in core before.
+    Pick: **one look every 5 s** on one thread of Margin, with its own apartment. No callback
+    is registered.
+  - Margin asks on the second look, so a test sound does not ask. A call is over after 30 s
+    with no stream, because a call program can open it again when the device changes. One
+    question for each call. None while Margin records, and none after Stop for that call.
+- **A silent call recording on Windows.** Core asks for a call program with `ps`. Options: a
+  change in core, or a use of core's public `write_extend_sentinel`, which resets the silence
+  timers. Pick: **the sentinel**, once a minute, while a call records and a call program or a
+  browser has a microphone open. Core does not change. The words of *Stop after silence* are
+  now the same on both systems.
+- CPU, measured on 2026-12-25 with a debug build: one look takes less than 1 ms of one core,
+  and about 12 ms when a new program has the microphone, because Margin then reads the list
+  of processes. It keeps the names, so it reads the list one time. The audio service of
+  Windows does about 0.4 ms of work more for each look. One look every 5 s is about 0.02 %
+  of one core.
+- Tried on 2026-12-25 with a test program that opens the microphone and takes no sound. The
+  banner came after about 9 s, and Windows kept the notification. In the test of the app,
+  the notification went to the notification centre with no banner on screen.

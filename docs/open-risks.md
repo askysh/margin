@@ -109,11 +109,14 @@ The state column uses only what the decisions, the issue texts and the field log
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
 | D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without the two changes takes them away. | Open until upstream has both. Check each bump. |
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
-| D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
+| D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
 | D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
 | D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
+| D119 | Not measured: the call suggestion with a real call in Teams, Zoom, another call program or a browser. It was tried with a test program that opens the microphone. | Open. |
+| D119 | A call program that keeps the microphone open with no call asks as if a call started. A program that closes the microphone for 30 s in a call asks again. | Known cost. Open until it is seen with real programs. |
+| D119 | Windows can keep the notification back, for example with *Do not disturb*. With the window hidden, nothing else asks. | Known cost. In the test of 2026-12-25 no banner showed on screen, and the cause was not checked. |
 
 ## The logo
 

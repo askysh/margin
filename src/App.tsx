@@ -14,7 +14,7 @@ import { FINISHING } from "./facts";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { hasCalendar, hasCallSuggestions, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -50,7 +50,9 @@ export default function App() {
   onboardedRef.current = !!boot?.onboarded;
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [callApp, setCallApp] = useState<string | null>(null);
+  // A call that Margin offers to record. `app` is null when only a browser has the
+  // microphone: Margin does not know that it is a call (D119).
+  const [call, setCall] = useState<{ app: string | null } | null>(null);
   // A calendar event that Margin offers to take notes for (calendar_watch.rs).
   const [calendarOffer, setCalendarOffer] = useState<CalendarOffer | null>(null);
   // A recording that started another way (the menu bar, the notification) ends the offer.
@@ -151,7 +153,8 @@ export default function App() {
       }),
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
-      on<string | null>("call-detected", (a) => setCallApp(a)),
+      on<string | null>("call-detected", (app) => setCall(app ? { app } : null)),
+      on("browser-mic", () => setCall({ app: null })),
       on<CalendarOffer>("calendar-upcoming", (o) => setCalendarOffer(o)),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
@@ -248,7 +251,7 @@ export default function App() {
 
   const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
-    setCallApp(null);
+    setCall(null);
     setCalendarOffer(null);
     try {
       const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
@@ -294,7 +297,7 @@ export default function App() {
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
   const showOffer = !!calendarOffer && !recording && hasCalendar;
-  const showCall = !!callApp && !showOffer && !recording && hasCallSuggestions;
+  const showCall = !!call && !showOffer && !recording;
   const active = jobs.filter(isActiveJob);
   const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
@@ -371,9 +374,9 @@ export default function App() {
           )}
           {showCall && (
             <div className="call-banner" role="status">
-              <span>{callApp} looks active.</span>
-              <button className="link-btn" onClick={() => start("call")}>Record this call</button>
-              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCallApp(null)}>×</button>
+              <span>{call.app ? `${call.app} looks active.` : "Your browser is using the microphone."}</span>
+              <button className="link-btn" onClick={() => start("call")}>{call.app ? "Record this call" : "Record"}</button>
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCall(null)}>×</button>
             </div>
           )}
           {!showOffer && !showCall && <UpdateBanner recording={recording} notify={notify} />}

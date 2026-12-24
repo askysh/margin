@@ -19,6 +19,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   starts in the notification area, with no window. It is off until you turn it on. When you
   turn it off in Task Manager or in Windows Settings, the switch says where to turn it on
   again (D119).
+- Margin Notes for Windows suggests to record when a call starts. It looks at which programs
+  use the microphone, so Zoom or Teams that is only open does not count. For a browser it says
+  *Your browser is using the microphone*. It asks one time for each call. While it records a
+  call, *Stop after silence* does not stop it as long as a call program or a browser still
+  uses the microphone (D119).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The

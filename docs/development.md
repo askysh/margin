@@ -193,7 +193,7 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 
 The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
 transcribes it and writes the meeting file. It has no recording chip, no
-Apple Speech, no notes from the calendar and no call suggestions. The
+Apple Speech and no notes from the calendar. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
 the PC has no usable one ([Whisper on the GPU](#whisper-on-the-gpu)).
@@ -350,6 +350,26 @@ says where to turn it on. Margin cannot turn it on again. To see what Margin rea
 margin --dev login          # {"on":false,"blocked":null}
 margin --dev login on
 ```
+
+### Call suggestions
+
+`micwatch.rs` looks every 5 s at the audio sessions of the active microphones (D119). A
+program with an active session has a stream open. Margin asks on the second look, so 5 to
+10 s after the start, and one time for each call. A call is over after 30 s with no stream.
+It does not ask while it records, and not after Stop for the same call.
+
+The names that count are in `micwatch.rs`: the call programs, and the browsers. A file name
+such as `huddle.exe` in `[call_detection] apps` of `config.toml` counts too. To see what
+Margin sees, and what one look costs:
+
+```bash
+margin --dev calls                    # {"microphones":1,"using":["Zoom"]}
+margin --dev calls --measure 1000     # CPU time of one look, in ms
+```
+
+To play a call program, build `scripts/e2e/mic-user.rs` with `rustc`, under a name that
+`[call_detection] apps` of your sandbox lists. It opens the default microphone and takes no
+sound from it.
 
 ### Where the files are
 

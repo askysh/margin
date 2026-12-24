@@ -12,6 +12,8 @@
 //!   margin --dev rename <md> <label> <name> [--no-voice]
 //!   margin --dev permissions       print permission state
 //!   margin --dev login [on|off]    open at login: change it, and print what the switch shows
+//!   margin --dev calls [--measure N]   Windows: the programs that use a microphone now, or
+//!                                  the CPU time of N looks
 //!   margin --dev ask [--meeting <md>] <question> [<follow-up> ...]   chat with Claude
 
 use crate::{corecfg, library, models, permissions, speakers};
@@ -206,6 +208,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&crate::extras::login_state()).unwrap());
             Ok(())
         }
+        #[cfg(windows)]
+        Some("calls") => calls(&args[1..], &cfg.call_detection.apps),
         Some("ask") => ask(&args[1..]),
         Some("permissions") => {
             println!("{}", serde_json::to_string_pretty(&permissions::state()).unwrap());
@@ -316,4 +320,44 @@ fn ask(args: &[String]) -> Result<(), String> {
         })).unwrap());
     }
     Ok(())
+}
+
+/// What the microphone watcher sees (micwatch.rs), or what its looks cost.
+#[cfg(windows)]
+fn calls(args: &[String], more: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("--measure") {
+        let looks: u32 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000);
+        // As the watcher looks, and as it does the first time a program has a microphone.
+        let measure = |keep: bool| -> Result<f64, String> {
+            let mut programs = crate::micwatch::Programs::new();
+            let before = cpu_time();
+            for _ in 0..looks {
+                if !keep {
+                    programs.clear();
+                }
+                crate::micwatch::look(more, &mut programs)?;
+            }
+            Ok((cpu_time() - before).as_secs_f64() * 1000.0 / f64::from(looks))
+        };
+        let (each, new) = (measure(true)?, measure(false)?);
+        println!("{}", serde_json::json!({ "looks": looks, "cpu_ms_each": each, "cpu_ms_new_program": new }));
+        return Ok(());
+    }
+    let found = crate::micwatch::look(more, &mut crate::micwatch::Programs::new())?;
+    let using: Vec<&str> = found.users.iter().map(|user| user.name()).collect();
+    println!("{}", serde_json::json!({ "microphones": found.microphones, "using": using }));
+    Ok(())
+}
+
+/// The CPU time that this process used.
+#[cfg(windows)]
+fn cpu_time() -> std::time::Duration {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: the four values are written here, and the handle of this process needs no close.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let ticks = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
 }

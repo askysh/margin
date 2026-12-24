@@ -41,8 +41,11 @@
 // - The page is the Windows one: its names, its keys and its features. `ON` holds the
 //   differences that the checks look for.
 // - `macOnly` leaves out the checks of what the Windows app does not have: the calendar,
-//   the recording chip, call suggestions, Apple Speech and, in a build folder, Updates.
-//   The pass prints them as skipped.
+//   the recording chip, Apple Speech and, in a build folder, Updates. The pass prints them
+//   as skipped.
+// - The call suggestion check opens the real default microphone with a stand-in program
+//   (mic-user.rs), which gets no sound. It is skipped on a PC with no microphone, such as
+//   a CI runner.
 // - Open at login writes a value of the real Run key, with the test name
 //   "Margin Notes (test)" (MARGIN_HOME is set). The pass deletes it at the end.
 // - It needs Python 3 on the PATH, and rustc for the stand-in `claude` (fake-claude.rs).
@@ -52,7 +55,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildFakeClaude, findPython } from "./fake-claude.mjs";
+import { buildFakeClaude, compileStandIn, findPython } from "./fake-claude.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -1153,8 +1156,7 @@ await check("settings: new choices start at calm defaults", async () => {
   await goSection("Recording");
   assert((await value("Microphone")) === "", "microphone is not the system default");
   assert((await value("Stop after silence")) === "30", "silence limit is not 30 minutes");
-  if (windows) assert((await toggle(/Suggest recording when a call starts/).count()) === 0, "Windows does not suggest recording a call");
-  else assert(await toggle(/Suggest recording when a call starts/).isChecked(), "call suggestions off");
+  assert(await toggle(/Suggest recording when a call starts/).isChecked(), "call suggestions off");
   await goSection("Transcription");
   assert((await value("Language spoken in meetings")) === "auto", "language is not auto-detect");
   assert(await toggle(/Tell speakers apart/).isChecked(), "speaker separation off");
@@ -1297,36 +1299,50 @@ await macOnly("settings: the calendar switch is off, says macOS asks, and the QA
   assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
   assert(inSection("calendar", "enabled = false"), "calendar was turned on without access");
 });
-await macOnly("settings: call suggestions follow the switch", async () => {
-  // A stand-in process for a call app. (A copy of /bin/sleep is killed by macOS; a symlink
-  // keeps its own name in `ps`.) It has a name that only the sandbox config lists. With
-  // Zoom's name, a Margin that the owner has open sees it too, and tells them that Zoom
-  // looks active.
-  const callApp = "margin-e2e-call";
-  const zoom = path.join(base, "bin", callApp);
-  fs.mkdirSync(path.dirname(zoom), { recursive: true });
-  fs.rmSync(zoom, { force: true });
-  fs.symlinkSync("/bin/sleep", zoom);
+// A stand-in for a call app, with a name that only the sandbox config lists. With Zoom's
+// name, a Margin that the owner has open sees it too, and tells them that Zoom looks
+// active.
+const callApp = "margin-e2e-call";
+const callProgram = path.join(base, "bin", windows ? `${callApp}.exe` : callApp);
+// macOS finds the process by its name. Windows finds it by its open microphone.
+const startCallApp = () => spawn(callProgram, ["300"], { stdio: "ignore" });
+const noMicrophone = windows && JSON.parse(dev("calls")).microphones === 0;
+const callCheck = noMicrophone
+  ? async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name} (no microphone)`);
+    }
+  : check;
+await callCheck("settings: call suggestions follow the switch", async () => {
+  fs.mkdirSync(path.dirname(callProgram), { recursive: true });
+  fs.rmSync(callProgram, { force: true });
+  // (A copy of /bin/sleep is killed by macOS. A symlink keeps its own name in `ps`.)
+  if (windows) compileStandIn(callProgram, "mic-user.rs");
+  else fs.symlinkSync("/bin/sleep", callProgram);
   await goSection("Recording");
   await toggle(/Suggest recording when a call starts/).uncheck();
   await settled();
   assert(inSection("call_detection", "enabled = false"), "call_detection.enabled not false");
   await closeSettings();
   const cfgPath = path.join(marginHome, "config.toml");
-  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${callApp}"]`);
-  assert(withApp.includes(`apps = ["${callApp}"]`), "no call_detection.apps line in the config");
+  const listed = path.basename(callProgram);
+  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${listed}"]`);
+  assert(withApp.includes(`apps = ["${listed}"]`), "no call_detection.apps line in the config");
   fs.writeFileSync(cfgPath, withApp);
-  const fake = spawn(zoom, ["300"], { stdio: "ignore" });
+  const fake = startCallApp();
   procs.push(fake);
-  await page.waitForTimeout(17000); // the detector polls every 15 s
+  await page.waitForTimeout(17000); // macOS looks every 15 s, Windows every 5 s
   assert((await page.locator(".call-banner").count()) === 0, "banner shown while switched off");
   await openSettings("Recording");
   await toggle(/Suggest recording when a call starts/).check();
   await settled();
   await closeSettings();
-  await page.locator(".call-banner", { hasText: `${callApp} looks active` }).waitFor({ timeout: 20000 });
+  const banner = page.locator(".call-banner", { hasText: `${callApp} looks active` });
+  await banner.waitFor({ timeout: 20000 });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  await page.waitForTimeout(17000);
+  assert((await banner.count()) === 0, "the same call is offered again after Dismiss");
   fake.kill();
-  await page.locator(".call-banner").getByRole("button", { name: "Dismiss" }).click();
 });
 if (summaries === "fake-ollama") {
   await check("settings: summary language and instructions reach the summarizer", async () => {
