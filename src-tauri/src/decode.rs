@@ -413,4 +413,40 @@ mod tests {
         assert!(audiofile::tables_fit(&mut File::open(dir.join("a.m4a")).unwrap()).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Damage at random places, on the path of Windows: no panic, an end, and the length that it
+    /// says is the length that it wrote. A release build does not stop at a number that is too
+    /// large, so this ran once, for 1500 rounds, with `overflow-checks = false` for the Symphonia crates too.
+    #[test]
+    fn symphonia_ends_with_an_answer_for_any_damage() {
+        let dir = temp_dir("decode-fuzz");
+        let (source, wav) = (dir.join("a.m4a"), dir.join("a.wav"));
+        let good = include_bytes!("../testdata/tone.m4a");
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let start = Instant::now();
+        let mut read = 0;
+        for round in 0..500 {
+            let mut bytes = good.to_vec();
+            for _ in 0..1 + next() % 6 {
+                let n = bytes.len();
+                // The header is in the last part. Hit it more often.
+                let at = if next() % 2 == 0 { n - 1 - next() % 1200 } else { next() % n };
+                bytes[at] = [0, 0xFF, 0x7F, 0x80, next() as u8][next() % 5];
+            }
+            std::fs::write(&source, &bytes).unwrap();
+            if let Ok(secs) = symphonia(&source, &wav, 60.0) {
+                assert!((length_of(&wav).unwrap() - secs).abs() < 0.001, "round {round}");
+                read += 1;
+            }
+            let _ = std::fs::remove_file(&wav);
+        }
+        assert!(read > 150 && start.elapsed() < Duration::from_secs(120), "{read} read in {:?}", start.elapsed());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
