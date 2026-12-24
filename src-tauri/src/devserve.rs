@@ -37,6 +37,7 @@ pub fn serve(port: u16) -> Result<(), String> {
     }));
     crate::added::recover();
     processing::spawn_watcher();
+    crate::inbox::spawn();
     calldetect::spawn();
 
     let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;

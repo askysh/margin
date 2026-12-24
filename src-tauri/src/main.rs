@@ -26,6 +26,7 @@ mod events;
 mod extras;
 mod frontmatter;
 mod fsutil;
+mod inbox;
 mod jobfacts;
 mod keepaudio;
 mod library;
@@ -135,6 +136,7 @@ fn main() {
             summaries::recover_notes_drafts();
             added::recover();
             processing::spawn_watcher();
+            inbox::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
@@ -214,6 +216,9 @@ fn main() {
             commands::tauri_cmds::read_meeting,
             commands::tauri_cmds::add_recordings,
             commands::tauri_cmds::note_to_meeting,
+            commands::tauri_cmds::phone_inbox,
+            commands::tauri_cmds::phone_inbox_on,
+            commands::tauri_cmds::phone_inbox_off,
             commands::tauri_cmds::save_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
