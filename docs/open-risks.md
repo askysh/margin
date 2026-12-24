@@ -99,7 +99,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D108 | A voice note was not tried from a real messaging app. | Open. The test files come from libopus and from macOS. |
 | D108 | Compressed files were not run on Windows, where Symphonia decodes them. Upstream issue 21 says that its AAC decoder can make Whisper repeat text on non-English audio. | Open. macOS uses Apple's decoder. |
 | D108 | Speaker separation gave one speaker for a 36 s talk of two made voices after AAC, and two for the WAV. | Open. Core's clustering, one sample. A 4 min AAC file gave two. |
-| D114 | DirectML's license says that the software can collect data for Microsoft. | Open. Not measured. Windows only. |
+| D115 | DirectML's license says that the software can collect data for Microsoft. | Open. Not measured. Windows only. |
 | D108 | Not tested: a real iPhone and Android phone, a cloud folder with files that are not downloaded, and the drop in the real window. | Open. |
 | D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* corrects it. |
 

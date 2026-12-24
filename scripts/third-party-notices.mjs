@@ -1,5 +1,5 @@
 // Makes THIRD-PARTY-NOTICES.md: the licenses of everything that ships in Margin, on macOS
-// and on Windows, and of the models that Margin downloads (DECISIONS.md D114).
+// and on Windows, and of the models that Margin downloads (DECISIONS.md D115).
 //
 //   bun install && bun scripts/third-party-notices.mjs            write the file
 //   bun install && bun scripts/third-party-notices.mjs --check    fail when it is out of date
@@ -35,7 +35,7 @@ const EXCEPTIONS = ["LLVM-exception"];
 const ALLOWED_MODELS = [...ALLOWED, "CC-BY-4.0"];
 
 /** Code in the app that no package manager names. `terms` marks a license that is not an
- * open source license: each one is here by name, and a new one needs a decision (D114). */
+ * open source license: each one is here by name, and a new one needs a decision (D115). */
 const NATIVE = [
   { name: "whisper.cpp and ggml", on: "macOS and Windows", license: "MIT", source: "https://github.com/ggml-org/whisper.cpp", note: "Speech recognition. The license text is with the `whisper-rs-sys` crate below.", files: [] },
   { name: "kaldi-native-fbank", on: "macOS and Windows", license: "Apache-2.0", source: "https://github.com/csukuangfj/kaldi-native-fbank", note: "Audio features for speaker separation. The license text is with the `knf-rs-sys` crate below.", files: [] },

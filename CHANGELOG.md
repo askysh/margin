@@ -33,7 +33,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - When you name a speaker, the people of the meeting who have no voice yet are there to
   click. A click fills the name box, and *Rename everywhere* confirms (D112).
 - *Settings → About → Third-party notices* opens the licenses of the other software in
-  Margin and of the speech models (D114).
+  Margin and of the speech models (D115).
 
 ### Changed
 

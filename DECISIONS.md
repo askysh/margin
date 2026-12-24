@@ -2282,7 +2282,7 @@ decision says what differs from the pull request.
   source to the sample.
 - Costs: a WAV is about 115 MB for each hour, more than the voice note. *Keep audio*
   deletes it like other WAV files. BSD-3 asks for its copyright text with the program. The
-  file of third-party notices has it (D114).
+  file of third-party notices has it (D115).
 - Ogg Vorbis: core's own decoder reads it, with no ffmpeg. Checked with one file of speech.
 
 **Notes**
@@ -2325,7 +2325,7 @@ decision says what differs from the pull request.
 
 ## Licenses
 
-### D114. One file of third-party notices, made by a script
+### D115. One file of third-party notices, made by a script
 - New fact: the app ships code of other people, and its repository had only Margin's own
   LICENSE. BSD-3 (`ropus`), MIT, Apache-2.0 and others ask that their text goes with the
   program.

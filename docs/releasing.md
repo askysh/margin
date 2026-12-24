@@ -58,7 +58,7 @@ The script reads its settings from the environment, or from `~/keys/margin-signi
 2. Each change a user can see gets a line in that CHANGELOG section. The section becomes
    the release notes.
 3. Check the third-party notices. It fails when a dependency changed, or when a license is
-   not on the list (D114):
+   not on the list (D115):
    ```bash
    bun install && bun scripts/third-party-notices.mjs --check
    ```
