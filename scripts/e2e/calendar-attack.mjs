@@ -34,13 +34,19 @@ let events = "";
 const provider = http.createServer((_, res) => res.end(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:Team\r\n${events}END:VCALENDAR\r\n`));
 await new Promise((r) => provider.listen(0, "127.0.0.1", r));
 
-const built = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug", "margin");
-const bin = path.join(base, "bin", "margin");
-fs.copyFileSync(built, bin);
-fs.chmodSync(bin, 0o755);
-fs.writeFileSync(path.join(base, "bin", "calendar-events"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+// On Windows there is no calendar helper to stand in for, and the exe needs the DLLs beside it.
+// So the script runs it where it is. A Windows program also needs the variables of the system.
+const windows = process.platform === "win32";
+const built = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug", windows ? "margin.exe" : "margin");
+const bin = windows ? built : path.join(base, "bin", "margin");
+if (!windows) {
+  fs.copyFileSync(built, bin);
+  fs.chmodSync(bin, 0o755);
+  fs.writeFileSync(path.join(base, "bin", "calendar-events"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+}
+const windowsHome = windows ? { ...process.env, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
 const env = {
-  HOME: home, MARGIN_HOME: margin, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR ?? "/tmp", MARGIN_SIMULATE_CAPTURE: simulate, MARGIN_ROLLING_PIECE_SECS: "8",
+  ...windowsHome, HOME: home, MARGIN_HOME: margin, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR ?? "/tmp", MARGIN_SIMULATE_CAPTURE: simulate, MARGIN_ROLLING_PIECE_SECS: "8",
   MARGIN_CALENDAR_FAKE: `127.0.0.1:${provider.address().port}`, MARGIN_CALENDAR_EVERY_MS: "500",
 };
 
