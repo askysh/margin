@@ -5,7 +5,7 @@
 //! says nothing, so the meeting gets its title from its content, as a recording with no
 //! title does (D59). A name such as "Budget review" is a title that somebody chose.
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -54,9 +54,9 @@ fn is_own_word(word: &str) -> bool {
     !word.is_empty() && !is_code && !is_id && letters > 0 && word.chars().count() > 1 && !MACHINE_WORDS.contains(&bare)
 }
 
-/// The day and time in a file name. The time is None when the name has the day only, as in
-/// "PTT-20261224-WA0003".
-pub fn stamp(stem: &str) -> Option<(NaiveDate, Option<NaiveTime>)> {
+/// The day and time in a file name, as they stand there. The time is None when the name has the
+/// day only, as in "PTT-20261224-WA0003".
+fn stamp(stem: &str) -> Option<(NaiveDate, Option<NaiveTime>)> {
     static FULL: OnceLock<Regex> = OnceLock::new();
     static SHORT: OnceLock<Regex> = OnceLock::new();
     let full = FULL.get_or_init(|| {
@@ -81,13 +81,39 @@ pub fn stamp(stem: &str) -> Option<(NaiveDate, Option<NaiveTime>)> {
     Some((day, Some(NaiveTime::from_hms_opt(number(&c, 4)?, number(&c, 5)?, number(&c, 6)?)?)))
 }
 
+/// How far the time in a name is from UTC, when the name says so: "Z" or "+0530" right after
+/// the time, as in "20261224T103122Z". Every other name has the local time of the recorder.
+fn offset(stem: &str) -> Option<FixedOffset> {
+    static ZONE: OnceLock<Regex> = OnceLock::new();
+    let zone = ZONE.get_or_init(|| {
+        let day = r"(?:^|[^0-9])20\d\d[-_.]?\d\d[-_.]?\d\d";
+        let time = r"\d\d[-_.:]?\d\d(?:[-_.:]?\d\d(?:[.,]\d{1,9})?)?";
+        // An offset needs the "T" before the time. In "2026-12-24-10-31-22-1234" the last part
+        // is a counter.
+        Regex::new(&format!(r"{day}(?:[-_ T]{time} ?([Zz])|T{time}([+-])(\d\d)[-_.:]?(\d\d))(?:[^0-9A-Za-z]|$)")).unwrap()
+    });
+    let c = zone.captures(stem)?;
+    if c.get(1).is_some() {
+        return FixedOffset::east_opt(0);
+    }
+    let part = |i: usize| c[i].parse::<i32>().ok();
+    let secs = part(3)? * 3600 + part(4)? * 60;
+    FixedOffset::east_opt(if &c[2] == "-" { -secs } else { secs })
+}
+
 /// When the recording was made: the metadata of the file, else the name, else the time of
 /// the file. The time of the file comes last, because a download or a copy can change it.
 pub fn recorded_at(metadata: Option<DateTime<Local>>, stem: &str, file_time: DateTime<Local>) -> DateTime<Local> {
     let from_name = || {
         let (day, time) = stamp(stem)?;
         match time {
-            Some(time) => crate::audiofile::local(NaiveDateTime::new(day, time)),
+            Some(time) => {
+                let at = NaiveDateTime::new(day, time);
+                match offset(stem) {
+                    Some(zone) => crate::audiofile::plausible(zone.from_local_datetime(&at).single()?.with_timezone(&Local)),
+                    None => crate::audiofile::local(at),
+                }
+            }
             None if file_time.date_naive() == day => Some(file_time),
             // The day is known and the time is not. Noon keeps the day right.
             None => crate::audiofile::local(day.and_hms_opt(12, 0, 0)?),
@@ -99,7 +125,6 @@ pub fn recorded_at(metadata: Option<DateTime<Local>>, stem: &str, file_time: Dat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn a_name_that_a_person_wrote_is_the_title() {
@@ -145,6 +170,25 @@ mod tests {
         ] {
             assert_eq!(stamp(stem), want, "{stem}");
         }
+    }
+
+    #[test]
+    fn a_name_that_names_its_zone_is_read_in_that_zone() {
+        for (stem, minutes) in [
+            ("20261201T103122Z", Some(0)),
+            ("REC_2026-12-01T10-31-22.123Z", Some(0)),
+            ("2026-12-01 10.31Z", Some(0)),
+            ("20261201T103122+0530", Some(330)),
+            ("20261201T103122-0800", Some(-480)),
+            ("20261201_103122", None),
+            ("20261201_103122 Zoom", None),
+            ("20261201_103122Zoom", None),
+            ("signal-2026-12-24-10-31-22-1234", None),
+        ] {
+            assert_eq!(offset(stem).map(|o| o.local_minus_utc() / 60), minutes, "{stem}");
+        }
+        let at = recorded_at(None, "20261201T103122+0530", Local::now());
+        assert_eq!(at.to_utc().format("%Y-%m-%d %H:%M:%S").to_string(), "2026-12-01 05:01:22");
     }
 
     #[test]
