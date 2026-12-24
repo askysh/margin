@@ -491,6 +491,10 @@ export const api = {
   requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
+  /** "Names and words to spell right", as Settings has them. */
+  vocabulary: () => invoke<string[]>("vocabulary"),
+  /** The answer is the list as Margin keeps it. */
+  saveVocabulary: (words: string[]) => invoke<string[]>("save_vocabulary", { words }),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
   startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),

@@ -458,6 +458,7 @@ export default function App() {
               onPerson={showPerson}
               userName={boot.settings.user_name}
               find={selection.find}
+              onWords={(vocabulary) => setBoot((b) => b && { ...b, settings: { ...b.settings, vocabulary } })}
             />
           )}
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (

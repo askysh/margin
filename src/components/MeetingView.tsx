@@ -19,6 +19,7 @@ import { FolderChip } from "./Folders";
 import { sameNotes } from "../notes";
 import { renameChoices } from "../people";
 import { speakerTones } from "../speakerColors";
+import { AddWord, SelectionButton } from "./AddWord";
 import { showLine, type Find } from "../find";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
@@ -37,12 +38,14 @@ interface Props {
   userName: string;
   /** The line of a search result: show it (D121). */
   find?: Find;
+  /** "Names and words to spell right" changed here (D128). */
+  onWords?: (words: string[]) => void;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName, find }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName, find, onWords }: Props) {
   const processing = !!job;
   const [read, setM] = useState<MeetingDetail | null>(null);
   // The file can have more than one label for a person. Show one, or each label (D106).
@@ -61,6 +64,9 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const [writing, setWriting] = useState(false);
   const [details, setDetails] = useState(false);
   const player = useRef<AudioHandle>(null);
+  // The box for a word of the transcript (D128). The last selection, for the menu.
+  const [adding, setAdding] = useState<{ word: string | null } | null>(null);
+  const lastWord = useRef<string | null>(null);
   const [activeTurn, setActiveTurn] = useState(-1);
   // Every edit bumps `edits`; a save records the count it wrote. Unsaved = they differ.
   // Saves run one at a time, so an older save can never land after a newer one.
@@ -315,6 +321,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <MoreMenu
             choices={[
               { label: SHOW_IN_FILES, onSelect: () => api.reveal(path) },
+              ...(hasTranscript ? [{ label: "Add to names and words…", onSelect: () => setAdding({ word: lastWord.current }) }] : []),
               ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }] : []),
               ...(m.in_obsidian_vault ? [{ label: "Open in Obsidian", onSelect: () => api.openInObsidian(path).catch((e) => notify(errorText(e), "error")) }] : []),
               { label: "Move to Trash…", onSelect: trash, danger: true },
@@ -395,9 +402,12 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             notify={notify}
             active={activeTurn}
             onSeek={m.has_audio ? (secs) => player.current?.playFrom(secs) : undefined}
+            lastWord={lastWord}
+            onAddWord={(word) => setAdding({ word })}
           />
         </>
       )}
+      {adding && <AddWord word={adding.word} onClose={() => setAdding(null)} onSaved={(words) => onWords?.(words)} notify={notify} />}
     </div>
   );
 });
@@ -408,7 +418,7 @@ function finishingLabel(state: Job["state"]) {
   return "Finishing: separating speakers…";
 }
 
-function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek, lastWord, onAddWord }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
   /** The colour class of each label. */
@@ -424,15 +434,20 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
   /** The turn the recording is playing, or -1. */
   active: number;
   onSeek?: (secs: number) => void;
+  /** The last word that was selected here. */
+  lastWord: { current: string | null };
+  onAddWord: (word: string) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
+  const column = useRef<HTMLElement>(null);
   const turns = meeting.transcript;
   const hasSpeakers = meeting.speakers.length > 0;
   // Lines that no person can have for certain are not one more person, so their chip comes last.
   const chips = [...meeting.speakers].sort((a, b) => Number(a.unsure) - Number(b.unsure));
 
   return (
-    <aside className="transcript-col" aria-label="Transcript">
+    <aside className="transcript-col" aria-label="Transcript" ref={column}>
+      <SelectionButton column={column} last={lastWord} onAdd={onAddWord} />
       <div className="col-label">Transcript</div>
       {hasSpeakers && !locked && (
         <div className="speakers">

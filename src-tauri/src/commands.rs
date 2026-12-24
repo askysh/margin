@@ -236,6 +236,18 @@ pub mod ops {
         Ok(())
     }
 
+    /// "Names and words to spell right", for the box that a transcript opens (D128).
+    pub fn vocabulary() -> Res<Vec<String>> {
+        Ok(extras::vocabulary_terms())
+    }
+
+    /// The list alone, so a save from a meeting changes no other setting. The answer is the
+    /// list as it is kept.
+    pub fn save_vocabulary(words: Vec<String>) -> Res<Vec<String>> {
+        extras::set_vocabulary(&words)?;
+        Ok(extras::vocabulary_terms())
+    }
+
     pub fn summary_backends() -> Res<summaries::SummaryBackends> {
         Ok(summaries::detect(&corecfg::load().summarization.ollama_url))
     }
@@ -755,6 +767,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
         "open_privacy_settings" => Ok(serde_json::Value::Null),
         "summary_backends" => out(ops::summary_backends()),
+        "vocabulary" => out(ops::vocabulary()),
+        "save_vocabulary" => out(ops::save_vocabulary(arg(a, "words")?)),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
         // The bridge has no calendar, and it never opens a link in a browser.
@@ -864,6 +878,8 @@ pub mod tauri_cmds {
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
+    cmd!(vocabulary() -> Vec<String>);
+    cmd!(save_vocabulary(words: Vec<String>) -> Vec<String>);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(today_events() -> Vec<crate::events::CalendarOffer>);

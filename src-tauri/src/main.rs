@@ -220,6 +220,8 @@ fn main() {
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::vocabulary,
+            commands::tauri_cmds::save_vocabulary,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,

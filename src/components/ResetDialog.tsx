@@ -83,7 +83,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
 export function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
   const dialog = e.currentTarget.querySelector<HTMLElement>(".dialog");
   if (!dialog) return;
-  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, [tabindex]:not([tabindex='-1'])")].filter(
+  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter(
     (el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null,
   );
   if (controls.length === 0) return;
