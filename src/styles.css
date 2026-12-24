@@ -253,6 +253,7 @@ button { cursor: default; }
 .steps li.now::before { border-color: var(--rule); }
 .steps .spinner { margin-left: 2px; }
 .quiet-note { color: var(--pencil); font-size: 12.5px; }
+.made-from { margin: 0 0 12px; }
 .rolling-note { margin: -8px 0 14px; }
 .job-notes { display: grid; gap: 4px; margin: 14px 0; }
 .job-notes p { margin: 0; }

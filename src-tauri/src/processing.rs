@@ -90,6 +90,9 @@ pub fn run_worker_mode() -> i32 {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
         ran.insert(job.id.clone());
         facts.update(job);
+        if let Err(error) = crate::nooverwrite::guard(job) {
+            stop_before_overwriting(job, &error);
+        }
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -106,6 +109,19 @@ pub fn run_worker_mode() -> i32 {
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
+}
+
+/// Core would write over a file of the user now, and it asks nobody. The one way to stop it is
+/// to end this process. The job is a failed one with its audio, and Retry tries again. The
+/// job watcher starts another worker for the jobs that wait.
+fn stop_before_overwriting(job: &jobs::ProcessingJob, error: &std::io::Error) -> ! {
+    tracing::error!(%error, id = %job.id, "a file with the name of this meeting cannot be moved");
+    let _ = jobs::update_job_state(&job.id, |j| {
+        (j.state, j.stage, j.owner_pid) = (JobState::Failed, JobState::Failed.default_stage(), None);
+        j.finished_at = Some(chrono::Local::now());
+        j.error = Some(format!("A file with the name of this meeting is there already, and Margin cannot move it or copy it: {error}"));
+    });
+    std::process::exit(1)
 }
 
 pub fn spawn_worker() {
@@ -474,9 +490,7 @@ pub fn spawn_watcher() {
                                 // Announce a job once, when it ends. A later change of its view
                                 // (a draft or a title marker that `finish` removed) runs
                                 // `finish` again, with no second notice.
-                                // "Needs review" that becomes complete is a Note that came
-                                // back (voicenote.rs), and no run ended.
-                                let ended = before.map_or(true, |old| old.state != view.state && old.state != JobState::NeedsReview);
+                                let ended = before.map_or(true, |old| old.state != view.state);
                                 finish(view, !first && ended);
                             }
                         }
@@ -539,16 +553,12 @@ fn finish(job: &JobView, announce: bool) {
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
         copy_notes_to_failed(job, Path::new(output));
-        crate::voicenote::after_failure(&job.id, Path::new(output));
         return;
     }
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
     restore_notes(job, Path::new(output));
-    if crate::voicenote::after(&job.id, Path::new(output)) {
-        return;
-    }
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {

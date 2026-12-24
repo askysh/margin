@@ -42,6 +42,7 @@ mod notepad;
 #[cfg(not(target_os = "macos"))]
 #[path = "notepad_plain.rs"]
 mod notepad;
+mod nooverwrite;
 mod notify;
 mod opusfile;
 mod paths;

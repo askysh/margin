@@ -381,6 +381,8 @@ pub mod ops {
             detail.capture_notice.get_or_insert(missing);
         }
         detail.added_from = added.map(|e| e.name);
+        detail.made_from = crate::voicenote::note_of(&p);
+        detail.made_into = crate::voicenote::meeting_from(&p);
         if let Some(title) = processing::typed_title_for(&p) {
             detail.summary.title = title;
         }
@@ -399,8 +401,8 @@ pub mod ops {
         Ok(crate::added::add_all(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>()))
     }
 
-    /// Transcribe a Note again as a meeting with speakers. Returns the job id.
-    pub fn note_to_meeting(path: String) -> Res<String> {
+    /// Make a meeting with speakers from the audio of a Note, or find the one that is there.
+    pub fn note_to_meeting(path: String) -> Res<crate::added::First> {
         crate::voicenote::to_meeting(Path::new(&path))
     }
 
@@ -753,7 +755,7 @@ pub mod tauri_cmds {
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(add_recordings(paths: Vec<String>) -> Vec<crate::added::Outcome>);
-    cmd!(note_to_meeting(path: String) -> String);
+    cmd!(note_to_meeting(path: String) -> crate::added::First);
     cmd!(phone_inbox() -> crate::inbox::Status);
     cmd!(phone_inbox_on(folder: String, add_existing: Option<bool>) -> crate::inbox::Answer);
     cmd!(phone_inbox_off() -> crate::inbox::Status);

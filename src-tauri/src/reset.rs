@@ -64,7 +64,9 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         let dir = root.join("failed-captures");
         std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save unprocessed audio: {e}"))?;
         for src in &orphaned_audio {
-            let dest = dir.join(src.file_name().unwrap_or_default());
+            // A Reset before this one can have left a file with the same name.
+            let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let dest = (1..).map(|n| dir.join(if n == 1 { name.clone() } else { format!("{n} {name}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(&name));
             if std::fs::rename(src, &dest).is_err() {
                 std::fs::copy(src, &dest).map_err(|e| format!("Couldn't save unprocessed audio: {e}"))?;
             }
@@ -100,10 +102,6 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
             }
         }
     }
-
-    // The old file of a Note that did not become a meeting yet can have text that is nowhere
-    // else.
-    crate::voicenote::put_copies_away()?;
 
     // Chats live in state/chat. Stop any answer in progress so it isn't saved afterwards.
     crate::chat::forget_all();

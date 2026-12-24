@@ -64,6 +64,10 @@ pub struct MeetingDetail {
     pub capture_notice: Option<String>,
     /// The file name of a recording that the user added (set by the command, D108).
     pub added_from: Option<String>,
+    /// The Note that this meeting was made from, and the meeting that was made from this Note
+    /// (set by the command, voicenote.rs).
+    pub made_from: Option<crate::added::First>,
+    pub made_into: Option<crate::added::First>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -452,6 +456,8 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
         has_audio: recording_beside(path).is_some(),
         added_from: None,
+        made_from: None,
+        made_into: None,
         action_items,
         summarizing: false,
         times: None,
@@ -712,70 +718,6 @@ pub fn splice_notes(content: &str, notes: &str) -> String {
     out
 }
 
-/// The sections of `old` that the user added, put into `new`: core writes a whole file again
-/// for a Note that becomes a meeting, with its own sections only. A section goes back byte for
-/// byte, before the transcript when it was before it, else at the end. The text before the
-/// first heading is the user's too. A second section with a name of core's own is kept as
-/// well. What `new` has already is not added again.
-pub fn with_own_sections(old: &str, new: &str) -> String {
-    let (_, old_body) = split_frontmatter(old);
-    let (_, new_body) = split_frontmatter(new);
-    let old_spans = section_spans(old_body);
-    let transcript = |spans: &[SectionSpan]| spans.iter().position(|s| s.heading == "Transcript");
-    let old_transcript = transcript(&old_spans).unwrap_or(old_spans.len());
-    let (mut top, mut before, mut after) = (String::new(), String::new(), String::new());
-    let lead = &old_body[..old_spans.first().map_or(old_body.len(), |s| s.start)];
-    // Core writes there too, for a recording with no speech.
-    if !lead.trim().is_empty() && !lead.contains("*No speech detected") && !new_body.contains(lead.trim()) {
-        top.push_str(lead.trim_start_matches(['\r', '\n']));
-    }
-    let mut seen: Vec<&str> = Vec::new();
-    for (i, span) in old_spans.iter().enumerate() {
-        let of_core = CORE_HEADINGS.contains(&span.heading.as_str()) && !seen.contains(&span.heading.as_str());
-        seen.push(&span.heading);
-        let text = &old_body[span.start..span.end];
-        if of_core || new_body.contains(text.trim_end()) {
-            continue;
-        }
-        let part = if i < old_transcript { &mut before } else { &mut after };
-        end_line(part);
-        part.push_str(text);
-    }
-    if top.is_empty() && before.is_empty() && after.is_empty() {
-        return new.to_string();
-    }
-    let new_spans = section_spans(new_body);
-    let first = new_spans.first().map_or(new_body.len(), |s| s.start);
-    let middle = transcript(&new_spans).map_or(new_body.len(), |i| new_spans[i].start);
-    let mut out = new[..new.len() - new_body.len()].to_string();
-    let mut added = false;
-    for (text, own) in [(&new_body[..first], &top), (&new_body[first..middle], &before), (&new_body[middle..], &after)] {
-        if added && !text.is_empty() {
-            end_line(&mut out);
-        }
-        out.push_str(text);
-        added = !own.is_empty();
-        if added {
-            end_line(&mut out);
-            out.push_str(own);
-        }
-    }
-    out
-}
-
-/// A heading must start on its own line, after a blank one.
-fn end_line(text: &mut String) {
-    if text.is_empty() {
-        return;
-    }
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    if !text.ends_with("\n\n") && !text.ends_with("\n\r\n") {
-        text.push('\n');
-    }
-}
-
 /// Change the title in the frontmatter. The file name stays, so links from Obsidian notes
 /// keep working.
 pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
@@ -1011,8 +953,9 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
 /// stems, the voice embeddings, and the hidden backups that core's "summarize again" keeps
-/// (`.<name>.md.pre-resummarize.<time>.bak`). Each backup is a full copy of the meeting,
-/// so a delete must take them too (D10).
+/// (`.<name>.md.pre-resummarize.<time>.bak`), and those of a run that wrote the file again
+/// (nooverwrite.rs). Each backup is a full copy of the meeting, so a delete must take them
+/// too (D10).
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
@@ -1023,7 +966,7 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
         }
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let prefix = format!(".{name}.pre-resummarize.");
+    let prefixes = ["pre-resummarize", crate::nooverwrite::BEFORE].map(|kind| format!(".{name}.{kind}."));
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             let mut backups: Vec<PathBuf> = entries
@@ -1031,7 +974,7 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
                 .filter(|e| {
                     let file = e.file_name();
                     let file = file.to_string_lossy();
-                    file.strip_prefix(&prefix)
+                    prefixes.iter().find_map(|prefix| file.strip_prefix(prefix.as_str()))
                         .and_then(|rest| rest.strip_suffix(".bak"))
                         .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
                 })
@@ -1049,27 +992,6 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
-
-    #[test]
-    fn the_sections_of_the_user_come_back_byte_for_byte() {
-        let new = "---\ntitle: T\n---\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n";
-        let ideas = "## Ideas  \n\n```\n## not a heading\n```\n\ttab \n\n\n";
-        let end = "## My thoughts\n\nBy hand.";
-        let old = format!("---\ntitle: T\n---\n\nSee [[Garden]].\n\n## Summary\n\nS\n\n{ideas}## Transcript\n\n[0:00] hi\n\n## Notes\n\n- a\n\n## Notes\n\n- my own list\n\n{end}");
-        let out = with_own_sections(&old, new);
-        for text in ["See [[Garden]].\n", ideas, "## Notes\n\n- my own list\n", end] {
-            assert_eq!(out.matches(text).count(), 1, "{text:?} in\n{out}");
-        }
-        assert!(!out.contains("## Summary") && !out.contains("[0:00] hi"), "core writes its own sections again");
-        let at = |text: &str| out.find(text).unwrap();
-        assert!(at("See [[") < at("- a") && at("## Ideas") < at("## Transcript") && at("## Transcript") < at("By hand"));
-        let (_, body) = split_frontmatter(&out);
-        let names: Vec<_> = section_spans(body).into_iter().map(|s| s.heading).collect();
-        assert_eq!(names, ["Notes", "Ideas", "Transcript", "Notes", "My thoughts"]);
-        // Again: nothing more. And with nothing of the user, nothing changes.
-        assert_eq!(with_own_sections(&old, &out), out);
-        assert_eq!(with_own_sections(new, new), new);
-    }
 
     #[test]
     fn an_excerpt_has_no_source_tag() {

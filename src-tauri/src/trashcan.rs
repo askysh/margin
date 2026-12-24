@@ -14,22 +14,6 @@ pub fn put(items: &[PathBuf]) -> Result<(), String> {
     }
 }
 
-/// A file that Margin puts away by itself. The way of `put` asks Finder, which makes a sound
-/// and can ask the user for a permission. Here nobody clicked anything.
-pub fn put_quietly(item: &Path) -> Result<(), String> {
-    if let Some(dir) = sandbox()? {
-        return stand_in(&dir, item);
-    }
-    #[allow(unused_mut)]
-    let mut way = trash::TrashContext::new();
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        way.set_delete_method(DeleteMethod::NsFileManager);
-    }
-    way.delete(item).map_err(|e| e.to_string())
-}
-
 fn sandbox() -> Result<Option<PathBuf>, String> {
     let home = std::env::var_os("MARGIN_HOME").filter(|_| cfg!(debug_assertions));
     if home.is_none() && cfg!(test) {

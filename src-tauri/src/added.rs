@@ -269,8 +269,18 @@ impl Desk<'_> {
         }
         if probe.stored_as == "wav" {
             wavfile::set_true_lengths(&parts.copy)?;
+            // The reader of core. What it cannot open now, it cannot open in the job.
+            if !hound::WavReader::open(&parts.copy).is_ok_and(|r| r.duration() > 0) {
+                return Err(opusfile::Fault::Refused(audiofile::DAMAGED.into()));
+            }
         }
         Ok((&parts.copy, probe.secs))
+    }
+
+    /// The audio still waits for its job, and the record of that job cannot be read. A power cut
+    /// can do that, because core writes the record and does not wait for the disk.
+    fn lost_its_job(&self, e: &Entry) -> bool {
+        e.job_id.is_some() && e.audio.is_file() && (self.job_with_audio)(&e.audio).is_none()
     }
 
     /// At launch: finish each add that a Quit or a crash cut. Returns true when a job was
@@ -283,18 +293,23 @@ impl Desk<'_> {
         let _alone = self.list().lock();
         let mut cut = false;
         for file in std::fs::read_dir(&self.dir).into_iter().flatten().flatten().map(|e| e.path()) {
-            if file.extension().is_some_and(|x| x == "part") {
-                cut = true;
+            // A `.copy` is of a Note (voicenote.rs), and says nothing about the list.
+            let kind = file.extension().and_then(|x| x.to_str()).unwrap_or_default();
+            if ["part", "copy"].contains(&kind) {
+                cut |= kind == "part";
                 let _ = std::fs::remove_file(file);
             }
         }
         let Ok(mut ledger) = self.list().read() else { return false };
-        if ledger.entries.iter().all(|e| e.job_id.is_some()) {
+        if ledger.entries.iter().all(|e| e.job_id.is_some() && !self.lost_its_job(e)) {
             return false;
         }
         let mut queued = false;
         ledger.entries.retain_mut(|e| {
             if e.job_id.is_some() {
+                if self.lost_its_job(e) {
+                    queued |= (self.queue)(e).is_ok();
+                }
                 return true;
             }
             e.job_id = (self.job_with_audio)(&e.audio);
@@ -380,7 +395,8 @@ fn has_ffmpeg() -> bool {
 }
 
 fn queue(entry: &Entry) -> std::io::Result<String> {
-    let job = job(entry, crate::extras::summary_template_slug())?;
+    let mode = if entry.note { CaptureMode::QuickThought } else { CaptureMode::Meeting };
+    let job = job(entry.id(), mode, entry.title.as_deref(), &entry.audio, entry.recorded_at)?;
     jobs::write_job(&job)?;
     if entry.title.is_none() {
         processing::mark_untitled(&job.id);
@@ -391,20 +407,19 @@ fn queue(entry: &Entry) -> std::io::Result<String> {
 /// The job record. Core's `enqueue_capture_job` makes the same one, but with an id that
 /// nobody knows before the job is in the queue. A crash after it would leave a job that the
 /// list does not know.
-fn job(entry: &Entry, template: Option<String>) -> serde_json::Result<jobs::ProcessingJob> {
-    let mode = if entry.note { CaptureMode::QuickThought } else { CaptureMode::Meeting };
+pub fn job(id: &str, mode: CaptureMode, title: Option<&str>, audio: &Path, recorded_at: DateTime<Local>) -> serde_json::Result<jobs::ProcessingJob> {
     // No finish time: the views would show it as the moment of Stop.
     serde_json::from_value(serde_json::json!({
-        "id": entry.id(),
+        "id": id,
         "mode": mode,
         "content_type": mode.content_type(),
-        "title": entry.title,
-        "audio_path": entry.audio,
+        "title": title,
+        "audio_path": audio,
         "state": JobState::Queued,
         "stage": JobState::Queued.default_stage(),
         "created_at": Local::now(),
-        "recording_started_at": entry.recorded_at,
-        "template_slug": template,
+        "recording_started_at": recorded_at,
+        "template_slug": crate::extras::summary_template_slug(),
     }))
 }
 
@@ -414,7 +429,8 @@ fn job_with_audio(audio: &Path) -> Option<String> {
     jobs::load_job(audio.file_stem()?.to_str()?).map(|j| j.id)
 }
 
-fn first(job_id: &str) -> Option<First> {
+/// The job `job_id` with the meeting that it made. None when the user deleted the meeting.
+pub fn first(job_id: &str) -> Option<First> {
     let job = jobs::load_job(job_id)?;
     let path = job.output_path.filter(|p| Path::new(p).is_file());
     let over = matches!(job.state, JobState::Complete | JobState::NeedsReview);
@@ -490,8 +506,14 @@ pub fn log(outcomes: &[Outcome]) {
 pub fn recover() {
     let _one_at_a_time = hold();
     mend_list();
-    if desk().recover() {
+    let desk = desk();
+    let lost: Vec<Entry> = desk.ledger().entries.into_iter().filter(|e| desk.lost_its_job(e)).collect();
+    if desk.recover() {
         tracing::info!("finished adding a recording that the last Quit cut");
+    }
+    let names: Vec<_> = lost.iter().filter(|e| !desk.lost_its_job(e)).map(|e| format!("“{}”", e.name)).collect();
+    if !names.is_empty() {
+        tell("A recording is transcribed again", &format!("Margin could not read its record of {}, so it transcribes the recording again. The sound is not changed.", names.join(", ")));
     }
 }
 

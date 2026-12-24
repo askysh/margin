@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import type { FirstCopy } from "./added";
 import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { LiveView, liveDraft } from "./components/LiveView";
@@ -239,6 +240,13 @@ export default function App() {
     setSettings(null);
     api.listJobs().then(setJobs).catch(() => {});
   }, [select]);
+  /** Open a recording that Margin has: its meeting, or its job while there is no file. */
+  const openCopy = useCallback((copy: FirstCopy) => {
+    if (!copy.path) return followJob(copy.job_id);
+    select({ type: "meeting", path: copy.path });
+    blurSettingsField();
+    setSettings(null);
+  }, [select, followJob]);
   const adder = useAddRecordings({
     enabled: !!boot?.onboarded && !resetting,
     notify,
@@ -458,7 +466,7 @@ export default function App() {
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
-              onFollow={followJob}
+              onOpenCopy={openCopy}
               job={finishing}
               onPerson={showPerson}
               userName={boot.settings.user_name}
@@ -495,11 +503,7 @@ export default function App() {
           onClose={adder.dismiss}
           onOpen={(first) => {
             adder.dismiss();
-            if (first.path) {
-              select({ type: "meeting", path: first.path });
-              blurSettingsField();
-              setSettings(null);
-            } else followJob(first.job_id);
+            openCopy(first);
           }}
         />
       )}
