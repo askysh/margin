@@ -170,7 +170,6 @@ fn a_copy_that_a_shell_starts_closes_the_connection() {
 
 /// Two config folders with one settings file, as people make it to share their servers. Each
 /// folder has its own sign-in.
-#[cfg(unix)]
 #[test]
 fn a_settings_file_that_two_accounts_share_gets_no_connection() {
     let r = rig("shared");
@@ -178,7 +177,14 @@ fn a_settings_file_that_two_accounts_share_gets_no_connection() {
     let entry = r.code_entry();
     let other = r.s.base.join("home/.claude-home/.claude.json");
     std::fs::remove_file(&other).unwrap();
-    std::os::unix::fs::symlink(r.s.base.join("home/.claude-work/.claude.json"), &other).unwrap();
+    let shared = r.s.base.join("home/.claude-work/.claude.json");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(shared, &other).unwrap();
+    // Windows lets a normal user do this only in Developer Mode.
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file(shared, &other).is_err() {
+        return println!("not tested: this computer allows no file links");
+    }
     assert!(r.start(&entry).list().0, "the other account has the entry too");
 }
 
