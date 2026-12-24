@@ -500,3 +500,15 @@ names.
 - **Patch:** turn on `whisper-rs/openmp` for Windows, and say that the app must ship
   `vcomp140.dll`.
 - **Workaround:** `src-tauri/Cargo.toml` turns on the feature for Windows (D116).
+
+## 36. Keep a silent call recording for a host that knows about the call
+- **Where:** `crates/core/src/capture.rs`, `RecordingSafetyGuard` (~line 296), and the two
+  places that give it an intent (~lines 2052 and 2572).
+- **Why:** the guard keeps a silent recording only when its intent is Call and a call app
+  runs. A dual-source recording gets that intent only with `recording.auto_call_intent`, which
+  is off by default. The check of the call app reads the list of processes, so Zoom counts all
+  day and a call in a browser never counts.
+- **Patch:** give a dual-source recording the intent Call, and let a host say "the call goes
+  on" with a function in place of `detect_active_call_app`.
+- **Workaround:** `src-tauri/src/calldetect.rs` writes the extend signal once a minute while a
+  call program uses the microphone (D119).
