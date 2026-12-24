@@ -376,6 +376,7 @@ pub mod ops {
     /// works. The job watcher sees the changed record and pushes the `jobs` event.
     pub fn dismiss_job(id: String) -> Res<()> {
         minutes_core::jobs::dismiss_job_notice(&id).map_err(|e| e.to_string())?;
+        placement::forget_event(&id);
         Ok(())
     }
 

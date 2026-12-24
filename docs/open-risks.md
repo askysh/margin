@@ -53,7 +53,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D102 | A meeting that used rolling pieces no longer has exactly the words of a normal run. | Open. The e2e pass measures 185 of 188 words the same on a synthetic call. At 209265f it was 69 of 69 on a shorter call. |
 | D102 | Echo suppression is on by default in core (`transcription.cross_source_echo_suppression`). Not tested on a real call without headphones. | Open. From upstream (v0.33.2). Margin does not set the key. |
 | D105 | Not tested with a real calendar or a signed build. The time after Stop on real meetings is not measured. | Open. Tested with a fake calendar and synthetic speech on 2026-12-24. |
-| D105 | An event or an attendee that is added after the first piece is not in the meeting. | Open. Known cost. |
+| D105 | An event or an attendee that is added after Start is not in the meeting (D118). | Open. Known cost. |
 
 ## Live checks while recording, and the logs
 
@@ -96,7 +96,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D107 | Not tested: a real sign-in. The tests use a stand-in for `claude`. The names `email`, `orgId` and `orgName` in `claude auth status --json` are not in the documentation of Claude Code. A sign-in with no `email` stops with a message. | Open. Check with two real accounts, on macOS and on Windows. |
-| D107 | Not tested: the rules with a real calendar. `calendar-people.swift` compiles and links on macOS 26 (GitHub runner, 24 December 2026). No test reads a calendar with it. | Open. Try an invite from each folder on a Mac. |
+| D107 | Not tested: the rules with a real calendar. `calendar-margin.swift` compiles on macOS 26 (25 December 2026). No test reads a calendar with it. | Open. Try an invite from each folder on a Mac. |
 | D107 | A stop of a running summary on a Mac finds the child processes with `pgrep`, because core gives `claude` its own process group. | Tested with the stand-in on macOS 26 (GitHub runner, 24 December 2026, both wall suites five times). Not tested with the real `claude`. |
 | D107 | The limit to one folder is the restricted mode and the permission system of Claude Code (D27), not the operating system. A bug there could let a run read more. | Known. The run has no write tool and no shell. `sandbox-exec` on macOS could add a second limit. |
 | D107 | The first folder is refused while a summary is written or a job waits. A summary from before the wall could still send its next part. | Closed. `the_first_folder_stops_a_summary_that_still_sends` in `tests/wall_attacks.rs`. |
@@ -157,3 +157,20 @@ The state column uses only what the decisions, the issue texts and the field log
 | D109 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |
 | D112 | A confirm of a wrong name in a rename saves a voice sample under that name when *Recognize this voice* is on. A second rename does not remove it. | Known cost. Settings can forget the voice. |
 | D112 | A very small voice keeps its place in the colour order when its lines show as *Them*. A colour can be skipped, and two people six places apart share a colour. | Known cost. The name is always there. |
+
+## Calendars
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D118 | Not tested: a real link of Google, Outlook or iCloud. Not known: whether each one gives the invited people, how soon a change shows, and whether it sends an ETag. | Open. Try one of each. |
+| D118 | Not tested: the real Google sign-in, its warning page, a company account, and the ETag of the Calendar API. All tests use a stand-in. | Open. Needs the client id of the owner. |
+| D118 | Not tested: the real Keychain and the real Credential Manager. A signed update must read the entries of the version before it without a question. | Open. `cargo test the_store_of_this_system -- --ignored` writes and deletes one entry. |
+| D118 | The Windows part is read and not compiled: `secrets.rs`, `open_url` and the *Record* offer. | Open. Build it on Windows. |
+| D118 | Not tested: the notification with *Record call*, in the app on both systems. On Windows a button in a notification may not work. The banner in the window does not need it. | Open. |
+| D118 | Not tested: `calendar-events --margin` with Calendars access, in a signed build. Without access it ends with code 2. | Open. |
+| D118 | The names go to the pieces through a copy of core's rule. A new core can change the rule. | Known. A test compares the copy with core at each bump. A miss makes a meeting slow and not wrong. |
+| D118 | *Remove* of a Google account ends the access of Margin on the other computers of the user too. Google revokes the whole app. | Known cost. The other computer says *Sign in again*. |
+| D118 | Google's policy forbids the use of its user data to train a model. A Claude account of a person can allow Anthropic to train on chats. Margin cannot see that setting. | Open. The owner decides before the check by Google. PRIVACY.md tells the user to switch it off. |
+| D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
+| D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
+| D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |

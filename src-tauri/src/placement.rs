@@ -48,6 +48,11 @@ pub fn remember(job_id: &str, seen: &Seen) {
     }
 }
 
+/// The person dismissed a job that failed. It has the names and addresses of an event.
+pub fn forget_event(job_id: &str) {
+    let _ = std::fs::remove_file(event_file(job_id));
+}
+
 /// Read and remove it.
 fn seen(job_id: &str) -> Option<Seen> {
     let bytes = std::fs::read(event_file(job_id)).ok()?;
@@ -83,7 +88,7 @@ pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
         let unsorted = store.place_of(&library::output_dir(), out) == Place::NotSorted;
         let by_calendar = || match &seen {
             Some(seen) => seen.folder(&crate::calendar::sources::load(), &store),
-            None => by_rules(&store, out, job_event_start(job_id)),
+            None => by_rules(&store, out, job_event_start(job_id), crate::calendar::events_near),
         };
         (fresh && unsorted).then(by_calendar).flatten().map(Place::Folder)
     });
@@ -135,6 +140,9 @@ fn invite_of(content: &str) -> Invite {
     }
 }
 
+/// The 2 hours on each side of a start that core looks at.
+const NEAR: i64 = 2 * 60 * 60;
+
 /// How long before its start an event can begin a recording and still count as the same time.
 const EARLY: f64 = 10.0 * 60.0;
 
@@ -171,14 +179,15 @@ fn decide(store: &Store, invite: &Invite, events: &[Event]) -> Option<String> {
     (!rival).then_some(id)
 }
 
-fn by_rules(store: &Store, path: &Path, event_start: Option<f64>) -> Option<String> {
+/// `near` gives the events around a time.
+fn by_rules(store: &Store, path: &Path, event_start: Option<f64>, near: impl Fn(i64) -> Vec<crate::calendar::Event>) -> Option<String> {
     if store.folders.iter().all(|f| f.rules.is_empty()) {
         return None;
     }
     let invite = Invite { event_start, ..invite_of(&std::fs::read_to_string(path).ok()?) };
     let sources = crate::calendar::sources::load();
     let near = match (&invite.event, invite.start) {
-        (Some(_), Some(start)) => crate::calendar::events_near(start as i64),
+        (Some(_), Some(start)) => near(start as i64),
         _ => vec![],
     };
     let events: Vec<Event> = near.iter().map(|e| Event { title: e.title.clone(), start: e.start as f64, end: e.end as f64, emails: e.emails() }).collect();
@@ -196,12 +205,21 @@ fn by_rules(store: &Store, path: &Path, event_start: Option<f64>) -> Option<Stri
 fn matches_of(id: &str) -> Vec<String> {
     let store = folders::load();
     let root = library::output_dir();
-    library::list()
+    let unsorted: Vec<_> = library::list()
         .into_iter()
-        .map(|m| m.path)
-        .filter(|p| store.place_of(&root, Path::new(p)) == Place::NotSorted && processing::active_job_for(Path::new(p)).is_none())
-        .filter(|p| by_rules(&store, Path::new(p), None).as_deref() == Some(id))
-        .collect()
+        .filter(|m| store.place_of(&root, Path::new(&m.path)) == Place::NotSorted && processing::active_job_for(Path::new(&m.path)).is_none())
+        .collect();
+    // The calendars of the Mac are read in another process, so one question covers all the
+    // meetings. macOS answers for 4 years at most.
+    let starts: Vec<i64> = unsorted.iter().filter_map(|m| m.date.as_deref()).filter_map(|d| chrono::DateTime::parse_from_rfc3339(d).ok()).map(|d| d.timestamp()).collect();
+    let last = starts.iter().max().copied().unwrap_or(0);
+    let first = starts.iter().min().copied().unwrap_or(0).max(last - 4 * 365 * 24 * 3600);
+    let all = std::cell::OnceCell::new();
+    let near = |at: i64| -> Vec<crate::calendar::Event> {
+        let all: &Vec<_> = all.get_or_init(|| crate::calendar::events(first - NEAR..last + NEAR));
+        all.iter().filter(|e| e.end > at - NEAR && e.start < at + NEAR).cloned().collect()
+    };
+    unsorted.into_iter().map(|m| m.path).filter(|p| by_rules(&store, Path::new(p), None, near).as_deref() == Some(id)).collect()
 }
 
 /// How many meetings "Sort them now" would move.

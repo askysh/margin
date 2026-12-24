@@ -374,9 +374,13 @@ names.
   `queue_live_capture_with_transcript_checkpoint`, which takes one already. The job also needs a
   way to say "the lookup found no event", because `None` makes core look again. Apart from
   that, sort the attendees in `scripts/calendar-events.swift`.
-- **Workaround:** `src-tauri/src/calendar_lookup.rs` looks up the event, gives it to the job, and
-  gives it to core's public function through the helper that Margin builds
-  (`calendar/calendar-replay.swift`). For "no event" the job gets an event with no title.
+- **Also for a host with its own calendars** (D118): make
+  `queued_meeting_decode_hints_for_event(title, pre_context, event, config, vocabulary)` public.
+  Core's lookup is macOS only and knows only EventKit. A host that reads a calendar link, or runs
+  on Windows, has the event and can give it to the job. It has no way to get the hints that the
+  final pass will make from it.
+- **Workaround:** `hints_of` in `src-tauri/src/calendar_lookup.rs` is a copy of that rule. A test
+  compares it with core. For "no event" the job gets an event with no title.
 
 ## 26. The engine "none" still sends the transcript to the agent CLI
 
@@ -399,7 +403,8 @@ names.
   rule such as "`@example.com` goes to Work" needs the address.
 - **Patch:** add `attendee_emails: Vec<String>` to the event, from `EKParticipant.url` when
   it is a `mailto:` link, with the organizer.
-- **Workaround:** `src-tauri/calendar/calendar-people.swift` reads them in Margin (D107).
+- **Workaround:** `src-tauri/calendar/calendar-margin.swift` is a part of Margin before core's
+  script. It also gives the id of the calendar and the answer of the owner (D118).
 
 ## 28. Check the caller's authority before each agent call
 

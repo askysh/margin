@@ -473,7 +473,7 @@ impl Item {
                 end,
                 online: link.is_some() || names_a_call(&place),
                 url: link,
-                free: c.transparency() == Some(&ICalendarTransparency::Transparent),
+                free: c.transparency() == Some(&ICalendarTransparency::Transparent) || other(c, "X-MICROSOFT-CDO-BUSYSTATUS").is_some_and(|v| v.eq_ignore_ascii_case("FREE")),
                 people,
                 organizer: c.property(&ICalendarProperty::Organizer).and_then(address_of),
                 calendars: vec![],

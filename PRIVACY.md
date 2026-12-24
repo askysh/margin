@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 24 December 2026.
+Last change: 25 December 2026.
 
 ## The short version
 
@@ -14,6 +14,8 @@ Last change: 24 December 2026.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
   connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
   OneDrive (on Windows).
+- When you add a calendar, Margin asks its provider for your meetings. It asks from your
+  computer, and nothing about you goes to the publisher.
 
 ## What Margin accesses
 
@@ -24,29 +26,79 @@ Last change: 24 December 2026.
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
-| Calendar events (macOS only, off by default) | To offer to start notes, to name the meeting and to help the transcript spell names. Margin reads the title, the time, the attendees, the call link and the calendar name. | Margin keeps the title, the start time and the attendees of the event of a recorded meeting, in the meeting file and in its own record of the meeting on your computer. It keeps no copy of other events. |
+| Calendar events (off by default) | To offer to record, to name the meeting, to help the transcript spell names, and to put the meeting in a folder. See *Your calendar* below. | The events of the next 7 days, in Margin's own folder on your computer. The title, the start time and the names of the people of a recorded meeting stay in the meeting file and in Margin's own record of that meeting. |
+| Calendar links and the key of a Google account | To ask for your events. | Only in the Keychain (on a Mac) or the Credential Manager (on Windows). |
 
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
 
-Margin reads your calendar only when you switch on *Start notes from my calendar* in
-Settings or in setup. macOS then asks for your permission. While the switch is on and
-nothing records, Margin reads the events of the next minutes every 30 seconds. It also
-reads them at the first piece of a recording, or when it processes a meeting that has no
-pieces. It uses them to offer to start notes, to name the meeting and to help the
-transcript spell names.
-When a folder has rules, Margin also reads the email addresses of the invited people, to
-put the meeting in its folder. It keeps no copy of that list.
-The events stay on your computer. To stop this, switch the setting off, or turn off
-Calendars for Margin in System Settings → Privacy & Security.
-
 Margin shows a recording state for the whole time it records. On Windows, the microphone
 icon of Windows also shows in the taskbar.
 
+## Your calendar
+
+Margin reads a calendar only when you switch on *Start notes from my calendar* and add one, in
+Settings → Calendar or in setup. You can add more than one, from different providers.
+
+**From whom.** Margin reads each calendar directly from its provider:
+
+- **A calendar link.** Margin asks the address in the link, for example at Google or Microsoft.
+  Whoever has such a link can read the calendar, so Margin shows it nowhere after you add it.
+- **A Google account.** You sign in at Google, in your own browser. Margin asks for two
+  permissions, and both can only read: see your events, and see the list of your calendars. It
+  does not ask for your name or your profile. It shows the address of the account, which is the
+  name of your main calendar.
+- **The calendars on this Mac.** macOS asks for your permission. No request goes over the
+  network.
+
+**When.** While the switch is on, Margin asks each provider every 5 minutes, when your computer
+wakes and when you open Settings. Like every website, the provider sees your IP address and the
+time. While the switch is off, Margin asks nobody.
+
+**What.** Margin reads the title, the start and end, the call link, the names and addresses of
+the invited people and the organizer, their answers, the place, and the name of the calendar. It
+looks in the description of an event only for the call link, and does not keep the description.
+
+**What it keeps, on your computer only.**
+
+- The events of yesterday and the next 7 days, in Margin's own folder. Margin keeps no copy of
+  the events of the calendars on this Mac.
+- For a meeting that you record: the title, the start time and the names of the people, in the
+  meeting file and in Margin's own record of the meeting. Until the meeting has its folder, also
+  the addresses of the people and the other events at that time. Then Margin deletes those.
+- The names of your calendars and your choices.
+
+**Who can get it.** The titles and names of a recorded meeting are part of the meeting. They go
+to Claude when you chose that for it: through summaries, Ask or *Connect Claude*, for a folder
+with a Claude account, or for every meeting when you have no folders. See the next section. The
+events that you do not record never go to Claude.
+
+**How to remove it.** *Remove* in Settings → Calendar deletes the link or the key and the events
+of that calendar. For a Google account, Margin also gives the access back to Google. That ends
+the access of Margin on your other computers too. The switch off deletes the events and keeps the
+links. *Reset Margin…* removes all of it. Meetings that you recorded stay, with their titles and
+names, until you delete them. You can also take the access back at
+[myaccount.google.com/connections](https://myaccount.google.com/connections), or make a new
+private link at your provider, which ends the old one.
+
+**Google user data.** Margin's use of information received from Google APIs adheres to the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements:
+
+- Margin uses it only to offer to record a meeting, to name it, to help spell the names in it and
+  to put it in a folder.
+- Margin gives it to nobody, except to Claude or Ollama as part of a meeting, and only when you
+  chose that. Margin does not sell it and uses it for no advertising.
+- The publisher cannot read it. It never reaches the publisher.
+- Margin trains no model with it. When you let Claude read a meeting, the terms and the settings
+  of your own Claude account apply. Some Claude accounts let Anthropic use chats to improve its
+  models. Switch that off in the privacy settings of Claude before you let Claude read a meeting
+  with Google calendar data.
+
 ## When data leaves your computer
 
-Nothing leaves your computer unless you turn on Summaries or Ask, connect a Claude app to
-a folder, or the meetings folder is in iCloud Drive or OneDrive. Summaries and Ask are off
+Your meetings do not leave your computer unless you turn on Summaries or Ask, connect a Claude
+app to a folder, or the meetings folder is in iCloud Drive or OneDrive. Summaries and Ask are off
 after setup until you choose an engine in Settings. No Claude app is connected until you
 choose it.
 
@@ -112,13 +164,15 @@ connected Claude app, choose *Disconnect* in the settings of the folder.
 - An old backup of Margin's settings brings back the old choice of a Claude account for each
   folder. Look at the settings of your folders after you restore a backup. A connection that
   ended stays ended.
-- A calendar rule can put a private call in your work folder, when the call is at the time of
-  a work meeting. Its summary then goes to the work account. Move the meeting, or use no rules.
+- A calendar can put a private call in your work folder, when you record the call by hand at the
+  time of a work meeting and no other meeting is in your calendars. Its summary then goes to the
+  work account. Move the meeting, or choose *No folder* for the calendar.
 - In Ask, the limit to one folder is kept by Claude Code and not by the operating system. An
   error in Claude Code could let it read more.
 
 ## Other connections to the internet
 
+- **Calendars.** Only the providers of the calendars that you added. See *Your calendar*.
 - **Models.** Margin downloads the speech and speaker models from Hugging Face and GitHub.
   These requests carry no meeting data.
 - **Updates.** Margin for macOS asks GitHub for the latest version. Settings → Updates
@@ -143,12 +197,16 @@ share a recording with anyone.
   the Trash (the Recycle Bin on Windows).
 - **Delete old audio.** *Keep audio* in Settings deletes the audio of a meeting after 7
   days or 30 days. The transcript and your notes stay.
-- **Delete everything.** *Reset Margin…* in Settings clears Margin's settings. You choose
+- **Delete everything.** *Reset Margin…* in Settings clears Margin's settings and your
+  calendars. You choose
   if it also removes the models, the saved voices and the meetings.
+- **Remove a calendar.** *Remove* in Settings → Calendar. See *Your calendar*.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
   settings of macOS or Windows. On a Mac, Calendars works the same way.
 - **Uninstall.** Uninstalling removes the app. Your meetings folder and the saved voices
-  stay, because the files are yours. *Reset Margin…* can remove the voices.
+  stay, because the files are yours. *Reset Margin…* can remove the voices. Do a Reset before you
+  uninstall, or remove your calendars, so that no link stays in the Keychain or the Credential
+  Manager.
 
 ## Security
 

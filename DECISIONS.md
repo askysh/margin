@@ -1728,6 +1728,8 @@ come after D102, in their own section. The other numbers stay reserved for pull 
 ## The wait after Stop (0.0.13)
 
 ### D105. The calendar is read once for each recording, and the job gets that event
+- **Changed by D118:** the hints come from a copy of core's rule, compared with core by a test, and
+  not from a replay through the helper. The one read is at Start.
 - New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
   large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
   again. The median processing time was 1885 s, against 219 s when core took the pieces. The
@@ -1798,6 +1800,8 @@ ported the feature by hand onto the code of 0.0.12, not with a merge. The first 
 decision says what differs from the pull request.
 
 ### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- **Changed by D118:** the switch is in Settings → Calendar, on both systems, with links and
+  accounts beside the calendars of the Mac. The offer says *Record call*.
 - **Changed by D105:** Margin looks up the event once and gives it to the job. A calendar that
   changes no longer makes core refuse the pieces.
 - Ported from pull request 25. Differs:
@@ -2429,3 +2433,101 @@ decision says what differs from the pull request.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
+
+### D118. Calendars from any provider, on both systems, and a calendar can choose the folder
+- New facts: the owner wants the offer to record on Windows too, where Margin had no calendar.
+  The owner uses several calendars, accounts and providers at the same time. D67 read only the
+  calendars of the Mac, through core.
+- **A source** (`src-tauri/src/calendar/`) is one place with calendars: the calendars of this Mac,
+  a private calendar link, or a Google account. Each source gives the same thing, a list of
+  events. The offer, the title and the folder do not know where an event comes from. Microsoft
+  sign-in comes later as one more kind.
+- **How to read a calendar.** Options: (a) private links (ICS), (b) sign-in with each provider,
+  (c) CalDAV, (d) a server of the publisher in between.
+  - Pick: **(a) and (b)**. A link works with every provider and needs no permission from
+    Google. A sign-in is easier, says who declined, and works in some companies that switch links
+    off. (c) needs an app password at most providers. (d) breaks the rule that the
+    publisher never sees user data.
+- **The switch** *Start notes from my calendar* moved to its own page, Settings → Calendar. While
+  it is off, Margin asks nobody and keeps no events. The switch no longer asks macOS. Adding the
+  calendars of the Mac asks. A user who had the switch on keeps those calendars.
+- **Secrets.** A link and the refresh key of an account are only in the Keychain or the Credential
+  Manager. `keyring` 4 tells an app to use `keyring-core` with the store of each system, so
+  Margin does that. The `keyring` crate itself adds a D-Bus client to `Cargo.lock`.
+  - The type `Secret` cannot print itself and cannot become JSON. No error of the network or of
+    the store goes to a log, because it can hold the secret. The HTTP library never writes to the
+    log, whatever `MARGIN_LOG` says.
+  - A feed can name its own address in a title or a UID. Margin blanks each text that holds a
+    secret part of the link before it saves an event.
+  - On Windows an entry is for this PC only. The default would copy it to the other PCs of a
+    company account.
+  - A sandbox, the developer CLI and the tests keep secrets in memory.
+- **Requests** (`net.rs`). Only `https` and only public addresses, checked for the first address,
+  for each of at most 3 redirects, and for the address that the name leads to. That last check
+  uses the same addresses as the connection. No proxy, 40 s and 25 MB for a feed.
+  - Every 5 minutes, after a wake and when Settings opens. After an error 10, 20, 40 and 60
+    minutes. A provider that asks for fewer requests decides itself, and Settings does not bring
+    that forward.
+  - One wrong answer is no news: the notification for a link comes after the second. An account
+    that ended says so at once. Each comes once, also over a restart.
+- **The cache** has yesterday and the next 7 days, in `state/calendars/`. A file is read again on a
+  new day, because the 7 days moved. It is private to the user (mode 0600).
+- **ICS** (`ics.rs`). `calcard` 0.3.14 reads the properties, the time zones with their Windows
+  names, and the repeat rules. Two things are Margin's own, because `calcard` gives wrong days
+  for real feeds: it compares UNTIL (UTC) with a local time, so a zone east of London loses the
+  last day, and it finds an exception by SEQUENCE and not by UID. So Margin expands each rule in
+  local time and applies EXDATE, RECURRENCE-ID and RDATE itself. `rrule` was not needed.
+  - The file is cut in events before the parser sees it. An old event costs nothing, and a broken
+    one hides no other. Each event is read behind a panic guard, with limits.
+  - A rule for each minute or second is ignored. A meeting does not repeat like that.
+- **Google sign-in** (`google.rs`) follows Google's page for desktop apps: the browser of the
+  system, `127.0.0.1` with a free port, PKCE with S256, a random `state`, 5 minutes.
+  - Scopes: `calendar.events.readonly` and `calendar.calendarlist.readonly`. Google also has
+    `calendar.events.owned.readonly`, which is narrower. It cannot read a calendar that somebody
+    shared, such as a team calendar, so the choice of a calendar would be empty for those.
+  - No profile scope. The id of the main calendar is the address of the account. It is the label,
+    and it finds an account that is there already.
+  - Events: a full list for 9 days and not `syncToken`. A token cannot go with a time limit, and
+    with `updatedMin` an event that moved out of the 7 days would stay. The two times are whole
+    days, so the ETag of Google can answer "nothing changed".
+  - A tick is on for the calendars that the user owns. A calendar of a colleague would offer the
+    meetings of the colleague.
+  - The client id and secret come from the build. A repository that is public must not have them,
+    also when Google says that the secret of a desktop app is not one.
+  - *Remove* revokes the access. Google then ends it for the whole app, so Margin on another
+    computer must sign in again. An account that is refused as a duplicate is not revoked, because
+    that would end the first one.
+- **One meeting in two calendars** has the same start and end, and the same UID, call link or
+  title. It shows once and is offered once. The copies add up their people and calendars.
+- **The folder.** For each calendar: a folder, *By who is invited* (D107) or *No folder*. The
+  folder decides which Claude account reads a meeting. So these give *Not sorted*: two calendars
+  that say different things, a calendar and the invited people that disagree, a folder that is
+  gone, no meeting at that time, and two different meetings at the time of a start by hand.
+  - **Changed from D107:** two meetings at one time are always a doubt, also when only one of them
+    matches a folder. A time that shows as free does not count.
+  - A click on the offer is no doubt: the user said which meeting it is.
+  - Margin keeps what the calendars said at Start in `drafts/<job>.event` until the meeting has
+    its folder. Options were to ask the calendars again at the end. A link has only 7 days, and an
+    event can change during the meeting.
+- **Changed from D105:** Margin reads all calendars once, at Start and beside the recording. The
+  job always gets an event, also with no pieces, so core reads no calendar any more
+  (`calendar.enabled` is off in core's config).
+  - The hints of the pieces come from a copy of core's rule in place of the replay through the
+    helper. New fact: core's lookup exists only on macOS and only for the calendars of the Mac. So
+    the replay gives no names for a link, and nothing on Windows.
+  - D105 refused a copy because it can drift. A test now compares it with core's own function for
+    90 events with difficult names and titles, with and without a word list, and fails when a new
+    core changes the rule. A miss makes a meeting slow and not wrong.
+- **The offer** says the title and the time and has *Record call*. It never records by itself. The
+  window gets the title, the time and an id. The people and the call link stay in the backend.
+  Windows says *Record* and records the room, because it cannot record a call yet (D61).
+- Costs:
+  - The event is the one at Start. Before, it was the one at the first piece, about 2 minutes later.
+  - A change in a calendar shows after 5 minutes, and later when the provider updates its feed
+    slowly.
+  - An Outlook link does not say who the owner is, so a declined meeting can still be offered.
+- Tests: 25 for the feeds, 8 for the requests against a local server, 12 for Google against a
+  stand-in, 9 for copies and folders, and the pass `scripts/e2e/calendar.mjs`. That pass and each
+  test with a secret look for the secret in every file of the sandbox and in the log at its most
+  talkative level. Not tested: a real provider, the real Keychain and Credential Manager, and
+  Windows ([open-risks.md](docs/open-risks.md)).

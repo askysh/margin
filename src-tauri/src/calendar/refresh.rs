@@ -247,9 +247,16 @@ fn without_link(mut e: Event, link: &Secret) -> Event {
 
 // ---------------------------------------------------------------- the clock
 
-/// When each source is asked next, in seconds since 1970.
-fn due() -> MutexGuard<'static, HashMap<String, i64>> {
-    static DUE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+/// When a source is asked next, in seconds since 1970.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Due {
+    at: i64,
+    /// The provider asked for fewer requests, so Settings and a wake do not bring it forward.
+    hold: bool,
+}
+
+fn due() -> MutexGuard<'static, HashMap<String, Due>> {
+    static DUE: OnceLock<Mutex<HashMap<String, Due>>> = OnceLock::new();
     DUE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -260,13 +267,13 @@ fn wait_after(failures: u32, asked_to_wait: Option<u64>) -> i64 {
 }
 
 /// The sources to ask now. `all` is after a wake, and when Settings opens.
-fn to_ask<'a>(sources: &'a sources::Sources, due: &HashMap<String, i64>, now: i64, all: bool) -> Vec<&'a Source> {
+fn to_ask<'a>(sources: &'a sources::Sources, due: &HashMap<String, Due>, now: i64, all: bool) -> Vec<&'a Source> {
     if !sources.on {
         return vec![];
     }
     // A time far ahead comes from a clock that was wrong.
-    let is_due = |id: &str| due.get(id).is_none_or(|at| *at <= now || *at > now + DAY);
-    sources.sources.iter().filter(|s| s.on && s.kind != Kind::System && (all || is_due(&s.id))).collect()
+    let is_due = |id: &str| due.get(id).is_none_or(|d| d.at <= now || d.at > now + DAY || (all && !d.hold));
+    sources.sources.iter().filter(|s| s.on && s.kind != Kind::System && is_due(&s.id)).collect()
 }
 
 static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
@@ -326,8 +333,10 @@ fn ask(wire: Wire, source: &Source, at: i64) {
     if let Ok(Fresh { calendars: Some(now), .. }) = &answer {
         let _ = sources::edit(|s| Ok(s.get_mut(&source.id)?.update_calendars(now.clone())));
     }
-    let (new, wait, news) = settle(old.clone(), answer);
-    due().insert(source.id.clone(), at + wait);
+    let (mut new, wait, news) = settle(old, answer);
+    // With no answer for days, what is over still goes.
+    new.events.retain(|e| e.end > at - DAY);
+    due().insert(source.id.clone(), Due { at: at + wait, hold: new.problem == Some(Problem::Busy) });
     if let Some(problem) = new.problem {
         tracing::info!(source = %source.id, ?problem, failures = new.failures, "a calendar did not answer");
     }
@@ -372,7 +381,7 @@ fn settle(old: Cache, answer: Result<Fresh, Failed>) -> (Cache, i64, bool) {
 /// Keep the first answer of a link that the person just added.
 pub fn keep(id: &str, cache: &Cache) {
     store(id, cache);
-    due().insert(id.into(), now() + EVERY);
+    due().insert(id.into(), Due { at: now() + EVERY, hold: false });
 }
 
 #[cfg(test)]

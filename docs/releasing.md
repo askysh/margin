@@ -34,6 +34,27 @@ The script reads its settings from the environment, or from `~/keys/margin-signi
   `~/keys/margin-updater.key`. If this key is lost, installed copies cannot verify new
   updates. Keep a copy in your password manager.
 
+## Google sign-in
+
+The build takes the OAuth client of Margin from its environment (D118). They are not in this
+repository. With no id, the app shows no *Add Google account*, and calendar links still work.
+
+| Variable | Value |
+|---|---|
+| `MARGIN_GOOGLE_CLIENT_ID` | The client id of the **Desktop app** client. |
+| `MARGIN_GOOGLE_CLIENT_SECRET` | The secret of that client. Google shows it once. |
+| `MARGIN_GOOGLE_CHECKED` | `1` after Google checked the app. Before that, leave it out: the app then says that Google shows a warning page. |
+
+- **On your Mac:** export the three in the shell that runs `scripts/release.sh`. That script also
+  reads `~/keys/margin-signing.env`, so they can be in that file. `export` each one there.
+- **In the workflows:** the steps that build the app need them as `env` from repository secrets:
+  the build step of `release.yml` (macOS), and the build step of `windows-installer.yml`
+  (Windows). `release.yml` calls the Windows workflow, so that workflow must also get the
+  secrets. Nobody added them yet.
+- `cargo` builds the app again when one of the three changes.
+- The secret is in the app that you ship, so a person can read it there. Google says that a
+  desktop app cannot keep a secret. PKCE protects the sign-in.
+
 ## Branches
 
 - `next-release` is the next release. Every change goes into this branch, Dependabot's

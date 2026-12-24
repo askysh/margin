@@ -119,12 +119,15 @@ fn no_network_is_never_a_notification() {
 fn a_source_is_asked_when_it_is_time_and_never_while_the_switch_is_off() {
     let mut sources = sources::Sources::with("s", vec![]);
     sources.sources.push(Source::system());
-    let due = HashMap::from([("s".to_string(), NOW + 100)]);
-    let ids = |s: &sources::Sources, due: &HashMap<String, i64>, now, all| to_ask(s, due, now, all).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    let due = HashMap::from([("s".to_string(), Due { at: NOW + 100, hold: false })]);
+    let ids = |s: &sources::Sources, due: &HashMap<String, Due>, now, all| to_ask(s, due, now, all).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     assert!(ids(&sources, &due, NOW, false).is_empty());
     assert_eq!(ids(&sources, &due, NOW + 100, false), ["s"], "the calendars of the Mac need no request");
     assert_eq!(ids(&sources, &due, NOW, true), ["s"], "after a wake, and when Settings opens");
     assert_eq!(ids(&sources, &HashMap::new(), NOW, false), ["s"], "a new start");
+    let held = HashMap::from([("s".to_string(), Due { at: NOW + 100, hold: true })]);
+    assert!(ids(&sources, &held, NOW, true).is_empty(), "the provider asked for fewer requests");
+    assert_eq!(ids(&sources, &held, NOW + 100, false), ["s"]);
     sources.sources[0].on = false;
     assert!(ids(&sources, &HashMap::new(), NOW, true).is_empty());
     sources.sources[0].on = true;

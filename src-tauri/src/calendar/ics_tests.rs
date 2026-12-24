@@ -63,6 +63,7 @@ fn the_call_link_comes_from_the_text_of_the_event_too() {
     assert_eq!(of("DESCRIPTION:Join here:\\nhttps://teams.microsoft.com/meet/2468?p=abc\\nThanks").url.as_deref(), Some("https://teams.microsoft.com/meet/2468?p=abc"));
     let outlook = of("LOCATION:Microsoft Teams Meeting");
     assert_eq!((outlook.url, outlook.online), (None, true), "Outlook leaves the link out, and it is still a call");
+    assert!(of("TRANSP:TRANSPARENT").free && of("X-MICROSOFT-CDO-BUSYSTATUS:FREE").free && !of("TRANSP:OPAQUE").free);
     let trap = of("X-GOOGLE-CONFERENCE:javascript:alert(1)");
     assert_eq!((trap.url, trap.online), (None, false));
 }
