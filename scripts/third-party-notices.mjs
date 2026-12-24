@@ -46,7 +46,7 @@ const NATIVE = [
   { name: "Vulkan loader (vulkan-1.dll)", on: "Windows", license: "Apache-2.0", source: "https://github.com/KhronosGroup/Vulkan-Loader", files: ["vulkan-loader-LICENSE.txt"] },
   { name: "NSIS (the Windows setup program)", on: "Windows", license: "Zlib", source: "https://nsis.sourceforge.io/License", note: "The setup program is made with NSIS. Its compression modules have their own terms, in the same file.", files: ["nsis-COPYING.txt"] },
   { name: "DirectML (DirectML.dll)", on: "Windows", terms: "Microsoft Software License Terms", source: "https://www.nuget.org/packages/Microsoft.AI.DirectML", note: "ONNX Runtime needs this file. Microsoft lets an application on Windows ship it.", files: ["directml-LICENSE.txt", "directml-ThirdPartyNotices.txt"] },
-  { name: "Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll)", on: "Windows", terms: "Microsoft Visual Studio license terms", source: "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files", note: "Microsoft lets an application ship these files beside it.", files: [] },
+  { name: "Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll, vcomp140.dll)", on: "Windows", terms: "Microsoft Visual Studio license terms", source: "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files", note: "Microsoft lets an application ship these files beside it.", files: [] },
 ];
 
 /** Margin downloads these at setup. They are not in the app. Checked at the source on

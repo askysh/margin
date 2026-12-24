@@ -483,3 +483,15 @@ names.
   not replace, and take the next free name when the place is taken.
 - **Workaround:** `src-tauri/src/nooverwrite.rs` runs in the callback of
   `process_pending_jobs` and gives the old files a free name first.
+
+## 35. Windows: a busy program makes Whisper on the CPU many times slower
+- **Where:** `crates/core/Cargo.toml`, which uses `whisper-rs` without its `openmp` feature.
+  The cause is `ggml_barrier` in whisper.cpp 1.8.3 (`ggml/src/ggml-cpu/ggml-cpu.c`).
+- **Why:** without OpenMP, a thread that waits for the others spins and never gives up its
+  core. With MSVC the loop has no pause instruction, because it tests `__x86_64__`, which
+  MSVC does not define. `whisper_guard::params::num_cpus` starts one thread for each core, up
+  to 8. So on a PC with 8 logical cores or fewer, one busy program stops all threads again
+  and again. A 2 s call took 17 s.
+- **Patch:** turn on `whisper-rs/openmp` for Windows, and say that the app must ship
+  `vcomp140.dll`.
+- **Workaround:** `src-tauri/Cargo.toml` turns on the feature for Windows (D116).

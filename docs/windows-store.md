@@ -43,8 +43,9 @@ installed copy carries them.
 the rest of Margin's icons. Do not edit them by hand.
 
 To make the package, run `scripts/build-windows.sh`, then `scripts/package-msix.ps1`.
-The first script builds `margin.exe` and puts five DLLs beside it: `DirectML.dll`,
-`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. Windows
+The first script builds `margin.exe` and puts six DLLs beside it: `DirectML.dll`,
+`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and
+`vcomp140.dll`. Windows
 does not include them, and without them the app exits with no message on a clean PC. The
 second script fills in the manifest, makes `resources.pri` for the logos and packs
 `release/windows/MarginNotes_<version>_x64.msix` with Microsoft's `winapp` CLI. The

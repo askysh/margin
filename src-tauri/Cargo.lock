@@ -2925,6 +2925,7 @@ dependencies = [
  "ureq",
  "webview2-com",
  "which 8.0.6",
+ "whisper-rs",
  "window-vibrancy",
  "windows",
  "windows-core",
