@@ -7,6 +7,18 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Changed
+
+- Each person in a call has one name. Your side was often split between "You" and
+  "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
+  labels when it is safe, also in older meetings, and the files stay as they are. A rename
+  names every line of the person. *Show file labels* above the transcript shows what
+  Margin joined, and lets you name one label alone (D106).
+- "You", "Them" and "Unknown speaker" no longer take a speaker number, so the numbers have
+  no holes (D106).
+- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
+  the text of a line.
+
 ## [0.0.12] - 2026-11-30
 
 ### Added
