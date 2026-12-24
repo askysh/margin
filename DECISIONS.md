@@ -2028,6 +2028,11 @@ decision says what differs from the pull request.
   is the microphone side, the voices of the other side start at `SPEAKER_2`, and
   `SPEAKER_1` is loud call audio in which the speaker model found no voice. So
   `[SPEAKER_1 m:ss] [SYSTEM]` says no more than `[SYSTEM m:ss]`. It is not a person.
+- New fact: in 4 of the 31 calls, the call side had under 1 % of the words. Such a recording
+  is a meeting in one room, made with *Record call*. The microphone hears several people,
+  and the first rule showed all of them as "You".
+- New fact: in 3 of the 31 calls, a name that was only a guess showed on lines that had only
+  a side label. `speaker_map` says how sure each name is (`source` and `confidence`).
 - Options:
   - Rewrite the labels in the files. The file format must stay, and a wrong join could not
     be undone.
@@ -2052,7 +2057,19 @@ decision says what differs from the pull request.
   - A meeting in person has no sides. A tiny voice goes to the one person, or to "Unknown
     speaker" when there are more people. `UNKNOWN` lines always stay "Unknown speaker".
   - A name wins over every rule: Margin never joins two different names, and a named voice
-    is never tiny. The same name on two labels is one person.
+    is never tiny. The same sure name on two labels is one person.
+  - When the call side has under 1 % of all words, the microphone side is not one person. It
+    follows the rules of a meeting in person, and no line shows as "You" because of its side.
+    A few lines on the call side with no clear voice and no name show as "Them" in the quiet
+    style. One name that the user gave to all microphone lines still goes to the one voice
+    there. The 1 % is a choice.
+  - A name is sure when it is in the line text, or when `speaker_map` has it as `manual` with
+    high confidence, or with neither field (written by hand). Each other name is a guess. A
+    guess shows on the label that it was made for. It goes to no other label, and it joins
+    nothing. The other lines of that person stay "You", "Them" or "Unknown speaker".
+  - One exception: core puts the name from Settings on `SPEAKER_0` (`deterministic`). In a
+    call, that name is as sure as the rule that the microphone is the owner. In a room, it is
+    a guess. Without the exception, a call could show the owner twice, as a name and as "You".
 - Numbers are the order of the first line among the people. "You", "Them" and "Unknown
   speaker" take no number, so they leave no hole. A person with a name keeps the place:
   after "Speaker 1" becomes Priya, "Speaker 2" stays "Speaker 2". The other option, to
@@ -2069,5 +2086,9 @@ decision says what differs from the pull request.
 - Cost: a rename of a joined person is written in the file, so the labels under it cannot
   be split again later. A guest who says little at the owner's microphone shows as "You". A
   remote person who says very little in a call with one other remote person shows as that
-  person. *Show file labels* finds both before a rename.
-- Not measured: the number of names per call with these exact rules on the 31 real calls.
+  person. *Show file labels* finds both before a rename. A voice with a guessed name can show
+  next to a "Them" or "You" that is the same person, until the user renames one of them. A
+  call in which the other side only listens counts as a room.
+- Not measured: the number of names per call with these exact rules on the 31 real calls. Not
+  measured: how many voices core finds at the microphone in a room that was recorded as a
+  call. With one voice, the whole room shows as "Speaker 1".
