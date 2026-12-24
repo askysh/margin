@@ -2828,7 +2828,10 @@ decision says what differs from the pull request.
 - Once only: by name, size and time together, which needs no reading, then by content. A meeting that
   the user deleted does not come back from the folder.
 - A file that is only in the cloud: reading it makes the service download it. Margin reads
-  only the files that it will add. When that fails, it tries again after 5 minutes.
+  only the files that it will add. When that fails, it tries again after 5 minutes. New fact
+  (2026-12-25, a folder of the Windows Cloud Files API with no service behind it): the first
+  read is the one of the header, and its error counted as a refusal. A download changes no
+  time and no size, so the file was never added. An error of the disk is now never a refusal.
 - A folder inside the meetings folder is refused, because Margin would add its own audio.
 - Setup text: the iPhone steps are from Apple's guide ("Export a Voice Memos recording to
   Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to

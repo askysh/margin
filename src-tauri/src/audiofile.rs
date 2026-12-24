@@ -66,30 +66,38 @@ pub fn is_audio(path: &Path) -> bool {
 /// What `path` is, or the sentence that says why Margin cannot take it. `has_ffmpeg` runs
 /// only for a file that needs it, because the answer starts a program.
 pub fn check(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> Result<Probe, String> {
+    look(path, has_ffmpeg).unwrap_or_else(|e| Err(unreadable(&e)))
+}
+
+/// The same, and an error of the disk stays apart from a refusal. A file that is only in the
+/// cloud, or in use, can be read later, and it is then the same file.
+pub fn look(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> std::io::Result<Result<Probe, String>> {
     if !is_accepted(path) {
-        return Err(match extension(path).as_str() {
+        return Ok(Err(match extension(path).as_str() {
             // The "Editable" choice of Voice Memos on the iPhone.
             "qta" => "is an editable recording of Voice Memos. Share it again as Rendered, which gives an m4a file.".into(),
             _ => "is not a type that Margin can add. It takes m4a, mp3, wav, aac, ogg and opus files.".into(),
-        });
+        }));
     }
     // To open a named pipe waits for a writer, perhaps for ever. A device has no end.
-    if !std::fs::metadata(path).map_err(|e| unreadable(&e))?.is_file() {
-        return Err("is not a normal file. Margin adds sound files only.".into());
+    if !std::fs::metadata(path)?.is_file() {
+        return Ok(Err("is not a normal file. Margin adds sound files only.".into()));
     }
-    let mut file = File::open(path).map_err(|e| unreadable(&e))?;
-    let probe = read(&mut file).map_err(|e| unreadable(&e))??;
+    let probe = match read(&mut File::open(path)?)? {
+        Ok(probe) => probe,
+        refused => return Ok(refused),
+    };
     match probe.secs {
-        Some(secs) if secs <= 0.0 => return Err("has no sound in it.".into()),
-        Some(secs) if secs > MAX_SECS => return Err("is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.".into()),
+        Some(secs) if secs <= 0.0 => return Ok(Err("has no sound in it.".into())),
+        Some(secs) if secs > MAX_SECS => return Ok(Err("is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.".into())),
         _ => {}
     }
     if let Some(codec) = probe.needs_ffmpeg.filter(|_| !has_ffmpeg()) {
-        return Err(format!(
+        return Ok(Err(format!(
             "is {codec} audio. Margin needs the free program ffmpeg to read it, and ffmpeg is not on this {DEVICE}. Install ffmpeg, or save the recording as m4a, mp3 or wav, and add it again."
-        ));
+        )));
     }
-    Ok(probe)
+    Ok(Ok(probe))
 }
 
 /// The length that `path` claims. See `Probe::stated`.
