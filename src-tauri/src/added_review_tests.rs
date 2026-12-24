@@ -109,7 +109,7 @@ fn both_rules() {
     // Core keeps each job of 0.0.12. Without it, nothing says that Margin made this file.
     home.job_that_stopped("made", &md_old, "complete", Some("2026-12-04T10:00:00Z"));
     let (_, unknown) = home.meeting("no-record", 40, 0);
-    let (_, unknown_past) = home.meeting("no-record-long-ago", 40, 9);
+    let (_, unknown_past) = home.meeting("no-record-long-ago", 400, 400);
     let (md, fresh) = home.meeting("added-today", 40, 0);
     let (md_past, past) = home.meeting("added-long-ago", 40, 9);
     let foreign = home.file(&home.meetings.join("made-this-week.m4a"), 90);
@@ -121,7 +121,7 @@ fn both_rules() {
     assert!(!old.exists(), "a recording of 0.0.12 goes on its day, also after a sync gave it a new time");
     assert!(new.exists() && fresh.exists() && foreign.exists() && foreign_old.exists());
     assert!(!past.exists());
-    assert!(unknown.exists() && !unknown_past.exists(), "with no record, the days count from the file");
+    assert!(unknown.exists() && unknown_past.exists(), "with no record, Margin does not know whose file it is");
 }
 
 /// After a Reset that keeps the meetings, after a move of the meetings folder, and for a
@@ -239,69 +239,6 @@ fn renamed_meeting() {
     std::fs::rename(&wav, &wav2).unwrap();
     home.clean();
     assert!(wav2.exists(), "added today, and deleted today");
-}
-
-// --- Turn into a meeting ---
-
-#[test]
-fn a_note_that_becomes_a_meeting_keeps_the_sections_of_the_user() {
-    in_sandbox("own_section");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn own_section() {
-    let home = Home::new();
-    let (md, _) = home.meeting("added", 1, 1);
-    let mut before = std::fs::read_to_string(&md).unwrap();
-    before.push_str("\n## My thoughts\n\nWritten by hand in Obsidian.\n");
-    std::fs::write(&md, &before).unwrap();
-    let copy = paths::drafts_dir().join("a.before.md");
-    std::fs::write(&copy, &before).unwrap();
-    // What core does for a job that has an output path already.
-    let (fm, _) = minutes_core::markdown::split_frontmatter(&before);
-    let fm = serde_yaml::from_str(fm).unwrap();
-    minutes_core::markdown::rewrite_with_retry_path(&md, &fm, "[0:00] x", None, None, None).unwrap();
-    crate::voicenote::after("a", &md);
-    let after = std::fs::read_to_string(&md).unwrap();
-    assert!(after.contains("Written by hand") || copy.exists(), "the text is in no file:\n{after}");
-    // The whole old file is in the Trash (the stand-in of a sandbox), and not deleted.
-    let trash = paths::app_root().join("trash").join("added (the Note before it became a meeting).md");
-    assert_eq!(std::fs::read_to_string(trash).unwrap(), before);
-    assert!(after.contains("\n## My thoughts\n\nWritten by hand in Obsidian.\n") && !copy.exists());
-}
-
-#[test]
-fn a_note_comes_back_when_the_meeting_has_no_speech_and_a_failed_run_keeps_its_text() {
-    in_sandbox("no_speech");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn no_speech() {
-    let home = Home::new();
-    let copy = paths::drafts_dir().join("a.before.md");
-    let (md, wav) = home.meeting("added", 1, 1);
-    let mut before = std::fs::read_to_string(&md).unwrap();
-    before.push_str("\n## My thoughts\n\nBy hand.\n");
-    let new = |status: &str| before.split("## Transcript").next().unwrap().replace("type: memo", &format!("type: meeting\nstatus: {status}")) + "## Transcript\n\n";
-    std::fs::write(&copy, &before).unwrap();
-    // The run failed after it wrote the file: the text goes back, and the copy waits.
-    std::fs::write(&md, new("complete")).unwrap();
-    crate::voicenote::after_failure("a", &md);
-    assert!(std::fs::read_to_string(&md).unwrap().contains("## My thoughts\n\nBy hand.\n") && copy.exists());
-    // The next launch looks at the same failed run. What the user deleted stays deleted.
-    std::fs::write(&md, new("complete")).unwrap();
-    crate::voicenote::after_failure("a", &md);
-    assert!(!std::fs::read_to_string(&md).unwrap().contains("By hand"));
-    // The retry finds no speech.
-    std::fs::write(&md, new("no-speech")).unwrap();
-    home.job("a", &md, "needs-review");
-    assert!(crate::voicenote::after("a", &md));
-    assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
-    let job = jobs::load_job("a").unwrap();
-    assert_eq!((job.state, job.content_type), (JobState::Complete, minutes_core::markdown::ContentType::Memo));
-    assert!(wav.exists() && !copy.exists());
 }
 
 // --- Promise 1 and 4: names, types and damaged files ---

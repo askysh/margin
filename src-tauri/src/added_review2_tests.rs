@@ -27,20 +27,32 @@ fn note(home: &Home, id: &str, days: i64) -> PathBuf {
     md
 }
 
-/// What core does with the file and the job at the end of a run (jobs.rs, pipeline.rs).
-fn core_writes(id: &str, md: &Path, end: JobState) {
-    let now = std::fs::read_to_string(md).unwrap();
-    let (fm, _) = minutes_core::markdown::split_frontmatter(&now);
-    let mut fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm).unwrap();
-    fm.r#type = minutes_core::markdown::ContentType::Meeting;
-    let notes = jobs::load_job(id).unwrap().user_notes;
-    minutes_core::markdown::rewrite_with_retry_path(md, &fm, "[SPEAKER_0 0:00] Call Maya about the seeds", None, notes.as_deref(), None).unwrap();
+/// What core does at the end of a run that wrote a file (jobs.rs, pipeline.rs).
+fn core_writes(id: &str, end: JobState) -> PathBuf {
+    let job = jobs::load_job(id).unwrap();
+    let md = job.output_path.map_or_else(|| crate::library::output_dir().join(format!("{id}.md")), PathBuf::from);
+    let status = if end == JobState::NeedsReview { "no-speech" } else { "complete" };
+    let title = job.title.unwrap();
+    std::fs::write(&md, format!("---\ntitle: {title}\ntype: meeting\ndate: {}\nduration: 1m\nstatus: {status}\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] Call Maya\n", Local::now().to_rfc3339())).unwrap();
+    let audio = md.with_extension("wav");
+    if end == JobState::Complete {
+        std::fs::rename(&job.audio_path, &audio).unwrap();
+    }
     jobs::update_job_state(id, |j| {
         j.state = end;
+        j.output_path = Some(md.display().to_string());
         j.finished_at = Some(Local::now());
-        j.owner_pid = None;
+        if end == JobState::Complete {
+            j.audio_path = audio.display().to_string();
+        }
     })
     .unwrap();
+    md
+}
+
+/// The two files of a Note, byte for byte.
+fn both(md: &Path) -> (Vec<u8>, Vec<u8>) {
+    (std::fs::read(md).unwrap(), std::fs::read(md.with_extension("wav")).unwrap())
 }
 
 /// Every file of the sandbox that has `text` in it.
@@ -63,198 +75,154 @@ fn append(md: &Path, text: &str) {
     std::fs::write(md, now + text).unwrap();
 }
 
-fn wait_for(what: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < end {
-        if what() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    false
-}
-
 // --- Turn into a meeting ---
 
-/// The watcher ends the change of a Note: it puts the text of the user back.
-fn turned_with_newer_jobs(newer: usize) -> bool {
+/// A run to the end, a failed one with its retry, and one with no speech, for an old Note too.
+/// The text that the user writes in between is in the Note, and nobody else writes there.
+#[test]
+fn a_note_is_the_same_after_each_kind_of_run() {
+    sandboxed("each_kind_of_run");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn each_kind_of_run() {
     let home = Home::new();
-    let md = note(&home, "old-note", 60);
-    for i in 0..newer {
+    // The Notes are 60 days old. "Keep audio" would delete their audio, as the user asked.
+    let mut cfg = crate::corecfg::load();
+    cfg.retention.auto_cleanup = false;
+    crate::corecfg::save(&mut cfg).unwrap();
+    let notes = ["good", "failed", "silent"].map(|id| note(&home, id, 60));
+    for i in 0..35 {
         note(&home, &format!("later-{i}"), 1);
     }
-    append(&md, OWN);
     processing::spawn_watcher();
-    std::thread::sleep(Duration::from_millis(1500));
-    voicenote::to_meeting(&md).unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
-    core_writes("old-note", &md, JobState::Complete);
-    wait_for(|| std::fs::read_to_string(&md).unwrap().contains(OWN))
-}
-
-#[test]
-fn a_recent_note_gets_its_text_back_from_the_watcher() {
-    sandboxed("few_jobs");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn few_jobs() {
-    assert!(turned_with_newer_jobs(5));
-}
-
-#[test]
-fn an_old_note_gets_its_text_back_from_the_watcher() {
-    sandboxed("many_jobs");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn many_jobs() {
-    assert!(turned_with_newer_jobs(35), "the text of the user is not in the meeting, only in {:?}", files_with("Written by hand"));
-}
-
-#[test]
-fn text_that_the_user_adds_while_the_job_runs_stays() {
-    sandboxed("text_during_the_run");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn text_during_the_run() {
-    let home = Home::new();
-    let md = note(&home, "a", 1);
-    voicenote::to_meeting(&md).unwrap();
-    append(&md, OWN);
-    core_writes("a", &md, JobState::Complete);
-    voicenote::after("a", &md);
-    assert!(!files_with("Written by hand").is_empty(), "the text is in no file, and not in the Trash");
-}
-
-#[test]
-fn text_that_the_user_adds_between_a_failure_and_its_retry_stays() {
-    sandboxed("text_before_the_retry");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn text_before_the_retry() {
-    let home = Home::new();
-    let md = note(&home, "a", 1);
-    voicenote::to_meeting(&md).unwrap();
-    core_writes("a", &md, JobState::Failed);
-    voicenote::after_failure("a", &md);
-    // Perhaps days later.
-    append(&md, OWN);
-    crate::commands::ops::retry_job("a".into()).unwrap();
-    assert_eq!(jobs::load_job("a").unwrap().state, JobState::Queued);
-    core_writes("a", &md, JobState::Complete);
-    voicenote::after("a", &md);
-    assert!(!files_with("Written by hand").is_empty(), "the text is in no file, and not in the Trash");
-}
-
-#[test]
-fn two_clicks_queue_one_job() {
-    sandboxed("two_clicks");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn two_clicks() {
-    let home = Home::new();
-    let md = note(&home, "a", 1);
-    // "Keep audio" looks through the meetings. Both clicks wait for it.
-    let cleanup = crate::keepaudio::gate();
-    let clicks: Vec<_> = (0..2).map(|_| md.clone()).map(|md| std::thread::spawn(move || voicenote::to_meeting(&md))).collect();
-    std::thread::sleep(Duration::from_millis(500));
-    drop(cleanup);
-    let good = clicks.into_iter().map(|c| c.join().unwrap()).filter(Result::is_ok).count();
-    assert_eq!(good, 1, "the second click queues a job again that the worker can have by now");
-}
-
-#[test]
-fn notes_typed_while_the_change_waits_stay() {
-    sandboxed("notes_while_waiting");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn notes_while_waiting() {
-    let home = Home::new();
-    let md = note(&home, "a", 1);
-    processing::save_notes(&md, "old").unwrap();
-    let cleanup = crate::keepaudio::gate();
-    let click = {
-        let md = md.clone();
-        std::thread::spawn(move || voicenote::to_meeting(&md))
-    };
-    std::thread::sleep(Duration::from_millis(500));
-    processing::save_notes(&md, "typed a moment later").unwrap();
-    drop(cleanup);
-    click.join().unwrap().unwrap();
-    assert_eq!(processing::notes_draft_for(&md).as_deref(), Some("typed a moment later"));
-}
-
-/// The Note is open in the app, and the user types while the job runs.
-#[test]
-fn notes_typed_in_margin_while_the_job_runs_stay() {
-    sandboxed("notes_during_the_run");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn notes_during_the_run() {
-    let home = Home::new();
-    let md = note(&home, "a", 1);
-    processing::spawn_watcher();
-    voicenote::to_meeting(&md).unwrap();
-    processing::save_notes(&md, "typed in the open Note").unwrap();
-    assert!(crate::commands::ops::set_meeting_title(md.display().to_string(), "New".into()).is_err(), "the title waits");
-    assert!(crate::commands::ops::trash_meeting(md.display().to_string()).is_err(), "so does the Trash");
-    core_writes("a", &md, JobState::Complete);
-    assert!(wait_for(|| std::fs::read_to_string(&md).unwrap().contains("## Notes\n\ntyped in the open Note")));
-}
-
-/// Core writes the notes in its own form. Margin must know that form again, or it drops the
-/// draft with the exact text.
-#[test]
-fn notes_in_any_form_come_back_as_they_were() {
-    sandboxed("forms_of_notes");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn forms_of_notes() {
-    let home = Home::new();
-    let forms = [
-        "- [ ] call Maya\n- [x] seeds",
-        "- a\n  - nested\n    - deeper\n\n\ntext",
-        "**bold** at the start\n*emphasis* too",
-        "--- \n-\n- \n* * *",
-        "### Big\n\n> quote\n1. one\n2. two",
-        "```\ncode  with   spaces\n```",
-        "बजट की बात\n• एक\n• दो",
-        "| a | b |\n|---|---|\n| 1 | 2 |",
-        "tab\there \\n [[link]] <b>x</b> #tag",
-    ];
-    let notes: Vec<_> = forms.iter().enumerate().map(|(i, text)| {
-        let (id, md) = (format!("n{i}"), note(&home, &format!("n{i}"), 1));
-        processing::save_notes(&md, text).unwrap();
-        let before = std::fs::read_to_string(&md).unwrap();
-        (id, md, before)
-    }).collect();
-    processing::spawn_watcher();
-    for (id, md, _) in &notes {
-        voicenote::to_meeting(md).unwrap();
-        core_writes(id, md, JobState::Complete);
+    for (md, end) in notes.iter().zip([JobState::Complete, JobState::Failed, JobState::NeedsReview]) {
+        append(md, OWN);
+        let new = voicenote::to_meeting(md).unwrap();
+        assert_eq!((new.path.as_deref(), new.title.as_deref()), (None, Some("T")));
+        let job = jobs::load_job(&new.job_id).unwrap();
+        assert_eq!((job.mode, job.title.as_deref(), job.output_path.as_deref()), (CaptureMode::Meeting, Some("T"), None));
+        // In Obsidian, and in Margin, while the job runs.
+        append(md, "\nA line from Obsidian.\n");
+        processing::save_notes(md, "- [ ] typed\n  * in Margin").unwrap();
+        assert!(crate::commands::ops::set_meeting_title(md.display().to_string(), "New".into()).is_ok(), "the Note does not wait");
+        let before = both(md);
+        let meeting = core_writes(&new.job_id, end);
+        if end == JobState::Failed {
+            append(md, "\nBefore the retry.\n");
+            let before = both(md);
+            crate::commands::ops::retry_job(new.job_id.clone()).unwrap();
+            assert_eq!(core_writes(&new.job_id, JobState::Complete), meeting);
+            std::thread::sleep(Duration::from_millis(1500));
+            assert_eq!(both(md), before);
+        } else {
+            std::thread::sleep(Duration::from_millis(1500));
+            assert_eq!(both(md), before);
+        }
+        assert_ne!(&meeting, md);
+        // The two pages lead to each other.
+        let (into, from) = (voicenote::meeting_from(md).unwrap(), voicenote::note_of(&meeting).unwrap());
+        assert_eq!((into.path.map(PathBuf::from), from.path.map(PathBuf::from)), (Some(meeting.clone()), Some(md.clone())));
+        assert!(voicenote::note_of(md).is_none() && voicenote::meeting_from(&meeting).is_none());
+        // The Trash of the Note, and then of the meeting, takes its own two files only.
+        crate::commands::ops::trash_meeting(md.display().to_string()).unwrap();
+        assert!(!md.exists() && meeting.exists() && meeting.with_extension("wav").exists() == (end != JobState::NeedsReview));
+        assert!(voicenote::note_of(&meeting).is_none(), "no link to a Note in the Trash");
     }
-    let section = |text: &str| text.split("## Notes\n").nth(1).map(|t| t.split("## Transcript").next().unwrap().trim().to_string());
-    let wrong = || notes.iter().filter(|(_, md, before)| section(&std::fs::read_to_string(md).unwrap()) != section(before)).map(|(id, md, _)| (id.clone(), std::fs::read_to_string(md).unwrap())).collect::<Vec<_>>();
-    assert!(wait_for(|| wrong().is_empty()), "{:#?}", wrong());
 }
 
 #[test]
-fn a_note_in_a_subfolder_is_refused_or_keeps_its_text() {
+fn a_click_opens_the_meeting_that_is_there() {
+    sandboxed("clicks");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn clicks() {
+    let home = Home::new();
+    let md = note(&home, "a", 1);
+    let clicks: Vec<_> = (0..4).map(|_| md.clone()).map(|md| std::thread::spawn(move || voicenote::to_meeting(&md).unwrap().job_id)).collect();
+    let ids: std::collections::HashSet<_> = clicks.into_iter().map(|c| c.join().unwrap()).collect();
+    assert_eq!((ids.len(), jobs::active_jobs().len()), (1, 1));
+    let id = ids.into_iter().next().unwrap();
+    // It failed: the click opens it, and Retry is there.
+    core_writes(&id, JobState::Failed);
+    assert_eq!((voicenote::to_meeting(&md).unwrap().job_id, jobs::active_jobs().len()), (id.clone(), 0));
+    crate::commands::ops::retry_job(id.clone()).unwrap();
+    let meeting = core_writes(&id, JobState::Complete);
+    let again = voicenote::to_meeting(&md).unwrap();
+    assert_eq!((again.path, jobs::active_jobs().len()), (Some(meeting.display().to_string()), 0));
+    // The user deleted that meeting, so it is wanted again.
+    crate::commands::ops::trash_meeting(meeting.display().to_string()).unwrap();
+    assert!(voicenote::meeting_from(&md).is_none());
+    let new = voicenote::to_meeting(&md).unwrap();
+    assert_eq!((new.path, jobs::active_jobs().len()), (None, 1));
+    assert!(core_writes(&id, JobState::Complete).exists());
+}
+
+/// Each point at which the program can end. The next click ends in one job.
+#[test]
+fn a_crash_at_each_step_leaves_the_note() {
+    sandboxed("crash_at_each_step");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn crash_at_each_step() {
+    let home = Home::new();
+    let md = note(&home, "a", 1);
+    append(&md, OWN);
+    let before = both(&md);
+    let (half, audio) = (desk().dir.join("from-a.copy"), jobs::jobs_dir().join("from-a.wav"));
+    std::fs::create_dir_all(desk().dir).unwrap();
+    // 1. In the copy. 2. Before the record. 3. The record is damaged. 4. After it.
+    let steps: [&dyn Fn(); 4] = [
+        &|| std::fs::write(&half, b"ha").unwrap(),
+        &|| std::fs::write(&audio, b"ha").unwrap(),
+        &|| std::fs::write(jobs::job_path("from-a"), b"").unwrap(),
+        &|| (),
+    ];
+    for (i, crash) in steps.iter().enumerate() {
+        crash();
+        recover();
+        assert!(!half.exists());
+        assert_eq!(voicenote::to_meeting(&md).unwrap().job_id, "from-a", "step {i}");
+        assert_eq!((both(&md), std::fs::read(&audio).unwrap()), (before.clone(), before.1.clone()), "step {i}");
+        assert_eq!(jobs::active_jobs().len(), 1);
+        if i < 2 {
+            std::fs::remove_file(jobs::job_path("from-a")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_reset_that_keeps_the_meetings_keeps_the_note() {
+    sandboxed("reset_keeps");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn reset_keeps() {
+    let home = Home::new();
+    let md = note(&home, "a", 1);
+    append(&md, OWN);
+    let before = both(&md);
+    let id = voicenote::to_meeting(&md).unwrap().job_id;
+    let meeting = core_writes(&id, JobState::Failed);
+    std::fs::remove_file(jobs::worker_pid_path()).unwrap();
+    let kept = home.meetings.join("failed-captures");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("from-a.wav"), b"of an earlier Reset").unwrap();
+    crate::reset::run(&crate::recorder::Recorder::default(), &crate::reset::ResetOptions { delete_meetings: false, delete_models: false, forget_voices: false }).unwrap();
+    assert_eq!(both(&md), before);
+    assert!(meeting.exists());
+    assert_eq!(std::fs::read(kept.join("from-a.wav")).unwrap(), b"of an earlier Reset");
+    assert_eq!(std::fs::read(kept.join("2 from-a.wav")).unwrap(), before.1);
+}
+
+#[test]
+fn a_note_that_the_user_moved_is_refused_and_stays() {
     sandboxed("moved_note");
 }
 
@@ -269,35 +237,11 @@ fn moved_note() {
     let moved = sub.join("a.md");
     std::fs::rename(&md, &moved).unwrap();
     std::fs::rename(md.with_extension("wav"), moved.with_extension("wav")).unwrap();
-    let before = std::fs::read(&moved).unwrap();
-    // Core would write to the old place. Margin says that it cannot, and changes nothing.
+    let before = both(&moved);
+    // No record names it, so a second click could not find the first meeting.
     assert!(voicenote::to_meeting(&moved).is_err());
-    assert_eq!(std::fs::read(&moved).unwrap(), before);
+    assert_eq!(both(&moved), before);
     assert!(jobs::active_jobs().is_empty() && !md.exists());
-}
-
-#[test]
-fn a_line_that_the_transcript_has_too_goes_back() {
-    let old = "---\ntitle: T\n---\n\nCall Maya\n\n## Transcript\n\n[0:00] x\n";
-    let new = "---\ntitle: T\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] Call Maya about the seeds\n";
-    let out = crate::library::with_own_sections(old, new);
-    assert!(out.contains("\nCall Maya\n"), "the user's line is gone:\n{out}");
-}
-
-#[test]
-fn a_crash_while_the_old_note_goes_to_the_trash_and_a_reset_keep_it() {
-    sandboxed("crash_and_reset");
-}
-
-#[test]
-#[ignore = "runs in the sandbox of its parent"]
-fn crash_and_reset() {
-    let _home = Home::new();
-    // `put_away` gave it this name, and the program ended before the next step.
-    std::fs::write(paths::drafts_dir().join("a (the Note before it became a meeting).md"), OWN).unwrap();
-    voicenote::put_copies_away().unwrap();
-    std::fs::remove_dir_all(paths::drafts_dir()).unwrap();
-    assert!(!files_with("Written by hand").is_empty(), "Reset deletes it for good");
 }
 
 // --- Keep audio ---
@@ -682,18 +626,20 @@ fn the_real_worker() {
     let md = PathBuf::from(job.output_path.unwrap());
     let wav = md.with_extension("wav");
     assert!(wav.is_file());
-    // 1. A real run of a Note that becomes a meeting, with text that comes during the run.
-    voicenote::to_meeting(&md).unwrap();
+    // 1. A real run of a Note that becomes a meeting.
     append(&md, OWN);
-    jobs::process_pending_jobs(&cfg, |_| {}).unwrap();
-    println!("{:?}", jobs::load_job(&id).map(|j| (j.state, j.error, j.mode == CaptureMode::Meeting)));
-    voicenote::after(&id, &md);
-    println!("text of the user in {:?}", files_with("Written by hand"));
+    let before = both(&md);
+    let new = voicenote::to_meeting(&md).unwrap().job_id;
+    jobs::process_pending_jobs(&cfg, |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
+    let job = jobs::load_job(&new).unwrap();
+    println!("{:?} {:?} {:?}", job.state, job.output_path, job.audio_path);
+    assert_eq!((both(&md), job.state, job.mode), (before, JobState::Complete, CaptureMode::Meeting));
+    assert!(PathBuf::from(&job.audio_path).is_file() && job.output_path.as_deref() != md.to_str());
     // 2. The sound of a deleted note.
     std::fs::remove_file(&md).unwrap();
     std::fs::write(&wav, b"the only copy of another recording").unwrap();
     let id = queue(&entry("Garden")).unwrap();
-    jobs::process_pending_jobs(&cfg, |_| {}).unwrap();
+    jobs::process_pending_jobs(&cfg, |j| crate::nooverwrite::guard(j).unwrap()).unwrap();
     println!("{:?}", jobs::load_job(&id).map(|j| (j.state, j.output_path)));
     println!("the sound that was there: {:?}", files_with("the only copy of another recording"));
     assert!(!files_with("the only copy of another recording").is_empty(), "core wrote over it");

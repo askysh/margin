@@ -311,26 +311,47 @@ await check("a phone file that Margin cannot take shows in Settings", async () =
   await shot("phone-problem");
 });
 if (processing) {
-  await check("a Note becomes a meeting with speakers, in the same file, with its notes", async () => {
+  await check("a meeting is made from a Note, and the Note stays as it is", async () => {
     await until("the queue", async () => (await jobs()).every((j) => ["complete", "needs-review"].includes(j.state)), 240_000);
     await button("Back").click();
     await page.locator(".row", { hasText: "Garden plan" }).click();
     await page.locator(".note-text").waitFor();
     await page.getByPlaceholder(/Add notes/).fill("Ask Maya about the seeds");
     await page.getByText("Saved", { exact: true }).waitFor();
-    const own = "\n## My thoughts\n\nWritten by hand in Obsidian.\n";
-    const note = path.join(meetings, "memos", fs.readdirSync(path.join(meetings, "memos")).find((f) => f.includes("garden-plan") && f.endsWith(".md")));
-    fs.appendFileSync(note, own);
+    const memos = path.join(meetings, "memos");
+    const note = path.join(memos, fs.readdirSync(memos).find((f) => f.includes("garden-plan") && f.endsWith(".md")));
+    fs.appendFileSync(note, "\n## My thoughts\n\nWritten by hand in Obsidian.\n");
+    const same = () => [note, note.replace(/\.md$/, ".wav")].map((f) => createHash("sha256").update(fs.readFileSync(f)).digest("hex")).join();
+    const before = same();
+    const count = (await jobs()).length;
+    // The sound of a meeting with this name whose note somebody deleted.
+    const day = path.basename(note, ".md");
+    const orphan = path.join(meetings, `${day}.wav`);
+    fs.writeFileSync(orphan, "the only copy");
     await button("More").click();
     await page.getByRole("menuitem", { name: "Turn into a meeting…" }).click();
     await until("the meeting", async () => (await jobs()).every((j) => ["complete", "needs-review"].includes(j.state)) && (await page.locator(".transcript-col .turn-speaker").count()) > 0, 240_000);
-    const file = path.join(meetings, "memos", fs.readdirSync(path.join(meetings, "memos")).find((f) => f.includes("garden-plan") && f.endsWith(".md")));
-    const text = fs.readFileSync(file, "utf8");
-    assert(/^type: meeting$/m.test(text) && text.includes("Ask Maya about the seeds") && /^title: Garden plan$/m.test(text), text.slice(0, 300));
-    await until("the section of the user", () => fs.readFileSync(file, "utf8").includes(own));
+    await page.getByText(/^Made from your note/).waitFor();
+    await shot("made-from-note");
+    const file = (await jobs()).find((j) => j.id.startsWith("from-")).output_path;
+    assert(file !== note && fs.existsSync(file.replace(/\.md$/, ".wav")), file);
+    assert(/^type: meeting$/m.test(fs.readFileSync(file, "utf8")) && /^title: Garden plan$/m.test(fs.readFileSync(file, "utf8")), "not a meeting with the title");
+    assert(same() === before, "the Note changed");
+    const kept = fs.readdirSync(meetings).filter((f) => fs.statSync(path.join(meetings, f)).isFile() && fs.readFileSync(path.join(meetings, f), "utf8") === "the only copy");
+    assert(path.basename(file, ".md") === day && kept[0] === `${day} (kept 1).wav`, `${path.basename(file)}, ${kept}`);
+    // The links, and a second click.
+    await page.locator(".made-from").getByRole("button", { name: "Garden plan" }).click();
+    await page.getByText(/^Margin made a meeting from this note/).waitFor();
+    await shot("note-with-meeting");
+    await button("More").click();
+    await page.getByRole("menuitem", { name: "Turn into a meeting…" }).click();
+    await page.getByText(/^Made from your note/).waitFor();
+    assert((await jobs()).length === count + 1, "a second click made another job");
+    await button("Move the note to the Trash").click();
+    await page.getByText(/^Made from your note/).waitFor({ state: "detached" });
     // The Trash of a sandbox is a folder in it.
-    await until("the old file in the Trash", () => fs.existsSync(path.join(marginHome, "trash")) && fs.readdirSync(path.join(marginHome, "trash")).some((f) => f.includes("before it became a meeting")));
-    await shot("note-to-meeting");
+    assert(!fs.existsSync(note) && fs.existsSync(file) && fs.existsSync(file.replace(/\.md$/, ".wav")), "the wrong file went");
+    assert(fs.existsSync(path.join(marginHome, "trash", path.basename(note))), "the Note is not in the Trash");
   });
   if (m4a) {
     await check("an m4a from a phone goes to the end", async () => {

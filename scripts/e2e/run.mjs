@@ -1281,12 +1281,16 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   const longAgo = new Date(Date.now() - 40 * 86400e3).toISOString();
   fs.writeFileSync(oldMd, fs.readFileSync(path.join(meetingsDir, recent), "utf8").replace(/^date: .*$/m, `date: ${longAgo}`).replace(/^title: .*$/m, "title: QA old meeting"));
   fs.copyFileSync(recentWav, oldWav);
-  // No job made these two meetings, so the days count from the audio file too (D108).
-  fs.utimesSync(oldWav, new Date(longAgo), new Date(longAgo));
-  const cameToday = path.join(meetingsDir, "2026-09-02-qa-came-today.md");
-  const cameTodayWav = cameToday.replace(/\.md$/, ".wav");
-  fs.copyFileSync(oldMd, cameToday);
-  fs.copyFileSync(recentWav, cameTodayWav);
+  // The record of core names the audio that Margin made. The other old meeting has none (D108).
+  fs.writeFileSync(path.join(marginHome, "state/jobs/archive/qa-old.json"), JSON.stringify({
+    id: "qa-old", mode: "meeting", content_type: "meeting", title: "QA old meeting", audio_path: oldWav, output_path: oldMd,
+    state: "complete", created_at: longAgo, recording_started_at: longAgo, recording_finished_at: longAgo, finished_at: longAgo,
+  }));
+  const noRecord = path.join(meetingsDir, "2026-09-02-qa-no-record.md");
+  const noRecordWav = noRecord.replace(/\.md$/, ".wav");
+  fs.copyFileSync(oldMd, noRecord);
+  fs.copyFileSync(recentWav, noRecordWav);
+  fs.utimesSync(noRecordWav, new Date(longAgo), new Date(longAgo));
   await openSettings("General");
   await page.getByLabel("Keep audio").selectOption("7");
   await settled();
@@ -1294,9 +1298,9 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   assert(!fs.existsSync(oldWav), "old audio kept");
   assert(fs.existsSync(oldMd), "old meeting file removed");
   assert(fs.existsSync(recentWav), "recent audio removed");
-  assert(fs.existsSync(cameTodayWav), "audio of an old meeting that came today removed");
-  fs.rmSync(cameToday);
-  fs.rmSync(cameTodayWav);
+  assert(fs.existsSync(noRecordWav), "audio that no record names removed");
+  fs.rmSync(noRecord);
+  fs.rmSync(noRecordWav);
   await page.getByLabel("Keep audio").selectOption("0");
   await settled();
   assert(inSection("retention", "auto_cleanup = false"), "forever not restored");
