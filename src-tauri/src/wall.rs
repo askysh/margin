@@ -667,7 +667,8 @@ mod tests {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
         for entry in std::fs::read_dir(src).unwrap().flatten().filter(|e| e.path().is_file()) {
-            let text = std::fs::read_to_string(entry.path()).unwrap();
+            // A checkout on Windows can have CRLF.
+            let text = std::fs::read_to_string(entry.path()).unwrap().replace("\r\n", "\n");
             let code = text.split("#[cfg(test)]\nmod tests").next().unwrap().split("pub(crate) mod tests").next().unwrap();
             for call in ["resummarize_meeting(", "refine_title(", "map_speakers", "run_agent_prompt", "summarize_with_template", "Command::new(bin)", "Command::new(&order.claude)"] {
                 for _ in code.lines().filter(|l| l.contains(call) && !l.trim_start().starts_with("//")) {
