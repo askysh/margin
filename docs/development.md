@@ -171,6 +171,24 @@ Three passes check the MCP server and *Connect Claude* (D113). They use a second
 To look at the server by hand, use the MCP Inspector with a sandbox `HOME`:
 `npx @modelcontextprotocol/inspector --cli <margin> --mcp --connection <id> --method tools/list`.
 
+### Add a recording
+
+`scripts/e2e/add-recording.mjs` checks the added recordings, the Notes and the phone folder
+(D108), in a sandbox of its own:
+
+```bash
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --seed-models $F/models [--m4a x.m4a]
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --no-processing
+```
+
+To check that no step needs ffmpeg, give the script a `PATH` that has none.
+
+`--no-processing` leaves the jobs in the queue. Use it on a Windows PC that has a real
+`.minutes` folder. It does not transcribe, so it does not open `voices.db`.
+In a debug build with `MARGIN_HOME`, *Move to Trash* moves files to `$MARGIN_HOME/trash`, and
+not to your Trash (`trashcan.rs`).
+`margin --dev audio <file>` says what Margin finds in a file, and adds nothing.
+
 ### README screenshots
 
 `scripts/e2e/screenshots.mjs` makes the images in `docs/images/`. It uses the same sandbox

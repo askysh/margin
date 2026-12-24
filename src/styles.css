@@ -253,6 +253,7 @@ button { cursor: default; }
 .steps li.now::before { border-color: var(--rule); }
 .steps .spinner { margin-left: 2px; }
 .quiet-note { color: var(--pencil); font-size: 12.5px; }
+.made-from { margin: 0 0 12px; }
 .rolling-note { margin: -8px 0 14px; }
 .job-notes { display: grid; gap: 4px; margin: 14px 0; }
 .job-notes p { margin: 0; }
@@ -757,3 +758,15 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .ask-cut { font-size: 11.5px; color: var(--pencil); text-align: center; margin: 14px 0; padding-top: 12px; border-top: 1px solid var(--hair); }
 /* The message with Undo sits beside the shell, not in it. */
 .shell.has-ask-bar ~ .toast { bottom: 66px; }
+
+/* Add a recording, Notes and phone recordings (D108). */
+.drop-hint { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--paper) 82%, transparent); pointer-events: none; }
+.drop-hint-card { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 26px 36px; border: 1px solid var(--rule); border-radius: 14px; background: var(--sheet); box-shadow: var(--shadow); }
+.drop-hint-card strong { font-size: 15px; }
+.drop-hint-card span { color: var(--pencil); font-size: 12.5px; }
+.adding-note { display: flex; align-items: center; gap: 8px; }
+.add-report { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; color: var(--ink-2); max-height: 50vh; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.note-text { margin-bottom: 14px; font-size: 14.5px; line-height: 1.6; color: var(--ink); }
+.note-text p { margin: 0 0 10px; }
+.note-more { margin-bottom: 14px; }
+.phone-steps { margin: 0; padding: 14px 16px 14px 34px; display: grid; gap: 6px; }

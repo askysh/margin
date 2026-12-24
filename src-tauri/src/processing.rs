@@ -30,6 +30,15 @@ pub struct JobView {
     /// When the recording started and stopped, and when processing ended (D58).
     #[serde(flatten)]
     pub times: JobTimes,
+    /// Set for a recording that the user added (added.rs), not for one that Margin made.
+    pub added: Option<AddedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AddedView {
+    /// The file name of the source. It stands in for the title until there is one.
+    pub name: String,
+    pub note: bool,
 }
 
 /// The times in core's job record that Margin shows (D58). RFC 3339, or None when the
@@ -81,6 +90,9 @@ pub fn run_worker_mode() -> i32 {
         ran.insert(job.id.clone());
         facts.update(job);
         follow_model(&mut model, job.state, &state);
+        if let Err(error) = crate::nooverwrite::guard(job) {
+            stop_before_overwriting(job, &error);
+        }
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -150,6 +162,19 @@ fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> m
         cfg.knowledge.enabled = false;
     }
     cfg
+}
+
+/// Core would write over a file of the user now, and it asks nobody. The one way to stop it is
+/// to end this process. The job is a failed one with its audio, and Retry tries again. The
+/// job watcher starts another worker for the jobs that wait.
+fn stop_before_overwriting(job: &jobs::ProcessingJob, error: &std::io::Error) -> ! {
+    tracing::error!(%error, id = %job.id, "a file with the name of this meeting cannot be moved");
+    let _ = jobs::update_job_state(&job.id, |j| {
+        (j.state, j.stage, j.owner_pid) = (JobState::Failed, JobState::Failed.default_stage(), None);
+        j.finished_at = Some(chrono::Local::now());
+        j.error = Some(format!("A file with the name of this meeting is there already, and Margin cannot move it or copy it: {error}"));
+    });
+    std::process::exit(1)
 }
 
 pub fn spawn_worker() {
@@ -424,10 +449,12 @@ fn quit_message(titles: &[Option<String>]) -> String {
 }
 
 pub fn job_views() -> Vec<JobView> {
+    let added = crate::added::desk().ledger();
     jobs::display_jobs(Some(30), true)
         .into_iter()
         .map(|j| JobView {
             times: JobTimes::of(&j),
+            added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
             title: shown_title(&paths::drafts_dir(), &j.id, j.title),
             id: j.id,
@@ -598,7 +625,7 @@ fn finish(job: &JobView, announce: bool) {
         // Settings → "Keep audio": a good moment to drop audio that is now too old.
         std::thread::spawn(|| corecfg::audio_cleanup(&corecfg::load()));
         events::notify(events::Notice {
-            title: "Meeting ready".into(),
+            title: if job.added.as_ref().is_some_and(|a| a.note) { "Note ready" } else { "Meeting ready" }.into(),
             body: format!("“{}” is transcribed and saved.", job.title.as_deref().unwrap_or("Your meeting")),
             meeting: Some(output.to_string()),
             call_app: None,

@@ -97,6 +97,7 @@ fn menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, "start-call", "Record call (mic + system audio)", can_start, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "start-in-person", "Record in-person meeting", can_start, None::<&str>)?)?;
     }
+    menu.append(&MenuItem::with_id(app, "add-recording", "Add a recording…", state.onboarded, None::<&str>)?)?;
     if !state.recent.is_empty() {
         let recent = Submenu::with_id(app, "recent", "Recent meetings", true)?;
         for (i, (_, label)) in state.recent.iter().enumerate() {
@@ -333,6 +334,10 @@ fn handle(app: &AppHandle, id: &str) {
         "open-notepad" => {
             show_main(app);
             crate::notepad::set(app, true);
+        }
+        "add-recording" => {
+            show_main(app);
+            events::emit(events::ADD_RECORDING, ());
         }
         "settings" => {
             show_main(app);

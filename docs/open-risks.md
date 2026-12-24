@@ -122,6 +122,25 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | *Delete folder* leaves files that Margin does not list, such as the `.trash` of Obsidian, in the directory. A new folder with that name takes them. | Known. It starts with No Claude. |
 | D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
 
+## Added recordings
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D108 | The Opus decoder (`ropus`) is young and has one author. | Open. Its version is in the lock. The tests compare the sound, and damaged packets did not stop it. |
+| D108 | A voice note was not tried from a real messaging app. | Open. The test files come from libopus and from macOS. |
+| D108 | Compressed files were not run on Windows, where Symphonia decodes them. Upstream issue 21 says that its AAC decoder can make Whisper repeat text on non-English audio. | Open. macOS uses Apple's decoder. |
+| D108 | Speaker separation gave one speaker for a 36 s talk of two made voices after AAC, and two for the WAV. | Open. Core's clustering, one sample. A 4 min AAC file gave two. |
+| D115 | DirectML's license says that the software can collect data for Microsoft. | Open. Not measured. Windows only. |
+| D108 | Not tested: a real iPhone and Android phone, a cloud folder with files that are not downloaded, and the drop in the real window. | Open. |
+| D108 | A phone file that was only in the cloud when the folder was turned on, and that got a new time later, is named in Settings and not added. | Known cost. Margin cannot compare it without a download. |
+| D108 | A cloud service that never ends a download holds the add of that file, and every add and Reset after it. | Open. Only a read in its own thread could have a time limit. |
+| D108 | A voice note in Opus that lost more than 60 s in one place is added with no message, and the later words have earlier times. | Open. Every sound that is there is kept. |
+| D108 | The decoders were tried with made-up damage in m4a, raw AAC, WAV, mp3 and Ogg Opus. A damaged Vorbis file was not tried. | Open. |
+| D108 | The audio of a renamed or moved meeting, and of the time before a Reset, stays for ever, whatever *Keep audio* says. | Known cost. No record says whose file it is. |
+| D108 | An m4a in parts that has no length in its header can lose sound with no message. | Open. The length of each part would need a read of every part. |
+| D108 | Core can still write over a sound file that appears between the last stage of a job and its end. | Open. It is a moment of less than a second. UPSTREAM-PATCHES.md #34 closes it. |
+| D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* makes the meeting. |
+
 ## Windows
 
 | Decision | Risk or open measurement | State today |

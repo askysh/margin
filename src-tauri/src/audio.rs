@@ -1,5 +1,5 @@
 //! Playing a meeting's recording. The app hands the WebView an `asset:` URL for the
-//! `.wav` next to the meeting file, after adding only that file to the asset scope. The
+//! recording next to the meeting file (`.wav`, or the type of an added recording), after adding only that file to the asset scope. The
 //! `--dev serve` bridge serves the same file over HTTP, with byte ranges, for the tests.
 
 use crate::library;
@@ -14,12 +14,9 @@ pub struct Slice {
     pub bytes: Vec<u8>,
 }
 
-/// The `.wav` that `wav` names, if it belongs to a meeting in the meetings folder.
-pub fn meeting_wav(wav: &Path) -> Result<PathBuf, String> {
-    if wav.extension().is_none_or(|e| e != "wav") {
-        return Err("Not a recording.".into());
-    }
-    library::audio_path(&wav.with_extension("md"))
+/// The recording that `file` names, if it belongs to a meeting in the meetings folder.
+pub fn meeting_recording(file: &Path) -> Result<PathBuf, String> {
+    library::audio_path(&file.with_extension("md")).ok().filter(|found| found.extension() == file.extension()).ok_or_else(|| "Not a recording.".into())
 }
 
 /// Read the bytes a `Range: bytes=a-b` header asks for (at most 4 MB at a time, which is

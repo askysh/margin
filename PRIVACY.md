@@ -21,6 +21,7 @@ Last change: 24 December 2026.
 |---|---|---|
 | Microphone audio | To record a meeting, only between Start and Stop. | A `.wav` file next to the meeting file, on your computer. |
 | System audio (the other people on a call) | To record a call, only between Start and Stop. | The same `.wav` file. |
+| Audio files that you add, or that are in the folder for phone recordings | To transcribe them. Margin reads the file and makes a copy. It never changes, moves or deletes the original. | The copy is next to the meeting file, on your computer. |
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
 | Your name | To label your own lines in a transcript. | Margin's settings, on your computer. |
@@ -97,6 +98,12 @@ choose it.
   it detects one, Setup and Settings show a note. Margin does not detect other services,
   such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
   Margin shows no note for them. Choose a folder that does not sync to stop this.
+
+- **Phone recordings.** This is off until you switch it on in Settings and choose a folder.
+  The recordings go from your phone to your computer through the cloud service of that
+  folder, such as iCloud Drive, Google Drive, OneDrive or Dropbox, under your own account
+  and its terms. Margin only reads the folder, and it transcribes on your computer. The
+  recording stays in the cloud folder until you delete it there.
 
 To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask. To stop a
 connected Claude app, choose *Disconnect* in the settings of the folder.

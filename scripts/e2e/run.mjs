@@ -1037,7 +1037,7 @@ const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
 // A Windows build folder does not update itself, so it has no Updates section (D66).
-const SECTIONS = ["General", "Recording", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
+const SECTIONS = ["General", "Recording", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -1072,8 +1072,9 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
 await check("settings: arrow keys move through the sections, Return opens one", async () => {
   await settingsNav().getByRole("button", { name: "Recording", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert((await focusedText()) === "Transcription", `ArrowDown moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === "Phone recordings", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
   await page.keyboard.press("End");
@@ -1339,6 +1340,16 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   const longAgo = new Date(Date.now() - 40 * 86400e3).toISOString();
   fs.writeFileSync(oldMd, fs.readFileSync(path.join(meetingsDir, recent), "utf8").replace(/^date: .*$/m, `date: ${longAgo}`).replace(/^title: .*$/m, "title: QA old meeting"));
   fs.copyFileSync(recentWav, oldWav);
+  // The record of core names the audio that Margin made. The other old meeting has none (D108).
+  fs.writeFileSync(path.join(marginHome, "state/jobs/archive/qa-old.json"), JSON.stringify({
+    id: "qa-old", mode: "meeting", content_type: "meeting", title: "QA old meeting", audio_path: oldWav, output_path: oldMd,
+    state: "complete", created_at: longAgo, recording_started_at: longAgo, recording_finished_at: longAgo, finished_at: longAgo,
+  }));
+  const noRecord = path.join(meetingsDir, "2026-09-02-qa-no-record.md");
+  const noRecordWav = noRecord.replace(/\.md$/, ".wav");
+  fs.copyFileSync(oldMd, noRecord);
+  fs.copyFileSync(recentWav, noRecordWav);
+  fs.utimesSync(noRecordWav, new Date(longAgo), new Date(longAgo));
   await openSettings("General");
   await page.getByLabel("Keep audio").selectOption("7");
   await settled();
@@ -1346,6 +1357,9 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   assert(!fs.existsSync(oldWav), "old audio kept");
   assert(fs.existsSync(oldMd), "old meeting file removed");
   assert(fs.existsSync(recentWav), "recent audio removed");
+  assert(fs.existsSync(noRecordWav), "audio that no record names removed");
+  fs.rmSync(noRecord);
+  fs.rmSync(noRecordWav);
   await page.getByLabel("Keep audio").selectOption("0");
   await settled();
   assert(inSection("retention", "auto_cleanup = false"), "forever not restored");

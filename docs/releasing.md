@@ -57,15 +57,21 @@ The script reads its settings from the environment, or from `~/keys/margin-signi
    [CHANGELOG.md](../CHANGELOG.md), and dates the section of the version before it.
 2. Each change a user can see gets a line in that CHANGELOG section. The section becomes
    the release notes.
-3. When the release is ready, put the date in place of `Unreleased`, and merge the pull
+3. Check the third-party notices. It fails when a dependency changed, or when a license is
+   not on the list (D115):
+   ```bash
+   bun install && bun scripts/third-party-notices.mjs --check
+   ```
+   When it is out of date, run it without `--check` and commit THIRD-PARTY-NOTICES.md.
+4. When the release is ready, put the date in place of `Unreleased`, and merge the pull
    request from `next-release` into `main`. Use a merge commit, not squash, so that
    `next-release` and `main` keep the same history. CI blocks the merge when the version
    already has a tag, the version files do not agree, or the CHANGELOG section is empty.
-4. The merge starts `.github/workflows/release.yml`. Its plan job tags the merge commit
+5. The merge starts `.github/workflows/release.yml`. Its plan job tags the merge commit
    `v0.0.8`. Then it builds, signs and notarizes the app on a macOS 26 runner, and drafts
    a GitHub release on that tag with all its files and the CHANGELOG section as notes.
-5. Open the draft on the Releases page, check the files and publish it.
-6. Set the next version on `next-release` (step 1).
+6. Open the draft on the Releases page, check the files and publish it.
+7. Set the next version on `next-release` (step 1).
 
 The secrets of each workflow are listed at the top of its file.
 

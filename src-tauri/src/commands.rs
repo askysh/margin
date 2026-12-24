@@ -378,6 +378,13 @@ pub mod ops {
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
+        let added = processing::job_for(&p).and_then(|j| crate::added::desk().ledger().for_job(&j.id).cloned());
+        if let Some(missing) = added.as_ref().and_then(|e| e.missing.as_ref().map(|m| format!("The file “{}” {m}", e.name))) {
+            detail.capture_notice.get_or_insert(missing);
+        }
+        detail.added_from = added.map(|e| e.name);
+        detail.made_from = crate::voicenote::note_of(&p);
+        detail.made_into = crate::voicenote::meeting_from(&p);
         if let Some(title) = processing::typed_title_for(&p) {
             detail.summary.title = title;
         }
@@ -386,6 +393,31 @@ pub mod ops {
             detail.notes = notes;
         }
         Ok(detail)
+    }
+
+    /// Add audio files as meetings or Notes (added.rs). One answer for each file.
+    pub fn add_recordings(paths: Vec<String>) -> Res<Vec<crate::added::Outcome>> {
+        if !models::ready_to_record(&corecfg::load()) {
+            return Err("The speech models aren't downloaded yet. Open Settings → Transcription.".into());
+        }
+        Ok(crate::added::add_all(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>()))
+    }
+
+    /// Make a meeting with speakers from the audio of a Note, or find the one that is there.
+    pub fn note_to_meeting(path: String) -> Res<crate::added::First> {
+        crate::voicenote::to_meeting(Path::new(&path))
+    }
+
+    pub fn phone_inbox() -> Res<crate::inbox::Status> {
+        Ok(crate::inbox::status())
+    }
+
+    pub fn phone_inbox_on(folder: String, add_existing: Option<bool>) -> Res<crate::inbox::Answer> {
+        crate::inbox::turn_on(Path::new(&folder), add_existing)
+    }
+
+    pub fn phone_inbox_off() -> Res<crate::inbox::Status> {
+        crate::inbox::turn_off()
     }
 
     pub fn save_notes(path: String, notes: String) -> Res<()> {
@@ -762,11 +794,16 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
+        "add_recordings" => out(ops::add_recordings(arg(a, "paths")?)),
+        "note_to_meeting" => out(ops::note_to_meeting(arg(a, "path")?)),
+        "phone_inbox" => out(ops::phone_inbox()),
+        "phone_inbox_on" => out(ops::phone_inbox_on(arg(a, "folder")?, arg(a, "addExisting")?)),
+        "phone_inbox_off" => out(ops::phone_inbox_off()),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
-        "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
+        "reveal_in_finder" | "open_in_obsidian" | "open_third_party_notices" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "labels")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
         "set_action_item" => out(ops::set_action_item(arg(a, "path")?, arg(a, "index")?, arg(a, "done")?, arg(a, "task")?)),
@@ -865,11 +902,31 @@ pub mod tauri_cmds {
     cmd!(diagnostics_text(job_id: String) -> Option<String>);
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
+    cmd!(add_recordings(paths: Vec<String>) -> Vec<crate::added::Outcome>);
+    cmd!(note_to_meeting(path: String) -> crate::added::First);
+    cmd!(phone_inbox() -> crate::inbox::Status);
+    cmd!(phone_inbox_on(folder: String, add_existing: Option<bool>) -> crate::inbox::Answer);
+    cmd!(phone_inbox_off() -> crate::inbox::Status);
     cmd!(save_notes(path: String, notes: String) -> ());
     cmd!(search_meetings(query: String) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());
+    /// Settings → About. The file is in the app's resources, so this needs the app handle. A
+    /// text editor opens it: a computer can have no program for `.md` files.
+    #[tauri::command]
+    pub async fn open_third_party_notices(app: tauri::AppHandle) -> Res<()> {
+        use tauri::Manager;
+        let file = app.path().resource_dir().map_err(|e| e.to_string())?.join("THIRD-PARTY-NOTICES.md");
+        if !file.is_file() {
+            return Err("This copy of Margin does not have the file of third-party notices.".into());
+        }
+        #[cfg(windows)]
+        let opened = std::process::Command::new("notepad.exe").arg(&file).spawn();
+        #[cfg(not(windows))]
+        let opened = std::process::Command::new("/usr/bin/open").arg("-t").arg(&file).spawn();
+        opened.map(drop).map_err(|e| e.to_string())
+    }
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());

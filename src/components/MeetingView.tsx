@@ -21,12 +21,16 @@ import { renameChoices } from "../people";
 import { speakerTones } from "../speakerColors";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
+import { isNote, noteParagraphs, type FirstCopy } from "../added";
+import { NoteText } from "./NoteText";
 
 interface Props {
   path: string;
   notify: (t: string, tone?: "info" | "error") => void;
   onChanged: () => void;
   onDeleted: () => void;
+  /** Open the meeting that was made from this Note, or the Note that this meeting came from. */
+  onOpenCopy: (copy: FirstCopy) => void;
   /** The job that is still finishing this file (separating speakers, saving), or null.
    * Notes typed meanwhile go into the job's draft; edits that rewrite the file wait. */
   job: Job | null;
@@ -39,7 +43,7 @@ interface Props {
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, onOpenCopy, job, onPerson, userName }: Props) {
   const processing = !!job;
   const [read, setM] = useState<MeetingDetail | null>(null);
   // The file can have more than one label for a person. Show one, or each label (D106).
@@ -166,6 +170,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   if (error) return <div className="page page-empty"><p className="empty-title">Couldn't open this meeting</p><p className="empty-body">{error}</p></div>;
   if (!m) return <div className="page" />;
 
+  // A Note shows its words in place of a transcript column (D108).
+  const note = isNote(m);
   const hasActions = m.action_items.length > 0;
   // The action items block replaces core's plain checklist section.
   const sections = m.sections.map((s) => ({ ...s, ...withoutCoverage(withNames(s.body, names)) }));
@@ -175,7 +181,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const copyChoices = [
     hasSummary && { label: "Summary", hint: "The summary sections, as Markdown", done: "Summary copied.", text: () => summaryMarkdown(m, names) },
     notes.trim() && { label: "Your notes", hint: "What you typed", done: "Notes copied.", text: () => notes.trim() + "\n" },
-    m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
+    note && { label: "Text", hint: "The words of this note", done: "Text copied.", text: () => noteParagraphs(m.transcript, tsSeconds).join("\n\n") + "\n" },
+    !note && m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
     { label: "Whole meeting", hint: "Title, summary, notes and transcript", done: "Meeting copied as Markdown.", text: () => meetingMarkdown(m, names, notes) },
   ].filter((c) => !!c) as Parameters<typeof CopyMenu>[0]["choices"];
 
@@ -235,8 +242,38 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     }
   };
 
-  const hasTranscript = m.transcript.length > 0;
-  const when = [...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
+  const toMeeting = async () => {
+    if (m.made_into) return onOpenCopy(m.made_into);
+    const sure = await ask("Margin transcribes a copy of the recording and tells the speakers apart. The meeting is a new file. This note stays as it is, with your text and its audio.", {
+      title: "Make a meeting from this note?",
+      kind: "info",
+      okLabel: "Turn into a meeting",
+      cancelLabel: "Cancel",
+    });
+    if (!sure) return;
+    api.noteToMeeting(path).then(onOpenCopy).catch((e) => notify(errorText(e), "error"));
+  };
+
+  const trashNote = async (from: FirstCopy) => {
+    const sure = await ask(`The note “${from.title ?? "Note"}” and its audio will be moved to the Trash. You can restore them from there. This meeting stays, with its own audio.`, {
+      title: "Move the note to the Trash?",
+      kind: "warning",
+      okLabel: "Move to Trash",
+      cancelLabel: "Cancel",
+    });
+    if (!sure) return;
+    try {
+      await api.trashMeeting(from.path!);
+      notify("Note moved to the Trash.");
+      load();
+      onChanged();
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
+  };
+
+  const hasTranscript = !note && m.transcript.length > 0;
+  const when = [note ? "Note" : "", ...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
   const split = oneColumn && hasTranscript;
   const transcriptShown = hasTranscript && (oneColumn ? side === "transcript" : showTranscript);
 
@@ -298,6 +335,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <MoreMenu
             choices={[
               { label: SHOW_IN_FILES, onSelect: () => api.reveal(path) },
+              ...(note && m.has_audio && !processing ? [{ label: "Turn into a meeting…", onSelect: toMeeting }] : []),
               ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }] : []),
               ...(m.in_obsidian_vault ? [{ label: "Open in Obsidian", onSelect: () => api.openInObsidian(path).catch((e) => notify(errorText(e), "error")) }] : []),
               { label: "Move to Trash…", onSelect: trash, danger: true },
@@ -312,6 +350,19 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           </p>
         )}
 
+        {m.made_from && (
+          <p className="quiet-note made-from">
+            Made from your note <button className="link-btn" onClick={() => onOpenCopy(m.made_from!)}>{m.made_from.title ?? "Note"}</button>.{" "}
+            <button className="link-btn" onClick={() => trashNote(m.made_from!)}>Move the note to the Trash</button>
+          </p>
+        )}
+        {m.made_into && (
+          <p className="quiet-note made-from">
+            {m.made_into.path ? "Margin made a meeting from this note: " : "The meeting from this note is not ready: "}
+            <button className="link-btn" onClick={() => onOpenCopy(m.made_into!)}>{m.made_into.title ?? "Open it"}</button>
+          </p>
+        )}
+
         {m.capture_notice && (
           <div className="callout">
             <p>{m.capture_notice}</p>
@@ -320,8 +371,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
 
         {m.status === "no-speech" && (
           <div className="callout">
-            <p><strong>No speech was detected in this recording.</strong> Check that the right microphone is selected in
-              {isWindows ? "Windows Settings → System → Sound, and for calls, that the PC was not muted." : "System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</p>
+            <p><strong>No speech was detected in this recording.</strong> {m.added_from ? `Margin found no words in “${m.added_from}”.` : <>Check that the right microphone is selected in
+              {isWindows ? "Windows Settings → System → Sound, and for calls, that the PC was not muted." : "System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</>}</p>
           </div>
         )}
 
@@ -331,7 +382,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <p className="quiet-note writing-summary"><span className="spinner" aria-hidden /> Writing the summary. You can read and add notes meanwhile.</p>
         )}
 
-        {summary.map((s, i) => (
+        {note && <NoteText note={m} sections={summary} />}
+        {!note && summary.map((s, i) => (
           <div key={s.heading}>
             <section className="summary-block">
               <h2 className="eyebrow">{s.heading}</h2>
@@ -346,7 +398,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         {summaryIncomplete && (
           <p className="quiet-note">Part of the meeting did not reach the summarizer, so this summary can miss things. Summarize again to try once more.</p>
         )}
-        {hasActions && summary.length === 0 && (
+        {hasActions && (note || summary.length === 0) && (
           <ActionItems path={path} items={m.action_items} names={names} locked={processing || writing || summarizing} notify={notify} onChanged={() => { load(); onChanged(); }} />
         )}
 

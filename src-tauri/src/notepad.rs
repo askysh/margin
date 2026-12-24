@@ -36,6 +36,12 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let item = MenuItem::with_id(app, MENU_ID, "Enter Notepad View", true, Some("CmdOrCtrl+Shift+N"))?;
     for entry in menu.items()? {
         if let MenuItemKind::Submenu(sub) = entry {
+            // The menu bar item has the same id, and its handler (tray.rs) gets every menu
+            // event of the app. So there is no second handler here.
+            if sub.text()? == "File" {
+                sub.insert(&MenuItem::with_id(app, crate::events::ADD_RECORDING, "Add a Recording…", true, Some("CmdOrCtrl+O"))?, 0)?;
+                sub.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+            }
             if sub.text()? == "View" {
                 sub.insert(&item, 0)?;
                 sub.insert(&PredefinedMenuItem::separator(app)?, 1)?;

@@ -133,6 +133,17 @@ pub fn names_of_file(path: &Path) -> std::io::Result<u64> {
     }
 }
 
+/// Give a file another name, and never write over a file that has that name. A rename does,
+/// on both systems. A link fails when the name is taken, so it goes first.
+pub fn rename_to_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from),
+        // A disk with no links, such as exFAT.
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists && !to.exists() => std::fs::rename(from, to),
+        Err(e) => Err(e),
+    }
+}
+
 /// One lock per meeting file, held for a whole read-modify-write, so the notes autosave,
 /// a title edit, a speaker rename and the processing watcher can't undo each other.
 pub fn with_file_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
@@ -186,6 +197,19 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp file stays");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_file_with_the_new_name_is_not_written_over() {
+        let dir = crate::audiofile::tests::temp_dir("rename-free");
+        let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        assert!(rename_to_free(&a, &b).is_err());
+        assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap()), (b"a".to_vec(), b"b".to_vec()));
+        rename_to_free(&a, &c).unwrap();
+        assert!(!a.exists() && std::fs::read(&c).unwrap() == b"a");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

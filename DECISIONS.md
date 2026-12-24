@@ -2524,6 +2524,7 @@ decision says what differs from the pull request.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
+
 ## One model in memory (0.0.13)
 
 ### D114. One copy of the model at a time: one piece for each decode group, and the worker goes first
@@ -2608,3 +2609,246 @@ decision says what differs from the pull request.
   a piece runs, an idle thread, a dropped session, and a process that dies with the lock.
   The end-to-end pass: 100 of 100, and the meeting with rolling pieces had the same 183
   words as a normal run of the same call.
+
+## Recordings from outside Margin
+
+### D108. Add a recording, Notes, and a folder for phone recordings
+- New fact: Margin cannot open an audio file. The owner wants to record on an iPhone or an
+  Android phone and have the recording in Margin, before there is a phone app. minutes-core
+  can process a file, and its `watch.rs` watches a folder.
+
+**Add a recording**
+- Pick: drop files on the window, or choose *Add a recording* on Home, in the menu of the
+  Record button, in the menu bar (the notification area on Windows) and in the File menu
+  (⌘O). `added.rs` copies each file and queues a normal job, so progress, failure, retry and
+  the meeting file are the ones that exist.
+- The original is opened for reading only. Core has `enqueue_preserved_capture_job`, which
+  makes a hard link where it can. A link is the same file: core then sets its mode, and a
+  later change through one name changes both. So Margin makes a real copy.
+- What decodes without ffmpeg, which a clean computer does not have. Measured on 2026-12-24
+  with core's own decoder in the debug build, on a Windows 11 PC with no ffmpeg, from 35 s
+  of made speech:
+
+  | Works | Does not work |
+  |---|---|
+  | m4a with AAC-LC (header at the end, at the start, and in parts), mp3, raw AAC, WAV | Opus (`.opus`, `.ogg`, `.oga`: the voice notes of messaging apps), Apple Lossless in m4a |
+
+  The decoder is Rust code (Symphonia) in core, and it is the same on macOS. That is from the
+  source and not measured on a Mac. The ADPCM and mu-law kinds of WAV do not work, also with
+  ffmpeg, because core reads every WAV itself.
+- `audiofile.rs` reads the header before the copy. A file that cannot work gets a sentence
+  with the reason and a way out, not a failed job some minutes later. Opus is the
+  exception: Margin reads it itself (below), because voice notes are common.
+- The copy is stored as a WAV (see *Compressed files* below). Only a codec that needs ffmpeg
+  keeps its own type, `.m4a` or `.ogg`, for core to read.
+- The date: the metadata of the file (`mvhd` in m4a, `bext` in WAV), then a date in the file
+  name, then the time of the file. The name comes before the time of the file, because a
+  download or a sync can change that time. With a day and no time in the name, the date is
+  noon of that day.
+- The title: the file name when it has a word that no recorder writes. "New Recording 12"
+  and "PTT-20261224-WA0003" have none, so the content gives the title, as in D59. The
+  words are a list. A recorder in a language that is not in the list gives its name as the
+  title. An iPhone names a memo after a street, which looks like a title too.
+- The same recording again: the list `state/added/added.json` has the SHA-256 of each copy. Margin
+  says so and opens the first one. When the user deleted that meeting, it is added again.
+  `sha2` is a new direct dependency. It was in the lock already, for minutes-core. The
+  standard library has no hash that is safe to keep in a file.
+- Quit in the middle: the entry in that file comes before the job, and it has the id of the
+  job already. At launch, `recover` finishes an add that has its complete copy, and forgets
+  the others.
+- Limits: over 4 hours is refused, because core refuses it. Over 2 hours has no speaker
+  separation, which is core's limit too.
+- *Keep audio*: core deletes WAV and MOV only, and counts from the date of the recording.
+  `keepaudio.rs` adds the other types, and counts from the later of that date and the day
+  that the file came to Margin. Without it, a recording of last month would lose its audio
+  when its transcript is ready. *After the review* below says which files stay.
+
+**Compressed files** (new fact, measured on a Mac on 2026-12-24)
+- The table above measured core's decoder, not the app. Without ffmpeg, core decodes m4a,
+  mp3, AAC and Vorbis in a worker process. It starts that worker only from a binary that is
+  named `minutes` or `minutes-app`. Margin's binary is `margin`, so on a computer with no
+  ffmpeg each of these files failed: "no Minutes binary was found next to this process".
+- Options: put a second binary with that name in the app, ask upstream and wait, or decode in
+  Margin. Pick: decode in Margin, before the job, as for Opus. Upstream also gets the request
+  (UPSTREAM-PATCHES.md #33).
+- On macOS `decode.rs` uses `afconvert`, which is part of macOS. So Apple Lossless works on a
+  Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
+  channel.
+- Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia. It is in the lock for
+  minutes-core, and it is now a direct dependency. Apple Lossless on Windows still needs
+  ffmpeg, and Margin says so.
+- Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
+  other WAV files. Symphonia keeps the 0.3 s of silence that an AAC encoder adds.
+- When ffmpeg is installed, core uses it to resample each WAV, also the recordings that
+  Margin makes. Not changed.
+
+**Opus voice notes**
+- Options to read them: ship ffmpeg (large, and it has its own license terms), say that the
+  user must install it, or add an Opus decoder. Pick: a decoder. `opusfile.rs` turns the
+  copy into a 16 kHz mono 16-bit WAV, the form of Margin's own recordings, before the job.
+  The original stays. The identity of the recording stays the content of the original.
+- The decoder, compared on 2026-12-24 on speech of Windows that libopus encoded in six ways
+  (speech, hybrid and music modes, mono and stereo), with 60,000 damaged packets for each:
+
+  | Decoder | For | Against |
+  |---|---|---|
+  | `ropus` 0.14 (Rust port of libopus, BSD-3) | Same sound as libopus. No damaged packet stopped it. Fast. Little `unsafe` code. New release on 2026-12-22. | Young (April 2026), one author. |
+  | `opus-rs` 0.1.42 (Rust, BSD-3) | Fast, many releases. | Much `unsafe` code. Its own issue list has a test vector of the Opus standard that fails. |
+  | `opus-decoder` 0.1.1 (Rust, MIT or Apache 2.0) | No `unsafe` code. | A panic on 2 damaged packets. At least 50 times slower in hybrid and music modes. No release since March. |
+  | `opusic-sys` 0.7.9 with `opus` (libopus in C, BSD-3) | The reference code, well tested. | A second CMake build. Its build failed in a folder with a long path. |
+
+  Pick: `ropus`. It needs no tool but Rust, so it builds the same on Windows and macOS. It
+  adds `ropus`, `wide` and `safe_arch` to the lock. A panic in it loses one packet and not
+  the app. If it stops being kept up, `opusic-sys` is the fall back: the change is small.
+- Margin reads the Ogg pages itself, about 100 lines. The `ogg` crate was not used, because
+  it stops at a chained file that reuses a stream number, and Margin must keep the good part
+  of a damaged file.
+- What it does: it removes the samples that the encoder adds at the start and at the end,
+  applies the output gain of the header, mixes stereo to mono, and reads each stream of a
+  chained file. The decoder gives 16 kHz by itself, so there is no resampling step. A page
+  that is cut or damaged is left out, and up to 60 s of silence keeps the later words at
+  their times. A file with more than two channels is refused.
+- Measured on 2026-12-24 on the Windows PC, in release builds. The program grows by about
+  430 KB. A voice note of 30 minutes takes 3 s and 5 MB of memory. On 19 s of speech the
+  WAV agrees with the decode of libopus (correlation 1.000) and has the length of the
+  source to the sample.
+- Costs: a WAV is about 115 MB for each hour, more than the voice note. *Keep audio*
+  deletes it like other WAV files. BSD-3 asks for its copyright text with the program. The
+  file of third-party notices has it (D115).
+- Ogg Vorbis: core's own decoder reads it, with no ffmpeg. Checked with one file of speech.
+
+**Notes**
+- Pick: an added recording under 3 minutes becomes core's memo type, and the app calls it a
+  Note. It has no speaker separation. The page shows the words with no times and no
+  speakers, and the action items. The summary is closed. The list says "Note".
+- Why the length decides and not the number of voices: only speaker separation counts
+  voices. It is the step that finds people who are not there, and a memo is where that
+  hurts. Core's watcher has the same rule, with 2 minutes. Two people in a talk of 2 minutes
+  become a Note by mistake.
+- So *More → Turn into a meeting* makes a new meeting from a copy of the audio, with the title
+  of the Note. The Note is never touched: its text, its notes and its audio stay. The first
+  design ran the job of the Note again, so core wrote the same file, and Margin put the text of
+  the user back. New fact: two reviews lost text that way, in a run that failed, in one with no
+  speech, and in text written during the run. Core decides when it writes, so no code around
+  it closes each gap.
+- The two pages have a link to each other. The page of the meeting says *Made from your note*
+  and has one action, *Move the note to the Trash*. A second click opens the meeting that is
+  there, or its job. The link is the id of the job (`from-<job of the Note>`), so no file
+  format changes. Costs: the notes of the Note are not in the meeting, there are two files
+  until the user moves one, and a Reset or a rename of a file ends the link.
+- The audio is a real copy, not a link. Core sets the mode of the file, and *Keep audio*
+  counts from its time. On APFS a copy takes no space.
+- A recording that Margin makes itself is a meeting, also when it is short. Not changed.
+- The file format is core's. A Note is in the `memos` folder, where core puts a memo.
+
+**Phone recordings**
+- Pick: Settings → *Phone recordings*, off by default. The user chooses a folder. Margin
+  looks at it every 10 seconds while it runs and is not recording. It adds a file when two
+  looks find the same size and time.
+- Options: core's watcher, or a small one in Margin. Core's moves each file to `processed/`
+  or `failed/`, and in a cloud folder it moves on the phone too. It runs the pipeline next
+  to the job queue, with no progress and no retry. It cannot be stopped. It adds the files
+  that were there before. Pick: `inbox.rs`, which only reads. Core did not change.
+- Files from before the switch: nothing turns on until the user answers a question that has
+  their number. The backend asks, so no page can skip it.
+- Once only: by name, size and time together, which needs no reading, then by content. A meeting that
+  the user deleted does not come back from the folder.
+- A file that is only in the cloud: reading it makes the service download it. Margin reads
+  only the files that it will add. When that fails, it tries again after 5 minutes.
+- A folder inside the meetings folder is refused, because Margin would add its own audio.
+- Setup text: the iPhone steps are from Apple's guide ("Export a Voice Memos recording to
+  Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to
+  Google Drive"), both read on 2026-12-24. No official page shows *Share → Drive* on Android,
+  so the text says only that many recorders can do it.
+- Tested on a Mac on 2026-12-24 with made speech: `scripts/e2e/add-recording.mjs` to the end,
+  and m4a, mp3, WAV, Ogg Opus and Apple Lossless with no ffmpeg.
+- Not tested: a real phone, a real cloud folder with files that are not downloaded, the drop
+  in the real window, and compressed files on Windows.
+
+**After the review** (new fact: an independent review of 2026-12-24 made each of these happen)
+- The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
+  it did not make, and it never loses a recording silently.
+- *Keep audio* deleted files that it had to keep. Now only the audio file that the record of a
+  complete job names goes, with its two stems. A file of another program stays, also one with
+  the name of the meeting, and a `.mov` always stays. The audio of a job that is not complete
+  stays, and everything stays while the list of added recordings cannot be read. The days
+  count from the date of the meeting only when the record has a moment of Stop, else from the
+  later of that date and the time of the file.
+  Cost: a meeting that was renamed or moved, another meetings folder, and the meetings from
+  before a Reset keep their audio for ever, because no record names it.
+- Core wrote over a sound file: it looks for a free name for the `.md` only. When a note was
+  deleted in Obsidian and its sound stayed, the next meeting with that name took its place.
+  This was so for Margin's own recordings too. Now `nooverwrite.rs` runs in the worker before
+  core moves the audio, and the old file becomes "name (kept 1).wav". When that fails, the job
+  fails and nothing is written over. Upstream gets the request (UPSTREAM-PATCHES.md #34).
+- A run that writes a meeting file again, after a failure or a crash, first leaves a hidden
+  copy beside it, because the user can have written in the file. The copy goes to the Trash
+  with the meeting.
+- A job record that a power cut damaged: when the audio still waits in `state/jobs/`, Margin
+  queues it again at launch and says so.
+- In a debug build with `MARGIN_HOME`, the Trash is a folder in the sandbox (`trashcan.rs`).
+- A damaged spot dropped the rest of the recording: `afconvert` stops there and reports no
+  error, and Margin's loop over Symphonia stopped too. Now Symphonia goes on, and silence
+  takes the place of a packet that cannot be read. On macOS Symphonia runs when the result
+  of `afconvert` is shorter than the file says, and the longer one is kept. When more than
+  5 s are missing (or more than a tenth of a short recording), Margin adds what there is and
+  says how much is missing: in the window, in a notification for a phone recording, and in
+  the meeting.
+  Options: refuse such a file, or add it and say so. Pick: add it. It can be the only copy.
+- Limits: normal files only, because a named pipe blocked every add and Reset. 8 GB for a
+  source, 10 minutes for each decoder, and the 4 hours count for what a decoder writes, not
+  only for what the header says. The system stops `afconvert` at the limit (`RLIMIT_FSIZE`).
+  An Ogg file can hold false pages for twice its size at most. The Opus and the Symphonia
+  path are the same on both systems.
+- A panic in a decoder is a refusal of that file. The thread of the phone folder goes on. The
+  table sizes in the header of an m4a are checked before Symphonia asks for memory, because
+  a program that gets no memory ends, and no guard helps.
+- A WAV: Margin counts the sound that is there (`wavfile.rs`) and writes true lengths into its
+  own copy. So a WAV with no length in its header works, also when the header says too little,
+  and a WAV that was cut is added with the same message. Then the reader of core must open the
+  copy, or the file is refused. An mp3 with one bit rate says its length by its size, and an
+  m4a in parts by a box in its header, when it has one. Raw AAC: Margin reads the frames itself (`adts.rs`), because Symphonia's
+  reader takes the MPEG-4 header only.
+- The phone folder did not see a new file with the size and time of another one, or with the
+  name and size of one that the user did not want. Now a file is known by its name, size and
+  time together, and content decides when one differs. A file that was refused is tried again
+  when it changed. For the files that the user did not want, Margin keeps a print of 16 places
+  in each file, because a full hash of a folder reads all of it. A file that is only in the
+  cloud at that moment gets no print, because reading makes the service download it. When such
+  a file has a new time later, Margin cannot compare. Settings then names it, and Margin does
+  not add it.
+- The list of added recordings has a copy, `state/added-copy.json`. A damaged list is set
+  aside and the copy takes its place. With both damaged, Margin starts a new list, turns the
+  phone folder off and says so. The switch then asks about the files that are there. The
+  meeting files cannot give the list back, because they do not have the hash of the source,
+  and the file format does not change for this.
+- Two Margin processes: a file lock for the list, `state/added.lock`. Reset holds it and does
+  not delete it. The branch with folders has a lock that keeps a second app out. The
+  developer CLI and the QA bridge do not take that one, so the list needs its own.
+- Core's `enqueue_capture_job` makes the id itself, so a crash after it left a job that the
+  list did not know. Margin writes the same job record with an id from the list. A test
+  compares the record with core's.
+- A time in a file name with `Z` or an offset (`20261201T103122Z`) is read in that zone.
+
+## Licenses
+
+### D115. One file of third-party notices, made by a script
+- New fact: the app ships code of other people, and its repository had only Margin's own
+  LICENSE. BSD-3 (`ropus`), MIT, Apache-2.0 and others ask that their text goes with the
+  program.
+- Options: `cargo-about`, or a small script on `cargo metadata`. `cargo-about` reads Rust
+  only, and Margin also ships JavaScript, fonts and native files. Pick:
+  `scripts/third-party-notices.mjs`. It writes THIRD-PARTY-NOTICES.md for both systems, and
+  the app has it as a resource. *Settings → About* opens it in a text editor.
+- The script fails for a license outside its list: MIT, MIT-0, Apache-2.0, BSD-2-Clause,
+  BSD-3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0, BSL-1.0, Unicode-3.0, MPL-2.0,
+  CDLA-Permissive-2.0 and OFL-1.1. MPL-2.0 (Symphonia and others) covers its own files only,
+  and Margin changes none of them. A model can also be CC-BY-4.0.
+- Two files of the Windows package are not open source: `DirectML.dll` and the Visual C++
+  runtime. Microsoft lets an application ship them. The script names each one, so a new file
+  with such terms does not pass by itself. DirectML's terms say that the software can collect
+  information and send it to Microsoft. Not measured.
+- `licenses/` holds the texts that no package has. A new version of ONNX Runtime, of NSIS or
+  of the Vulkan loader needs its text there again. The script does not check that.
+- The models are not in the app. Their names, licenses and links are in the file. The
+  speaker embedding model (WeSpeaker, VoxCeleb) is CC BY 4.0.

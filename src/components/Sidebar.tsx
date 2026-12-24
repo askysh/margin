@@ -5,6 +5,7 @@ import { clock, groupLabel, rowTime } from "../util";
 import { jobSelection } from "../jobs";
 import { personName, samePerson } from "../people";
 import { durationText } from "../times";
+import { isNote, jobTitle } from "../added";
 import { Logo } from "./Logo";
 import { ALL, HIDDEN, inPlace, NOT_SORTED, placeName } from "../folders";
 import { FolderList } from "./FolderList";
@@ -120,7 +121,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
             onClick={() => onSelect(jobSelection(j))}
           >
-            <span className="row-title" title={j.title ?? undefined}>{j.title || "New meeting"}</span>
+            <span className="row-title" title={jobTitle(j)}>{jobTitle(j)}</span>
             {j.state === "failed" ? (
               <span className="row-meta">Couldn't process</span>
             ) : (
@@ -181,7 +182,7 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, pick
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
                 <span className="mono">{[rowTime(m.date), durationText(m.duration)].filter(Boolean).join(" · ")}</span>
-                {m.kind === "memo" && <span>&nbsp;· memo</span>}
+                {isNote(m) && <span>&nbsp;· Note</span>}
               </span>
               {where && <span className="row-where"><Dot color={where(m.folder).color} open={!where(m.folder).color} />{where(m.folder).name}</span>}
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}

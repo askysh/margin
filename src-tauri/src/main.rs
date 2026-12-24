@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod added;
+mod addedlist;
+mod adts;
 mod applespeech;
 mod audio;
+mod audiofile;
 mod calendar_access;
 mod calendar_lookup;
 mod calendar_people;
@@ -21,6 +25,7 @@ mod commands;
 mod connect;
 mod connections;
 mod corecfg;
+mod decode;
 #[cfg(test)]
 mod coresrc;
 mod devcli;
@@ -32,8 +37,10 @@ mod frontmatter;
 mod fsutil;
 mod growing;
 mod hinttitle;
+mod inbox;
 mod jobfacts;
 mod jsonedit;
+mod keepaudio;
 mod launch;
 mod library;
 mod locks;
@@ -51,7 +58,9 @@ mod notepad;
 #[cfg(not(target_os = "macos"))]
 #[path = "notepad_plain.rs"]
 mod notepad;
+mod nooverwrite;
 mod notify;
+mod opusfile;
 mod paths;
 mod people;
 mod permissions;
@@ -61,6 +70,7 @@ mod power;
 mod prefs;
 mod processing;
 mod recorder;
+mod recordingname;
 mod reset;
 mod rolling;
 mod screenshare;
@@ -69,8 +79,11 @@ mod speakers;
 mod summaries;
 mod syncfolder;
 mod tray;
+mod trashcan;
 mod updater;
+mod voicenote;
 mod wall;
+mod wavfile;
 #[cfg(windows)]
 mod win;
 
@@ -176,7 +189,9 @@ fn main() {
             locks::watch_show_requests();
             moves::recover();
             summaries::recover_notes_drafts();
+            added::recover();
             processing::spawn_watcher();
+            inbox::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
@@ -254,11 +269,17 @@ fn main() {
             commands::tauri_cmds::diagnostics_text,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
+            commands::tauri_cmds::add_recordings,
+            commands::tauri_cmds::note_to_meeting,
+            commands::tauri_cmds::phone_inbox,
+            commands::tauri_cmds::phone_inbox_on,
+            commands::tauri_cmds::phone_inbox_off,
             commands::tauri_cmds::save_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
             commands::tauri_cmds::reveal_in_finder,
+            commands::tauri_cmds::open_third_party_notices,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,
             commands::tauri_cmds::summarize_meeting,

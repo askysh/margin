@@ -4,6 +4,7 @@ import { withoutPatch } from "../util";
 import type { SectionId } from "./SettingsNav";
 import { ResetDialog } from "./ResetDialog";
 import { GeneralSection, RecordingSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
+import { PhoneSection } from "./PhoneRecordings";
 import { AboutSection, IntegrationsSection, PermissionsSection, ResetSection, UpdatesSection, VoicesSection } from "./SettingsMore";
 
 export { SettingsNav } from "./SettingsNav";
@@ -54,6 +55,7 @@ export function SettingsPage({ boot, section, onBack, onSaved, onReset, onResetB
         <div className="set-inner" key={section}>
           {section === "general" && <GeneralSection {...view} />}
           {section === "recording" && <RecordingSection {...view} />}
+          {section === "phone" && <PhoneSection {...view} />}
           {section === "transcription" && <TranscriptionSection {...view} />}
           {section === "summaries" && <SummariesSection {...view} />}
           {section === "voices" && <VoicesSection {...view} />}

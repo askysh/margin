@@ -10,10 +10,11 @@ interface Props {
   orphanedDraft: string | null;
   onDismissDraft: () => void;
   onStart: (k: Kind) => void;
+  onAdd: () => void;
   busy: boolean;
 }
 
-export function Home({ count, outputDir, orphanedDraft, onDismissDraft, onStart, busy }: Props) {
+export function Home({ count, outputDir, orphanedDraft, onDismissDraft, onStart, onAdd, busy }: Props) {
   return (
     <div className="page page-home">
       <div className="home-inner">
@@ -44,6 +45,9 @@ export function Home({ count, outputDir, orphanedDraft, onDismissDraft, onStart,
             <span className="choice-body">Mic only, for a meeting around a table.</span>
           </button>
         </div>
+        <p className="quiet-note">
+          Recorded something already? <button className="link-btn" onClick={onAdd} disabled={busy}>Add a recording</button> or drop the file here.
+        </p>
         <p className="quiet-note">You can also start and stop from the {TRAY}.</p>
       </div>
     </div>

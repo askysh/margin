@@ -441,3 +441,28 @@ names.
   is signed in can check only before the first part.
 - **Patch:** a `pre_egress` callback before each call, as `map_speakers_with_pre_egress` has.
 - **Workaround:** a script stands in for the CLI and checks each time (`claude_job.rs`, D107).
+
+## 33. Let a host say that it handles the audio decode worker
+- **Where:** `crates/core/src/audio_decode_worker.rs`, `WORKER_CAPABLE_EXECUTABLES` and
+  `resolve_worker_executable` (~lines 265 and 290 at v0.34.2).
+- **Why:** without ffmpeg, core decodes m4a, mp3, AAC and Vorbis in a child process. It runs
+  the current binary again only when the binary is named `minutes` or `minutes-app`. A host
+  that calls `maybe_run_audio_decode_worker` at the top of `main` can do the work too, but
+  core fails with "no Minutes binary was found next to this process".
+- **Patch:** a public function that the host calls to say that its own binary handles the
+  role, for example `audio_decode_worker::host_handles_worker()`. It is safe: the host says it
+  in its own process, and a test harness does not say it.
+- **Workaround:** `src-tauri/src/decode.rs` makes a WAV before the job is queued (D108).
+
+## 34. Do not write over a sound file when the audio goes beside the meeting
+- **Where:** `crates/core/src/jobs.rs`, `preserve_audio_alongside_output` (~line 1517 at
+  v0.34.2), for the audio, the stems and the group of a native call. The name comes from
+  `resolve_collision` and `collision_filename` in `markdown.rs` (~lines 2171 and 2402).
+- **Why:** the name of a new meeting is free when no `.md` has it. The user can delete the
+  note in Obsidian and keep the sound. The next meeting with that date and title takes the
+  name, and `fs::rename` or `fs::copy` writes over the sound, which can be the only copy.
+- **Patch:** choose a name that is free for the `.md` and for each path of
+  `meeting_audio_artifact_paths`. In `preserve_audio_alongside_output`, use a rename that does
+  not replace, and take the next free name when the place is taken.
+- **Workaround:** `src-tauri/src/nooverwrite.rs` runs in the callback of
+  `process_pending_jobs` and gives the old files a free name first.

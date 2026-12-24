@@ -36,7 +36,9 @@ pub fn serve(port: u16) -> Result<(), String> {
         q.ready.notify_all();
     }));
     crate::moves::recover();
+    crate::added::recover();
     processing::spawn_watcher();
+    crate::inbox::spawn();
     calldetect::spawn();
 
     let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
@@ -109,14 +111,20 @@ fn handle(mut request: tiny_http::Request) {
 fn serve_audio(request: tiny_http::Request, url: &str) {
     let path = url.split("path=").nth(1).map(percent_decode).unwrap_or_default();
     let range = request.headers().iter().find(|h| h.field.equiv("Range")).map(|h| h.value.as_str().to_string());
-    let slice = audio::meeting_wav(std::path::Path::new(&path))
+    let slice = audio::meeting_recording(std::path::Path::new(&path))
         .and_then(|wav| audio::read_range(&wav, range.as_deref()).map_err(|e| e.to_string()));
     let header = |k: &str, v: String| tiny_http::Header::from_bytes(k, v).unwrap();
     let response = match slice {
         Ok(s) => {
             let end = s.start + s.bytes.len() as u64;
             let mut r = tiny_http::Response::from_data(s.bytes).with_status_code(s.status);
-            r.add_header(header("Content-Type", "audio/wav".into()));
+            let kind = match path.rsplit('.').next() {
+                Some("m4a") => "audio/mp4",
+                Some("mp3") => "audio/mpeg",
+                Some("ogg") => "audio/ogg",
+                _ => "audio/wav",
+            };
+            r.add_header(header("Content-Type", kind.into()));
             r.add_header(header("Accept-Ranges", "bytes".into()));
             r.add_header(header("Access-Control-Allow-Origin", "*".into()));
             if s.status == 206 {
