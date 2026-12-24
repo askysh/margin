@@ -93,6 +93,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Windows: Margin transcribes during the meeting. Before, it could not read the audio while
   it recorded, so all of the work was left until after Stop. The same fault turned off the
   warning for a dead microphone (D104).
+- Windows: a link to a meeting inside an Ask answer opens that meeting.
 - Windows: a meeting no longer goes missing from the list. When Margin read the list at the
   moment that a meeting file was being written, it left the meeting out until the next start
   (D104).

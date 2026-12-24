@@ -200,3 +200,8 @@ export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchH
   if (Array.isArray(r)) return { hits: r, corrected: null };
   return { hits: r.hits, corrected: r.corrected || null };
 }
+
+/** The last part of a path, with either separator: Windows paths have a backslash. */
+export function fileName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}

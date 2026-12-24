@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, on, type ChatMessage, type ChatReadiness, type ChatThread } from "../api";
-import { clock } from "../util";
+import { clock, fileName } from "../util";
 import { Markdown, type LinkHandler } from "./Markdown";
 import { keys } from "../platform";
 
@@ -259,7 +259,7 @@ function Turn({ message: m, onOpenMeeting }: { message: ChatMessage; onOpenMeeti
   if (m.role === "user") return <p className="ask-q">{m.text}</p>;
   const link: LinkHandler = (href) => {
     const name = decodeURIComponent(href).replace(/^\.\//, "");
-    const hit = m.sources.find((s) => s.path === name || s.path.endsWith(`/${name}`));
+    const hit = m.sources.find((s) => s.path === name || fileName(s.path) === name);
     return hit ? () => onOpenMeeting(hit.path) : null;
   };
   return (
