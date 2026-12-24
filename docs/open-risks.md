@@ -152,11 +152,11 @@ The state column uses only what the decisions, the issue texts and the field log
 
 | Decision | Risk or open measurement | State today |
 |---|---|---|
-| D116 | Not measured: the time of a search with a date on a large library. "may" and "march" read each meeting file one more time. | Open. Not measured. |
-| D118 | A meeting in the Trash that has a failed job keeps its title, its calendar event and its notes in that record. | Known cost. *Try again* needs them. |
-| D118 | A meeting that an older Margin put in the Trash keeps its names in the job record. So does a file that you delete outside Margin. | Known cost. |
-| D118 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
-| D119 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
+| D120 | Not measured: the time of a search with a date on a large library. "may" and "march" read each meeting file one more time. | Open. Not measured. |
+| D122 | A meeting in the Trash that has a failed job keeps its title, its calendar event and its notes in that record. | Known cost. *Try again* needs them. |
+| D122 | A meeting that an older Margin put in the Trash keeps its names in the job record. So does a file that you delete outside Margin. | Known cost. |
+| D122 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
+| D123 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
 
 ## The logo
 

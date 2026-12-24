@@ -2432,7 +2432,7 @@ decision says what differs from the pull request.
 
 ## Home, search and the Trash (0.0.13)
 
-### D116. Dates in the search box, and search in the chosen folder
+### D120. Dates in the search box, and search in the chosen folder
 - New fact: the owner remembers when a meeting was, more often than its words. "pricing last
   week" found nothing.
 - **Where the words are read.** Options: in the window, or in the backend. Pick: the backend
@@ -2456,7 +2456,7 @@ decision says what differs from the pull request.
   everywhere. Before, it always looked everywhere. Hidden is searched only when Hidden is
   chosen.
 
-### D117. A search result opens at its line
+### D121. A search result opens at its line
 - New fact: a result showed the line, and a click opened the top of the meeting.
 - The search gives the section and the line with each hit, and in the transcript the number
   of the line. The window scrolls there and marks it for about 2 seconds.
@@ -2465,7 +2465,7 @@ decision says what differs from the pull request.
 - A hit in the title or the people only has no line. The meeting opens at the top, as before.
 - Not done: the line stays where it was when the summary or the notes change in the meantime.
 
-### D118. A meeting in the Trash leaves no name in Margin's folder
+### D122. A meeting in the Trash leaves no name in Margin's folder
 - New fact: a review found that core never deletes its job records, and a record keeps the
   title and the people of the calendar event.
 - **Records.** Options: (a) delete the record, (b) take the parts that name the meeting out of
@@ -2493,7 +2493,7 @@ decision says what differs from the pull request.
   a meeting. Claude's own history of an Ask session, outside Margin. Meetings that an older
   Margin put in the Trash, and files that you delete outside Margin.
 
-### D119. The start page shows today
+### D123. The start page shows today
 - New fact: the owner reads the same explanation each day.
 - With no meeting yet, the page is as it was. After that it has the day, the two ways to
   record, the next events of your calendar, and the meetings of today. A day with none shows

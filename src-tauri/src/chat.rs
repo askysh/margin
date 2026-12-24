@@ -295,7 +295,7 @@ pub fn moved(from: &str, to: &str) {
 pub const ANSWER_GONE: &str = "This answer used a meeting that is now in the Trash, so Margin removed it.";
 pub const QUESTION_GONE: &str = "This question named a meeting that is now in the Trash.";
 
-/// Take what a meeting in the Trash put into a conversation (D118): each answer that has it
+/// Take what a meeting in the Trash put into a conversation (D122): each answer that has it
 /// as a source or names it, and each question that names it. `is_source` says that a source
 /// is the meeting, and `names` that a text names it. True when something went.
 fn redact(thread: &mut Thread, is_source: &dyn Fn(&str) -> bool, names: &dyn Fn(&str) -> bool) -> bool {

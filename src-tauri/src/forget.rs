@@ -1,5 +1,5 @@
 //! What Margin keeps about a meeting besides its file, taken out when the meeting goes to
-//! the Trash (DECISIONS.md D118).
+//! the Trash (DECISIONS.md D122).
 //!
 //! Core never deletes its job records, and a record keeps the calendar event with its title
 //! and people. Drafts, Ask history, core's event log, the logs, the live transcript and the

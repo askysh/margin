@@ -782,7 +782,7 @@ pub struct SearchHit {
     pub at: Option<At>,
 }
 
-/// A line of a meeting file, as the view can find it again (D117).
+/// A line of a meeting file, as the view can find it again (D121).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct At {
     /// The heading of the section: "Summary", "Notes", "Transcript" and so on.
@@ -801,7 +801,7 @@ pub struct At {
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     pub corrected: Option<String>,
-    /// The dates that the search took from the query (D116).
+    /// The dates that the search took from the query (D120).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dates: Option<DatesUsed>,
 }

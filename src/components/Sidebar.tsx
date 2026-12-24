@@ -28,11 +28,11 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, SearchHit> | null>(null);
   // The spelling that the search used instead of the query (D93), and the days that it took
-  // from the words (D116).
+  // from the words (D120).
   const [corrected, setCorrected] = useState<string | null>(null);
   const [dates, setDates] = useState<SearchDates | null>(null);
   const { started, folders, place } = useFolders();
-  // A search looks in the chosen folder. One click makes it look everywhere (D116).
+  // A search looks in the chosen folder. One click makes it look everywhere (D120).
   const [everywhere, setEverywhere] = useState(false);
   useEffect(() => setEverywhere(false), [place]);
   const searched = everywhere ? ALL : place;

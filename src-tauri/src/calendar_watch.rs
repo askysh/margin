@@ -11,7 +11,7 @@
 //! The thread starts on macOS only. Core reads no calendar on other systems.
 //!
 //! The start page asks for the rest of today with the same function, when the page shows it
-//! (`today`, D119).
+//! (`today`, D123).
 
 use crate::events::CalendarOffer;
 use crate::recorder::{Kind, RecorderView};

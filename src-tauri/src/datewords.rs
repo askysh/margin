@@ -1,5 +1,5 @@
 //! The dates that a person types in the search box: "yesterday", "monday", "last week",
-//! "dec 15", "15/12", "december", alone or with words (DECISIONS.md D116).
+//! "dec 15", "15/12", "december", alone or with words (DECISIONS.md D120).
 //!
 //! This module only reads the words. `library.rs` decides what a date does to a search. A
 //! date is in the past or today, because Margin has meetings that happened. So "dec 30" in

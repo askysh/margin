@@ -35,7 +35,7 @@ interface Props {
   onPerson?: (name: string) => void;
   /** Your name from Settings, to show you as "You" in the people line. */
   userName: string;
-  /** The line of a search result: show it (D117). */
+  /** The line of a search result: show it (D121). */
   find?: Find;
 }
 

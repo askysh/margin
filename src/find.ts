@@ -1,4 +1,4 @@
-// A click on a search result opens the meeting at the matching line (DECISIONS.md D117). The
+// A click on a search result opens the meeting at the matching line (DECISIONS.md D121). The
 // backend gives the line as the file has it. The page shows that line with no Markdown marks,
 // so these find it again. `showLine` scrolls there and marks it for a moment. It never changes
 // a text, and never moves the caret.

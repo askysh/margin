@@ -419,7 +419,7 @@ pub mod ops {
         processing::ensure_not_processing(&p)?;
         library::ensure_inside_output(&p)?;
         processing::settle_notes(&p);
-        // Read what the meeting is called while its file is there (forget.rs, D118).
+        // Read what the meeting is called while its file is there (forget.rs, D122).
         let places = forget::Places::of_margin();
         let shown = p.display().to_string();
         let others: Vec<String> = library::list().into_iter().filter(|m| m.path != shown).map(|m| m.title).collect();

@@ -36,7 +36,7 @@ export function durationSecs(text: string | null | undefined): number | null {
   return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
 }
 
-/** The days that a search took from its words (D116): "on Tue 15 Dec", "from 14 to 20 Dec",
+/** The days that a search took from its words (D120): "on Tue 15 Dec", "from 14 to 20 Dec",
  * "in December". The year shows only when it is not the year of `now`. */
 export function daysText(from: string, to: string, now: Date, zone: Zone = {}): string {
   const day = (text: string) => new Date(`${text}T12:00:00Z`);

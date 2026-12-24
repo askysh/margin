@@ -1,4 +1,4 @@
-// What the start page lists (DECISIONS.md D119): the meetings of today, or the last few when
+// What the start page lists (DECISIONS.md D123): the meetings of today, or the last few when
 // today has none. A hidden meeting never shows here.
 import type { Job, MeetingSummary } from "./api";
 import type { Selection } from "./App";

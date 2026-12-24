@@ -417,11 +417,11 @@ export interface JobFacts {
 export interface SearchHit {
   path: string;
   excerpt: string;
-  /** The line of the excerpt, to open the meeting at it (D117). */
+  /** The line of the excerpt, to open the meeting at it (D121). */
   at?: SearchAt;
 }
 
-/** The days that the search took from the query (D116). */
+/** The days that the search took from the query (D120). */
 export interface SearchDates {
   /** The first and the last day, as "2026-12-15". */
   from: string;

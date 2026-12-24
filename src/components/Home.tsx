@@ -26,7 +26,7 @@ interface Props {
 /** How many events of the rest of the day show. */
 const EVENTS = 3;
 
-/** The start page: what you need today (D119). With no meeting yet, it says what Margin does. */
+/** The start page: what you need today (D123). With no meeting yet, it says what Margin does. */
 export function Home({ meetings, jobs, outputDir, orphanedDraft, onDismissDraft, onStart, onOpen, busy, calendar }: Props) {
   const events = useToday(calendar && hasCalendar);
   const first = meetings.length === 0 && jobs.length === 0;

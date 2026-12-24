@@ -36,7 +36,7 @@ regex = "1"
 trash = "5"
 tiny_http = "0.12"
 hound = "3.5"
-# To take the rows of a meeting out of core's speaker corrections (forget.rs, D118). Core
+# To take the rows of a meeting out of core's speaker corrections (forget.rs, D122). Core
 # already brings it.
 rusqlite = "0.43"
 tracing = "0.1"

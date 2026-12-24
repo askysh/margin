@@ -28,7 +28,7 @@ export type Selection =
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
   /** `view` keeps the open view, with notes that are being typed, when the file moves. `find`
-   * is the line of a search result, to show it (D117). */
+   * is the line of a search result, to show it (D121). */
   | { type: "meeting"; path: string; jobId?: string; view?: string; find?: Find };
 
 export default function App() {
