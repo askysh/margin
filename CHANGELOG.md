@@ -13,6 +13,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
   icon itself does not change.
+- Each speaker has a quiet colour, in the chips and in the transcript. You stay green, and
+  lines of no certain person stay grey (D112).
+- When you name a speaker, the people of the meeting who have no voice yet are there to
+  click. Margin chooses none for you (D112).
 
 ### Changed
 
@@ -29,8 +33,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
   or the text. Before, the words had to stand side by side, and people were not searched.
 - The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
   "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
-- The top of a meeting is shorter. The date, the times, the length, when it was ready and
-  *Details* are one line, and wrap only when the window is narrow (D109).
+- The top of a meeting is shorter. The date, the times, the length and *Details* are one
+  line, and wrap only when the window is narrow (D109).
+- When a meeting was ready shows there only for a few minutes, or when it took more than 10
+  minutes after *Stop*. Later it is in *Details* (D112).
+- *Copy*, *Summarize again*, *Hide transcript* and *More* are quiet buttons. They no longer
+  look like the links above them (D112).
+- Names of people are underlined only under the pointer or the keyboard focus (D112).
+- Short notes have about three ruled lines under them, not eight. The page adds lines as you
+  type (D112).
 - The people of a meeting show as names, also when the calendar gives only an email address.
   The address is in the tooltip. You show as *You*, and a long list ends in "+7 more" (D109).
 - A meeting of an hour or more shows "1h 12m", not "72m 4s".

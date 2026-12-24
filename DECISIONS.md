@@ -2134,3 +2134,31 @@ decision says what differs from the pull request.
   text was gone.
 - Pick: `save` answers with the reason, or null when the change is saved. The box keeps the text,
   has `aria-invalid`, a red border and the reason below it. An edit clears the mark.
+
+### D112. The meeting page is quieter
+- New fact: the owner does not like how the meeting page looks and feels. A UI audit named the
+  causes. The actions looked like the links above them. Each name was underlined. The ready
+  time stayed on the page for ever. About eight empty ruled lines sat under short notes. All
+  speakers had one colour. A rename needed a name that the calendar already gave.
+- Actions. Options: keep the links, an icon toolbar, or small quiet buttons. Pick: the buttons,
+  with their words. One button is filled, *Summarize*, and only when the meeting has no summary.
+- A person's name is underlined only under the pointer or the keyboard focus. "+7 more" and
+  *Show fewer* are a little heavier, so they read as controls.
+- Ready time. This changes D58 and D109: the time is news for a short while, or when the wait
+  was long. It is in the line at the top when the meeting got ready in the last 5 minutes, or
+  more than 10 minutes after *Stop*. Else it is the *Ready* row in *Details*. Margin takes
+  "now" when you open the meeting, so the line does not move while you type. The 5 and the 10
+  are choices, not measurements.
+- The notepad of a finished meeting shows 3 ruled lines and grows with the text. The notepad of
+  a recording keeps its tall box, because notes are the main thing there.
+- Speaker colours. Six colours, then they repeat, in the order of each person's first line, so a
+  rename does not move them. You keep the green. Lines of no certain person are grey. There is
+  no red, because red means live. The name is always there, so the colour is never the only
+  sign. Each colour reaches WCAG AA (4.5:1) on the paper and on a chip, in both themes.
+- Rename offers the people of the meeting who no speaker has yet, above the text box. One
+  click renames. Options: put a guess in the box, or offer choices. Pick: choices, and Margin
+  selects none, because a wrong name on a voice is hard to see later. Your own name is offered
+  for your lines, and when no speaker is you. An address with no name in it is not offered.
+- Cost: a click on a wrong name renames at once. A second rename corrects the meeting, but with
+  *Recognize this voice* on, a voice sample stays under the wrong name until you forget that
+  voice in Settings.
