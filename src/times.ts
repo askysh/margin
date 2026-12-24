@@ -8,10 +8,13 @@ export interface Zone {
   timeZone?: string;
 }
 
-/** The clock time of a calendar event: "10:30" from "2026-11-27 10:30". Empty when the text
- * has no time, so the banner shows the title alone. */
-export function eventTime(start: string): string {
-  return /^\d{4}-\d{2}-\d{2} (\d{2}:\d{2})/.exec(start)?.[1] ?? "";
+/** The clock time of a calendar event, in the style of the other times: "10:30 AM" from
+ * "2026-11-27 10:30". Empty when the text has no time, so the banner shows the title alone. */
+export function eventTime(start: string, zone: Zone = {}): string {
+  const m = /^\d{4}-\d{2}-\d{2} (\d{2}):(\d{2})/.exec(start);
+  if (!m) return "";
+  // The text is already the local time, so it is formatted as it is, in no time zone.
+  return formats({ locale: zone.locale, timeZone: "UTC" }).time(new Date(Date.UTC(2000, 0, 1, Number(m[1]), Number(m[2]))));
 }
 
 /** A length of time, in the style core writes durations: "2h 36m", "4m 12s", "48s". */
@@ -23,6 +26,27 @@ export function span(ms: number): string {
   if (h) return m ? `${h}h ${m}m` : `${h}h`;
   if (m) return s ? `${m}m ${s}s` : `${m}m`;
   return `${s}s`;
+}
+
+/** Seconds from a duration in the meeting file: "72m 4s", "1h 12m", "18s". Null when the
+ * text is something else. */
+export function durationSecs(text: string | null | undefined): number | null {
+  const m = /^\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?\s*$/i.exec(text ?? "");
+  if (!m || (!m[1] && !m[2] && !m[3])) return null;
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+}
+
+/** A meeting's duration as the app shows it. Core writes "72m 4s" for an hour and more. */
+export function durationText(text: string | null | undefined): string {
+  const secs = durationSecs(text);
+  return secs === null ? text ?? "" : span(secs * 1000);
+}
+
+/** The length that the player shows. WebKit gives none until it has read the start of the
+ * file, and gives 0 when the WAV header was never finished. The meeting file knows the
+ * length then. */
+export function playerSecs(media: number, known: number | null): number {
+  return Number.isFinite(media) && media > 0 ? media : known ?? 0;
 }
 
 /** The parts of a meeting's "when", in order: the day, then the start time, or the start
@@ -47,6 +71,20 @@ export function readyText(times: JobTimes | null, zone: Zone = {}): string | nul
   const ready = after(stop, parse(times?.ready_at));
   if (!stop || !ready) return null;
   return `Ready at ${at(ready, stop, zone)} · ${span(ready.getTime() - stop.getTime())} after Stop`;
+}
+
+/** A meeting that got ready this short a time ago says so at the top. */
+export const READY_NEWS_MS = 5 * 60_000;
+/** So does a meeting that took longer than this after Stop (DECISIONS.md D112). */
+export const LONG_WAIT_MS = 10 * 60_000;
+
+/** Where the ready time shows: in the line at the top, or else in Details. */
+export function readyNote(times: JobTimes | null, now: number, zone: Zone = {}): { line: string | null; detail: string | null } {
+  const text = readyText(times, zone)?.replace(" · ", ", ");
+  if (!text) return { line: null, detail: null };
+  const ready = Date.parse(times!.ready_at!);
+  const news = now - ready <= READY_NEWS_MS || ready - Date.parse(times!.recording_finished_at!) > LONG_WAIT_MS;
+  return news ? { line: text, detail: null } : { line: null, detail: text.replace(/^Ready at /, "At ") };
 }
 
 /** "Stopped at 12:24 PM · 4m 12s ago", for a meeting that is still processing. */

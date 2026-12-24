@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
 import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
-import { readyText, whenParts } from "../times";
+import { durationSecs, durationText, readyNote, whenParts } from "../times";
 import { Markdown } from "./Markdown";
 import { NotesEditor } from "./NotesEditor";
 import { Rule } from "./LiveView";
@@ -11,8 +12,12 @@ import { ActionItems } from "./ActionItems";
 import { AudioPlayer, type AudioHandle } from "./AudioPlayer";
 import { MoreMenu } from "./MoreMenu";
 import { CopyMenu } from "./CopyMenu";
+import { PeopleLine } from "./PeopleLine";
+import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
+import { renameChoices } from "../people";
+import { speakerTones } from "../speakerColors";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 
@@ -26,12 +31,14 @@ interface Props {
   job: Job | null;
   /** Show the meetings this person was in. */
   onPerson?: (name: string) => void;
+  /** Your name from Settings, to show you as "You" in the people line. */
+  userName: string;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName }: Props) {
   const processing = !!job;
   const [read, setM] = useState<MeetingDetail | null>(null);
   // The file can have more than one label for a person. Show one, or each label (D106).
@@ -129,6 +136,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   // One display name per label, used by chips and transcript rows alike.
   const names = useMemo(() => speakerNames(m?.speakers ?? []), [m]);
 
+  // The colour of each speaker, from the joined view, so the file labels keep it (D112).
+  const tones = useMemo(() => (read ? speakerTones(read) : new Map<string, string>()), [read]);
+  // When this meeting was opened. The ready time does not move while you read or type.
+  const openedAt = useMemo(() => Date.now(), [path, read?.times?.ready_at]);
+
   // Transcript start times in seconds, for following playback.
   const starts = useMemo(() => (m?.transcript ?? []).map((t) => tsSeconds(t.ts)), [m]);
   const onTime = useCallback(
@@ -139,6 +151,16 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     },
     [starts],
   );
+
+  // The empty paper below the notes is part of the notepad: a click there puts the caret
+  // at the end of the notes (D112).
+  const toEndOfNotes = (e: React.MouseEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.querySelector<HTMLTextAreaElement>("textarea.notes");
+    // A drag that selects text also ends in a click.
+    if (!box || e.target !== e.currentTarget || e.clientY <= box.getBoundingClientRect().bottom || window.getSelection()?.toString()) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  };
 
   if (error) return <div className="page page-empty"><p className="empty-title">Couldn't open this meeting</p><p className="empty-body">{error}</p></div>;
   if (!m) return <div className="page" />;
@@ -182,7 +204,9 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     }
   };
 
-  const rows = factRows(facts, DEVICE);
+  // Shown once the job is done. Until then the "Finishing" line says what is happening.
+  const ready = job ? { line: null, detail: null } : readyNote(m.times, openedAt);
+  const rows = [...(ready.detail ? [{ label: "Ready", lines: [ready.detail] }] : []), ...factRows(facts, DEVICE)];
   const copyDiagnostics = async () => {
     if (!facts) return;
     try {
@@ -211,16 +235,14 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   };
 
   const hasTranscript = m.transcript.length > 0;
-  // Shown once the job is done. Until then the "Finishing" line says what is happening.
-  const ready = job ? null : readyText(m.times);
-  const when = [...whenParts(m.date, m.times), m.duration ?? ""].filter(Boolean);
+  const when = [...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
   const split = oneColumn && hasTranscript;
   const transcriptShown = hasTranscript && (oneColumn ? side === "transcript" : showTranscript);
 
   return (
     <div className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
       {split && <SideSwitch side={side} onSide={setSide} />}
-      <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`}>
+      <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`} onClick={toEndOfNotes}>
         <TitleField
           value={m.title}
           disabled={processing}
@@ -236,52 +258,40 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         />
         <div className="meta">
           <div className="meta-line meta-parts">
-            {/* Day · start – Stop · duration · people. Each part brings its own dot, and a
-                dot that starts a line is clipped, so a wrap leaves no dot at a line end (D58). */}
+            {/* Day · start – Stop · duration · ready · Details. Each part brings its own dot, and
+                a dot that starts a line is clipped, so a wrap leaves no dot at a line end (D58). */}
             {when.map((part, i) => <span key={i}>{part}</span>)}
-            {m.attendees.length > 0 && (
-              <span className="people">
-                {m.attendees.map((a, i) => (
-                  <span key={a}>
-                    {i > 0 && ", "}
-                    {onPerson ? <button className="person-btn" title={`Show meetings with ${a}`} onClick={() => onPerson(a)}>{a}</button> : a}
-                  </span>
-                ))}
+            {ready.line && <span className="meta-ready">{ready.line}</span>}
+            {rows.length > 0 && (
+              <span>
+                <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+                  {details ? "Hide details" : "Details"}
+                </button>
               </span>
             )}
           </div>
-          {ready && (
-            <p className="meta-line meta-parts meta-ready">
-              {ready.split(" · ").map((part) => <span key={part}>{part}</span>)}
-            </p>
-          )}
-          {rows.length > 0 && (
-            <>
-              <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
-                {details ? "Hide details" : "Details"}
-              </button>
-              {details && (
-                <dl className="facts">
-                  {rows.map((r) => (
-                    <div key={r.label} className="facts-row">
-                      <dt>{r.label}</dt>
-                      <dd>{r.lines.map((l, i) => <span key={i}>{l}</span>)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </>
+          <PeopleLine attendees={m.attendees} userName={userName} onPerson={onPerson} />
+          {details && rows.length > 0 && (
+            <dl className="facts">
+              {rows.map((r) => (
+                <div key={r.label} className="facts-row">
+                  <dt>{r.label}</dt>
+                  <dd>{r.lines.map((l, i) => <span key={i}>{l}</span>)}</dd>
+                </div>
+              ))}
+            </dl>
           )}
         </div>
         <div className="actions">
           <CopyMenu choices={copyChoices} notify={notify} />
           {m.transcript.length > 0 && (
-            <button className="link-btn" onClick={summarize} disabled={summarizing || writing || processing}>
+            // The one filled button: a meeting with no summary yet asks for one first.
+            <button className={`btn btn-sm ${hasSummary ? "btn-quiet" : "btn-primary"}`} onClick={summarize} disabled={summarizing || writing || processing}>
               {summarizing || writing ? "Summarizing…" : hasSummary ? "Summarize again" : "Summarize"}
             </button>
           )}
           {hasTranscript && !oneColumn && (
-            <button className="link-btn" onClick={() => setShowTranscript((s) => !s)}>{showTranscript ? "Hide transcript" : "Show transcript"}</button>
+            <button className="btn btn-quiet btn-sm" onClick={() => setShowTranscript((s) => !s)}>{showTranscript ? "Hide transcript" : "Show transcript"}</button>
           )}
           <MoreMenu
             choices={[
@@ -313,7 +323,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           </div>
         )}
 
-        {m.has_audio && <AudioPlayer ref={player} path={path} onTime={onTime} />}
+        {m.has_audio && <AudioPlayer ref={player} path={path} knownSecs={durationSecs(m.duration)} onTime={onTime} />}
 
         {writing && !summarizing && (
           <p className="quiet-note writing-summary"><span className="spinner" aria-hidden /> Writing the summary. You can read and add notes meanwhile.</p>
@@ -344,6 +354,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             <span className={`save-state ${save}`}>{save === "saving" ? "Saving…" : save === "saved" ? "Saved" : save === "error" ? "Not saved" : ""}</span>
           </h2>
           <NotesEditor
+            minLines={3}
             value={notes}
             onChange={(v) => { edits.current++; setSave("idle"); setNotes(v); }}
             placeholder="Add notes. They're saved into the meeting file."
@@ -356,6 +367,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <Transcript
             meeting={m}
             names={names}
+            tones={tones}
+            userName={userName}
             locked={processing}
             everyLabel={everyLabel}
             onEveryLabel={read && (everyLabel || hasJoined(read)) ? setEveryLabel : undefined}
@@ -376,39 +389,12 @@ function finishingLabel(state: Job["state"]) {
   return "Finishing: separating speakers…";
 }
 
-/** The meeting title, editable in place. Enter or leaving the field saves; Escape undoes. */
-function TitleField({ value, onSave, disabled }: { value: string; onSave: (t: string) => void; disabled?: boolean }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const commit = () => {
-    const t = draft.trim();
-    if (!t) setDraft(value);
-    else if (t !== value) onSave(t);
-  };
-  return (
-    <input
-      className="title-input"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") {
-          const el = e.currentTarget;
-          setDraft(value);
-          requestAnimationFrame(() => el.blur());
-        }
-      }}
-      aria-label="Meeting title"
-      title={disabled ? "You can rename it when Margin is done with it" : "Click to rename this meeting"}
-      disabled={disabled}
-    />
-  );
-}
-
-function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
+  /** The colour class of each label. */
+  tones: Map<string, string>;
+  userName: string;
   locked: boolean;
   /** Each label of the file stands alone, to check or undo a join. */
   everyLabel: boolean;
@@ -423,18 +409,21 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
   const [renaming, setRenaming] = useState<string | null>(null);
   const turns = meeting.transcript;
   const hasSpeakers = meeting.speakers.length > 0;
-  const unsure = new Set(meeting.speakers.filter((s) => s.unsure).map((s) => s.label));
+  // Lines that no person can have for certain are not one more person, so their chip comes last.
+  const chips = [...meeting.speakers].sort((a, b) => Number(a.unsure) - Number(b.unsure));
 
   return (
     <aside className="transcript-col" aria-label="Transcript">
       <div className="col-label">Transcript</div>
       {hasSpeakers && !locked && (
         <div className="speakers">
-          {meeting.speakers.map((s) => (
+          {chips.map((s) => (
             <SpeakerChip
               key={s.label}
               speaker={s}
-              unnamed={isRawSpeaker(s.label) && !s.name}
+              tone={tones.get(s.label) ?? ""}
+              choices={renaming === s.label ? renameChoices(meeting.attendees, userName, meeting.speakers, s) : []}
+              blank={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
               onClose={() => setRenaming(null)}
@@ -456,7 +445,7 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
           turn={t}
           showSpeaker={!!t.speaker && t.speaker !== turns[i - 1]?.speaker}
           display={t.speaker ? names.get(t.speaker) ?? t.speaker : ""}
-          unsure={!!t.speaker && unsure.has(t.speaker)}
+          tone={(t.speaker && tones.get(t.speaker)) || ""}
           onSpeaker={() => !locked && t.speaker && setRenaming(t.speaker)}
           active={i === active}
           onSeek={onSeek}
@@ -466,11 +455,11 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
   );
 }
 
-function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek }: {
+function TurnRow({ turn, showSpeaker, display, tone, onSpeaker, active, onSeek }: {
   turn: Turn;
   showSpeaker: boolean;
   display: string;
-  unsure: boolean;
+  tone: string;
   onSpeaker: () => void;
   active: boolean;
   onSeek?: (secs: number) => void;
@@ -482,7 +471,7 @@ function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek
   return (
     <div className={`turn ${active ? "playing" : ""}`} ref={row}>
       {showSpeaker && (
-        <button className={`turn-speaker ${isRawSpeaker(turn.speaker) ? "unnamed" : ""}${unsure ? " unsure" : ""}`} onClick={onSpeaker} title="Rename this speaker">
+        <button className={`turn-speaker ${tone}`} onClick={onSpeaker} title="Rename this speaker">
           {display}
         </button>
       )}
@@ -498,7 +487,11 @@ function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek
 
 function SpeakerChip(props: {
   speaker: Speaker;
-  unnamed: boolean;
+  tone: string;
+  /** People of the meeting who no speaker has yet. */
+  choices: string[];
+  /** The file has no name for these lines, so the name box starts empty. */
+  blank: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -507,21 +500,32 @@ function SpeakerChip(props: {
   notify: Props["notify"];
 }) {
   const { label, labels, display, unsure } = props.speaker;
-  const [name, setName] = useState(props.unnamed ? "" : display);
+  const [name, setName] = useState(props.blank ? "" : display);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (props.open) setName(props.unnamed ? "" : display);
-  }, [props.open, props.unnamed, display]);
+    if (props.open) setName(props.blank ? "" : display);
+  }, [props.open, props.blank, display]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+  // A click on a person only fills the box. A wrong click must not rename anyone, or save a
+  // voice under the wrong name, so "Rename everywhere" or Return confirms (D112).
+  const confirm = useRef<HTMLButtonElement>(null);
+  const pick = (choice: string) => {
+    flushSync(() => setName(choice));
+    confirm.current?.focus();
+  };
+  // You need no name. Another speaker with none says so under the pointer.
+  const unnamed = props.blank && !props.speaker.you;
+  const inFile = labels.length > 1 ? `In the file: ${labels.join(", ")}` : "";
+  const hint = [unnamed ? (unsure ? "Name these lines" : "Name this speaker") : "", inFile].filter(Boolean).join("\n");
+
+  const rename = async (to: string) => {
+    if (!to) return;
     setBusy(true);
     try {
-      const r = await api.renameSpeaker(props.path, labels, name.trim(), remember);
-      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${name.trim()}. Margin will recognise this voice next time.` : `Renamed to ${name.trim()}.`));
+      const r = await api.renameSpeaker(props.path, labels, to, remember);
+      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. Margin will recognize this voice next time.` : `Renamed to ${to}.`));
     } catch (err) {
       props.notify(errorText(err), "error");
     } finally {
@@ -531,22 +535,29 @@ function SpeakerChip(props: {
 
   return (
     <div className="chip-wrap">
-      <button className={`chip ${props.unnamed ? "unnamed" : ""}${unsure ? " unsure" : ""}`} title={labels.length > 1 ? `In the file: ${labels.join(", ")}` : undefined} onClick={props.onOpen} aria-expanded={props.open}>
+      <button className={`chip ${props.tone}${unnamed ? " unnamed" : ""}${unsure ? " unsure" : ""}`} title={hint || undefined} onClick={props.onOpen} aria-expanded={props.open}>
         {display}
       </button>
       {props.open && (
-        <form className="popover" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
+        <form className="popover" onSubmit={(e) => { e.preventDefault(); void rename(name.trim()); }} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
           <label className="field-label" htmlFor={`rn-${label}`}>
             {unsure ? "Who said the lines that Margin could not match?" : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
           </label>
-          <input id={`rn-${label}`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
+          {props.choices.length > 0 && (
+            <div className="name-choices" role="group" aria-label="People in this meeting">
+              {props.choices.map((c) => (
+                <button key={c} type="button" className="name-choice" disabled={busy} onClick={() => pick(c)}>{c}</button>
+              ))}
+            </div>
+          )}
+          <input id={`rn-${label}`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Type the person's name" />
           <label className="check">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            Recognise this voice in future meetings
+            Recognize this voice in future meetings
           </label>
           <div className="popover-actions">
             <button type="button" className="btn btn-quiet" onClick={props.onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()}>Rename everywhere</button>
+            <button ref={confirm} type="submit" className="btn btn-primary" disabled={busy || !name.trim()} title={name.trim() ? undefined : "Type the person's name first"}>Rename everywhere</button>
           </div>
         </form>
       )}

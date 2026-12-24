@@ -71,10 +71,12 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDi
             {why.map((l) => <p key={l}>{l}</p>)}
           </div>
         )}
-        <p className="quiet-note">
-          Everything runs on this {DEVICE}. The meeting opens here when its transcript is ready. You can close the window.
-          Margin keeps working from the {TRAY}.
-        </p>
+        {working && (
+          <p className="quiet-note">
+            Everything runs on this {DEVICE}. The meeting opens here when its transcript is ready. You can close the window.
+            Margin keeps working from the {TRAY}.
+          </p>
+        )}
         {notes.trim() && (
           <section className="your-notes">
             <h2 className="eyebrow">Your notes</h2>

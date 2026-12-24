@@ -226,6 +226,11 @@ export default function App() {
   // The width is read at the click, not from state: just after a resize, state can lag.
   const toggleSidebar = useCallback(() => (narrowNow() ? setDrawer((d) => !d) : setSidebarShown((v) => !v)), []);
   const showSidebar = useCallback(() => (narrowNow() ? setDrawer(true) : setSidebarShown(true)), []);
+  // In a narrow window the list is behind the page, so a click on a person opens it.
+  const showPerson = useCallback((name: string) => {
+    setPerson(name);
+    if (narrowNow()) setDrawer(true);
+  }, []);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const closeAsk = useCallback(() => setAskOpen(false), []);
   // ⌘, opens the section you were on last, as System Settings does; a deep link (a
@@ -287,6 +292,8 @@ export default function App() {
 
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
+  const showOffer = !!calendarOffer && !recording && hasCalendar;
+  const showCall = !!callApp && !showOffer && !recording && canRecordCalls;
   const active = jobs.filter(isActiveJob);
   const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
@@ -352,21 +359,23 @@ export default function App() {
       <main className="pane">
         <header className="toolbar" data-tauri-drag-region>
           <div className="toolbar-spacer" data-tauri-drag-region />
-          {calendarOffer && !recording && hasCalendar && (
+          {/* One banner at a time. A calendar event is often the call that Margin also detects. */}
+          {showOffer && (
             <div className="call-banner" role="status">
-              <span>{calendarOffer.title}{eventTime(calendarOffer.start) && ` at ${eventTime(calendarOffer.start)}`}</span>
+              <span title={calendarOffer.title}>{calendarOffer.title}</span>
+              {eventTime(calendarOffer.start) && <span className="banner-time">{eventTime(calendarOffer.start)}</span>}
               <button className="link-btn" onClick={() => start("call", calendarOffer)}>Start notes</button>
               <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
             </div>
           )}
-          {callApp && !recording && canRecordCalls && (
+          {showCall && (
             <div className="call-banner" role="status">
               <span>{callApp} looks active.</span>
               <button className="link-btn" onClick={() => start("call")}>Record this call</button>
               <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCallApp(null)}>×</button>
             </div>
           )}
-          <UpdateBanner recording={recording} notify={notify} />
+          {!showOffer && !showCall && <UpdateBanner recording={recording} notify={notify} />}
           {recording ? (
             <div className="rec-control">
               <span className="rec-dot" aria-hidden />
@@ -436,7 +445,8 @@ export default function App() {
               onChanged={refreshMeetings}
               onDeleted={goHome}
               job={finishing}
-              onPerson={setPerson}
+              onPerson={showPerson}
+              userName={boot.settings.user_name}
             />
           )}
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (

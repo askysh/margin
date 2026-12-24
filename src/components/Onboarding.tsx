@@ -272,9 +272,9 @@ function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boo
         <li>
           <span className="way-demo"><kbd>{keys("⌘", "Ctrl")}</kbd><kbd>{keys("⇧", "Shift")}</kbd><kbd>R</kbd></span>
           {canRecordCalls ? (
-            <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">⌘⇧R</span> records a call, <span className="mono">⌘⇧I</span> a meeting in the room.</span>
+            <span className="way-text"><strong>In Margin.</strong> <span className="mono">⌘⇧R</span> records a call, <span className="mono">⌘⇧I</span> a meeting in the room. Settings has a shortcut for every app.</span>
           ) : (
-            <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">Ctrl+Shift+R</span> records a meeting in the room.</span>
+            <span className="way-text"><strong>In Margin.</strong> <span className="mono">Ctrl+Shift+R</span> records a meeting in the room. Settings has a shortcut for every app.</span>
           )}
         </li>
       </ul>

@@ -3,6 +3,7 @@
 mod applespeech;
 mod audio;
 mod calendar_access;
+mod calendar_lookup;
 mod calendar_watch;
 mod calldetect;
 mod capturenotice;

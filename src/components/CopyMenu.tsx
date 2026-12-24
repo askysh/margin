@@ -22,7 +22,7 @@ export function CopyMenu({ choices, notify }: { choices: CopyChoice[]; notify: (
   return (
     <div className="copy-wrap">
       <button
-        className="link-btn"
+        className="btn btn-quiet btn-sm"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}

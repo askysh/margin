@@ -146,6 +146,10 @@ export interface Speaker {
   display: string;
   /** Lines that Margin cannot give to one person. They are not one more person. */
   unsure: boolean;
+  /** The microphone's own person, the user. */
+  you: boolean;
+  /** The place of the voice among the voices of the file, for its colour. Null for you and for unsure lines. */
+  place: number | null;
   turns: number;
 }
 

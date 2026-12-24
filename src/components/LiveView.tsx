@@ -4,6 +4,7 @@ import { rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
 import { isEditable, keyGoesToNotes } from "../notesFocus";
 import { NotesEditor } from "./NotesEditor";
+import { TitleArea } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 
 interface Props {
@@ -71,13 +72,7 @@ export function LiveView({ recorder, lines, level, active }: Props) {
       {oneColumn && <SideSwitch side={side} onSide={setSide} transcriptLabel="Live transcript" />}
       {/* Hidden, not removed, so the caret and the scroll stay where you left them. */}
       <div ref={column} className={`notes-col${notesHidden ? " is-hidden" : ""}`}>
-        <input
-          className="title-input"
-          placeholder="Untitled meeting"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          aria-label="Meeting title"
-        />
+        <TitleArea placeholder="Untitled meeting" value={title} onChange={setTitle} />
         <div className="meta-line">
           <span>{startedLabel}</span>
           <span className="dot-sep" />
@@ -109,7 +104,7 @@ export function LiveView({ recorder, lines, level, active }: Props) {
 function useNotesFocus(column: React.RefObject<HTMLDivElement | null>, active: boolean) {
   const wasActive = useRef(active);
   useEffect(() => {
-    const notes = () => column.current?.querySelector("textarea");
+    const notes = () => column.current?.querySelector<HTMLTextAreaElement>("textarea.notes");
     if (active && !wasActive.current && !isEditable(document.activeElement)) notes()?.focus();
     wasActive.current = active;
     if (!active) return;
