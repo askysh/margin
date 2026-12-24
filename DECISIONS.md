@@ -2377,6 +2377,10 @@ decision says what differs from the pull request.
 
   "Over 17" is a run that a limit of 20 s ended. An earlier run of the same case took 17.2 s
   with one busy thread.
+- On the GitHub runner, the same end-to-end pass: 6.3 s of audio in the worker took 43.7 s
+  before and 4.3 s after. What kept the runner busy after Stop is not known.
+- With the graphics card and `large-v3-turbo`, the 6 s took 0.79 s in both builds, and 1.1 to
+  1.2 s with four busy threads. So the change costs nothing there.
 - What stays: with a busy thread on every core, Whisper is still many times slower. A run of
   the same 6 s did not end in 25 s.
 - The first call on the graphics card is a different fault. An NVIDIA driver compiles the
