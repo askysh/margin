@@ -423,7 +423,7 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
               speaker={s}
               tone={tones.get(s.label) ?? ""}
               choices={renaming === s.label ? renameChoices(meeting.attendees, userName, meeting.speakers, s) : []}
-              unnamed={isRawSpeaker(s.label) && !s.name}
+              blank={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
               onClose={() => setRenaming(null)}
@@ -490,7 +490,8 @@ function SpeakerChip(props: {
   tone: string;
   /** People of the meeting who no speaker has yet. */
   choices: string[];
-  unnamed: boolean;
+  /** The file has no name for these lines, so the name box starts empty. */
+  blank: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -499,13 +500,13 @@ function SpeakerChip(props: {
   notify: Props["notify"];
 }) {
   const { label, labels, display, unsure } = props.speaker;
-  const [name, setName] = useState(props.unnamed ? "" : display);
+  const [name, setName] = useState(props.blank ? "" : display);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (props.open) setName(props.unnamed ? "" : display);
-  }, [props.open, props.unnamed, display]);
+    if (props.open) setName(props.blank ? "" : display);
+  }, [props.open, props.blank, display]);
 
   // A click on a person only fills the box. A wrong click must not rename anyone, or save a
   // voice under the wrong name, so "Rename everywhere" or Return confirms (D112).
@@ -514,6 +515,10 @@ function SpeakerChip(props: {
     flushSync(() => setName(choice));
     confirm.current?.focus();
   };
+  // You need no name. Another speaker with none says so under the pointer.
+  const unnamed = props.blank && !props.speaker.you;
+  const inFile = labels.length > 1 ? `In the file: ${labels.join(", ")}` : "";
+  const hint = [unnamed ? (unsure ? "Name these lines" : "Name this speaker") : "", inFile].filter(Boolean).join("\n");
 
   const rename = async (to: string) => {
     if (!to) return;
@@ -530,7 +535,7 @@ function SpeakerChip(props: {
 
   return (
     <div className="chip-wrap">
-      <button className={`chip ${props.tone}${props.unnamed ? " unnamed" : ""}${unsure ? " unsure" : ""}`} title={labels.length > 1 ? `In the file: ${labels.join(", ")}` : undefined} onClick={props.onOpen} aria-expanded={props.open}>
+      <button className={`chip ${props.tone}${unnamed ? " unnamed" : ""}${unsure ? " unsure" : ""}`} title={hint || undefined} onClick={props.onOpen} aria-expanded={props.open}>
         {display}
       </button>
       {props.open && (

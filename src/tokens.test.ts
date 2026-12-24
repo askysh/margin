@@ -40,7 +40,7 @@ describe.each([["light", light], ["dark", dark]] as const)("%s theme text colors
     }
   });
 
-  test("the unnamed speaker chip's text and dashed border reach AA on the chip", () => {
+  test("the green text of a chip reaches AA on the chip", () => {
     expect(contrast(p["rule-ink"], p.sheet)).toBeGreaterThanOrEqual(4.5);
   });
 
