@@ -411,7 +411,7 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
               key={s.label}
               speaker={s}
               tone={tones.get(s.label) ?? ""}
-              choices={renameChoices(meeting.attendees, userName, meeting.speakers, s)}
+              choices={renaming === s.label ? renameChoices(meeting.attendees, userName, meeting.speakers, s) : []}
               unnamed={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
