@@ -2,7 +2,7 @@
 //! The test compiles it with rustc, so it uses the standard library only. It signs in nobody,
 //! sends nothing and starts nothing.
 //!
-//! It knows `auth status --json` (the account is the file `who` in the config folder, as in
+//! It knows `--help`, `auth status --json` (the account is the file `who` in the config folder, as in
 //! tests/fake/claude.rs), `mcp add` and `mcp remove`. Each call adds a line to `calls.log`
 //! beside the program: the config folder, the working folder, whether a key of the shell
 //! reached it, and the arguments, with tabs between.
@@ -24,6 +24,10 @@ fn main() {
     let mut who = who.lines();
     let (email, org) = (who.next().unwrap_or_default(), who.next().unwrap_or_default());
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if words.contains(&"--help") {
+        // What Margin reads to know that a run can be held to its folder.
+        return println!("--tools <tools...> --resume [value] --permission-mode <mode> (\"dontAsk\") --safe-mode --restricted");
+    }
     if words.first() == Some(&"auth") {
         let signed_in = !email.is_empty();
         let method = if signed_in { "claude.ai" } else { "none" };

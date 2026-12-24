@@ -40,6 +40,8 @@ pub fn serve(port: u16) -> Result<(), String> {
     calldetect::spawn();
 
     let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    // With port 0 the system picks a free one. A test reads it from this line.
+    let port = server.server_addr().to_ip().map_or(port, |a| a.port());
     eprintln!("margin QA bridge on http://127.0.0.1:{port}");
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));

@@ -188,8 +188,11 @@ fn save(thread: &Thread) -> Result<(), String> {
 
 /// The saved conversation, plus the answer in progress when Claude is still writing.
 pub fn load(about: About) -> Thread {
+    // `finish` saves the answer and leaves the list under this lock. Take it before the file
+    // is read, so the answer is in one of the two.
+    let map = running().lock().unwrap();
     let mut thread = read_saved(about);
-    if let Some(run) = running().lock().unwrap().get(&thread.key) {
+    if let Some(run) = map.get(&thread.key) {
         thread.running = true;
         thread.partial = run.partial.lock().unwrap().clone();
         thread.activity = run.activity.lock().unwrap().clone();
@@ -213,24 +216,62 @@ pub fn clear(about: About) -> Result<(), String> {
 
 /// Stop the answer that is running, and wait until its process ended and it is saved. A move
 /// calls this: on Windows a folder cannot be renamed while `claude` runs in it.
-pub fn stop_and_wait(about: About) {
-    stop_keys(&[key_for(about)]);
+pub fn stop_and_wait(about: About) -> Result<(), String> {
+    stop_keys(&[key_for(about)])
 }
 
 /// The wall starts: an answer that began without it can still read every folder.
-pub fn stop_everything() {
+pub fn stop_everything() -> Result<(), String> {
     let keys: Vec<String> = running().lock().unwrap().keys().cloned().collect();
-    stop_keys(&keys);
+    stop_keys(&keys)
 }
 
-fn stop_keys(keys: &[String]) {
+/// Stop every answer that can read this folder: about the folder, or about a meeting in it.
+/// The caller holds `moves::gate`, so no new one starts.
+pub fn stop_folder(id: &str) -> Result<(), String> {
+    let keys: Vec<String> = running().lock().unwrap().iter().filter(|(_, run)| is_scope_of(&run.scope, id)).map(|(key, _)| key.clone()).collect();
+    stop_keys(&keys)?;
+    if crate::locks::is_free(&crate::locks::of_folder(id)) {
+        return Ok(());
+    }
+    Err("Another Margin is still answering a question about this folder. Try again when it's done.".into())
+}
+
+fn is_scope_of(scope: &str, folder: &str) -> bool {
+    scope.split_once('|').is_some_and(|(id, _)| id == folder)
+}
+
+fn stop_keys(keys: &[String]) -> Result<(), String> {
     for key in keys {
-        stop_key(key, false);
+        stop_key_now(key);
     }
     let started = Instant::now();
     let any = || keys.iter().any(|key| running().lock().unwrap().contains_key(key));
-    while any() && started.elapsed() < Duration::from_secs(5) {
+    while any() {
+        // Longer than a slow `auth status`, which a turn waits for before it starts Claude.
+        if started.elapsed() > Duration::from_secs(12) {
+            return Err("Margin couldn't stop an answer in Ask. Try again in a moment.".into());
+        }
         std::thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}
+
+/// A meeting left this folder. With `--resume`, Claude gets every earlier turn again, also
+/// the text that it read in them. So each conversation of the folder starts new: Claude gets
+/// no session and no earlier turn. The user still sees them.
+pub fn end_sessions(folder: &str) {
+    for entry in std::fs::read_dir(chat_dir()).into_iter().flatten().flatten() {
+        let Some(mut thread) = std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice::<Thread>(&b).ok()) else { continue };
+        if !is_scope_of(&thread.scope, folder) {
+            continue;
+        }
+        thread.session_id = None;
+        thread.fresh_from = thread.messages.len();
+        if let Err(error) = save(&thread) {
+            tracing::warn!(%error, "could not end an Ask conversation; it is deleted");
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -289,17 +330,27 @@ struct Features {
 }
 
 fn features(bin: &str) -> Features {
-    static CACHE: OnceLock<Mutex<HashMap<String, Features>>> = OnceLock::new();
+    type Cache = HashMap<(String, Option<std::time::SystemTime>), Features>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(f) = cache.lock().unwrap().get(bin) {
+    // An update replaces the program, and so does a step back to an old version.
+    let key = (bin.to_string(), std::fs::metadata(bin).and_then(|m| m.modified()).ok());
+    if let Some(f) = cache.lock().unwrap().get(&key) {
         return *f;
     }
     let help = run_quick(bin, &["--help"], |_| {}).unwrap_or_default();
     let f = features_from_help(&help);
     if f.confinable {
-        cache.lock().unwrap().insert(bin.to_string(), f);
+        cache.lock().unwrap().insert(key, f);
     }
     f
+}
+
+/// The CLI has the restricted and the safe mode (Claude Code 2.1.248 or later), so it also
+/// knows the variables for them (wall.rs `MODES`).
+pub fn knows_the_safe_modes(bin: &str) -> bool {
+    let f = features(bin);
+    f.confinable && f.restricted && f.safe_mode
 }
 
 fn features_from_help(help: &str) -> Features {
@@ -468,7 +519,7 @@ Read other meetings only if the question needs them.\n\n<meeting file=\"{file}\"
 /// The list holds only the meetings in the working directory, so a title of another folder
 /// never leaves the computer with it.
 fn folder_prompt(grant: &Grant, question: &str) -> String {
-    let inside = |m: &library::MeetingSummary| grant.is_open() || Path::new(&m.path).parent() == Some(grant.dir.as_path());
+    let inside = |m: &library::MeetingSummary| grant.is_open() || Path::new(&m.path).starts_with(&grant.dir);
     let meetings: Vec<library::MeetingSummary> = library::list().into_iter().filter(inside).collect();
     let index: Vec<String> = meetings
         .iter()
@@ -623,6 +674,10 @@ struct Running {
     /// Windows: the Job Object that holds `claude` and every process it starts.
     #[cfg(windows)]
     job: Mutex<Option<Arc<crate::win::Job>>>,
+    /// The scope of its grant, "" before the wall.
+    scope: String,
+    /// Tells the other Margin processes that this folder is in use (locks.rs).
+    lock: Mutex<Option<crate::locks::Held>>,
     cancelled: AtomicBool,
     /// Set by Clear and Reset: don't save this turn when it ends.
     discard: AtomicBool,
@@ -652,6 +707,26 @@ fn stop_key(key: &str, discard: bool) {
     };
     run.cancelled.store(true, Ordering::SeqCst);
     kill_group(&run);
+}
+
+/// The meeting moves: Claude gets no time to end by itself, because it still reads its input.
+fn stop_key_now(key: &str) {
+    let Some(run) = running().lock().unwrap().get(key).cloned() else { return };
+    run.cancelled.store(true, Ordering::SeqCst);
+    kill_at_once(&run);
+}
+
+#[cfg(windows)]
+fn kill_at_once(run: &Running) {
+    kill_group(run);
+}
+
+#[cfg(unix)]
+fn kill_at_once(run: &Running) {
+    if let Some(pgid) = *run.pgid.lock().unwrap() {
+        // SAFETY: killpg only sends a signal, to the group that `run_claude` made.
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
 }
 
 /// Windows: stop the job, which is `claude` and every process it started. Windows has no
@@ -699,6 +774,8 @@ pub fn send(about: About, question: &str) -> Result<Thread, String> {
         pgid: Mutex::new(None),
         #[cfg(windows)]
         job: Mutex::new(None),
+        scope: grant.scope.clone(),
+        lock: Mutex::new(crate::locks::share(&crate::locks::of_folder(grant.folder_id()))),
         cancelled: AtomicBool::new(false),
         discard: AtomicBool::new(false),
         partial: Mutex::new(String::new()),
@@ -720,6 +797,7 @@ pub fn send(about: About, question: &str) -> Result<Thread, String> {
     }
     thread.messages.push(Message { role: Role::User, text: question.into(), sources: vec![], error: None, stopped: false, at: now() });
     if let Err(e) = save(&thread) {
+        run.lock.lock().unwrap().take();
         running().lock().unwrap().remove(&thread.key);
         return Err(e);
     }
@@ -748,6 +826,9 @@ fn answer(bin: &str, grant: &Grant, thread: &Thread, question: &str, first: Stri
     let mut f = features(bin);
     // Without folders, the command stays the one it was before them.
     f.restricted &= !grant.is_open();
+    // A meeting can name a file with "@", and Claude Code would put it in the prompt.
+    let safe = |text: String| if grant.is_open() { text } else { wall::without_mentions(&text) };
+    let question = &safe(question.to_string());
     if let Some(id) = &thread.session_id {
         let out = run_claude(bin, grant, &claude_args(f, Some(id)), question, &thread.key, run)?;
         if !(out.stream.resume_failed && out.stream.text.is_empty()) || run.cancelled.load(Ordering::SeqCst) {
@@ -755,12 +836,15 @@ fn answer(bin: &str, grant: &Grant, thread: &Thread, question: &str, first: Stri
         }
         tracing::info!("chat: session {id} not found; starting a new one");
     }
-    let prompt = if thread.session_id.is_some() { replay_prompt(thread, first) } else { first };
+    let prompt = safe(if thread.session_id.is_some() { replay_prompt(thread, first) } else { first });
     run_claude(bin, grant, &claude_args(f, None), &prompt, &thread.key, run)
 }
 
 fn run_claude(bin: &str, grant: &Grant, args: &[String], prompt: &str, key: &str, run: &Running) -> Result<Outcome, String> {
     grant.check_identity(bin)?;
+    if run.cancelled.load(Ordering::SeqCst) {
+        return Ok(Outcome { stream: Stream::default(), timed_out: false, stderr: String::new() });
+    }
     let mut command = Command::new(bin);
     grant.apply(&mut command);
     command
@@ -782,10 +866,12 @@ fn run_claude(bin: &str, grant: &Grant, args: &[String], prompt: &str, key: &str
         *run.job.lock().unwrap() = Some(job);
         child
     };
-    if run.cancelled.load(Ordering::SeqCst) {
-        kill_group(run);
+    // A stop that came before the process was known finds it here, before it gets the text.
+    let stopped = run.cancelled.load(Ordering::SeqCst);
+    if stopped {
+        kill_at_once(run);
     }
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = child.stdin.take().filter(|_| !stopped) {
         let _ = stdin.write_all(prompt.as_bytes());
     }
     let stderr = child.stderr.take().map(|mut e| {
@@ -918,6 +1004,7 @@ fn finish(mut thread: Thread, outcome: Result<Outcome, String>, root: &Path, run
     // its answer. Clear and Reset set `discard` under the same lock.
     {
         let mut map = running().lock().unwrap();
+        run.lock.lock().unwrap().take();
         if run.discard.load(Ordering::SeqCst) {
             map.remove(&thread.key);
             return;

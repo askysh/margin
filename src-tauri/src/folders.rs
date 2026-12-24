@@ -8,10 +8,12 @@
 //! - A meeting directly in the meetings folder, or in a subfolder that Margin does not know,
 //!   is **Not sorted**.
 //! - A meeting in the subfolder `Hidden` is **Hidden**.
+//! - Everything below a folder belongs to that folder, at any depth.
 //!
 //! `started` turns the wall on (wall.rs). It is false until the first folder or the first
-//! hidden meeting, and it never goes back to false by itself. A file that cannot be read
-//! counts as started with no folders: then no Claude account can read anything.
+//! hidden meeting, and it never goes back to false by itself. A second file, `state/wall`,
+//! says the same. So a `folders.json` that is missing or cannot be read counts as started
+//! with no folders: then no Claude account can read anything.
 
 use crate::{library, paths};
 use serde::{Deserialize, Serialize};
@@ -21,7 +23,7 @@ use std::sync::{Mutex, MutexGuard};
 
 /// The id, and the file system name, of the place for hidden meetings.
 pub const HIDDEN: &str = "hidden";
-const HIDDEN_DIR: &str = "Hidden";
+pub const HIDDEN_DIR: &str = "Hidden";
 /// The colours that a folder can have. `src/folders.ts` and `tokens.css` have the same list.
 pub const COLORS: &[&str] = &["clay", "blue", "green", "plum", "gold", "slate"];
 const MAX_NAME: usize = 60;
@@ -61,7 +63,8 @@ pub struct Folder {
 pub struct Store {
     pub started: bool,
     pub folders: Vec<Folder>,
-    /// File name in `Hidden` → the id of the folder it came from, for Unhide.
+    /// File name in `Hidden` → where it came from, for Unhide: the folder's id, then `|`, then
+    /// the date of the meeting. Another meeting can get the same file name later.
     pub hidden_from: BTreeMap<String, String>,
     /// Claude config folders that the user added by hand.
     pub claude_dirs: Vec<String>,
@@ -75,11 +78,24 @@ fn store_path() -> PathBuf {
     paths::app_root().join("folders.json")
 }
 
-pub fn load() -> Store {
-    load_from(&store_path())
+/// Says that the wall started, beside `folders.json` and not in it.
+fn marker_path() -> PathBuf {
+    paths::state_dir().join("wall")
 }
 
-fn load_from(path: &Path) -> Store {
+pub fn load() -> Store {
+    load_from(&store_path(), &marker_path())
+}
+
+fn load_from(path: &Path, marker: &Path) -> Store {
+    let mut store = read_from(path);
+    // Anything that only the wall can have written counts as the wall.
+    let signs = !store.folders.is_empty() || !store.hidden_from.is_empty() || !matches!(marker.try_exists(), Ok(false));
+    store.started |= signs;
+    store
+}
+
+fn read_from(path: &Path) -> Store {
     match std::fs::read(path) {
         Ok(bytes) => parse(&bytes).unwrap_or_else(|error| {
             tracing::error!(%error, "folders.json is not readable; no Claude account can read any meeting");
@@ -111,14 +127,19 @@ fn closed() -> Store {
 }
 
 fn save(store: &Store) -> Result<(), String> {
+    // The marker comes first. A crash in between then closes the wall, and does not open it.
+    if store.started && !marker_path().exists() {
+        let text = b"Margin keeps folders apart for Claude (DECISIONS.md D107). Do not delete this file.\n";
+        std::fs::create_dir_all(paths::state_dir()).and_then(|()| crate::fsutil::write_atomic(&marker_path(), text, Some(0o600))).map_err(|e| format!("Couldn't save your folders: {e}"))?;
+    }
     let json = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&store_path(), &json, Some(0o600)).map_err(|e| format!("Couldn't save your folders: {e}"))
 }
 
-/// One change at a time, from load to save.
-fn editing() -> MutexGuard<'static, ()> {
+/// One change at a time, from load to save, in all Margin processes.
+fn editing() -> (MutexGuard<'static, ()>, Option<crate::locks::Held>) {
     static EDIT: Mutex<()> = Mutex::new(());
-    EDIT.lock().unwrap_or_else(|e| e.into_inner())
+    (EDIT.lock().unwrap_or_else(|e| e.into_inner()), crate::locks::wait("folders"))
 }
 
 /// Load, change and save as one step.
@@ -138,6 +159,7 @@ pub fn reset(keep_meetings: bool) {
     let _ = std::fs::remove_dir_all(crate::connections::reads_dir());
     if !keep_meetings || !store.started {
         let _ = std::fs::remove_file(store_path());
+        let _ = std::fs::remove_file(marker_path());
         return;
     }
     let folders = store.folders.into_iter().map(|f| Folder { rules: vec![], claude: None, ..f }).collect();
@@ -194,13 +216,16 @@ impl Store {
         })
     }
 
-    /// The place of the meeting file `path`, from its directory. File systems on macOS and
-    /// Windows ignore the case of a name, so this does too.
+    /// The place of the meeting file `path`, from the first directory below `root`. File
+    /// systems on macOS and Windows ignore the case of a name, so this does too. It reads
+    /// no disk: for the list. `real_place` is for a decision about an account.
     pub fn place_of(&self, root: &Path, path: &Path) -> Place {
-        let Some(name) = path.parent().and_then(|dir| dir.strip_prefix(root).ok()).and_then(|rel| rel.to_str()) else {
-            return Place::NotSorted;
-        };
-        if !self.started || name.is_empty() {
+        top_dir(root, path).map_or(Place::NotSorted, |name| self.place_named(&name))
+    }
+
+    /// The place that a directory of the meetings folder is.
+    pub fn place_named(&self, name: &str) -> Place {
+        if !self.started {
             return Place::NotSorted;
         }
         if same_name(name, HIDDEN_DIR) {
@@ -208,6 +233,54 @@ impl Store {
         }
         self.folders.iter().find(|f| same_name(&f.name, name)).map_or(Place::NotSorted, |f| Place::Folder(f.id.clone()))
     }
+
+    /// The place by the real location of the file, so a link in a folder counts as the place
+    /// that it leads to. It compares directories, not names.
+    pub fn real_place(&self, root: &Path, path: &Path) -> Place {
+        let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else { return Place::NotSorted };
+        let Some(top) = top_dir(&root, &path).map(|name| root.join(name)) else { return Place::NotSorted };
+        if !self.started {
+            return Place::NotSorted;
+        }
+        if crate::fsutil::same_dir(&top, &root.join(HIDDEN_DIR)) {
+            return Place::Hidden;
+        }
+        self.folders.iter().find(|f| crate::fsutil::same_dir(&top, &root.join(&f.name))).map_or(Place::NotSorted, |f| Place::Folder(f.id.clone()))
+    }
+
+    /// Another folder that is the same directory as the one of `id`.
+    pub fn twin_of(&self, root: &Path, id: &str) -> Option<&Folder> {
+        let own = root.join(&self.folder(id).ok()?.name);
+        self.folders.iter().find(|f| f.id != id && crate::fsutil::same_dir(&own, &root.join(&f.name)))
+    }
+}
+
+/// The name of the first directory between `root` and the file.
+fn top_dir(root: &Path, path: &Path) -> Option<String> {
+    let mut parts = path.parent()?.strip_prefix(root).ok()?.components();
+    parts.next().map(|c| c.as_os_str().to_string_lossy().into_owned())
+}
+
+/// Every Markdown file below a folder, at any depth. It follows no link and enters no hidden
+/// directory, such as `.obsidian`.
+pub fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let (mut out, mut stack) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if name.starts_with('.') || kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if name.ends_with(".md") {
+                out.push(entry.path());
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn same_name(a: &str, b: &str) -> bool {
@@ -372,10 +445,27 @@ pub fn create(name: &str, color: &str) -> Result<Folder, String> {
         let dir = root.join(&name);
         std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder: {e}"))?;
         real_dir(&dir)?;
+        let name = own_directory(store, "", &root, &name)?;
         let folder = Folder { id: new_id(store), name, color: check_color(color)?, rules: vec![], claude: None };
         store.folders.push(folder.clone());
         Ok(folder)
     })
+}
+
+/// The name that the disk has for the directory `name`. Refused when the directory is one
+/// that a folder or Margin itself has already under another spelling: two folders with one
+/// directory would give two accounts the same meetings.
+fn own_directory(store: &Store, own_id: &str, root: &Path, name: &str) -> Result<String, String> {
+    let dir = root.join(name);
+    if let Some(f) = store.folders.iter().find(|f| f.id != own_id && crate::fsutil::same_dir(&dir, &root.join(&f.name))) {
+        return Err(format!("“{name}” is the same folder on the disk as “{}”. Choose another name.", f.name));
+    }
+    let reserved = library::SKIP_DIRS.iter().copied().chain([HIDDEN_DIR, "memos"]);
+    if reserved.into_iter().any(|taken| crate::fsutil::same_dir(&dir, &root.join(taken))) {
+        return Err(format!("Margin uses the name “{name}” itself. Choose another."));
+    }
+    let on_disk = std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten().filter(|e| crate::fsutil::same_dir(&e.path(), &dir)).find_map(|e| e.file_name().into_string().ok());
+    Ok(on_disk.unwrap_or_else(|| name.to_string()))
 }
 
 /// Turn the wall on, at the first folder or the first hidden meeting. The caller asked the
@@ -386,12 +476,19 @@ pub fn start() -> Result<(), String> {
     if load().started {
         return Ok(());
     }
-    // The worker that runs now can still ask Claude who the speakers are, with the sign-in
-    // from before the wall (processing.rs `worker_config`). So the wall waits for it.
-    if minutes_core::jobs::worker_active() {
+    // The worker that runs now, or starts for a waiting job, can still ask Claude who the
+    // speakers are, with the sign-in from before the wall (processing.rs `worker_config`). A
+    // summary that runs can still send its next part. So the wall waits for both.
+    if minutes_core::jobs::worker_active() || crate::processing::busy() {
         return Err("Margin is still finishing a meeting. Try again when it is done.".into());
     }
-    crate::chat::stop_everything();
+    if crate::summaries::any_running() || !crate::locks::is_free(crate::claude_job::BEFORE_WALL) {
+        return Err("Margin is still writing a summary. Try again when it is done.".into());
+    }
+    crate::chat::stop_everything()?;
+    if !crate::locks::is_free(&crate::locks::of_folder("")) {
+        return Err("Another Margin is still answering a question in Ask. Try again when it is done.".into());
+    }
     edit(|store| {
         store.started = true;
         Ok(())
@@ -422,13 +519,16 @@ pub fn rename_dir(id: &str, name: &str) -> Result<(PathBuf, PathBuf), String> {
         check_free(store, id, &name)?;
         let folder = store.folder_mut(id)?;
         let (from, to) = (root.join(&folder.name), root.join(&name));
-        if !same_name(&folder.name, &name) && to.exists() {
+        if to.exists() && !crate::fsutil::same_dir(&from, &to) {
             return Err(format!("There is already something named “{name}” in your meetings folder."));
         }
         if from.exists() && from != to {
             real_dir(&from)?;
             crate::fsutil::rename_patient(&from, &to).map_err(|e| format!("Couldn't rename the folder: {e}. Close programs that use it, then try again."))?;
         }
+        let name = own_directory(store, id, &root, &name)?;
+        let to = root.join(&name);
+        let folder = store.folder_mut(id)?;
         folder.name = name;
         // The account choice follows the directory that Margin itself renamed.
         if let (Some(choice), Ok(dir)) = (folder.claude.as_mut(), to.canonicalize()) {
@@ -443,7 +543,7 @@ pub fn forget(id: &str) -> Result<(), String> {
     edit(|store| {
         store.folder(id)?;
         store.folders.retain(|f| f.id != id);
-        store.hidden_from.retain(|_, from| from != id);
+        store.hidden_from.retain(|_, from| from.split('|').next() != Some(id));
         store.connections.retain(|c| c.folder != id);
         Ok(())
     })
@@ -540,7 +640,9 @@ pub(crate) mod tests {
         assert_eq!(at("work/a.md"), Place::Folder("w".into()));
         assert_eq!(at("Hidden/a.md"), Place::Hidden);
         assert_eq!(at("memos/a.md"), Place::NotSorted, "a folder that Margin does not know");
-        assert_eq!(at("Work/sub/a.md"), Place::NotSorted, "deeper than a folder");
+        assert_eq!(at("Work/sub/deep/a.md"), Place::Folder("w".into()), "everything below a folder is in it");
+        assert_eq!(at("Hidden/sub/a.md"), Place::Hidden);
+        assert_eq!(at("memos/Work/a.md"), Place::NotSorted, "only the first directory counts");
         assert_eq!(s.place_of(root, &root.join("../other/a.md")), Place::NotSorted);
         // Before the first folder, nothing is in a folder, and nothing is hidden.
         assert_eq!(Store::default().place_of(root, &root.join("Hidden/a.md")), Place::NotSorted);
@@ -550,8 +652,16 @@ pub(crate) mod tests {
     fn a_file_that_cannot_be_read_closes_the_wall() {
         let dir = std::env::temp_dir().join(format!("margin-folders-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("folders.json");
+        let (file, marker) = (dir.join("folders.json"), dir.join("wall"));
+        let load_from = |file: &Path| super::load_from(file, &marker);
         assert_eq!(load_from(&file), Store::default(), "no file: the wall is not on yet");
+        std::fs::write(&marker, "x").unwrap();
+        assert_eq!(load_from(&file), closed(), "the file is gone, and the marker is there");
+        std::fs::write(&file, r#"{"started": false}"#).unwrap();
+        assert!(load_from(&file).started, "the marker wins");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::write(&file, serde_json::to_vec(&Store { started: false, ..two() }).unwrap()).unwrap();
+        assert!(load_from(&file).started, "a file with folders is always the wall");
         for bad in ["", "{", "[]", "{}", r#"{"started": "yes"}"#] {
             std::fs::write(&file, bad).unwrap();
             let s = load_from(&file);

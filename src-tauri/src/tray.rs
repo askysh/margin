@@ -1,6 +1,10 @@
 //! Menu-bar item: start and stop recordings without opening the window, see how long the
 //! recording has run (next to the icon), and open a recent meeting.
 //!
+//! The macOS icon is a template image, so macOS gives it the right colour on a light, dark
+//! or tinted menu bar. A template image cannot have a red part. So while Margin records, the
+//! red dot is the first character of the text next to the icon, before the time (D103).
+//!
 //! On Windows (D61) this is the icon in the notification area. The name is Margin Notes.
 //! A click opens the window, and a right-click opens the menu, as Windows users expect.
 //! Windows shows no text next to the icon, so the elapsed time is in the tooltip. The
@@ -10,6 +14,12 @@
 use crate::commands::ops;
 use crate::events;
 use crate::recorder::{recorder, Kind};
+#[cfg(target_os = "macos")]
+use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName};
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
@@ -18,12 +28,25 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Wry};
 
 const TRAY_ID: &str = "main";
-const ICON_IDLE: &[u8] = include_bytes!("../icons/tray-template.png");
-const ICON_REC: &[u8] = include_bytes!("../icons/tray-recording.png");
-#[cfg(windows)]
-const ICON_WINDOWS: &[u8] = include_bytes!("../icons/32x32.png");
+#[cfg(not(windows))]
+const ICON: &[u8] = include_bytes!("../icons/tray-template.png");
+/// The Windows icons, each drawn for its size (scripts/make-icons.swift): width, then PNG.
+#[cfg(any(windows, test))]
+const ICONS_WINDOWS: [(u32, &[u8]); 5] = [
+    (16, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-16.png")),
+    (20, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-20.png")),
+    (24, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-24.png")),
+    (32, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-32.png")),
+    (48, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-48.png")),
+];
 /// The name the app shows: Margin on macOS, Margin Notes on Windows (D61).
 pub const APP_NAME: &str = if cfg!(windows) { "Margin Notes" } else { "Margin" };
+/// The red dot in the menu bar: a character this many points high, raised to the middle of
+/// the digits.
+#[cfg(target_os = "macos")]
+const DOT_FONT: f64 = 8.0;
+#[cfg(target_os = "macos")]
+const DOT_RAISE: f64 = 1.5;
 const RECENT: usize = 5;
 const RECENT_PREFIX: &str = "recent:";
 
@@ -101,8 +124,12 @@ fn menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(not(windows))]
+    let icon = Image::from_bytes(ICON)?;
+    #[cfg(windows)]
+    let icon = icon(app, false)?;
     let builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon(false)?)
+        .icon(icon)
         .icon_as_template(true)
         .tooltip(APP_NAME)
         .menu(&menu(app, &MenuState::default())?)
@@ -121,16 +148,19 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn icon(recording: bool) -> tauri::Result<Image<'static>> {
-    Image::from_bytes(if recording { ICON_REC } else { ICON_IDLE })
+/// The Windows icon that fits the notification area: 16 px at 100 %, more on a scaled
+/// display. Windows would shrink a larger icon, and the thin strokes would blur.
+#[cfg(any(windows, test))]
+fn windows_icon(scale: f64) -> &'static [u8] {
+    let px = (16.0 * scale).round() as u32;
+    ICONS_WINDOWS.iter().find(|(size, _)| *size >= px).unwrap_or(&ICONS_WINDOWS[ICONS_WINDOWS.len() - 1]).1
 }
 
 /// Windows: the app icon, with a red dot in the lower right corner while Margin records.
 #[cfg(windows)]
-fn icon(recording: bool) -> tauri::Result<Image<'static>> {
-    let _ = (ICON_IDLE, ICON_REC);
-    let base = Image::from_bytes(ICON_WINDOWS)?;
+fn icon(app: &AppHandle, recording: bool) -> tauri::Result<Image<'static>> {
+    let scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
+    let base = Image::from_bytes(windows_icon(scale))?;
     let (w, h) = (base.width(), base.height());
     let mut rgba = base.rgba().to_vec();
     if recording {
@@ -139,21 +169,57 @@ fn icon(recording: bool) -> tauri::Result<Image<'static>> {
     Ok(Image::new_owned(rgba, w, h))
 }
 
-/// Draws a red dot with a white ring on an RGBA image, in the lower right corner.
+/// Draws a red dot with a white ring on an RGBA image, in the lower right corner. The edges
+/// are smooth: a hard edge looks like a square at 16 px.
 #[cfg(any(windows, test))]
 fn red_dot(rgba: &mut [u8], w: u32, h: u32) {
-    let r = w.min(h) as f32 * 0.25;
-    let (cx, cy) = (w as f32 - r - 1.0, h as f32 - r - 1.0);
+    let size = w.min(h) as f32;
+    let (r, ring) = (size * 0.22, size * 0.05);
+    let (cx, cy) = (w as f32 - r, h as f32 - r);
     for y in 0..h {
         for x in 0..w {
             let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            let colour = if d <= r - 1.5 { [226, 60, 50, 255] } else if d <= r { [255, 255, 255, 255] } else { continue };
             let at = ((y * w + x) * 4) as usize;
-            if let Some(pixel) = rgba.get_mut(at..at + 4) {
-                pixel.copy_from_slice(&colour);
-            }
+            let Some(pixel) = rgba.get_mut(at..at + 4) else { continue };
+            paint(pixel, [255.0, 255.0, 255.0], (r - d + 0.5).clamp(0.0, 1.0));
+            paint(pixel, [226.0, 60.0, 50.0], (r - ring - d + 0.5).clamp(0.0, 1.0));
         }
     }
+}
+
+/// Puts a colour over one RGBA pixel. `cover` is how much of the pixel it covers, 0 to 1.
+#[cfg(any(windows, test))]
+fn paint(pixel: &mut [u8], colour: [f32; 3], cover: f32) {
+    if cover <= 0.0 {
+        return;
+    }
+    let below = pixel[3] as f32 / 255.0 * (1.0 - cover);
+    let alpha = cover + below;
+    for (channel, new) in pixel.iter_mut().zip(colour) {
+        *channel = ((new * cover + *channel as f32 * below) / alpha).round() as u8;
+    }
+    pixel[3] = (alpha * 255.0).round() as u8;
+}
+
+/// Shows a small red dot and the elapsed time next to the menu bar icon.
+#[cfg(target_os = "macos")]
+fn show_clock(tray: &tauri::tray::TrayIcon, text: &str) {
+    // The plain title first: Tauri then fits its click area to the text. The dot gets its
+    // colour and size after that, and the time keeps what macOS gave it.
+    let _ = tray.set_title(Some(format!("\u{25CF} {text}")));
+    let _ = tray.with_inner_tray_icon(|inner| {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(button) = inner.ns_status_item().and_then(|item| item.button(mtm)) else { return };
+        let title = NSMutableAttributedString::from_attributed_nsstring(&button.attributedTitle());
+        let dot = NSRange::new(0, 1);
+        // SAFETY: the title has the dot at 0, and each attribute gets the type AppKit expects.
+        unsafe {
+            title.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::systemRedColor(), dot);
+            title.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(DOT_FONT), dot);
+            title.addAttribute_value_range(NSBaselineOffsetAttributeName, &NSNumber::new_f64(DOT_RAISE), dot);
+        }
+        button.setAttributedTitle(&title);
+    });
 }
 
 pub fn refresh(app: &AppHandle) {
@@ -180,8 +246,12 @@ pub fn tick(app: &AppHandle, elapsed_secs: u64) {
     let _ = app.run_on_main_thread(move || {
         if let Some(tray) = app2.tray_by_id(TRAY_ID) {
             // The recorder may have stopped since the tick was sent.
-            #[cfg(not(windows))]
-            let _ = tray.set_title(recorder().is_recording().then_some(text));
+            #[cfg(target_os = "macos")]
+            if recorder().is_recording() {
+                show_clock(&tray, &text);
+            } else {
+                let _ = tray.set_title(None::<String>);
+            }
             // Windows has no text next to the icon. The tooltip has the time.
             #[cfg(windows)]
             if recorder().is_recording() {
@@ -206,9 +276,10 @@ fn apply(app: &AppHandle, state: &MenuState) {
         *SHOWN_CLOCK.lock().unwrap() = None;
         let _ = tray.set_title(None::<String>);
     }
-    if let Ok(icon) = icon(recording) {
+    // The macOS icon is the same in both states.
+    #[cfg(windows)]
+    if let Ok(icon) = icon(app, recording) {
         let _ = tray.set_icon(Some(icon));
-        let _ = tray.set_icon_as_template(true);
     }
     let _ = tray.set_tooltip(Some(if recording { format!("{APP_NAME}: recording") } else { APP_NAME.to_string() }));
 }
@@ -326,5 +397,12 @@ mod tests {
         assert_eq!(pixel(23, 23), [226, 60, 50, 255]);
         assert_eq!(pixel(0, 0), [0, 0, 0, 0]);
         assert_eq!(pixel(8, 23), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn windows_gets_the_icon_drawn_for_its_scale() {
+        for (scale, width) in [(1.0, 16), (1.25, 20), (1.5, 24), (1.75, 32), (2.0, 32), (3.0, 48), (4.0, 48)] {
+            assert_eq!(Image::from_bytes(windows_icon(scale)).unwrap().width(), width, "at {scale}");
+        }
     }
 }

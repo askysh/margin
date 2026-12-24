@@ -164,7 +164,7 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
             words.push("--".into());
             words.push(exe);
             words.extend(args);
-            run_claude(&bin, &words, None, |command| grant.apply(command))
+            run_claude(&bin, &words, None, |command| wall::account_env(command, connection.config_dir.as_deref()))
         }
         None => {
             let mut entry = json!({ "command": exe, "args": args });
@@ -260,7 +260,7 @@ fn remove_entry(connection: &Connection) -> Result<(), String> {
         Program::Code => {
             let bin = wall::claude_bin().ok_or("Claude Code is not installed.")?;
             let words = ["mcp", "remove", "--scope", "user", &connection.entry].map(String::from);
-            run_claude(&bin, &words, None, |command| wall::use_account(command, connection.config_dir.as_deref()))
+            run_claude(&bin, &words, None, |command| wall::account_env(command, connection.config_dir.as_deref()))
         }
         Program::Desktop => change_desktop(|text| jsonedit::remove(text, &connection.entry)),
     }
@@ -459,7 +459,7 @@ pub fn remove_old(key: &str) -> Result<(), String> {
             let bin = wall::claude_bin().ok_or("Claude Code is not installed.")?;
             let scope = if entry.project.is_some() { "local" } else { "user" };
             let words = ["mcp", "remove", "--scope", scope, &entry.name].map(String::from);
-            run_claude(&bin, &words, entry.project.as_deref().map(Path::new), |command| wall::use_account(command, entry.config_dir.as_deref()))
+            run_claude(&bin, &words, entry.project.as_deref().map(Path::new), |command| wall::account_env(command, entry.config_dir.as_deref()))
         }
     }
 }

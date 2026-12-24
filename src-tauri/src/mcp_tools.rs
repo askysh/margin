@@ -137,7 +137,7 @@ impl Tools {
             if filtered { format!(" of {total} match") } else { String::new() }
         );
         for m in page {
-            out.push_str(&format!("- id: {}\n  {}\n", mcp_guard::id_of(&m.summary), line(m)));
+            out.push_str(&format!("- id: {}\n  {}\n", one_line(&m.id), line(m)));
         }
         if let Some(next) = next {
             out.push_str(&format!("More meetings: call list_meetings again with cursor \"{next}\".\n"));
@@ -162,7 +162,7 @@ impl Tools {
             out.push_str(&format!("The query as typed found nothing. These are results for \"{}\".\n", one_line(corrected)));
         }
         for (m, excerpt) in page {
-            out.push_str(&format!("- id: {}\n  {}\n  excerpt: {excerpt}\n", mcp_guard::id_of(&m.summary), line(m)));
+            out.push_str(&format!("- id: {}\n  {}\n  excerpt: {excerpt}\n", one_line(&m.id), line(m)));
         }
         if let Some(next) = next {
             out.push_str(&format!("More hits: call search_meetings again with the same query and cursor \"{next}\".\n"));

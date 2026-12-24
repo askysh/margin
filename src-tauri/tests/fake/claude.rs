@@ -11,6 +11,8 @@
 //!   outside the allowed directories needs a permission. With arguments that hand out that
 //!   permission, it reads the parent directory too.
 //!
+//! With the file `old` beside it, `--help` does not know the restricted mode.
+//!
 //! While the file `hold` is beside the program, a run waits after it wrote its folder.
 
 use std::io::{Read, Write};
@@ -25,8 +27,10 @@ fn main() {
     let who = std::fs::read_to_string(config.join("who")).unwrap_or_default();
     let mut who = who.lines();
     let (email, org) = (who.next().unwrap_or_default(), who.next().unwrap_or_default());
+    let here = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     if has("--help") {
-        return print!("{HELP}");
+        // With the file `old` beside it, this is a CLI from before the restricted mode.
+        return print!("{}", if here.join("old").exists() { HELP.replace("--restricted ", "") } else { HELP.into() });
     }
     if args.first().map(String::as_str) == Some("auth") {
         let dir = config.display().to_string().replace('\\', "\\\\");
@@ -39,7 +43,6 @@ fn main() {
 
     let mut prompt = String::new();
     let _ = std::io::stdin().read_to_string(&mut prompt);
-    let here = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let call = new_call(&here.join("calls"));
     let put = |name: &str, text: &str| std::fs::write(call.join(name), text).unwrap();
     put("account", email);
@@ -57,7 +60,7 @@ fn main() {
     let session = after(&args, "--resume").unwrap_or_else(|| format!("session-{}", call.file_name().unwrap().to_string_lossy()));
     if after(&args, "--output-format").as_deref() == Some("stream-json") {
         println!(r#"{{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Answer from {email}.","session_id":"{session}"}}"#);
-    } else if prompt.contains("<transcript>") {
+    } else if prompt.contains("<transcript>") || prompt.contains("<partial_summary>") {
         println!("KEY POINTS:\n- Written by {email}\n\nDECISIONS:\n- Ship on Friday\n\nACTION ITEMS:\n- @Maya: send the deck\n");
     } else {
         println!("Friday Shipping Plan Review");

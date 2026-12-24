@@ -87,7 +87,8 @@ pub fn output_dir() -> PathBuf {
 pub fn list() -> Vec<MeetingSummary> {
     let root = output_dir();
     let mut files = Vec::new();
-    collect(&root, &root, &mut files);
+    let store = crate::folders::load();
+    collect(&root, &root, &store, &mut files);
     let mut out = cached_summaries(files);
     newest_first(&mut out);
     crate::folders::tag(&mut out);
@@ -134,7 +135,7 @@ fn cached_summaries(files: Vec<PathBuf>) -> Vec<MeetingSummary> {
     out
 }
 
-fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect(root: &Path, dir: &Path, store: &crate::folders::Store, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -144,10 +145,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         if name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        if dir == root && path.is_dir() && store.place_named(&name) != crate::folders::Place::NotSorted {
+            // Everything below a folder belongs to it, and Ask can read it. So show it.
+            out.extend(crate::folders::files_below(&path));
+        } else if path.is_dir() {
             // One level deep (memos/), never the archive or failure folders.
             if dir == root && !SKIP_DIRS.contains(&name.as_str()) {
-                collect(root, &path, out);
+                collect(root, &path, store, out);
             }
         } else if name.ends_with(".md") {
             out.push(path);
@@ -155,18 +159,24 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `.md` files directly in `dir` that carry meeting frontmatter (`type:` present).
+/// The `date` of a meeting as it is in the file. It stays the same for the life of a meeting.
+pub fn date_of(path: &Path) -> String {
+    std::fs::read_to_string(path).ok().and_then(|c| str_field(&frontmatter(&c).0, "date")).unwrap_or_default()
+}
+
+/// A file with meeting frontmatter (`type:` present).
+pub fn is_meeting_file(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|c| frontmatter(&c).0.get("type").is_some())
+}
+
+/// `.md` files directly in `dir` that carry meeting frontmatter.
 pub fn meeting_files_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
     entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .filter(|p| {
-            std::fs::read_to_string(p)
-                .map(|c| frontmatter(&c).0.get("type").is_some())
-                .unwrap_or(false)
-        })
+        .filter(|p| is_meeting_file(p))
         .collect()
 }
 
@@ -968,13 +978,15 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
 /// stems, the voice embeddings, and the hidden backups that core's "summarize again" keeps
-/// (`.<name>.md.pre-resummarize.<time>.bak`). Each backup is a full copy of the meeting,
-/// so a delete must take them too (D10).
+/// (`.<name>.md.pre-resummarize.<time>.bak`). A crash in the middle of a save leaves one more
+/// hidden copy (`.<name>.md.margin-tmp-<pid>-<n>`, `fsutil::write_atomic`). Each one is a
+/// full copy of the meeting, so a delete must take them too (D10).
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let prefix = format!(".{name}.pre-resummarize.");
+    let unfinished = format!(".{name}.margin-tmp-");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             let mut backups: Vec<PathBuf> = entries
@@ -982,9 +994,8 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
                 .filter(|e| {
                     let file = e.file_name();
                     let file = file.to_string_lossy();
-                    file.strip_prefix(&prefix)
-                        .and_then(|rest| rest.strip_suffix(".bak"))
-                        .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    let backup = file.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix(".bak"));
+                    backup.is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) || file.starts_with(&unfinished)
                 })
                 .map(|e| e.path())
                 .collect();
@@ -1516,6 +1527,7 @@ mod tests {
             "2026-11-10-call.wav",
             ".2026-11-10-call.md.pre-resummarize.1784000001.bak",
             ".2026-11-10-call.md.pre-resummarize.1784000002000000000.bak",
+            ".2026-11-10-call.md.margin-tmp-4242-7",
         ];
         let others = [
             ".2026-11-10-call-2.md.pre-resummarize.1784000001.bak",

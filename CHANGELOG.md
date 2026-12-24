@@ -22,12 +22,21 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- Only one Margin runs at a time. A second start shows the window of the first.
+- With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No
+  Claude* only when it runs on this computer with a model that is not a cloud model (D107).
+- With folders, Margin needs Claude Code 2.1.248 or later (D107).
 - With folders, Ask is about a meeting or a folder, not about all meetings.
 - Search says which folder a meeting is in.
 - Search finds a meeting when it has all your words, in any order: in the title, the people
   or the text. Before, the words had to stand side by side, and people were not searched.
 - The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
   "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
+  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
+  the sidebar, the recording chip and Settings → About (D103).
+- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
+  icon itself does not change.
 
 ### Fixed
 

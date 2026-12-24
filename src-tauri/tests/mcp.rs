@@ -293,14 +293,20 @@ fn links_that_stay_in_the_folder_and_hard_links_are_not_meetings() {
     let s = Sandbox::new("links");
     std::os::unix::fs::symlink(s.root().join("Work/w.md"), s.root().join("Work/again.md")).unwrap();
     std::fs::hard_link(s.root().join("Personal/p.md"), s.root().join("Work/hard.md")).unwrap();
-    // A meeting below the folder is in no folder.
-    s.put("Work/Old/deep.md", &meeting("Loose plan", LOOSE_WORD, "2026-12-01T10:00:00+00:00", ""));
+    // Everything below a folder belongs to it (D107), but no hidden directory.
+    s.put("Work/Old/deep.md", &meeting("Deep talk", "molemeep", "2026-12-01T10:00:00+00:00", ""));
+    s.put("Work/.trash/gone.md", &meeting("Loose plan", LOOSE_WORD, "2026-12-01T10:00:00+00:00", ""));
     s.put("Work/.w.md.margin-tmp-1-1", &meeting("Loose plan", LOOSE_WORD, "2026-12-01T10:00:00+00:00", ""));
     s.put("Work/.hidden.md", &meeting("Loose plan", LOOSE_WORD, "2026-12-01T10:00:00+00:00", ""));
     let mut work = s.serve(WORK_ID);
+    // The hard link stops the whole connection, as it stops Ask.
+    work.refused();
+    std::fs::remove_file(s.root().join("Work/hard.md")).unwrap();
     let list = work.list();
-    assert!(list.contains("1 meeting"), "{list}");
-    for id in ["again", "hard", "Old/deep", "deep", ".hidden"] {
+    assert!(list.contains("2 meetings") && list.contains("- id: Old/deep"), "{list}");
+    let (error, text) = work.read("Old/deep");
+    assert!(!error && text.contains("molemeep"), "{text}");
+    for id in ["again", "hard", "deep", "Old/Deep", "old/deep", "Old\\deep", "Old//deep", ".hidden", ".trash/gone"] {
         assert!(work.read(id).0, "{id}");
     }
     let (_, found) = work.tool("search_meetings", json!({ "query": HOME_WORD }));
@@ -489,12 +495,15 @@ fn a_broken_folder_file_closes_everything() {
     let mut off = good.clone();
     off["started"] = json!(false);
     let cut = good.to_string()[..good.to_string().len() / 2].to_string();
-    for bad in ["".to_string(), "{".into(), "[]".into(), "{}".into(), cut, off.to_string()] {
+    for bad in ["".to_string(), "{".into(), "[]".into(), "{}".into(), cut] {
         std::fs::write(&file, &bad).unwrap();
         work.refused();
     }
     std::fs::remove_file(&file).unwrap();
     work.refused();
+    // Folders in the file count as the wall, whatever `started` says (D107).
+    std::fs::write(&file, off.to_string()).unwrap();
+    work.list();
     s.write_store(&good);
     work.list();
     // A config with another meetings folder: the choice was for another place.

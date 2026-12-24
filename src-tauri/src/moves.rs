@@ -15,7 +15,7 @@
 //! a save of notes that is on its way (`follow`).
 
 use crate::folders::{self, Place};
-use crate::{chat, claude_job, events, fsutil, library, paths, placement, processing};
+use crate::{chat, claude_job, events, fsutil, library, locks, paths, placement, processing};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -47,10 +47,17 @@ pub struct Report {
 
 /// Held for a whole move, and for the moment in which a Claude run looks up the folder of
 /// its meeting and registers itself. So a run either sees the new folder, or the move sees
-/// the run and stops it.
-pub fn gate() -> MutexGuard<'static, ()> {
+/// the run and stops it. It is one gate for all Margin processes with this data.
+pub fn gate() -> Gate {
     static GATE: Mutex<()> = Mutex::new(());
-    GATE.lock().unwrap_or_else(|e| e.into_inner())
+    let inside = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    // The fields are dropped in this order: first the file lock, then the one in the process.
+    Gate { _all: locks::wait("gate"), _inside: inside }
+}
+
+pub struct Gate {
+    _all: Option<locks::Held>,
+    _inside: MutexGuard<'static, ()>,
 }
 
 // ---------------------------------------------------------------- the files
@@ -127,8 +134,10 @@ fn journal_path() -> PathBuf {
     paths::state_dir().join("move.json")
 }
 
-/// At launch: a move that a crash cut off goes back.
+/// At launch: a move that a crash cut off goes back. The gate keeps this away from a move
+/// that another Margin does now.
 pub fn recover() {
+    let _gate = gate();
     recover_from(&journal_path());
 }
 
@@ -161,9 +170,9 @@ fn trail_path() -> PathBuf {
 
 type Trail = BTreeMap<String, String>;
 
-fn trail() -> &'static Mutex<Option<Trail>> {
-    static TRAIL: Mutex<Option<Trail>> = Mutex::new(None);
-    &TRAIL
+/// One spelling for the two separators of Windows, and for `a//b`.
+fn trail_key(path: &Path) -> String {
+    path.components().collect::<PathBuf>().display().to_string()
 }
 
 /// Where the meeting at `path` is now. A file at `path` itself always wins.
@@ -171,9 +180,8 @@ pub fn follow(path: &Path) -> PathBuf {
     if path.exists() {
         return path.to_path_buf();
     }
-    let mut trail = trail().lock().unwrap_or_else(|e| e.into_inner());
-    let map = trail.get_or_insert_with(read_trail);
-    map.get(&path.display().to_string()).map(PathBuf::from).unwrap_or_else(|| path.to_path_buf())
+    // Read each time: another Margin can have moved it.
+    read_trail().get(&trail_key(path)).map(PathBuf::from).unwrap_or_else(|| path.to_path_buf())
 }
 
 fn read_trail() -> Trail {
@@ -192,13 +200,13 @@ fn extend(map: &mut Trail, from: &str, to: &str) {
     }
 }
 
+/// The caller holds the gate.
 fn record(steps: &[(PathBuf, PathBuf)]) {
-    let mut trail = trail().lock().unwrap_or_else(|e| e.into_inner());
-    let map = trail.get_or_insert_with(read_trail);
+    let mut map = read_trail();
     for (from, to) in steps {
-        extend(map, &from.display().to_string(), &to.display().to_string());
+        extend(&mut map, &trail_key(from), &trail_key(to));
     }
-    if let Ok(json) = serde_json::to_vec(map) {
+    if let Ok(json) = serde_json::to_vec(&map) {
         if let Err(error) = fsutil::write_atomic(&trail_path(), &json, Some(0o600)) {
             tracing::warn!(%error, "could not save where a meeting moved to");
         }
@@ -326,10 +334,10 @@ fn move_one(from: &Path, target: &Target, jobs: &Jobs) -> Result<Option<Moved>, 
     let _gate = gate();
     let root = library::output_dir();
     let store = folders::load();
-    let old = store.place_of(&root, from);
+    let old = store.real_place(&root, from);
     let place = match target {
         Target::To(place) => place.clone(),
-        Target::Back => store.hidden_from.get(&name_of(from)).filter(|id| store.folder(id).is_ok()).map_or(Place::NotSorted, |id| Place::Folder(id.clone())),
+        Target::Back => origin(&store, &root, from).map_or(Place::NotSorted, Place::Folder),
     };
     if place == old {
         return Ok(Some(Moved { path: from.display().to_string(), from_path: from.display().to_string(), from: old.id().into() }));
@@ -339,6 +347,10 @@ fn move_one(from: &Path, target: &Target, jobs: &Jobs) -> Result<Option<Moved>, 
     if place != Place::NotSorted {
         folders::real_dir(&dest)?;
     }
+    let leaves = if let Place::Folder(id) = &old { Some(id.as_str()) } else { None };
+    if let Some(id) = leaves {
+        chat::stop_folder(id)?;
+    }
     let to = relocate(from, &dest, jobs)?;
     if old == Place::Hidden || place == Place::Hidden {
         let forgotten = name_of(from);
@@ -346,14 +358,28 @@ fn move_one(from: &Path, target: &Target, jobs: &Jobs) -> Result<Option<Moved>, 
             if old == Place::Hidden {
                 s.hidden_from.remove(&forgotten);
             }
-            if let (Place::Hidden, Place::Folder(id)) = (&place, &old) {
-                s.hidden_from.insert(name_of(&to), id.clone());
+            if place == Place::Hidden {
+                // An older meeting with this file name can have left an entry.
+                s.hidden_from.remove(&name_of(&to));
+                if let Place::Folder(id) = &old {
+                    s.hidden_from.insert(name_of(&to), format!("{id}|{}", library::date_of(&to)));
+                }
             }
+            // A meeting that was deleted while it was hidden needs no way back.
+            s.hidden_from.retain(|name, _| root.join(folders::HIDDEN_DIR).join(name).exists());
             Ok(())
         })?;
     }
     events::emit("meeting-moved", serde_json::json!({ "from": from.display().to_string(), "to": to.display().to_string(), "folder": place.id() }));
     Ok(Some(Moved { path: to.display().to_string(), from_path: from.display().to_string(), from: old.id().into() }))
+}
+
+/// The folder that this hidden meeting came from, when Margin knows it for sure: the entry is
+/// for a file directly in `Hidden`, and for a meeting of this date.
+fn origin(store: &folders::Store, root: &Path, from: &Path) -> Option<String> {
+    let direct = from.parent().is_some_and(|dir| fsutil::same_dir(dir, &root.join(folders::HIDDEN_DIR)));
+    let (id, date) = store.hidden_from.get(&name_of(from))?.split_once('|')?;
+    (direct && date == library::date_of(from) && store.folder(id).is_ok()).then(|| id.to_string())
 }
 
 /// The files, and all that knows them. The caller holds the gate.
@@ -362,34 +388,63 @@ fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
         return Err("This meeting is a link to a file in another place, so Margin can't move it.".into());
     }
     claude_job::stop_for_move(from)?;
-    chat::stop_and_wait(chat::About::Meeting(&from.display().to_string()));
+    chat::stop_and_wait(chat::About::Meeting(&from.display().to_string()))?;
+    let root = library::output_dir();
+    let left = folders::load().real_place(&root, from);
     let to = fsutil::with_file_lock(from, || {
         let links = Links::read(jobs, from);
         let pairs = plan(&library::meeting_files(from), from, dest)?;
         execute(&journal_path(), &pairs, &fsutil::rename_patient)?;
         let to = pairs.last().map(|(_, to)| to.clone()).ok_or("This meeting has no file.")?;
         record(&[(from.to_path_buf(), to.clone())]);
+        if let Place::Folder(id) = &left {
+            chat::end_sessions(id);
+            sweep(from.parent().unwrap_or(&root), &root);
+        }
         links.write(from, &to);
         Ok::<_, String>(to)
     })?;
     Ok(to)
 }
 
+/// Core writes a new file under a random hidden name and then renames it. A crash in between
+/// leaves a full copy of a meeting, and its name does not say of which one. So when a meeting
+/// leaves a folder, such copies leave too. In the meetings folder itself no account can read
+/// them. A file from the last minute can belong to a save that runs now.
+fn sweep(dir: &Path, root: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 60);
+        if name.starts_with(".minutes-artifact-") && name.ends_with(".tmp") && old && !root.join(&name).exists() {
+            if let Err(error) = fsutil::rename_patient(&entry.path(), &root.join(&name)) {
+                tracing::warn!(%error, "a leftover copy stays in a folder that a meeting left");
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- folders as a whole
 
-/// The meeting files directly in a folder.
+/// The meeting files of a folder, at any depth.
 fn meetings_in(dir: &Path) -> Vec<PathBuf> {
-    let mut files = library::meeting_files_in(dir);
-    files.sort();
-    files
+    folders::files_below(dir).into_iter().filter(|f| library::is_meeting_file(f)).collect()
+}
+
+/// Remove the directories below `dir`, and `dir`, that have nothing in them.
+fn remove_empty(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_empty(&entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 /// Stop every summary and answer that uses this folder. Each summary starts again by itself
 /// and looks up the folder and its account then.
 fn quiet(id: &str, dir: &Path) -> Result<(), String> {
-    chat::stop_and_wait(chat::About::Folder(id));
+    chat::stop_folder(id)?;
     for file in meetings_in(dir) {
-        chat::stop_and_wait(chat::About::Meeting(&file.display().to_string()));
         claude_job::stop_for_move(&file)?;
     }
     Ok(())
@@ -431,7 +486,7 @@ pub fn delete_folder(id: &str) -> Result<Report, String> {
     let report = move_meetings(&files, &Target::To(Place::NotSorted))?;
     let _ = chat::clear(chat::About::Folder(id));
     folders::forget(id)?;
-    let _ = std::fs::remove_dir(&dir);
+    remove_empty(&dir);
     Ok(report)
 }
 
@@ -439,8 +494,9 @@ pub fn delete_folder(id: &str) -> Result<Report, String> {
 pub fn set_claude(id: &str, choice: Option<folders::ClaudeChoice>) -> Result<(), String> {
     let _gate = gate();
     let dir = folders::load().dir(&library::output_dir(), &Place::Folder(id.into()))?;
-    folders::set_claude(id, choice)?;
-    quiet(id, &dir)
+    // No run with the old account goes on. One that cannot be stopped refuses the change.
+    quiet(id, &dir)?;
+    folders::set_claude(id, choice)
 }
 
 /// Undo: each meeting goes back to the place that the report names.
@@ -460,13 +516,14 @@ pub fn undo(moved: &[Moved]) -> Result<Report, String> {
 mod tests {
     use super::*;
 
-    const FILES: [&str; 6] = [
+    const FILES: [&str; 7] = [
         "2026-11-10-sync.md",
         "2026-11-10-sync.wav",
         "2026-11-10-sync.voice.wav",
         "2026-11-10-sync.system.wav",
         ".2026-11-10-sync.embeddings",
         ".2026-11-10-sync.md.pre-resummarize.1784000001.bak",
+        ".2026-11-10-sync.md.margin-tmp-4242-7",
     ];
 
     struct Rig {
@@ -595,6 +652,20 @@ mod tests {
             assert_eq!(rig.state(), before, "crash after {moved} files");
             assert!(!rig.journal.exists());
         }
+    }
+
+    #[test]
+    fn a_leftover_copy_with_no_name_leaves_the_folder_when_it_is_old() {
+        let rig = Rig::new("sweep");
+        let (old, new) = (".minutes-artifact-00ff.tmp", ".minutes-artifact-11ee.tmp");
+        for name in [old, new] {
+            std::fs::write(rig.dest.join(name), "a full copy").unwrap();
+        }
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(rig.dest.join(old)).unwrap().set_modified(hour_ago).unwrap();
+        sweep(&rig.dest, &rig.root);
+        assert!(rig.root.join(old).exists() && !rig.dest.join(old).exists());
+        assert!(rig.dest.join(new).exists(), "a save can still use it");
     }
 
     #[test]

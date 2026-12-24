@@ -5,9 +5,8 @@
 //! server needs on top:
 //!
 //! - The connection still has a record, and the folder still has the account of that record.
-//! - No other folder is the same directory.
-//! - A meeting is a normal file directly in the folder, with one name on disk. A link, a
-//!   second name (hard link), a file in a subfolder and a hidden file are not meetings here.
+//! - A meeting is a normal file in the folder, at any depth, with one name on disk. A link,
+//!   a second name (hard link) and a hidden file or directory are not meetings here.
 //! - A meeting that waits to move to another place counts as gone.
 //! - A meeting with `sensitivity: restricted`, or a value that Margin does not know, is not
 //!   for an agent.
@@ -56,6 +55,9 @@ struct Stamp {
 /// A meeting of the folder, as the server lists it.
 #[derive(Debug, Clone)]
 pub struct Listed {
+    /// The path below the folder, without `.md`. A meeting directly in the folder has the
+    /// name of its file.
+    pub id: String,
     pub summary: MeetingSummary,
     /// The speakers with a name (`speaker_map`).
     named: Vec<String>,
@@ -97,10 +99,9 @@ pub fn open(connection_id: &str) -> Result<Shelf, &'static str> {
     if dir.parent() != Some(real_root.as_path()) {
         return Err("the folder is not directly in the meetings folder");
     }
-    let others = store.folders.iter().filter(|f| f.id != folder.id).map(|f| root.join(&f.name));
-    let hidden = store.dir(&root, &Place::Hidden).map_err(|_| "no hidden folder")?;
-    if others.chain([hidden]).any(|other| processing::same_file(&other, &dir) || same_node(&other, &dir)) {
-        return Err("two folders are the same directory");
+    // The wall refuses two folders of one directory. Hidden is not in its list.
+    if crate::fsutil::same_dir(&dir, &store.dir(&root, &Place::Hidden).map_err(|_| "no hidden folder")?) {
+        return Err("the folder is the directory of the hidden meetings");
     }
     if signed_in_elsewhere(&connection) {
         return Err("Claude Code is signed in to another account in the config folder of this connection");
@@ -139,22 +140,22 @@ struct Found {
 
 impl Shelf {
     fn files(&self) -> Vec<Found> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return vec![] };
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                if name.starts_with('.') || !name.ends_with(".md") {
-                    return None;
-                }
-                let path = self.dir.join(name);
+        // `files_below` follows no link and enters no hidden directory.
+        folders::files_below(&self.dir)
+            .into_iter()
+            .filter_map(|path| {
                 let meta = std::fs::symlink_metadata(&path).ok()?;
-                if !meta.is_file() || crate::fsutil::is_link(&meta) || second_name(&meta) || self.leaving.iter().any(|l| processing::same_file(l, &path)) {
+                if !meta.is_file() || second_name(&path) || self.leaving.iter().any(|l| processing::same_file(l, &path)) {
                     return None;
                 }
                 Some(Found { stamp: stamp(&meta), path })
             })
             .collect()
+    }
+
+    fn id_of(&self, path: &Path) -> Option<String> {
+        let below = path.strip_prefix(&self.dir).ok()?.to_str()?.strip_suffix(".md")?;
+        Some(below.replace(std::path::MAIN_SEPARATOR, "/"))
     }
 
     /// Open `path` and check the file that is open, not the name: between the look and the
@@ -166,8 +167,8 @@ impl Shelf {
         std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
         let file = options.open(path).ok()?;
         let meta = file.metadata().ok()?;
-        let inside = path.canonicalize().ok()?.parent() == Some(self.dir.as_path());
-        (meta.is_file() && !open_has_second_name(&file) && inside && still_there(path, &meta)).then_some(file)
+        let inside = path.canonicalize().ok()?.starts_with(&self.dir);
+        (meta.is_file() && !second_name(path) && inside && still_there(path, &meta)).then_some(file)
     }
 
     /// The whole text of a listed file, if it is still one for an agent.
@@ -185,7 +186,7 @@ impl Shelf {
         }
         let summary = library::summarize_text(path, &head)?;
         let named = library::speaker_map(&library::frontmatter(&head).0).into_iter().filter(|(label, name)| label != name).map(|(_, name)| name).collect();
-        Some(Listed { summary, named })
+        Some(Listed { id: self.id_of(path)?, summary, named })
     }
 
     /// The meetings of the folder, newest first.
@@ -205,14 +206,10 @@ impl Shelf {
         meetings
     }
 
-    /// The one meeting with this id. The id is the name of the file without `.md`.
+    /// The one meeting with this id, letter for letter.
     pub fn meeting(&self, id: &str, cache: &mut Cache) -> Option<Listed> {
-        self.meetings(cache).into_iter().find(|m| id_of(&m.summary) == id)
+        self.meetings(cache).into_iter().find(|m| m.id == id)
     }
-}
-
-pub fn id_of(meeting: &MeetingSummary) -> String {
-    Path::new(&meeting.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Core's rule for agent programs: a restricted meeting is left out. A value that nobody
@@ -256,31 +253,10 @@ fn stamp(meta: &Metadata) -> Stamp {
     Stamp { len: meta.len(), modified: meta.modified().ok(), node: (0, 0, created) }
 }
 
-/// A file with a second name (hard link) can be a meeting of another folder.
-#[cfg(unix)]
-fn second_name(meta: &Metadata) -> bool {
-    std::os::unix::fs::MetadataExt::nlink(meta) != 1
-}
-
-/// Windows gives the number of names only for an open file (`open_has_second_name`).
-#[cfg(not(unix))]
-fn second_name(_meta: &Metadata) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn open_has_second_name(file: &File) -> bool {
-    file.metadata().map_or(true, |m| second_name(&m))
-}
-
-#[cfg(windows)]
-fn open_has_second_name(file: &File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: the handle is open for the life of `file`, and `info` is the struct to fill.
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
-    ok == 0 || info.nNumberOfLinks != 1
+/// A file with a second name (hard link) can be a meeting of another folder. What cannot be
+/// counted is refused.
+fn second_name(path: &Path) -> bool {
+    crate::fsutil::names_of_file(path).map_or(true, |names| names != 1)
 }
 
 /// The name still leads to the file that is open.
@@ -293,15 +269,4 @@ fn still_there(path: &Path, open: &Metadata) -> bool {
 #[cfg(not(unix))]
 fn still_there(path: &Path, _open: &Metadata) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !crate::fsutil::is_link(&m))
-}
-
-#[cfg(unix)]
-fn same_node(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
-}
-
-#[cfg(not(unix))]
-fn same_node(_a: &Path, _b: &Path) -> bool {
-    false
 }

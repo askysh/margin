@@ -46,6 +46,9 @@ for (const m of MEETINGS) {
 }
 
 const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"), MARGIN_HOME: path.join(base, "margin") };
+// Only the stand-in is on the PATH, so the real `claude` can never start.
+for (const k of Object.keys(env)) if (/^path$/i.test(k)) delete env[k];
+env.PATH = [claudeDir, "/usr/bin", "/bin"].join(path.delimiter);
 for (const k of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC)/i.test(k)) delete env[k];
 const bin = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug", `margin${exe}`);
 const procs = [
@@ -85,6 +88,8 @@ try {
   await until("the bridge", () => backend("boot"));
   await until("the page server", async () => (await fetch(`http://localhost:${port.ui}`)).ok);
   const settings = (await backend("boot")).settings;
+  const { claude_path: found } = await backend("summary_backends");
+  if (!found?.startsWith(home)) throw new Error(`Margin found another claude than the stand-in: ${found}`);
   await backend("save_settings", { settings: { ...settings, output_dir: meetings, summary_engine: "claude", user_name: "Maya Chen" } });
 
   const page = await openPage("light");
