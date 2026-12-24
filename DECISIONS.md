@@ -1948,3 +1948,48 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+## The meeting page after the calendar, 2026-12-24
+
+### D104. The top of a meeting: one line of facts, names for people, two lines of title
+- New fact: with the calendar on (0.0.12), the attendees are often raw email addresses. macOS
+  gives the address as the name when the calendar has no name. The row then ran under the
+  transcript, a long title was cut in a word, and three more lines came before the notes. The
+  player could show "0:00 / 0:00".
+- People. Options: (a) ask core for names. Core passes on what macOS gives, so there is no name
+  to ask for. (b) Write names into the file. That changes what other tools read. (c) Make a name
+  from the address when the page shows it.
+- Pick: (c), in `src/people.ts`. "daniel.okafor@example.com" shows as Daniel Okafor, with the address
+  in the tooltip. The file keeps the address. The people filter matches what the file has, and it
+  also matches a plain name with an address that gives the same name. Two addresses are always
+  two people.
+- You show as *You*, at the end. An address counts as yours when it has each word of the name in
+  Settings, or is exactly that name. A first name alone is not enough, because a colleague can
+  have the same one. So an address with no trace of your name shows as another person.
+- More than 6 people show as 5 and "+N more".
+- The ready time of D58 stays. It moves into the line with the date, and so does *Details* (D98).
+  The two parts of the ready time have a comma, because the dot separates the parts of the line.
+- The title is a text area, because a text field cannot wrap. At rest it shows two lines and "…".
+  With the caret in it, it shows all of its text. Return saves, and never adds a line.
+- The player. WebKit gives the length only after it reads the start of the audio, and gives 0 when
+  the size in the WAV header is 0. The page shows the length from the meeting file until the audio
+  gives a real one.
+- Not measured: which of the two causes is the usual one. Both show the same text, and a
+  user's own files were not opened.
+
+### D105. Unknown speaker takes no number
+- New fact: the chips read "Speaker 1, Unknown speaker, Speaker 3". It looks as if Margin lost
+  Speaker 2. The number was the order in which a label first speaks, and `UNKNOWN` took one. This
+  replaces "The other speakers keep their numbers" in D76.
+- Pick: the number is still the order of first appearance, and a named speaker still takes one.
+  `UNKNOWN` takes none, because it is every stretch that core could not match, not one person. Its
+  chip comes last.
+- A rename still never renumbers the others. When you give `UNKNOWN` a name, the file keeps the raw
+  label in `speaker_map`. `read_meeting` passes it on as `raw`, so that name takes no number too.
+
+### D106. A text that Margin refuses stays in the box
+- Ported from pull request 25 (its D75) with no change in the rule.
+- New fact: a refused text in Settings was replaced by the old value. The message said why, but the
+  text was gone.
+- Pick: `save` answers with the reason, or null when the change is saved. The box keeps the text,
+  has `aria-invalid`, a red border and the reason below it. An edit clears the mark.

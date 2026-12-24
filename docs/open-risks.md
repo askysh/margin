@@ -106,3 +106,4 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |
+| D104 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |

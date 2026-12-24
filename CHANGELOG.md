@@ -14,6 +14,34 @@ on) point to [DECISIONS.md](DECISIONS.md).
   the sidebar, the recording chip and Settings → About (D103).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
   icon itself does not change.
+- The top of a meeting is shorter. The date, the times, the length, when it was ready and
+  *Details* are one line, and wrap only when the window is narrow (D104).
+- The people of a meeting show as names, also when the calendar gives only an email address.
+  The address is in the tooltip. You show as *You*, and a long list ends in "+7 more" (D104).
+- "Unknown speaker" takes no number and comes last, so the other speakers have no gap in
+  their numbers (D105).
+- A meeting of an hour or more shows "1h 12m", not "72m 4s".
+- The calendar banner shows the time in the same style as the other times. Only one banner
+  shows at a time. In a narrow window the banner has its own row.
+- Setup and Settings say where each shortcut works: ⌘⇧R inside Margin, ⌃⌥⌘R from any app.
+- A message in Settings shows at the top, so it does not cover the setting that caused it.
+- In a narrow window, Settings keeps the names of its sections while there is room, and a
+  click on a person opens the list of meetings.
+
+### Fixed
+
+- The attendees of a calendar meeting ran together and went under the transcript.
+- A long title was cut in the middle of a word. It now takes two lines and then ends in "…".
+  The full title is in the tooltip and shows while you edit it. This is also true during a
+  recording.
+- The player showed "0:00 / 0:00" until the audio gave its length. It now shows the length
+  from the meeting file.
+- A text box in Settings keeps a text that Margin refuses, and says why below it (D106).
+- A meeting that failed said that it opens when its transcript is ready.
+- Setup did not fit a narrow window, and its rows and bars had different widths.
+- Long lines in *Details* were cut at the right.
+- Small green labels and grey text in the light theme were too pale to read well.
+- The list of meetings says so when it is empty.
 
 ## [0.0.12] - 2026-11-30
 
