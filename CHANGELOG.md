@@ -19,14 +19,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
   and says how much is missing. On Windows, Apple Lossless needs ffmpeg on the computer, and
   Margin says so when it is not there (D108).
 - An added recording under 3 minutes becomes a Note: the title, the words and the action
-  items, with no speakers. *More* → *Turn into a meeting* makes it again with speakers. Your
-  own sections stay, and the old file goes to the Trash (D108).
+  items, with no speakers. *More* → *Turn into a meeting* makes a meeting with
+  speakers from it, as a new file. The Note stays as it is (D108).
 - *Phone recordings*, in Settings, off by default. Choose a folder in iCloud Drive, Google
   Drive, OneDrive or Dropbox. While Margin runs, it adds each new recording in that folder
   once. The file stays in the folder. Settings has the steps for iPhone and Android, and
   names each file that Margin did not add (D108).
-- *Keep audio* counts the days of an added recording from the day that you added it. It never
-  deletes the audio of a meeting that is not ready, or a file of another program (D108).
+- *Keep audio* counts the days of an added recording from the day that you added it. It
+  deletes only a file that Margin's own records name, so the audio of a meeting that you
+  renamed or moved stays (D108).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
@@ -77,6 +78,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A new meeting no longer writes over the sound file of a meeting with the same name whose
+  note you deleted in another app. The old file gets the name "… (kept 1)" (D108).
+- Your text in a meeting that failed is not lost on *Retry*. Margin keeps a hidden copy of the
+  file beside it (D108).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
   *Stop* again. Margin threw away the text that it made during the meeting when the calendar
   listed the people in another order, and transcribed the whole call a second time. In 14 of

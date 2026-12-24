@@ -89,7 +89,7 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   Apple Lossless needs [ffmpeg](https://ffmpeg.org). Margin copies the file and never changes
   the original. The meeting has the date of the recording.
   - A recording under 3 minutes becomes a Note: the words and the action items, with no
-    speakers. *More* → *Turn into a meeting* adds the speakers.
+    speakers. *More* → *Turn into a meeting* makes a meeting with speakers from it.
   - **Phone recordings** (Settings, off by default) adds each new recording from a folder in
     iCloud Drive, Google Drive, OneDrive or Dropbox. The recording passes through that
     service, and Margin transcribes it on your computer.

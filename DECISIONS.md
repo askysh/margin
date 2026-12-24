@@ -2294,9 +2294,19 @@ decision says what differs from the pull request.
   voices. It is the step that finds people who are not there, and a memo is where that
   hurts. Core's watcher has the same rule, with 2 minutes. Two people in a talk of 2 minutes
   become a Note by mistake.
-- So *More → Turn into a meeting* runs the same job again as a meeting. Core writes the same
-  file. The title, the notes, and the properties and sections that core does not know come
-  back from drafts. The summary and the action items are made again.
+- So *More → Turn into a meeting* makes a new meeting from a copy of the audio, with the title
+  of the Note. The Note is never touched: its text, its notes and its audio stay. The first
+  design ran the job of the Note again, so core wrote the same file, and Margin put the text of
+  the user back. New fact: two reviews lost text that way, in a run that failed, in one with no
+  speech, and in text written during the run. Core decides when it writes, so no code around
+  it closes each gap.
+- The two pages have a link to each other. The page of the meeting says *Made from your note*
+  and has one action, *Move the note to the Trash*. A second click opens the meeting that is
+  there, or its job. The link is the id of the job (`from-<job of the Note>`), so no file
+  format changes. Costs: the notes of the Note are not in the meeting, there are two files
+  until the user moves one, and a Reset or a rename of a file ends the link.
+- The audio is a real copy, not a link. Core sets the mode of the file, and *Keep audio*
+  counts from its time. On APFS a copy takes no space.
 - A recording that Margin makes itself is a meeting, also when it is short. Not changed.
 - The file format is core's. A Note is in the `memos` folder, where core puts a memo.
 
@@ -2327,21 +2337,25 @@ decision says what differs from the pull request.
 **After the review** (new fact: an independent review of 2026-12-24 made each of these happen)
 - The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
   it did not make, and it never loses a recording silently.
-- *Keep audio* deleted files that it had to keep. Now these stay: the audio of a job that is
-  not complete, a file of another program beside an added meeting, and everything while the
-  list of added recordings cannot be read. The days count from the date of the meeting only
-  when a job record with a moment of Stop says that Margin recorded it. For every other
-  meeting the later of the date and the time of the audio file decides. This covers a meeting
-  that was renamed or moved, another meetings folder, and a Reset that kept the meetings.
-  Cost: a recording of Margin's own that has no job record, and whose file got a new time
-  from a copy or a sync, keeps its audio some days longer.
-- *Turn into a meeting* lost a section that the user wrote, for example in Obsidian. Now the
-  sections that core does not know go back byte for byte, before or after the transcript as
-  they were. The old file goes to the Trash (D10) and is not deleted, because a changed line
-  in a section of core's own cannot be put back. A run that finds no speech gives the Note
-  back as it was. A run that fails puts the sections back too, and keeps the copy for the
-  retry. In a debug build with `MARGIN_HOME`, the Trash is a folder in the sandbox
-  (`trashcan.rs`).
+- *Keep audio* deleted files that it had to keep. Now only the audio file that the record of a
+  complete job names goes, with its two stems. A file of another program stays, also one with
+  the name of the meeting, and a `.mov` always stays. The audio of a job that is not complete
+  stays, and everything stays while the list of added recordings cannot be read. The days
+  count from the date of the meeting only when the record has a moment of Stop, else from the
+  later of that date and the time of the file.
+  Cost: a meeting that was renamed or moved, another meetings folder, and the meetings from
+  before a Reset keep their audio for ever, because no record names it.
+- Core wrote over a sound file: it looks for a free name for the `.md` only. When a note was
+  deleted in Obsidian and its sound stayed, the next meeting with that name took its place.
+  This was so for Margin's own recordings too. Now `nooverwrite.rs` runs in the worker before
+  core moves the audio, and the old file becomes "name (kept 1).wav". When that fails, the job
+  fails and nothing is written over. Upstream gets the request (UPSTREAM-PATCHES.md #27).
+- A run that writes a meeting file again, after a failure or a crash, first leaves a hidden
+  copy beside it, because the user can have written in the file. The copy goes to the Trash
+  with the meeting.
+- A job record that a power cut damaged: when the audio still waits in `state/jobs/`, Margin
+  queues it again at launch and says so.
+- In a debug build with `MARGIN_HOME`, the Trash is a folder in the sandbox (`trashcan.rs`).
 - A damaged spot dropped the rest of the recording: `afconvert` stops there and reports no
   error, and Margin's loop over Symphonia stopped too. Now Symphonia goes on, and silence
   takes the place of a packet that cannot be read. On macOS Symphonia runs when the result
@@ -2359,8 +2373,10 @@ decision says what differs from the pull request.
   table sizes in the header of an m4a are checked before Symphonia asks for memory, because
   a program that gets no memory ends, and no guard helps.
 - A WAV: Margin counts the sound that is there (`wavfile.rs`) and writes true lengths into its
-  own copy. So a WAV with no length in its header works, and a WAV that was cut is added with
-  the same message. Raw AAC: Margin reads the frames itself (`adts.rs`), because Symphonia's
+  own copy. So a WAV with no length in its header works, also when the header says too little,
+  and a WAV that was cut is added with the same message. Then the reader of core must open the
+  copy, or the file is refused. An mp3 with one bit rate says its length by its size, and an
+  m4a in parts by a box in its header, when it has one. Raw AAC: Margin reads the frames itself (`adts.rs`), because Symphonia's
   reader takes the MPEG-4 header only.
 - The phone folder did not see a new file with the size and time of another one, or with the
   name and size of one that the user did not want. Now a file is known by its name, size and

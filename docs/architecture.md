@@ -198,9 +198,11 @@ queues an entry that has its copy and no job, and forgets an entry whose copy wa
 `.part` file.
 
 A recording under 3 minutes is queued as core's memo type, a Note. The worker then skips the
-speakers. `voicenote::to_meeting` sets the job of a Note to the meeting type and queues it
-again. `drafts/<job>.before.md` keeps the old file until the meeting is ready. Then the
-user's own sections go back into the file, and the old file goes to the Trash.
+speakers. `voicenote::to_meeting` copies the audio of a Note to `state/jobs/` and queues it as
+a new job, `from-<job of the Note>`. The Note does not change.
+
+`nooverwrite::guard` runs in the worker at each stage of every job, before core goes on. It gives
+a free name to a sound file that lies where core will put the audio of the meeting.
 
 ### The worker (`processing::run_worker_mode`)
 

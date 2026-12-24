@@ -389,3 +389,16 @@ names.
   role, for example `audio_decode_worker::host_handles_worker()`. It is safe: the host says it
   in its own process, and a test harness does not say it.
 - **Workaround:** `src-tauri/src/decode.rs` makes a WAV before the job is queued (D108).
+
+## 27. Do not write over a sound file when the audio goes beside the meeting
+- **Where:** `crates/core/src/jobs.rs`, `preserve_audio_alongside_output` (~line 1517 at
+  v0.34.2), for the audio, the stems and the group of a native call. The name comes from
+  `resolve_collision` and `collision_filename` in `markdown.rs` (~lines 2171 and 2402).
+- **Why:** the name of a new meeting is free when no `.md` has it. The user can delete the
+  note in Obsidian and keep the sound. The next meeting with that date and title takes the
+  name, and `fs::rename` or `fs::copy` writes over the sound, which can be the only copy.
+- **Patch:** choose a name that is free for the `.md` and for each path of
+  `meeting_audio_artifact_paths`. In `preserve_audio_alongside_output`, use a rename that does
+  not replace, and take the next free name when the place is taken.
+- **Workaround:** `src-tauri/src/nooverwrite.rs` runs in the callback of
+  `process_pending_jobs` and gives the old files a free name first.
