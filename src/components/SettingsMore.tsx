@@ -144,7 +144,7 @@ export function AboutSection({ boot }: SettingsView) {
   return (
     <>
       <header className="set-about">
-        <Logo size={56} />
+        <Logo size={48} />
         <div>
           <h1 id="set-title" tabIndex={-1}>{APP_NAME}</h1>
           <p>A meeting notepad for {OS_NAME}. Notes in your words, transcribed on your {DEVICE}.</p>

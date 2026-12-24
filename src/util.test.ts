@@ -1,6 +1,6 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { isRawSpeaker, learnHome, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
+import { isRawSpeaker, learnHome, rowTime, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -68,5 +68,32 @@ describe("searchResponse", () => {
 
   test("accepts the bare list of an older backend", () => {
     expect(searchResponse([hit])).toEqual({ hits: [hit], corrected: null });
+  });
+});
+
+describe("rowTime", () => {
+  // Thursday, 24 December 2026, local time.
+  const now = new Date(2026, 11, 24, 18, 0);
+  const at = (day: number, month = 11) => new Date(2026, month, day, 11, 45).toISOString();
+
+  test("Today and Yesterday need only the time", () => {
+    expect(rowTime(at(24), now)).not.toContain(" · ");
+    expect(rowTime(at(23), now)).not.toContain(" · ");
+  });
+
+  test("This week says the weekday", () => {
+    const tuesday = new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(2026, 11, 22));
+    expect(rowTime(at(22), now).startsWith(`${tuesday} · `)).toBe(true);
+  });
+
+  test("a month group says the day of the month", () => {
+    expect(rowTime(at(3), now)).toContain("3");
+    expect(rowTime(at(3), now)).toContain(" · ");
+    expect(rowTime(at(14, 10), now)).toContain("14");
+  });
+
+  test("a meeting with no date or a bad date shows nothing", () => {
+    expect(rowTime(null, now)).toBe("");
+    expect(rowTime("not a date", now)).toBe("");
   });
 });

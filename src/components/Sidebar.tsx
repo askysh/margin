@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
-import { clock, groupLabel, shortTime } from "../util";
+import { clock, groupLabel, rowTime } from "../util";
 import { jobSelection } from "../jobs";
 import { isNote, jobTitle } from "../added";
 import { Logo } from "./Logo";
@@ -73,12 +73,12 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
   return (
     <aside className="sidebar">
       <div className="sidebar-top" data-tauri-drag-region>
-        <span className="sidebar-brand"><Logo size={22} /></span>
+        <span className="sidebar-brand"><Logo size={20} /></span>
       </div>
       <label className="search">
         <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="5" stroke="currentColor" strokeWidth="1.6" fill="none" /><path d="M11 11l3.5 3.5" stroke="currentColor" strokeWidth="1.6" /></svg>
         <input
-          placeholder="Search meetings"
+          placeholder="Search words or people"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && setQuery("")}
@@ -144,10 +144,10 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
               className={`row ${selectedPath === m.path ? "selected" : ""}`}
               onClick={() => onSelect({ type: "meeting", path: m.path })}
             >
-              <span className="row-title">{m.title}</span>
+              <span className="row-title" title={m.title}>{m.title}</span>
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
-                <span className="mono">{[shortTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
+                <span className="mono">{[rowTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
                 {isNote(m) && <span>&nbsp;· Note</span>}
               </span>
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}
