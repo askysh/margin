@@ -281,3 +281,7 @@ fn the_outcomes_have_the_shape_that_the_page_reads() {
     let json = serde_json::to_value(Outcome::Added { name: "a.m4a".into(), job_id: "j".into(), note: true }).unwrap();
     assert_eq!(json, serde_json::json!({ "result": "added", "name": "a.m4a", "job_id": "j", "note": true }));
 }
+
+/// The attacks of the independent review of D108.
+#[path = "added_review_tests.rs"]
+mod review;

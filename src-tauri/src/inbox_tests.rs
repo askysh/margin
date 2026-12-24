@@ -190,3 +190,7 @@ fn a_folder_inside_the_meetings_folder_is_not_allowed() {
     assert!(!holds_meetings(&root.join("Phone"), &meetings));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// The attacks of the independent review of D108.
+#[path = "inbox_review_tests.rs"]
+mod review;
