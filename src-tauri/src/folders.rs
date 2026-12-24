@@ -77,7 +77,7 @@ fn store_path() -> PathBuf {
 }
 
 /// Says that the wall started, beside `folders.json` and not in it.
-fn marker_path() -> PathBuf {
+pub fn marker_path() -> PathBuf {
     paths::state_dir().join("wall")
 }
 
@@ -149,7 +149,8 @@ pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T
     Ok(out)
 }
 
-/// Reset. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
+/// Reset. Call it while the marker is still there: when `folders.json` is gone, only the
+/// marker says that the wall is on. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
 /// with no Claude account and no rule. A reset must not open a folder to an account.
 pub fn reset(keep_meetings: bool) {
     let _one = editing();
@@ -432,7 +433,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn check_color(color: &str) -> Result<String, String> {
-    COLORS.contains(&color).then(|| color.to_string()).ok_or_else(|| format!("Unknown colour {color}"))
+    COLORS.contains(&color).then(|| color.to_string()).ok_or_else(|| format!("Unknown color {color}"))
 }
 
 /// Make a folder. A subfolder with this name that is already there is used as it is: after a
