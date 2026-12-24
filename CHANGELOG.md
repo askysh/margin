@@ -9,6 +9,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- *Text size* in Settings → General, from 90% to 150%. ⌘ or Ctrl with plus, minus and 0 do
+  the same (D126).
+- The player has a speed of 1×, 1.25×, 1.5× or 2×, and buttons to go back and forward 10
+  seconds. Space plays and pauses, and the arrow keys go 10 seconds (D127).
+- Select a wrong word in a transcript and choose *Add to names and words* to add the right
+  spelling. It helps your next meetings (D128).
 - The start page shows what you need today: the meetings of today with their state, and,
   when *Start notes from my calendar* is on, your next events with *Record call* beside the
   next one (D123).
@@ -51,6 +57,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- *Copy* gives formatted text, so a summary pastes well into mail, chat and documents. An
+  editor that takes only text gets Markdown (D125).
+- A long title that was cut in the middle of a word now ends at a whole word, with "…". The
+  file keeps its name (D124).
+- The smallest text is a little larger (D126).
 - Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
   the settings of a folder (D113).
 - Only one Margin runs at a time. A second start shows the window of the first.

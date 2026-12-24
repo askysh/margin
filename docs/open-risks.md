@@ -159,6 +159,15 @@ The state column uses only what the decisions, the issue texts and the field log
 | D122 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
 | D123 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
 
+## Small polish
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D125 | Not tested: a paste into real mail, chat and document programs, on a Mac and on Windows. | Open. |
+| D126 | Not tested: the zoom of the real window on a Mac and on Windows. The pass zooms the page as a browser does. | Open. |
+| D127 | Not tested: the sound at another speed on a real recording. | Open. |
+| D128 | A word at the end of a long list can miss the 8 hints of core. | Known cost. The box says to keep the list short. |
+
 ## The logo
 
 | Decision | Risk or open measurement | State today |

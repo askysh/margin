@@ -2518,3 +2518,62 @@ decision says what differs from the pull request.
 - *Record call* is beside the next one only. It does what *Start notes* of the offer does: it
   records under the title of the event and opens an `https://` call link.
 - Windows has no calendar in core (D61), so the page has no events there.
+
+## Small polish (0.0.13)
+
+### D124. A long title ends at a whole word
+- New fact: core cuts a title after 57 characters and adds "...", often in the middle of a
+  word (issue #37). It does this to the first words of a transcript and to a long calendar
+  title.
+- **Which titles.** Exactly 60 characters that end in "...", which is the shape of core's cut.
+  Another title stays as it is, also when it ends in dots. A test reads core's source, so a
+  change of the cut fails the build.
+- **The cut.** After the last whole word, then one "…". No comma, dash, "and", "the" or their
+  like, in English or Hindi, stays before it. Core does not say where its cut fell, so the
+  last word goes even when it was whole.
+- **Files.** Options: (a) change the title in every old file, (b) show it cut at a word and
+  leave the file, (c) both for new meetings. Pick: (c). The list shows an old meeting with
+  whole words and its file stays. A new meeting gets the title in its file when it is ready.
+  No file gets a new name.
+- The menu bar cuts its recent meetings at a word too. A row of the list and of the start
+  page can take two lines, because a single line was cut inside a word by the style.
+- Not done: the rest of #37, where a summary names a meeting that has a fallback title.
+  Margin does that for a meeting with no title at Stop (D59).
+
+### D125. Copy gives formatted text and Markdown
+- New fact: Markdown pasted into mail and documents shows its marks.
+- Options: a second button or a second menu, or both forms in one copy. Pick: **both forms**.
+  The clipboard gets HTML and the Markdown as plain text, and each program takes what it
+  can use. The menu of *Copy* stays as it was.
+- A checkbox is the character ☐ or ☑, because mail and document programs drop a checkbox
+  input. A link stays only when it goes to the web or to a mail address.
+- Margin makes the HTML from the Markdown that it writes, with no new library.
+
+### D126. The text size is a zoom of the main window
+- New fact: the smallest text was hard to read, and there was no way to make it larger.
+- Options: (a) scale the font sizes in the styles, (b) zoom the window, as a browser does.
+  Pick: **(b)**. The whole page wraps as in a narrow window, so nothing is cut.
+- 90, 100, 110, 125 and 150 percent. Settings → General, and ⌘ or Ctrl with plus, minus and 0.
+  Margin keeps the size in its own prefs.
+- The recording chip is another window and keeps its size. The notepad view counts the size,
+  so a zoomed window that is narrow for the page counts as narrow.
+- The smallest text is now 12 px. It was 10.5 to 11.5 px in 23 places.
+
+### D127. The player has speed, skip and keys
+- Speed 1×, 1.25×, 1.5× and 2× on one button that steps through them. Margin remembers it.
+  Back and forward 10 seconds.
+- **Keys.** Space plays and pauses, and Left and Right go 10 seconds, when no text field, menu
+  or dialog has the focus. A button or link that the keyboard is on keeps Space, because Space
+  presses it. A button that you clicked does not, so Space plays after a click on a time.
+
+### D128. A word of the transcript can go to "Names and words"
+- New fact: the fix for a wrong word was in Settings, far from where you see it.
+- A selection of one to five words in a line shows *Add to names and words*. *More* has the
+  same item for the keyboard. The box shows the whole list of Settings with the word in it
+  and selected, so you type the right spelling. It says that the next meetings get it and
+  this one does not change.
+- Core gives the transcriber at most 8 hints: first the people of the meeting, then words of
+  the list in alphabetical order. So a word at the end of a long list can miss. The box says
+  to keep the list short.
+- Not done: core can also replace a known misspelling in each new transcript. Margin does not
+  record the wrong spelling for that yet.
