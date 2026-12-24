@@ -620,3 +620,60 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .os-windows .sidebar-toggle { left: 12px; }
 .os-windows .notepad-toggle { left: 44px; }
 .os-windows .shell.sidebar-hidden .toolbar { padding-left: 84px; }
+
+/* ---------------------------------------------------------------- folders (D107) */
+.folder-dot { width: 9px; height: 9px; border-radius: 3px; flex: none; display: inline-block; background: var(--pencil); }
+.folder-dot.open { background: none; border: 1.25px solid var(--pencil); }
+.folders { flex: none; max-height: 42%; overflow-y: auto; padding: 0 8px 8px; margin-bottom: 2px; border-bottom: 1px solid var(--hair); }
+.folders.is-quiet { border: none; padding-bottom: 0; margin: -4px 0 -6px; }
+.folder-row { display: flex; align-items: center; border-radius: 7px; position: relative; }
+.folder-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.folder-row.selected { background: color-mix(in srgb, var(--rule) 20%, transparent); }
+.folder-row.drop { background: var(--rule-wash); box-shadow: inset 0 0 0 1.5px var(--rule); }
+.folder-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; border: none; background: none; padding: 5px 0 5px 9px; text-align: left; }
+.folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-count { color: var(--pencil); padding: 0 9px 0 4px; font-size: 11.5px; }
+.folder-edit { border: none; background: none; color: var(--pencil); padding: 2px 5px; border-radius: 5px; opacity: 0; line-height: 1; }
+.folder-row:hover .folder-edit, .folder-edit:focus-visible { opacity: 1; }
+.folder-edit:hover { color: var(--ink); background: var(--paper-2); }
+.folder-new { border: none; background: none; color: var(--pencil); font-size: 12px; padding: 5px 9px; border-radius: 7px; }
+.folder-new:hover { color: var(--ink); }
+.row-where { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--pencil); min-width: 0; }
+.row-where .folder-dot { width: 7px; height: 7px; border-radius: 2px; }
+.picked-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; border-top: 1px solid var(--hair); font-size: 12px; color: var(--ink-2); }
+.picked-bar span { flex: 1; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 80; pointer-events: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--sheet); color: var(--ink); border: 1px solid var(--hair-strong); border-radius: 7px; box-shadow: var(--shadow); padding: 4px 10px; font-size: 12.5px; font-weight: 500; }
+
+.folder-chip { display: inline-flex; align-items: center; gap: 7px; border-radius: 7px; padding: 3px 9px; margin: -6px 0 20px; max-width: 100%; }
+.folder-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-chip svg { color: var(--pencil); flex: none; }
+
+.move-menu { position: fixed; right: auto; width: 214px; max-height: calc(100vh - 16px); overflow-y: auto; z-index: 70; }
+.move-menu button { display: flex; align-items: center; gap: 9px; padding: 6px 10px; }
+.move-menu button:focus { outline: none; background: var(--paper-2); }
+.move-menu strong { font-weight: 500; font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-menu hr { border: none; border-top: 1px solid var(--hair); margin: 4px 6px; }
+.move-label { font-size: 11px; font-weight: 600; color: var(--pencil); padding: 5px 10px 4px; }
+.move-plus { width: 9px; text-align: center; }
+
+.folder-dialog { max-height: calc(100vh - 48px); overflow-y: auto; }
+.folder-dialog .field { max-width: none; }
+.folder-dialog .set-select { width: 100%; }
+.folder-field { margin-bottom: 16px; }
+.folder-help { margin: 6px 0 0; font-size: 12px; color: var(--pencil); }
+.folder-warn { color: var(--danger); }
+.folder-colors { display: flex; gap: 10px; }
+.folder-colors label { position: relative; width: 24px; height: 24px; }
+.folder-colors input { position: absolute; inset: 0; width: 24px; height: 24px; margin: 0; opacity: 0; }
+.folder-colors span { display: block; width: 24px; height: 24px; border-radius: 7px; }
+.folder-colors input:checked + span { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 4px var(--ink-2); }
+.folder-colors input:focus-visible + span { outline: 2px solid var(--rule); outline-offset: 5px; }
+.folder-add { margin-top: 8px; }
+.set-pad .folder-add { display: block; }
+.folder-add .code { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.folder-delete { margin-right: auto; }
+
+.ask-folder { width: auto; max-width: 180px; padding: 2px 6px; font-size: 12px; }
+.ask-cut { font-size: 11.5px; color: var(--pencil); text-align: center; margin: 14px 0; padding-top: 12px; border-top: 1px solid var(--hair); }
+/* The message with Undo sits beside the shell, not in it. */
+.shell.has-ask-bar ~ .toast { bottom: 66px; }

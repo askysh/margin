@@ -7,6 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
+import { ClaudeAccountsCard } from "./ClaudeAccounts";
 import { CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = (patch: Partial<Settings>) => void;
@@ -227,7 +228,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   );
 }
 
-export function SummariesSection({ s, save, options, backends }: SettingsView) {
+export function SummariesSection({ s, save, options, backends, notify }: SettingsView) {
   return (
     <>
       <SectionHead title="Summaries" about="Who writes a summary after each meeting, and how." />
@@ -235,6 +236,7 @@ export function SummariesSection({ s, save, options, backends }: SettingsView) {
         <SummaryChoice backends={backends} value={s} onChange={(v) => save(v)} />
       </Card>
       {s.summary_engine !== "none" && <SummaryOptions s={s} options={options} save={save} />}
+      <ClaudeAccountsCard notify={notify} />
     </>
   );
 }

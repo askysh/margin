@@ -6,6 +6,8 @@ import { Logo } from "./Logo";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import { restart, useUpdateStatus } from "./Updates";
+import { FolderSnippet } from "./ClaudeAccounts";
+import { useFolders } from "./Folders";
 import type { SettingsView } from "./Settings";
 import { APP_NAME, DEVICE, hasSystemAudioPermission, keys, OS_NAME } from "../platform";
 
@@ -82,17 +84,22 @@ export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
 }
 
 export function IntegrationsSection({ mcp, notify }: SettingsView) {
+  const { started } = useFolders();
   const copy = async () => notify((await copyText(mcp)) ? "Copied." : `Couldn't copy. Select the text and press ${keys("⌘C", "Ctrl+C")}.`);
   return (
     <>
       <SectionHead title="Integrations" about="Use your meetings from other apps." />
       <Card title="Use your meetings in Claude">
+        {started ? <FolderSnippet notify={notify} /> : (
+        <>
         <Row title="Minutes MCP server" help="Add this to your Claude Desktop or Claude Code MCP config to search and read your meetings from Claude. It uses the open-source Minutes MCP server.">
           <button className="btn btn-quiet" onClick={copy}>Copy</button>
         </Row>
         <div className="set-pad">
           <pre className="code">{mcp}</pre>
         </div>
+        </>
+        )}
       </Card>
     </>
   );

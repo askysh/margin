@@ -12,6 +12,7 @@ import { AudioPlayer, type AudioHandle } from "./AudioPlayer";
 import { MoreMenu } from "./MoreMenu";
 import { CopyMenu } from "./CopyMenu";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
+import { FolderChip } from "./Folders";
 import { sameNotes } from "../notes";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
@@ -275,6 +276,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             </>
           )}
         </div>
+        <FolderChip path={path} folder={m.folder} />
         <div className="actions">
           <CopyMenu choices={copyChoices} notify={notify} />
           {m.transcript.length > 0 && (

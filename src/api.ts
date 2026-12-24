@@ -126,6 +126,62 @@ export interface MeetingSummary {
   status: string | null;
   snippet: string;
   people: string[];
+  /** The folder's id, "hidden", or "" for Not sorted (D107). */
+  folder: string;
+}
+
+/** The Claude account of a folder, as the CLI named it when the user chose it. */
+export interface ClaudeChoice {
+  /** The CLI's config folder. Null is its default sign-in. */
+  config_dir: string | null;
+  email: string;
+  org_name: string | null;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  color: string;
+  /** "@example.com" or "maya@example.com": who is invited. */
+  rules: string[];
+  /** Null is "No Claude". */
+  claude: ClaudeChoice | null;
+}
+
+export interface FoldersState {
+  /** The wall is on: only a folder's own account can read its meetings. */
+  started: boolean;
+  folders: Folder[];
+}
+
+export interface MovedMeeting {
+  path: string;
+  from_path: string;
+  from: string;
+}
+
+export interface MoveReport {
+  moved: MovedMeeting[];
+  failed: { path: string; error: string }[];
+  /** Meetings that are still processed. They move when they are ready. */
+  waiting: number;
+}
+
+export interface ClaudeAccount {
+  config_dir: string | null;
+  email: string | null;
+  org_name: string | null;
+  state: "ok" | "signed-out" | "unclear";
+  message: string | null;
+  /** The command that signs in to this account. */
+  sign_in: string;
+}
+
+export interface ClaudeAccounts {
+  installed: boolean;
+  accounts: ClaudeAccount[];
+  /** The command that adds one more account. */
+  add: string;
 }
 
 export interface Turn {
@@ -256,6 +312,8 @@ export interface ChatThread {
   meeting: string | null;
   session_id: string | null;
   messages: ChatMessage[];
+  /** Claude does not see the messages before this one: they went to another folder. */
+  fresh_from: number;
   running: boolean;
   partial: string;
   activity: string | null;
@@ -264,7 +322,7 @@ export interface ChatThread {
 
 export interface ChatReadiness {
   ready: boolean;
-  problem: "not-installed" | "not-signed-in" | "too-old" | null;
+  problem: "not-installed" | "not-signed-in" | "too-old" | "no-claude" | "account" | null;
   message: string | null;
 }
 
@@ -415,12 +473,30 @@ export const api = {
   resetPreview: () => invoke<ResetPreview>("reset_preview"),
   reset: (options: { delete_meetings: boolean; delete_models: boolean; forget_voices: boolean }) =>
     invoke<{ meetings_trashed: number; models_deleted: boolean; voices_forgotten: number }>("reset_app", { options }),
-  mcpSnippet: () => invoke<string>("mcp_snippet"),
-  chatStatus: () => invoke<ChatReadiness>("chat_status"),
-  chatThread: (meeting: string | null) => invoke<ChatThread>("chat_thread", { meeting }),
-  chatSend: (meeting: string | null, text: string) => invoke<ChatThread>("chat_send", { meeting, text }),
-  chatStop: (meeting: string | null) => invoke<void>("chat_stop", { meeting }),
-  chatClear: (meeting: string | null) => invoke<void>("chat_clear", { meeting }),
+  /** Empty with folders and no folder given: no snippet opens every folder. */
+  mcpSnippet: (folder: string | null = null) => invoke<string>("mcp_snippet", { folder }),
+  // Ask is about a meeting, or a folder, or (without folders) all meetings.
+  chatStatus: (meeting: string | null, folder: string | null) => invoke<ChatReadiness>("chat_status", { meeting, folder }),
+  chatThread: (meeting: string | null, folder: string | null) => invoke<ChatThread>("chat_thread", { meeting, folder }),
+  chatSend: (meeting: string | null, folder: string | null, text: string) => invoke<ChatThread>("chat_send", { meeting, folder, text }),
+  chatStop: (meeting: string | null, folder: string | null) => invoke<void>("chat_stop", { meeting, folder }),
+  chatClear: (meeting: string | null, folder: string | null) => invoke<void>("chat_clear", { meeting, folder }),
+  foldersState: () => invoke<FoldersState>("folders_state"),
+  createFolder: (name: string, color: string) => invoke<Folder>("create_folder", { name, color }),
+  renameFolder: (id: string, name: string) => invoke<void>("rename_folder", { id, name }),
+  setFolderColor: (id: string, color: string) => invoke<void>("set_folder_color", { id, color }),
+  setFolderRules: (id: string, rules: string[]) => invoke<void>("set_folder_rules", { id, rules }),
+  /** Null is "No Claude". `config_dir` null is the default sign-in of the CLI. */
+  setFolderClaude: (id: string, account: { config_dir: string | null } | null) => invoke<void>("set_folder_claude", { id, account }),
+  deleteFolder: (id: string) => invoke<MoveReport>("delete_folder", { id }),
+  /** `to`: a folder's id, "hidden", "" for Not sorted, or "back" for Unhide. */
+  moveMeetings: (paths: string[], to: string) => invoke<MoveReport>("move_meetings", { paths, to }),
+  undoMoves: (moved: MovedMeeting[]) => invoke<MoveReport>("undo_moves", { moved }),
+  /** How many meetings in Not sorted the rules of this folder would take. */
+  folderMatches: (id: string) => invoke<number>("folder_matches", { id }),
+  sortIntoFolder: (id: string) => invoke<MoveReport>("sort_into_folder", { id }),
+  claudeAccounts: () => invoke<ClaudeAccounts>("claude_accounts"),
+  addClaudeDir: (path: string) => invoke<void>("add_claude_dir", { path }),
   /** The facts of a job, or null when it has none (an older job). */
   jobFacts: (jobId: string) => invoke<JobFacts | null>("job_facts", { jobId }),
   /** The facts of the newest job that wrote this meeting file. */
