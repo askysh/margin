@@ -22,6 +22,9 @@ const MAX_FRAME: usize = RATE as usize * 120 / 1000;
 /// The longest hole in a damaged file that becomes silence.
 const MAX_GAP: u64 = 60 * RATE as u64;
 
+/// The largest Ogg page: its header, 255 lengths and 255 parts of 255 bytes.
+const MAX_PAGE: u64 = 27 + 255 + 255 * 255;
+
 const BOS: u8 = 2;
 const CONTINUED: u8 = 1;
 const EOS: u8 = 4;
@@ -46,7 +49,11 @@ const DAMAGED: &str = "is not complete, or it is damaged. If it is still copying
 /// Decode `source` into the new file `wav` and return the length in seconds. A file longer
 /// than `max_secs` is refused. The caller removes `wav` after a fault.
 pub fn to_wav(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
-    let mut pages = Pages { reader: BufReader::new(File::open(source)?), at: 0 };
+    let file = File::open(source)?;
+    // A damaged page is read once for its checksum, and the search then goes on inside it. In a
+    // real file that is at most the whole file.
+    let budget = 2 * file.metadata()?.len() + MAX_PAGE;
+    let mut pages = Pages { reader: BufReader::new(file), at: 0, budget };
     let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let file = BufWriter::new(create_private(wav)?);
     let mut out = Out { wav: hound::WavWriter::new(file, spec).map_err(wav_fault)?, written: 0, max: (max_secs * f64::from(RATE)) as u64 };
@@ -243,19 +250,25 @@ struct Pages<R> {
     reader: R,
     /// Where the next search starts.
     at: u64,
+    /// The bytes of false pages that can still be read. A file that is made of "OggS" would
+    /// else be read thousands of times.
+    budget: u64,
 }
 
 impl<R: Read + Seek> Pages<R> {
     /// The next page that is complete and has the right checksum.
-    fn next(&mut self) -> std::io::Result<Option<Page>> {
+    fn next(&mut self) -> Result<Option<Page>, Fault> {
         loop {
+            if self.budget == 0 {
+                return Err(Fault::Refused(DAMAGED.into()));
+            }
             let Some(found) = self.find()? else { return Ok(None) };
             match self.read(found) {
                 Ok(Some(page)) => return Ok(Some(page)),
                 Ok(None) => {}
                 // A page that the file ends in the middle of. Another can start inside it.
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
-                Err(e) => return Err(e),
+                Err(e) => return Err(e.into()),
             }
             self.at = found + 1;
         }
@@ -281,19 +294,24 @@ impl<R: Read + Seek> Pages<R> {
         let mut head = [0u8; 27];
         head[..4].copy_from_slice(b"OggS");
         self.reader.read_exact(&mut head[4..])?;
-        if head[4] != 0 {
+        // Version 0, and the three flags that exist.
+        if head[4] != 0 || head[5] & !(CONTINUED | BOS | EOS) != 0 {
             return Ok(None);
         }
         let mut segments = vec![0; usize::from(head[26])];
         self.reader.read_exact(&mut segments)?;
         let mut body = vec![0; segments.iter().map(|&n| usize::from(n)).sum()];
+        let size = (head.len() + segments.len() + body.len()) as u64;
+        let budget = self.budget;
+        self.budget = budget.saturating_sub(size);
         self.reader.read_exact(&mut body)?;
         let stated = u32::from_le_bytes([head[22], head[23], head[24], head[25]]);
         head[22..26].fill(0);
         if stated != checksum(&[&head, &segments, &body]) {
             return Ok(None);
         }
-        self.at = found + (head.len() + segments.len() + body.len()) as u64;
+        self.budget = budget;
+        self.at = found + size;
         Ok(Some(Page {
             flags: head[5],
             position: u64::from_le_bytes(head[6..14].try_into().expect("8 bytes")),

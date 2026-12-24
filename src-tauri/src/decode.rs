@@ -8,106 +8,313 @@
 //! (UPSTREAM-PATCHES.md). Core reads a WAV in its own process.
 //!
 //! On macOS `afconvert`, which is part of the system, does the work with Apple's decoders.
-//! Windows, and a file that `afconvert` refuses, use Symphonia, the decoder that core has.
+//! Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia, the
+//! decoder that core has.
+//!
+//! A file can be damaged, and it can be made to do harm. So a packet that cannot be read
+//! becomes silence and the rest goes on, a panic is an answer, and each decoder has a limit
+//! for its time and for its output.
 
 use crate::opusfile::Fault;
+use crate::{adts, audiofile};
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Read, Seek, SeekFrom};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::CODEC_TYPE_NULL;
+use symphonia::core::codecs::{CodecParameters, Decoder, CODEC_TYPE_AAC, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as Broken;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::probe::Hint;
 
 const DAMAGED: &str = "has sound that Margin cannot read. It can be damaged, or not complete.";
 const TOO_LONG: &str = "is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.";
+const TOO_SLOW: &str = "could not be read in 10 minutes, so Margin stopped. It can be damaged. Save it as a WAV or mp3 file and add that.";
+
+/// Three hours of sound take some seconds. A file that needs this long is not a recording.
+const TIME_LIMIT: Duration = Duration::from_secs(600);
+/// Faults in a row while the reader looks for the next packet.
+const MAX_FAULTS: u32 = 1000;
+
+fn refused(reason: &str) -> Fault {
+    Fault::Refused(reason.into())
+}
 
 /// Decode `source` into the new file `wav` and return the length in seconds. A file longer
 /// than `max_secs` is refused. The caller removes `wav` after a fault.
 pub fn to_wav(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
-    if !(cfg!(target_os = "macos") && afconvert(source, wav)?) {
-        symphonia(source, wav, max_secs)?;
-    }
+    let apple = if cfg!(target_os = "macos") { afconvert(source, wav, max_secs)? } else { None };
+    let stated = audiofile::stated_secs(source);
+    let secs = match apple {
+        Some(secs) if !stated.is_some_and(|stated| audiofile::is_short(secs, stated)) => secs,
+        // `afconvert` stops at a damaged spot and says that all is well. Symphonia goes on
+        // after it. Keep the one that has more.
+        _ => {
+            let second = wav.with_extension("again.part");
+            let other = symphonia(source, &second, max_secs);
+            let better = matches!((&other, apple), (Ok(secs), first) if *secs > first.unwrap_or(0.0));
+            let kept = if better { std::fs::rename(&second, wav) } else { Ok(()) };
+            let _ = std::fs::remove_file(&second);
+            kept?;
+            match (other, apple) {
+                (Ok(secs), first) => secs.max(first.unwrap_or(0.0)),
+                (Err(_), Some(first)) => first,
+                (Err(fault), None) => return Err(fault),
+            }
+        }
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(wav, std::fs::Permissions::from_mode(0o600))?;
     }
-    let damaged = || Fault::Refused(DAMAGED.into());
-    let reader = hound::WavReader::open(wav).map_err(|_| damaged())?;
-    let secs = f64::from(reader.duration()) / f64::from(reader.spec().sample_rate.max(1));
-    if secs <= 0.0 {
-        return Err(damaged());
-    }
     if secs > max_secs {
-        return Err(Fault::Refused(TOO_LONG.into()));
+        return Err(refused(TOO_LONG));
     }
     Ok(secs)
 }
 
-/// False when `afconvert` cannot read the file.
-fn afconvert(source: &Path, wav: &Path) -> std::io::Result<bool> {
+/// The length of the WAV that `afconvert` made. None when it cannot read the file. It stops
+/// when the output is over `max_secs`, whatever the header of the source says.
+fn afconvert(source: &Path, wav: &Path, max_secs: f64) -> Result<Option<f64>, Fault> {
     use std::process::{Command, Stdio};
     // `--mix` mixes the channels. `-c 1` alone keeps the first channel and drops the rest.
-    let done = Command::new("/usr/bin/afconvert")
+    let mut command = Command::new("/usr/bin/afconvert");
+    // Two bytes for each sample, and some space for the header.
+    let max_bytes = (max_secs * 32_000.0) as u64 + 64 * 1024;
+    // The system stops the program at the first byte over the limit. To look at the size now
+    // and then is too late, because it writes an hour of sound in a second.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        // Between fork and exec only a call that is safe in a signal handler is allowed, and
+        // `setrlimit` is one.
+        command.pre_exec(move || {
+            let limit = libc::rlimit { rlim_cur: max_bytes, rlim_max: max_bytes };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        });
+    }
+    let mut child = command
         .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", "--mix"])
         .arg(source)
         .arg(wav)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()?;
-    Ok(done.success())
+        .spawn()?;
+    let end = Instant::now() + TIME_LIMIT;
+    let done = loop {
+        if let Some(done) = child.try_wait()? {
+            break done;
+        }
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(refused(TOO_SLOW));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    if !done.success() {
+        let full = std::fs::metadata(wav).is_ok_and(|m| m.len() >= max_bytes);
+        let _ = std::fs::remove_file(wav);
+        return if full { Err(refused(TOO_LONG)) } else { Ok(None) };
+    }
+    Ok(length_of(wav).filter(|secs| *secs > 0.0))
 }
 
-/// The WAV keeps the rate of the source. Core resamples when it reads it.
-fn symphonia(source: &Path, wav: &Path, max_secs: f64) -> Result<(), Fault> {
-    let damaged = || Fault::Refused(DAMAGED.into());
-    let stream = MediaSourceStream::new(Box::new(File::open(source)?), Default::default());
+fn length_of(wav: &Path) -> Option<f64> {
+    let reader = hound::WavReader::open(wav).ok()?;
+    Some(f64::from(reader.duration()) / f64::from(reader.spec().sample_rate.max(1)))
+}
+
+/// Decode with Symphonia, and return the length. The WAV keeps the rate of the source. Core
+/// resamples when it reads it.
+pub(crate) fn symphonia(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
+    // Numbers in a damaged header make its reader panic.
+    let decoded = catch_unwind(AssertUnwindSafe(|| decode(source, wav, max_secs)));
+    decoded.unwrap_or_else(|_| Err(refused(DAMAGED)))
+}
+
+fn decode(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
+    let end = Instant::now() + TIME_LIMIT;
+    let mut out = Out { wav, writer: None, rate: 0, frames: 0, lost: 0.0, max_secs };
+    let mut file = File::open(source)?;
+    let mut start = [0u8; 12];
+    let n = file.read(&mut start)?;
+    let is_mp4 = start.get(4..8) == Some(b"ftyp");
+    if is_mp4 && !audiofile::tables_fit(&mut file)? {
+        return Err(refused(DAMAGED));
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let file = Timed { file, end };
+    if adts::is_start(&start[..n]) {
+        raw_aac(file, &mut out)?;
+    } else {
+        container(file, &mut out)?;
+    }
+    if Instant::now() > end {
+        return Err(refused(TOO_SLOW));
+    }
+    out.finish()
+}
+
+/// A file with a reader of its own in Symphonia: m4a, mp3 and Ogg Vorbis.
+fn container(file: Timed, out: &mut Out) -> Result<(), Fault> {
+    let damaged = || refused(DAMAGED);
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let options = FormatOptions { enable_gapless: true, ..Default::default() };
     let mut format = symphonia::default::get_probe().format(&Hint::new(), stream, &options, &Default::default()).map_err(|_| damaged())?.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(damaged)?;
-    let id = track.id;
+    let (id, tick) = (track.id, track.codec_params.time_base.map_or(0.0, |t| f64::from(t.numer) / f64::from(t.denom.max(1))));
     let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(|_| damaged())?;
-    let write_fault = |e: hound::Error| match e {
-        hound::Error::IoError(e) => Fault::Io(e),
-        _ => Fault::Refused(DAMAGED.into()),
-    };
-    let mut out: Option<hound::WavWriter<BufWriter<File>>> = None;
-    let mut frames = 0u64;
-    // The end of the file is an error too. What was decoded before a fault is kept.
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != id {
-            continue;
-        }
-        let audio = match decoder.decode(&packet) {
-            Ok(audio) => audio,
-            Err(Broken::DecodeError(_)) => continue,
-            Err(_) => break,
-        };
-        let spec = *audio.spec();
-        let channels = spec.channels.count().max(1);
-        let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, spec);
-        samples.copy_interleaved_ref(audio);
-        let writer = match &mut out {
-            Some(writer) => writer,
-            none => {
-                let wav_spec = hound::WavSpec { channels: 1, sample_rate: spec.rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-                none.insert(hound::WavWriter::create(wav, wav_spec).map_err(write_fault)?)
-            }
-        };
-        for frame in samples.samples().chunks(channels) {
-            let mixed = frame.iter().sum::<f32>() / channels as f32;
-            writer.write_sample((mixed.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16).map_err(write_fault)?;
-        }
-        frames += (samples.len() / channels) as u64;
-        if frames as f64 / f64::from(spec.rate.max(1)) > max_secs {
-            return Err(Fault::Refused(TOO_LONG.into()));
+    while let Some(packet) = next_packet(&mut *format) {
+        if packet.track_id() == id {
+            out.packet(&mut *decoder, &packet, packet.dur as f64 * tick)?;
         }
     }
-    out.ok_or_else(damaged)?.finalize().map_err(write_fault)
+    Ok(())
+}
+
+/// The next packet that can be read. None at the end of the file, which is an error too.
+fn next_packet(format: &mut dyn FormatReader) -> Option<Packet> {
+    (0..MAX_FAULTS).find_map(|_| match format.next_packet() {
+        Ok(packet) => Some(Some(packet)),
+        Err(Broken::DecodeError(_)) => None,
+        Err(_) => Some(None),
+    })?
+}
+
+fn raw_aac(file: Timed, out: &mut Out) -> Result<(), Fault> {
+    let mut frames = adts::Frames::new(file);
+    let mut decoder: Option<([u8; 2], Box<dyn Decoder>)> = None;
+    // An error is the end of the time.
+    while let Ok(Some((head, sound))) = frames.next() {
+        if decoder.as_ref().is_none_or(|(config, _)| *config != head.config) {
+            let mut settings = CodecParameters::new();
+            settings.for_codec(CODEC_TYPE_AAC).with_sample_rate(head.rate).with_extra_data(head.config.into());
+            // A header that is damaged asks for a kind of AAC that does not exist.
+            let Ok(new) = symphonia::default::get_codecs().make(&settings, &Default::default()) else {
+                out.lose(head.samples as f64 / f64::from(head.rate));
+                continue;
+            };
+            decoder = Some((head.config, new));
+        }
+        if let Some((_, decoder)) = &mut decoder {
+            let packet = Packet::new_from_slice(0, 0, head.samples, sound);
+            out.packet(&mut **decoder, &packet, head.samples as f64 / f64::from(head.rate))?;
+        }
+    }
+    Ok(())
+}
+
+/// The WAV that Symphonia fills.
+struct Out<'a> {
+    wav: &'a Path,
+    writer: Option<hound::WavWriter<BufWriter<File>>>,
+    rate: u32,
+    frames: u64,
+    /// The seconds of the packets that could not be read since the last one that could.
+    lost: f64,
+    max_secs: f64,
+}
+
+fn wav_fault(e: hound::Error) -> Fault {
+    match e {
+        hound::Error::IoError(e) => Fault::Io(e),
+        _ => refused(DAMAGED),
+    }
+}
+
+impl Out<'_> {
+    /// Decode one packet of `secs` seconds. When it cannot be read, silence takes its place, so
+    /// that the words after it keep their times.
+    fn packet(&mut self, decoder: &mut dyn Decoder, packet: &Packet, secs: f64) -> Result<(), Fault> {
+        // The decoder says "end of file" for a packet that is too short, so no error here is
+        // the end of the recording.
+        let decoded = catch_unwind(AssertUnwindSafe(|| {
+            let audio = decoder.decode(packet).ok()?;
+            let spec = *audio.spec();
+            let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, spec);
+            samples.copy_interleaved_ref(audio);
+            Some((samples, spec.rate, spec.channels.count().max(1)))
+        }));
+        let Ok(Some((samples, rate, channels))) = decoded else {
+            self.lose(secs);
+            return Ok(());
+        };
+        if self.writer.is_none() {
+            let spec = hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            self.writer = Some(hound::WavWriter::create(self.wav, spec).map_err(wav_fault)?);
+            self.rate = rate;
+        }
+        // A false length in the header of a packet must not fill the disk.
+        let silence = (std::mem::take(&mut self.lost).min(self.max_secs) * f64::from(self.rate)) as u64;
+        self.count(silence + (samples.len() / channels) as u64)?;
+        let Some(writer) = &mut self.writer else { return Ok(()) };
+        for _ in 0..silence {
+            writer.write_sample(0i16).map_err(wav_fault)?;
+        }
+        for frame in samples.samples().chunks(channels) {
+            let mixed = frame.iter().sum::<f32>() / channels as f32;
+            writer.write_sample((mixed.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16).map_err(wav_fault)?;
+        }
+        Ok(())
+    }
+
+    fn lose(&mut self, secs: f64) {
+        self.lost += secs;
+    }
+
+    fn count(&mut self, frames: u64) -> Result<(), Fault> {
+        self.frames += frames;
+        if self.secs() > self.max_secs {
+            return Err(refused(TOO_LONG));
+        }
+        Ok(())
+    }
+
+    fn secs(&self) -> f64 {
+        self.frames as f64 / f64::from(self.rate.max(1))
+    }
+
+    fn finish(mut self) -> Result<f64, Fault> {
+        let secs = self.secs();
+        self.writer.take().filter(|_| secs > 0.0).ok_or_else(|| refused(DAMAGED))?.finalize().map_err(wav_fault)?;
+        Ok(secs)
+    }
+}
+
+/// A file that gives an error after `end`, so that a search in a made-up file ends too.
+struct Timed {
+    file: File,
+    end: Instant,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if Instant::now() > self.end {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.file.read(buffer)
+    }
+}
+
+impl Seek for Timed {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl MediaSource for Timed {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.file.metadata().ok().map(|m| m.len())
+    }
 }
 
 #[cfg(test)]
@@ -121,11 +328,11 @@ mod tests {
         let dir = temp_dir("decode-symphonia");
         let (aac, wav) = (dir.join("a.m4a"), dir.join("out.wav"));
         std::fs::write(&aac, include_bytes!("../testdata/tone.m4a")).unwrap();
-        symphonia(&aac, &wav, 60.0).unwrap();
+        let said = symphonia(&aac, &wav, 60.0).unwrap();
         let mut reader = hound::WavReader::open(&wav).unwrap();
         // Two seconds, and the samples that the encoder adds before and after them.
         let secs = f64::from(reader.duration()) / f64::from(reader.spec().sample_rate);
-        assert!((2.0..2.4).contains(&secs), "{secs} s");
+        assert!((2.0..2.4).contains(&secs) && (said - secs).abs() < 0.001, "{secs} s, {said} s");
         assert!(reader.samples::<i16>().any(|s| s.unwrap().unsigned_abs() > 3_000), "no sound");
     }
 
@@ -157,5 +364,53 @@ mod tests {
         let dir = temp_dir("alac-bad");
         std::fs::write(dir.join("bad.m4a"), b"not audio").unwrap();
         assert!(matches!(to_wav(&dir.join("bad.m4a"), &dir.join("out.wav"), 60.0), Err(Fault::Refused(_))));
+    }
+
+    /// 60 s of a tone in `kind`, with 3 KB of noise in the middle.
+    #[cfg(target_os = "macos")]
+    fn damaged(dir: &Path, name: &str, args: &[&str]) -> std::path::PathBuf {
+        let (wav, out) = (dir.join("tone.wav"), dir.join(name));
+        crate::audiofile::tests::write_wav(&wav, 60.0, 1);
+        assert!(std::process::Command::new("/usr/bin/afconvert").args(args).arg(&wav).arg(&out).status().unwrap().success());
+        let mut bytes = std::fs::read(&out).unwrap();
+        let mid = bytes.len() / 2;
+        for (i, b) in bytes[mid..mid + 3000].iter_mut().enumerate() {
+            *b = (i * 7919 >> 3) as u8;
+        }
+        std::fs::write(&out, bytes).unwrap();
+        out
+    }
+
+    /// The decoder of Windows goes on after a damaged spot, in m4a and in raw AAC, and the end
+    /// of the recording keeps its time.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn symphonia_goes_on_after_a_damaged_spot() {
+        let dir = temp_dir("decode-hole");
+        for (name, args) in [("a.m4a", ["-f", "m4af", "-d", "aac"]), ("a.aac", ["-f", "adts", "-d", "aac"])] {
+            let secs = symphonia(&damaged(&dir, name, &args), &dir.join(format!("{name}.wav")), 90.0).unwrap();
+            assert!((58.0..60.7).contains(&secs), "{name}: {secs} s of 60 s");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The memory for a table is not asked for before its size is checked.
+    #[test]
+    fn a_header_with_a_false_count_is_refused() {
+        let dir = temp_dir("decode-count");
+        let mut bytes = include_bytes!("../testdata/tone.m4a").to_vec();
+        for table in [b"stsz", b"stsc", b"stts", b"stco"] {
+            let at = bytes.windows(4).position(|w| w == table).unwrap();
+            let count = at + if table == b"stsz" { 12 } else { 8 };
+            let good: [u8; 4] = bytes[count..count + 4].try_into().unwrap();
+            bytes[count..count + 4].copy_from_slice(&[0xFF; 4]);
+            std::fs::write(dir.join("a.m4a"), &bytes).unwrap();
+            assert!(!audiofile::tables_fit(&mut File::open(dir.join("a.m4a")).unwrap()).unwrap(), "{table:?}");
+            assert!(matches!(symphonia(&dir.join("a.m4a"), &dir.join("a.wav"), 60.0), Err(Fault::Refused(_))));
+            bytes[count..count + 4].copy_from_slice(&good);
+        }
+        std::fs::write(dir.join("a.m4a"), &bytes).unwrap();
+        assert!(audiofile::tables_fit(&mut File::open(dir.join("a.m4a")).unwrap()).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

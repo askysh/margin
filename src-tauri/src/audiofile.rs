@@ -9,6 +9,7 @@
 //!
 //! This module reads headers only. It never decodes audio, and it never writes.
 
+use crate::{adts, wavfile};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -41,8 +42,11 @@ pub struct Probe {
     pub opus: bool,
     /// Margin makes the copy to store, a WAV, from this compressed file (decode.rs).
     pub decode: bool,
-    /// None when the header does not say.
+    /// None when the header does not say. For a WAV it is what the file really has.
     pub secs: Option<f64>,
+    /// The length that the file claims and that the sound must have, to find a damaged file.
+    /// None when the file claims nothing, or when `secs` is a guess.
+    pub stated: Option<f64>,
     /// When the recording was made, from the file's own metadata.
     pub recorded_at: Option<DateTime<Local>>,
 }
@@ -69,6 +73,10 @@ pub fn check(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> Result<Probe, String
             _ => "is not a type that Margin can add. It takes m4a, mp3, wav, aac, ogg and opus files.".into(),
         });
     }
+    // To open a named pipe waits for a writer, perhaps for ever. A device has no end.
+    if !std::fs::metadata(path).map_err(|e| unreadable(&e))?.is_file() {
+        return Err("is not a normal file. Margin adds sound files only.".into());
+    }
     let mut file = File::open(path).map_err(|e| unreadable(&e))?;
     let probe = read(&mut file).map_err(|e| unreadable(&e))??;
     match probe.secs {
@@ -84,6 +92,16 @@ pub fn check(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> Result<Probe, String
     Ok(probe)
 }
 
+/// The length that `path` claims. See `Probe::stated`.
+pub fn stated_secs(path: &Path) -> Option<f64> {
+    read(&mut File::open(path).ok()?).ok()?.ok()?.stated
+}
+
+/// `secs` is much less than `stated`. An encoder adds or drops a part of a second.
+pub fn is_short(secs: f64, stated: f64) -> bool {
+    secs < stated - 5.0 || secs < stated * 0.9 - 0.5
+}
+
 /// The words for a file that could not be read. A cloud file that cannot come down gives a
 /// read error too.
 pub fn unreadable(error: &std::io::Error) -> String {
@@ -94,7 +112,7 @@ pub fn unreadable(error: &std::io::Error) -> String {
     }
 }
 
-const DAMAGED: &str = "is not complete, or it is damaged. If it is still copying or downloading, add it again when that is done.";
+pub const DAMAGED: &str = "is not complete, or it is damaged. If it is still copying or downloading, add it again when that is done.";
 
 type Checked<T> = std::io::Result<Result<T, String>>;
 
@@ -106,7 +124,7 @@ fn read(file: &mut File) -> Checked<Probe> {
         h if h.starts_with(b"RIFF") && h.get(8..12) == Some(b"WAVE") => wav(file),
         h if h.starts_with(b"OggS") => ogg(file, len),
         h if h.get(4..8) == Some(b"ftyp") => mp4(file, len),
-        h if is_adts(h) => adts(file, len),
+        h if adts::is_start(h) => raw_aac(file),
         _ => mp3(file, len),
     }
 }
@@ -139,9 +157,9 @@ pub fn plausible(at: DateTime<Local>) -> Option<DateTime<Local>> {
 
 /// A compressed file. Margin decodes it to a WAV (decode.rs). The exception is a codec that
 /// only ffmpeg reads: core gets that file as it is, under the extension `kind`.
-fn compressed(kind: &'static str, needs_ffmpeg: Option<&'static str>, secs: Option<f64>, recorded_at: Option<DateTime<Local>>) -> Probe {
+fn compressed(kind: &'static str, needs_ffmpeg: Option<&'static str>, secs: Option<f64>, stated: Option<f64>, recorded_at: Option<DateTime<Local>>) -> Probe {
     let decode = needs_ffmpeg.is_none();
-    Probe { stored_as: if decode { "wav" } else { kind }, needs_ffmpeg, opus: false, decode, secs, recorded_at }
+    Probe { stored_as: if decode { "wav" } else { kind }, needs_ffmpeg, opus: false, decode, secs, stated, recorded_at }
 }
 
 // --- WAV. Core reads it with hound in every case, so hound decides what is possible. ---
@@ -154,15 +172,25 @@ fn wav(file: &mut File) -> Checked<Probe> {
     if format.is_some_and(|f| !matches!(f, [1 | 3, 0] | [0xFE, 0xFF])) {
         return Ok(Err(COMPRESSED.into()));
     }
-    file.seek(SeekFrom::Start(0))?;
-    let secs = match hound::WavReader::new(std::io::BufReader::new(&*file)) {
-        Ok(reader) => reader.duration() as f64 / f64::from(reader.spec().sample_rate.max(1)),
-        Err(hound::Error::Unsupported) => return Ok(Err(COMPRESSED.into())),
-        Err(_) => return Ok(Err(DAMAGED.into())),
-    };
+    let Some(layout) = wavfile::layout(file)? else { return Ok(Err(DAMAGED.into())) };
+    if !layout.is_true() && layout.data > MAX_WAV {
+        return Ok(Err("is a WAV file over 4 GB, which Margin cannot read. Save it as m4a or mp3 and add that.".into()));
+    }
+    // A header with a false length gets the true one in Margin's copy (wavfile.rs).
+    if layout.is_true() {
+        file.seek(SeekFrom::Start(0))?;
+        match hound::WavReader::new(std::io::BufReader::new(&*file)) {
+            Ok(_) => {}
+            Err(hound::Error::Unsupported) => return Ok(Err(COMPRESSED.into())),
+            Err(_) => return Ok(Err(DAMAGED.into())),
+        }
+    }
     let recorded_at = wav_date(&head);
-    Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: false, decode: false, secs: Some(secs), recorded_at }))
+    Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: false, decode: false, secs: Some(layout.secs()), stated: layout.stated_secs(), recorded_at }))
 }
+
+/// The most sound that the header of a WAV can count, less some space for the header.
+const MAX_WAV: u64 = u32::MAX as u64 - (1 << 20);
 
 /// The date and time in the `bext` chunk, which field recorders write in local time.
 fn wav_date(head: &[u8]) -> Option<DateTime<Local>> {
@@ -181,8 +209,9 @@ fn wav_date(head: &[u8]) -> Option<DateTime<Local>> {
 
 // --- MPEG-4 (m4a). The header of the file is its `moov` box, often at the end. ---
 
+const MOOV_MAX: u64 = 64 << 20;
+
 fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
-    const MOOV_MAX: u64 = 64 << 20;
     let mut at = 0u64;
     let mut moov = None;
     while at + 8 <= len {
@@ -216,7 +245,58 @@ fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
     // A recording that was written in parts has its length in the parts, not here.
     let in_parts = child(&moov, b"mvex").is_some();
     let secs = if scale == 0 || (duration == 0 && in_parts) { None } else { Some(duration as f64 / f64::from(scale)) };
-    Ok(Ok(compressed("m4a", needs_ffmpeg, secs, since_1904(created))))
+    // The film of a video can be longer than its sound, and an edit can hide a part of the
+    // sound. The shorter one is the sound that a player plays.
+    let sound = sound_track(&moov).and_then(|mdia| mvhd(child(mdia, b"mdhd")?)).filter(|(_, scale, n)| *scale > 0 && *n > 0);
+    let sound = sound.map(|(_, scale, n)| n as f64 / f64::from(scale));
+    let stated = secs.filter(|_| !in_parts).map(|whole| sound.map_or(whole, |sound| sound.min(whole)));
+    Ok(Ok(compressed("m4a", needs_ffmpeg, secs, stated, since_1904(created))))
+}
+
+/// The body of the first sound track's `mdia` box.
+fn sound_track(moov: &[u8]) -> Option<&[u8]> {
+    children(moov).filter(|(k, _)| k == b"trak").find_map(|(_, trak)| {
+        let mdia = child(trak, b"mdia")?;
+        (child(mdia, b"hdlr")?.get(8..12)? == b"soun").then_some(mdia)
+    })
+}
+
+/// False when a table in the header of an MPEG-4 file has more rows than bytes. Symphonia
+/// asks for the memory of all rows at once, and a program that gets no memory ends.
+pub fn tables_fit(file: &mut File) -> std::io::Result<bool> {
+    let (len, mut at) = (file.metadata()?.len(), 0u64);
+    while at + 8 <= len {
+        let head = read_at(file, at, 16)?;
+        let size = match be32(&head, 0) {
+            Some(0) => len - at,
+            Some(1) => be64(&head, 8).unwrap_or(0),
+            n => n.unwrap_or(0).into(),
+        };
+        if size < 8 {
+            break;
+        }
+        if matches!(head.get(4..8), Some(b"moov" | b"moof")) && !rows_fit(&read_at(file, at + 8, (size - 8).min(MOOV_MAX) as usize)?) {
+            return Ok(false);
+        }
+        at = at.saturating_add(size);
+    }
+    Ok(true)
+}
+
+fn rows_fit(body: &[u8]) -> bool {
+    children(body).all(|(kind, inner)| {
+        // The table has 4 bytes of flags, for `stsz` the size of each sample, then the number.
+        let (count_at, row) = match kind {
+            b"trak" | b"mdia" | b"minf" | b"stbl" | b"traf" => return rows_fit(inner),
+            b"stsz" if be32(inner, 4) != Some(0) => return true,
+            b"stsz" => (8, 4),
+            b"stco" => (4, 4),
+            b"co64" | b"stts" => (4, 8),
+            b"stsc" => (4, 12),
+            _ => return true,
+        };
+        be32(inner, count_at).is_some_and(|rows| u64::from(rows) * row <= (inner.len() - count_at - 4) as u64)
+    })
 }
 
 /// The direct child boxes of a box body.
@@ -261,12 +341,8 @@ enum Mp4Codec {
 /// The codec of the first sound track, with its name when core needs ffmpeg for it. None
 /// when the file has no sound track.
 fn mp4_codec(moov: &[u8]) -> Option<(Mp4Codec, Option<&'static str>)> {
-    let entry = children(moov).filter(|(k, _)| k == b"trak").find_map(|(_, trak)| {
-        let mdia = child(trak, b"mdia")?;
-        (child(mdia, b"hdlr")?.get(8..12)? == b"soun").then_some(())?;
-        // `stsd` has 8 bytes before its first entry.
-        child(child(child(mdia, b"minf")?, b"stbl")?, b"stsd")?.get(8..)
-    })?;
+    // `stsd` has 8 bytes before its first entry.
+    let entry = child(child(child(sound_track(moov)?, b"minf")?, b"stbl")?, b"stsd")?.get(8..)?;
     let needs = match entry.get(4..8)? {
         b"mp4a" => return Some((Mp4Codec::Clear, aac_needs(entry))),
         b".mp3" => None,
@@ -303,32 +379,22 @@ fn aac_needs(entry: &[u8]) -> Option<&'static str> {
 
 // --- Raw AAC (ADTS), which some Android recorders write. ---
 
-fn is_adts(h: &[u8]) -> bool {
-    matches!(h, [0xFF, b, ..] if b & 0xF6 == 0xF0)
-}
-
-const ADTS_RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
-
-/// The file has no length field, so count the frames. Each has 1024 samples per block.
-fn adts(file: &mut File, len: u64) -> Checked<Probe> {
+/// The file has no length field, so count the frames.
+fn raw_aac(file: &mut File) -> Checked<Probe> {
     file.seek(SeekFrom::Start(0))?;
-    let mut reader = std::io::BufReader::with_capacity(1 << 20, &*file);
-    let (mut at, mut samples, mut rate) = (0u64, 0u64, 0u32);
-    let mut head = [0u8; 7];
-    while at + 7 <= len && reader.read_exact(&mut head).is_ok() && is_adts(&head) {
-        rate = ADTS_RATES.get(usize::from(head[2] >> 2 & 0x0F)).copied().unwrap_or(0);
-        let size = (i64::from(head[3] & 3) << 11) | (i64::from(head[4]) << 3) | i64::from(head[5] >> 5);
-        if size < 7 || rate == 0 {
-            break;
-        }
-        samples += 1024 * (u64::from(head[6] & 3) + 1);
-        at += size as u64;
-        reader.seek_relative(size - 7)?;
+    let mut frames = adts::Frames::new(&*file);
+    let mut secs = 0.0;
+    while let Some((head, _)) = frames.next()? {
+        secs += head.samples as f64 / f64::from(head.rate);
     }
-    if samples == 0 || rate == 0 {
+    if secs == 0.0 {
         return Ok(Err(DAMAGED.into()));
     }
-    Ok(Ok(compressed("m4a", None, Some(samples as f64 / f64::from(rate)), None)))
+    // The sum of many small parts, to the millisecond.
+    let secs = (secs * 1000.0).round() / 1000.0;
+    // Bytes that are no frame were sound, as far as anyone can tell.
+    let stated = secs * (1.0 + frames.skipped as f64 / frames.framed as f64);
+    Ok(Ok(compressed("m4a", None, Some(secs), Some(stated), None)))
 }
 
 // --- Ogg: Opus (voice notes of messaging apps) or Vorbis. ---
@@ -340,7 +406,7 @@ fn ogg(file: &mut File, len: u64) -> Checked<Probe> {
     let packet = head.get(start..).unwrap_or_default();
     // Its length and its position in a chained file come out of the decode.
     if packet.starts_with(b"OpusHead") {
-        return Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: true, decode: false, secs: None, recorded_at: None }));
+        return Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: true, decode: false, secs: None, stated: None, recorded_at: None }));
     }
     let (needs_ffmpeg, rate) = if packet.starts_with(b"\x01vorbis") {
         (None, le32(packet, 12).unwrap_or(0))
@@ -353,7 +419,7 @@ fn ogg(file: &mut File, len: u64) -> Checked<Probe> {
     let last = tail.windows(4).rposition(|w| w == b"OggS");
     let samples = last.and_then(|p| Some(u64::from_le_bytes(tail.get(p + 6..p + 14)?.try_into().ok()?)));
     let secs = samples.filter(|n| rate > 0 && *n != u64::MAX).map(|n| n as f64 / f64::from(rate));
-    Ok(Ok(compressed("ogg", needs_ffmpeg, secs, None)))
+    Ok(Ok(compressed("ogg", needs_ffmpeg, secs, secs, None)))
 }
 
 // --- MP3 ---
@@ -376,12 +442,13 @@ fn mp3(file: &mut File, len: u64) -> Checked<Probe> {
         return Ok(Err("does not hold sound that Margin can read. It can be damaged, or another type of file with this name.".into()));
     };
     let body = &bytes[at..(at + frame.size).min(bytes.len())];
-    let secs = match frame.count_in(body) {
+    let counted = frame.count_in(body);
+    let secs = match counted {
         Some(frames) => f64::from(frames) * f64::from(frame.samples) / f64::from(frame.rate),
         // No table of contents: a fixed bit rate, as recorders write.
         None => len.saturating_sub(start + at as u64) as f64 * 8.0 / f64::from(frame.bits),
     };
-    Ok(Ok(compressed("mp3", None, Some(secs), None)))
+    Ok(Ok(compressed("mp3", None, Some(secs), counted.map(|_| secs), None)))
 }
 
 struct Mp3Frame {

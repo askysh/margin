@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod added;
+mod adts;
 mod applespeech;
 mod audio;
 mod audiofile;
@@ -61,6 +62,7 @@ mod syncfolder;
 mod tray;
 mod updater;
 mod voicenote;
+mod wavfile;
 #[cfg(windows)]
 mod win;
 
