@@ -84,10 +84,10 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
 - **Add a recording.** Drop an audio file on the window, or choose *Add a recording* on
-  Home or in the menu of the Record button. Margin takes m4a, mp3, wav, aac and Opus files
-  (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. Apple Lossless needs
-  [ffmpeg](https://ffmpeg.org). Margin copies the file and never changes the original. The
-  meeting has the date of the recording.
+  Home or in the menu of the Record button. Margin takes m4a, mp3, wav, aac, Ogg and Opus
+  files (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. On Windows,
+  Apple Lossless needs [ffmpeg](https://ffmpeg.org). Margin copies the file and never changes
+  the original. The meeting has the date of the recording.
   - A recording under 3 minutes becomes a Note: the words and the action items, with no
     speakers. *More* → *Turn into a meeting* adds the speakers.
   - **Phone recordings** (Settings, off by default) adds each new recording from a folder in
@@ -241,3 +241,5 @@ Report a vulnerability privately through
 ## License
 
 MIT, see [LICENSE](LICENSE). minutes-core is MIT licensed by its authors.
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has the licenses of the other software in
+the app.

@@ -2208,8 +2208,8 @@ decision says what differs from the pull request.
 - `audiofile.rs` reads the header before the copy. A file that cannot work gets a sentence
   with the reason and a way out, not a failed job some minutes later. Opus is the
   exception: Margin reads it itself (below), because voice notes are common.
-- The copy is stored as `.m4a`, `.mp3`, `.wav` or `.ogg`, by its content. Core's retention
-  names these types. Raw AAC is stored as `.m4a`, and players read it by its content.
+- The copy is stored as a WAV (see *Compressed files* below). Only a codec that needs ffmpeg
+  keeps its own type, `.m4a` or `.ogg`, for core to read.
 - The date: the metadata of the file (`mvhd` in m4a, `bext` in WAV), then a date in the file
   name, then the time of the file. The name comes before the time of the file, because a
   download or a sync can change that time. With a day and no time in the name, the date is
@@ -2230,6 +2230,25 @@ decision says what differs from the pull request.
   `keepaudio.rs` adds the other types, and counts from the later of that date and the day
   that the file came to Margin. Without it, a recording of last month would lose its audio
   when its transcript is ready.
+
+**Compressed files** (new fact, measured on a Mac on 2026-12-24)
+- The table above measured core's decoder, not the app. Without ffmpeg, core decodes m4a,
+  mp3, AAC and Vorbis in a worker process. It starts that worker only from a binary that is
+  named `minutes` or `minutes-app`. Margin's binary is `margin`, so on a computer with no
+  ffmpeg each of these files failed: "no Minutes binary was found next to this process".
+- Options: put a second binary with that name in the app, ask upstream and wait, or decode in
+  Margin. Pick: decode in Margin, before the job, as for Opus. Upstream also gets the request
+  (UPSTREAM-PATCHES.md #26).
+- On macOS `decode.rs` uses `afconvert`, which is part of macOS. So Apple Lossless works on a
+  Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
+  channel.
+- Windows, and a file that `afconvert` refuses, use Symphonia. It is in the lock for
+  minutes-core, and it is now a direct dependency. Apple Lossless on Windows still needs
+  ffmpeg, and Margin says so.
+- Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
+  other WAV files. Symphonia keeps the 0.3 s of silence that an AAC encoder adds.
+- When ffmpeg is installed, core uses it to resample each WAV, also the recordings that
+  Margin makes. Not changed.
 
 **Opus voice notes**
 - Options to read them: ship ffmpeg (large, and it has its own license terms), say that the
@@ -2262,10 +2281,9 @@ decision says what differs from the pull request.
   WAV agrees with the decode of libopus (correlation 1.000) and has the length of the
   source to the sample.
 - Costs: a WAV is about 115 MB for each hour, more than the voice note. *Keep audio*
-  deletes it like other WAV files. BSD-3 asks for its copyright text with the program, and
-  Margin does not yet ship a file with the licenses of its libraries.
+  deletes it like other WAV files. BSD-3 asks for its copyright text with the program. The
+  file of third-party notices has it (D114).
 - Ogg Vorbis: core's own decoder reads it, with no ffmpeg. Checked with one file of speech.
-- Apple Lossless still needs ffmpeg. It is another decoder, not part of this one.
 
 **Notes**
 - Pick: an added recording under 3 minutes becomes core's memo type, and the app calls it a
@@ -2300,7 +2318,30 @@ decision says what differs from the pull request.
   Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to
   Google Drive"), both read on 2026-12-24. No official page shows *Share → Drive* on Android,
   so the text says only that many recorders can do it.
+- Tested on a Mac on 2026-12-24 with made speech: `scripts/e2e/add-recording.mjs` to the end,
+  and m4a, mp3, WAV, Ogg Opus and Apple Lossless with no ffmpeg.
 - Not tested: a real phone, a real cloud folder with files that are not downloaded, the drop
-  in the real window, and macOS. The processing itself was not run on the PC where this was
-  written, because that PC has real voices (docs/development.md).
-  `scripts/e2e/add-recording.mjs` runs all of it on a computer that has none.
+  in the real window, and compressed files on Windows.
+
+## Licenses
+
+### D114. One file of third-party notices, made by a script
+- New fact: the app ships code of other people, and its repository had only Margin's own
+  LICENSE. BSD-3 (`ropus`), MIT, Apache-2.0 and others ask that their text goes with the
+  program.
+- Options: `cargo-about`, or a small script on `cargo metadata`. `cargo-about` reads Rust
+  only, and Margin also ships JavaScript, fonts and native files. Pick:
+  `scripts/third-party-notices.mjs`. It writes THIRD-PARTY-NOTICES.md for both systems, and
+  the app has it as a resource. *Settings → About* opens it in a text editor.
+- The script fails for a license outside its list: MIT, MIT-0, Apache-2.0, BSD-2-Clause,
+  BSD-3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0, BSL-1.0, Unicode-3.0, MPL-2.0,
+  CDLA-Permissive-2.0 and OFL-1.1. MPL-2.0 (Symphonia and others) covers its own files only,
+  and Margin changes none of them. A model can also be CC-BY-4.0.
+- Two files of the Windows package are not open source: `DirectML.dll` and the Visual C++
+  runtime. Microsoft lets an application ship them. The script names each one, so a new file
+  with such terms does not pass by itself. DirectML's terms say that the software can collect
+  information and send it to Microsoft. Not measured.
+- `licenses/` holds the texts that no package has. A new version of ONNX Runtime, of NSIS or
+  of the Vulkan loader needs its text there again. The script does not check that.
+- The models are not in the app. Their names, licenses and links are in the file. The
+  speaker embedding model (WeSpeaker, VoxCeleb) is CC BY 4.0.
