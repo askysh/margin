@@ -123,7 +123,7 @@ fn signed_in_elsewhere(connection: &Connection) -> bool {
     if ran_from.is_some_and(|used| real(Path::new(&used)) != real(&own.clone().unwrap_or_else(|| paths::home().join(".claude")))) {
         return true;
     }
-    let file = own.unwrap_or_else(paths::home).join(".claude.json");
+    let file = connections::claude_json(connection.config_dir.as_deref());
     let Some(json) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return false };
     let account = &json["oauthAccount"];
     let email = account["emailAddress"].as_str().is_some_and(|e| !e.eq_ignore_ascii_case(&connection.email));

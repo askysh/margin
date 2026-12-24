@@ -1,0 +1,355 @@
+//! "Connect Claude" (D113) through the real backend (`margin --dev serve`) in a sandbox, with
+//! a stand-in `claude` (tests/fake/claude_mcp.rs) and made-up Claude settings files. Then
+//! the entry that Margin wrote is started as a Claude program would start it.
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const WORK: &str = "maya@example.com";
+const HOME: &str = "maya@example.org";
+
+fn fake_claude() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fake-claude-mcp{}", std::env::consts::EXE_SUFFIX));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/claude_mcp.rs");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+        let ok = Command::new(rustc).args(["--edition", "2021", "-o"]).arg(&out).arg(source).status().expect("run rustc");
+        assert!(ok.success(), "the fake claude does not compile");
+        out
+    })
+}
+
+/// The variables of a sandbox. PATH has the stand-in and the system tools, so a real
+/// `claude` cannot be found.
+fn sandbox_env(command: &mut Command, base: &Path) {
+    let home = base.join("home");
+    for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")) {
+        command.env_remove(name);
+    }
+    command.env("HOME", &home).env("USERPROFILE", &home).env("APPDATA", home.join("AppData/Roaming")).env("LOCALAPPDATA", home.join("AppData/Local"));
+    #[cfg(unix)]
+    command.env("PATH", format!("{}:/usr/bin:/bin", home.join(".local/bin").display()));
+}
+
+struct Sandbox {
+    base: PathBuf,
+    port: u16,
+    server: Child,
+    work: String,
+    personal: String,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+impl Sandbox {
+    /// Work with the work account and Personal with the other one, one meeting each.
+    fn new(name: &str) -> Sandbox {
+        let base = std::env::temp_dir().join(format!("margin-connect-it-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        std::fs::copy(fake_claude(), home.join(".local/bin").join(format!("claude{}", std::env::consts::EXE_SUFFIX))).unwrap();
+        std::fs::create_dir_all(base.join("meetings")).unwrap();
+        for (dir, email) in [(".claude", "default@example.net"), (".claude-work", WORK), (".claude-home", HOME)] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(".claude.json"), "{}").unwrap();
+            std::fs::write(home.join(dir).join("who"), format!("{email}\norg-{email}\n")).unwrap();
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
+        sandbox_env(&mut command, &base);
+        let server = command
+            .args(["--dev", "serve", &port.to_string()])
+            .env("MARGIN_HOME", base.join("margin"))
+            // What a terminal can hand down. Neither must reach claude.
+            .env("ANTHROPIC_API_KEY", "sk-from-the-shell")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "token-from-the-shell")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the bridge");
+        let mut s = Sandbox { base, port, server, work: String::new(), personal: String::new() };
+        let start = Instant::now();
+        while s.try_call("boot", json!({})).is_err() {
+            assert!(start.elapsed() < Duration::from_secs(30), "the bridge did not start");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let mut settings = s.call("boot", json!({}))["settings"].clone();
+        settings["output_dir"] = json!(s.base.join("meetings").display().to_string());
+        s.call("save_settings", json!({ "settings": settings }));
+        s.work = s.folder("Work", ".claude-work");
+        s.personal = s.folder("Personal", ".claude-home");
+        for (at, title) in [("Work/w.md", "Pricing review"), ("Personal/p.md", "Garden plan")] {
+            std::fs::write(s.base.join("meetings").join(at), format!("---\ntitle: {title}\ntype: meeting\ndate: 2026-12-22T10:00:00+00:00\n---\n\n## Notes\n\n- note\n")).unwrap();
+        }
+        s
+    }
+
+    fn try_call(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
+        let mut response = agent
+            .post(&format!("http://127.0.0.1:{}/invoke", self.port))
+            .send(json!({ "cmd": cmd, "args": args }).to_string())
+            .map_err(|e| e.to_string())?;
+        let body: Value = serde_json::from_str(&response.body_mut().read_to_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if body["ok"] == true { Ok(body["value"].clone()) } else { Err(body["error"].as_str().unwrap_or_default().to_string()) }
+    }
+
+    fn call(&self, cmd: &str, args: Value) -> Value {
+        self.try_call(cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"))
+    }
+
+    fn config(&self, name: &str) -> String {
+        self.base.join("home").join(name).display().to_string()
+    }
+
+    fn folder(&self, name: &str, config: &str) -> String {
+        let id = self.call("create_folder", json!({ "name": name, "color": "clay" }))["id"].as_str().unwrap().to_string();
+        self.account(&id, Some(config));
+        id
+    }
+
+    fn account(&self, id: &str, config: Option<&str>) {
+        let account = config.map(|c| json!({ "config_dir": self.config(c) }));
+        self.call("set_folder_claude", json!({ "id": id, "account": account }));
+    }
+
+    fn connect(&self, folder: &str, program: &str) {
+        self.call("connect_claude", json!({ "id": folder, "program": program }));
+    }
+
+    fn link(&self, folder: &str, program: &str) -> Value {
+        self.call("connect_state", json!({ "id": folder }))[program]["link"].clone()
+    }
+
+    fn connections(&self) -> Vec<Value> {
+        let store: Value = serde_json::from_slice(&std::fs::read(self.base.join("margin/folders.json")).unwrap()).unwrap();
+        store["connections"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The `mcp` calls of the stand-in: (config folder, working folder, arguments).
+    fn calls(&self) -> Vec<(String, String, Vec<String>)> {
+        std::fs::read_to_string(self.base.join("home/.local/bin/calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| {
+                let mut f = l.split('\t').map(String::from);
+                let (config, cwd, key) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+                assert_eq!(key, "false", "a key of the shell reached claude");
+                (config, cwd, f.collect())
+            })
+            .collect()
+    }
+
+    /// The entries of a Claude settings file.
+    fn entries(&self, file: &Path) -> Value {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).map_or(Value::Null, |v| v["mcpServers"].clone())
+    }
+
+    fn work_entries(&self) -> Value {
+        self.entries(&self.base.join("home/.claude-work/.claude.json"))
+    }
+
+    fn desktop_file(&self) -> PathBuf {
+        let dir = if cfg!(target_os = "macos") { "home/Library/Application Support/Claude" } else if cfg!(windows) { "home/AppData/Roaming/Claude" } else { "home/.config/Claude" };
+        self.base.join(dir).join("claude_desktop_config.json")
+    }
+
+    /// Start the entry as a Claude program does, and ask for the meetings.
+    fn start(&self, entry: &Value) -> (bool, String) {
+        let mut command = Command::new(entry["command"].as_str().unwrap());
+        sandbox_env(&mut command, &self.base);
+        command.args(entry["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
+        command.envs(entry["env"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())));
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("start the entry");
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "list_meetings", "arguments": {} } });
+        writeln!(child.stdin.take().unwrap(), "{call}").unwrap();
+        let out = child.wait_with_output().unwrap();
+        let answer: Value = serde_json::from_slice(&out.stdout).expect("one message");
+        (answer["result"]["isError"] == true, answer["result"]["content"][0]["text"].as_str().unwrap().to_string())
+    }
+}
+
+#[test]
+fn claude_code_gets_an_entry_for_one_folder_and_loses_it_with_the_account() {
+    let s = Sandbox::new("code");
+    assert_eq!(s.link(&s.work, "code"), Value::Null);
+    let plan = s.call("connect_plan", json!({ "id": s.work, "program": "code" }));
+    assert!(plan["steps"].to_string().contains(WORK) && plan["warning"].is_null(), "{plan}");
+    assert!(plan["steps"].to_string().contains("leaves this computer"), "{plan}");
+    s.connect(&s.work, "code");
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let (config, cwd, args) = &calls[0];
+    assert_eq!(config, &s.config(".claude-work"));
+    assert!(!Path::new(cwd).starts_with(s.base.join("meetings")), "not in the meetings: {cwd}");
+    let id = s.connections()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(args[..5], ["mcp", "add", "--scope", "user", "margin-work"].map(String::from));
+    assert_eq!(args[args.len() - 4..], [env!("CARGO_BIN_EXE_margin"), "--mcp", "--connection", &id].map(String::from));
+    assert_eq!(s.entries(&s.base.join("home/.claude-home/.claude.json")), Value::Null, "the other account has nothing");
+
+    let link = s.link(&s.work, "code");
+    assert!(link["account"].as_str().unwrap().contains(WORK) && link["last_read"].is_null() && link["entry"] == true, "{link}");
+    let entry = s.work_entries()["margin-work"].clone();
+    let (error, text) = s.start(&entry);
+    assert!(!error && text.contains("Pricing review") && !text.contains("Garden"), "{text}");
+    assert!(s.link(&s.work, "code")["last_read"].is_string());
+
+    // Connect again: one connection, a new id, and the old one is dead.
+    s.connect(&s.work, "code");
+    assert_eq!(s.connections().len(), 1);
+    assert_ne!(s.connections()[0]["id"], json!(id));
+    assert!(s.start(&entry).0);
+    let entry = s.work_entries()["margin-work"].clone();
+    assert!(!s.start(&entry).0);
+
+    // The folder gets another account: the entry goes, and an old copy of it gets nothing.
+    s.account(&s.work, Some(".claude-home"));
+    assert_eq!(s.work_entries(), json!({}), "removed from the config folder of the old account");
+    assert!(s.calls().iter().any(|(c, _, a)| c == &s.config(".claude-work") && a[..2] == ["mcp", "remove"].map(String::from)));
+    assert!(s.start(&entry).0);
+    assert_eq!(s.link(&s.work, "code"), Value::Null);
+    assert!(s.connections().is_empty());
+    // And back: nothing opens again by itself.
+    s.account(&s.work, Some(".claude-work"));
+    assert!(s.start(&entry).0);
+
+    // No Claude, Disconnect and Delete folder.
+    for end in ["none", "disconnect", "delete"] {
+        s.account(&s.work, Some(".claude-work"));
+        s.connect(&s.work, "code");
+        let entry = s.work_entries()["margin-work"].clone();
+        match end {
+            "none" => s.account(&s.work, None),
+            "disconnect" => assert_eq!(s.call("disconnect_claude", json!({ "connection": s.connections()[0]["id"] })), Value::Null),
+            _ => drop(s.call("delete_folder", json!({ "id": s.work }))),
+        }
+        assert_eq!(s.work_entries(), json!({}), "{end}");
+        assert!(s.connections().is_empty(), "{end}");
+        assert!(s.start(&entry).0, "{end}");
+    }
+}
+
+#[test]
+fn a_click_that_cannot_work_changes_nothing() {
+    let s = Sandbox::new("refused");
+    let store = s.base.join("margin/folders.json");
+    let connect = |folder: &str| s.try_call("connect_claude", json!({ "id": folder, "program": "code" })).unwrap_err();
+    // Signed in to someone else.
+    std::fs::write(s.base.join("home/.claude-work/who"), "daniel@example.com\norg-other\n").unwrap();
+    assert!(connect(&s.work).contains("daniel@example.com"));
+    std::fs::write(s.base.join("home/.claude-work/who"), format!("{WORK}\norg-{WORK}\n")).unwrap();
+    // Claude Code refuses the entry.
+    std::fs::write(s.base.join("home/.local/bin/fail"), "").unwrap();
+    assert!(connect(&s.work).contains("The config cannot be written."));
+    std::fs::remove_file(s.base.join("home/.local/bin/fail")).unwrap();
+    // No Claude.
+    s.account(&s.personal, None);
+    assert!(connect(&s.personal).contains("No Claude account"));
+    assert!(s.connections().is_empty(), "{:?}", s.connections());
+    assert_eq!(s.work_entries(), Value::Null);
+    assert!(store.is_file());
+}
+
+#[test]
+fn claude_desktop_keeps_every_other_byte_and_a_copy() {
+    let s = Sandbox::new("desktop");
+    let file = s.desktop_file();
+    let plan = s.call("connect_plan", json!({ "id": s.work, "program": "desktop" }));
+    assert!(plan["warning"].as_str().unwrap().contains("cannot see which account"), "{plan}");
+    assert!(plan["steps"].to_string().contains("quit Claude Desktop"), "{plan}");
+
+    // A missing file is made.
+    s.connect(&s.work, "desktop");
+    let entry = s.entries(&file)["margin-work"].clone();
+    let (error, text) = s.start(&entry);
+    assert!(!error && text.contains("Pricing review") && !text.contains("Garden"), "{text}");
+    s.call("disconnect_claude", json!({ "connection": s.connections()[0]["id"] }));
+    assert_eq!(s.entries(&file), json!({}));
+    assert!(s.start(&entry).0);
+
+    let others = "{\n  \"globalShortcut\": \"Alt+Space\",\n  \"mcpServers\": {\n    \"margin-work\": {\"command\": \"mine\", \"args\": [ 1.50 ]}\n  },\n  \"preferences\": {\"a\" :null}\n}\n";
+    std::fs::write(&file, others).unwrap();
+    s.connect(&s.work, "desktop");
+    assert_eq!(std::fs::read_to_string(file.with_file_name("claude_desktop_config.json.margin-backup")).unwrap(), others);
+    let added = std::fs::read_to_string(&file).unwrap();
+    let id = s.connections()[0]["id"].as_str().unwrap().to_string();
+    let name = s.connections()[0]["entry"].as_str().unwrap().to_string();
+    assert_eq!(name, format!("margin-work-{}", &id[..4]), "the name was taken");
+    assert!(added.contains("\"margin-work\": {\"command\": \"mine\", \"args\": [ 1.50 ]}"), "{added}");
+    s.call("disconnect_claude", json!({ "connection": id }));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), others);
+
+    // A broken file is not written over.
+    for broken in ["{ \"mcpServers\": ", "[]", "// mine\n{}\n"] {
+        std::fs::write(&file, broken).unwrap();
+        let error = s.try_call("connect_claude", json!({ "id": s.work, "program": "desktop" })).unwrap_err();
+        assert!(error.contains("claude_desktop_config.json"), "{error}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        assert!(s.connections().is_empty());
+    }
+    // A config that is a link stays a link.
+    #[cfg(unix)]
+    {
+        let kept = s.base.join("dotfiles.json");
+        std::fs::write(&kept, "{}").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&kept, &file).unwrap();
+        s.connect(&s.work, "desktop");
+        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+        assert!(std::fs::read_to_string(&kept).unwrap().contains("margin-work"));
+    }
+    // The stand-in was never asked to change anything for Claude Desktop.
+    assert!(s.calls().is_empty());
+}
+
+#[test]
+fn the_old_minutes_entry_is_named_and_goes_only_when_asked() {
+    let s = Sandbox::new("old");
+    let home = s.base.join("home");
+    let project = s.base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // As `claude mcp add` would have left them.
+    std::fs::write(home.join(".claude-work/servers"), format!("user\tminutes\tnpx\t-y\tminutes-mcp\nuser\tother\tx\nlocal:{}\tnotes\tnpx\tminutes-mcp\n", project.canonicalize().unwrap().display())).unwrap();
+    std::fs::write(
+        home.join(".claude-work/.claude.json"),
+        json!({ "mcpServers": { "minutes": { "command": "npx", "args": ["-y", "minutes-mcp"] }, "other": { "command": "x", "args": [] } },
+                "projects": { project.canonicalize().unwrap().to_str().unwrap(): { "mcpServers": { "notes": { "command": "npx", "args": ["minutes-mcp"] } } } } })
+        .to_string(),
+    )
+    .unwrap();
+    let file = s.desktop_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let desktop = "{\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"},\n    \"minutes\": {\"command\": \"npx\"}\n  }\n}\n";
+    std::fs::write(&file, desktop).unwrap();
+    s.connect(&s.work, "desktop");
+
+    let listed = s.call("old_claude_entries", json!({}));
+    let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|e| e["label"].as_str().unwrap()).collect();
+    assert_eq!(labels.len(), 3, "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("Claude Desktop")) && labels.iter().any(|l| l.contains("project")), "{labels:?}");
+    assert!(s.calls().is_empty() && std::fs::read_to_string(&file).unwrap().contains("\"minutes\""), "a look removes nothing");
+
+    assert!(s.try_call("remove_old_claude_entry", json!({ "key": r#"{"program":"code","config_dir":null,"project":null,"name":"other"}"# })).is_err(), "only a listed one");
+    for entry in listed.as_array().unwrap() {
+        s.call("remove_old_claude_entry", json!({ "key": entry["key"] }));
+    }
+    assert_eq!(s.call("old_claude_entries", json!({})), json!([]));
+    assert_eq!(s.work_entries(), json!({ "other": { "command": "x", "args": [], "env": {} } }));
+    let kept = s.entries(&file);
+    assert_eq!(kept["other"], json!({ "command": "x" }));
+    assert!(kept["margin-work"].is_object() && kept["minutes"].is_null(), "{kept}");
+}

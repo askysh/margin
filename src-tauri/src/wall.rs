@@ -145,7 +145,7 @@ fn steers_claude(name: &str) -> bool {
     (name.starts_with("ANTHROPIC") || name.starts_with("CLAUDE")) && name != "CLAUDE_CODE_GIT_BASH_PATH"
 }
 
-fn use_account(command: &mut Command, config_dir: Option<&str>) {
+pub(crate) fn use_account(command: &mut Command, config_dir: Option<&str>) {
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_none_or(steers_claude) {
             command.env_remove(&name);
@@ -244,7 +244,7 @@ fn read_status(json: &str, config_dir: Option<&str>) -> Who {
     }
 }
 
-fn label(email: &str, org: Option<&str>) -> String {
+pub(crate) fn label(email: &str, org: Option<&str>) -> String {
     org.filter(|o| !o.contains(email)).map_or_else(|| email.to_string(), |o| format!("{email} ({o})"))
 }
 
@@ -502,8 +502,9 @@ mod tests {
             }
         }
         found.sort();
-        // chat.rs: the question, and the short `--help` and `auth status`.
-        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
+        // chat.rs: the question, and the short `--help` and `auth status`. connect.rs: only
+        // `claude mcp add` and `claude mcp remove`, which send nothing to a model.
+        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "connect.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
     }
 
     #[test]

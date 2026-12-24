@@ -84,6 +84,12 @@ pub fn remove(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The settings file of Claude Code for a config folder. `None` is the CLI's own default,
+/// which keeps the file beside `~/.claude`, not in it.
+pub fn claude_json(config_dir: Option<&str>) -> PathBuf {
+    config_dir.map_or_else(paths::home, PathBuf::from).join(".claude.json")
+}
+
 pub fn reads_dir() -> PathBuf {
     paths::app_root().join("mcp-reads")
 }

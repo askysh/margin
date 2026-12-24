@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{chat, claude_job, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
+use crate::{chat, claude_job, connect, connections, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -569,23 +569,6 @@ pub mod ops {
         Ok(report)
     }
 
-    /// With folders, the snippet is for one folder: the whole meetings folder would give one
-    /// Claude account every meeting (D107).
-    pub fn mcp_snippet(folder: Option<String>) -> Res<String> {
-        let store = folders::load();
-        let root = corecfg::load().output_dir;
-        let dir = match folder {
-            Some(id) => store.dir(&root, &folders::Place::Folder(id))?,
-            None if store.started => return Ok(String::new()),
-            None => root,
-        };
-        let dir = dir.display().to_string();
-        Ok(serde_json::to_string_pretty(&serde_json::json!({
-            "mcpServers": { "minutes": { "command": "npx", "args": ["-y", "minutes-mcp"], "env": { "MEETINGS_DIR": dir } } }
-        }))
-        .unwrap_or_default())
-    }
-
     /// The meeting as it is now, for the chat commands: its key comes from its path.
     fn current(meeting: Option<String>) -> Option<String> {
         meeting.map(|p| moves::follow(Path::new(&p)).display().to_string())
@@ -641,13 +624,44 @@ pub mod ops {
         folders::set_rules(&id, &rules)
     }
 
-    /// `account` null is "No Claude".
+    /// `account` null is "No Claude". Another account ends the folder's Claude connections.
     pub fn set_folder_claude(id: String, account: Option<wall::Pick>) -> Res<()> {
-        wall::choose(&id, account)
+        let connections = connect::connections_of(&id);
+        wall::choose(&id, account)?;
+        connect::remove_dead(&connections);
+        Ok(())
     }
 
     pub fn delete_folder(id: String) -> Res<moves::Report> {
-        moves::delete_folder(&id)
+        let connections = connect::connections_of(&id);
+        let report = moves::delete_folder(&id)?;
+        connect::remove_dead(&connections);
+        Ok(report)
+    }
+
+    pub fn connect_state(id: String) -> Res<connect::State> {
+        connect::state(&id)
+    }
+
+    pub fn connect_plan(id: String, program: connections::Program) -> Res<connect::Plan> {
+        connect::plan(&id, program)
+    }
+
+    pub fn connect_claude(id: String, program: connections::Program) -> Res<()> {
+        connect::connect(&id, program)
+    }
+
+    /// The answer is a note when the entry stays behind.
+    pub fn disconnect_claude(connection: String) -> Res<Option<String>> {
+        connect::disconnect(&connection)
+    }
+
+    pub fn old_claude_entries() -> Res<Vec<connect::OldEntry>> {
+        Ok(connect::old_entries())
+    }
+
+    pub fn remove_old_claude_entry(key: String) -> Res<()> {
+        connect::remove_old(&key)
     }
 
     /// `to` is a folder's id, "hidden", "" for Not sorted, or "back" for Unhide.
@@ -755,7 +769,6 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "forget_voice" => out(ops::forget_voice(arg(a, "slug")?)),
         "reset_preview" => out(ops::reset_preview()),
         "reset_app" => out(ops::reset_app(arg(a, "options")?)),
-        "mcp_snippet" => out(ops::mcp_snippet(arg(a, "folder")?)),
         "chat_status" => out(ops::chat_status(arg(a, "meeting")?, arg(a, "folder")?)),
         "chat_thread" => out(ops::chat_thread(arg(a, "meeting")?, arg(a, "folder")?)),
         "chat_send" => out(ops::chat_send(arg(a, "meeting")?, arg(a, "folder")?, arg(a, "text")?)),
@@ -767,6 +780,12 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "set_folder_color" => out(ops::set_folder_color(arg(a, "id")?, arg(a, "color")?)),
         "set_folder_rules" => out(ops::set_folder_rules(arg(a, "id")?, arg(a, "rules")?)),
         "set_folder_claude" => out(ops::set_folder_claude(arg(a, "id")?, arg(a, "account")?)),
+        "connect_state" => out(ops::connect_state(arg(a, "id")?)),
+        "connect_plan" => out(ops::connect_plan(arg(a, "id")?, arg(a, "program")?)),
+        "connect_claude" => out(ops::connect_claude(arg(a, "id")?, arg(a, "program")?)),
+        "disconnect_claude" => out(ops::disconnect_claude(arg(a, "connection")?)),
+        "old_claude_entries" => out(ops::old_claude_entries()),
+        "remove_old_claude_entry" => out(ops::remove_old_claude_entry(arg(a, "key")?)),
         "delete_folder" => out(ops::delete_folder(arg(a, "id")?)),
         "move_meetings" => out(ops::move_meetings(arg(a, "paths")?, arg(a, "to")?)),
         "undo_moves" => out(ops::undo_moves(arg(a, "moved")?)),
@@ -852,7 +871,6 @@ pub mod tauri_cmds {
     cmd!(forget_voice(slug: String) -> ());
     cmd!(reset_preview() -> reset::ResetPreview);
     cmd!(reset_app(options: reset::ResetOptions) -> reset::ResetReport);
-    cmd!(mcp_snippet(folder: Option<String>) -> String);
     cmd!(chat_status(meeting: Option<String>, folder: Option<String>) -> chat::Readiness);
     cmd!(chat_thread(meeting: Option<String>, folder: Option<String>) -> chat::Thread);
     cmd!(chat_send(meeting: Option<String>, folder: Option<String>, text: String) -> chat::Thread);
@@ -864,6 +882,12 @@ pub mod tauri_cmds {
     cmd!(set_folder_color(id: String, color: String) -> ());
     cmd!(set_folder_rules(id: String, rules: Vec<String>) -> ());
     cmd!(set_folder_claude(id: String, account: Option<wall::Pick>) -> ());
+    cmd!(connect_state(id: String) -> crate::connect::State);
+    cmd!(connect_plan(id: String, program: crate::connections::Program) -> crate::connect::Plan);
+    cmd!(connect_claude(id: String, program: crate::connections::Program) -> ());
+    cmd!(disconnect_claude(connection: String) -> Option<String>);
+    cmd!(old_claude_entries() -> Vec<crate::connect::OldEntry>);
+    cmd!(remove_old_claude_entry(key: String) -> ());
     cmd!(delete_folder(id: String) -> moves::Report);
     cmd!(move_meetings(paths: Vec<String>, to: String) -> moves::Report);
     cmd!(undo_moves(moved: Vec<moves::Moved>) -> moves::Report);

@@ -228,7 +228,7 @@ fn meetings(n: usize) -> String {
 
 /// Titles and names come from files. One of them must not start a line of its own.
 fn one_line(text: &str) -> String {
-    text.split(|c: char| c.is_control()).collect::<Vec<_>>().join(" ").trim().to_string()
+    text.split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')).collect::<Vec<_>>().join(" ").trim().to_string()
 }
 
 fn when(m: &MeetingSummary) -> String {
@@ -372,6 +372,6 @@ mod tests {
 
     #[test]
     fn a_title_stays_on_its_line() {
-        assert_eq!(one_line("a\nid: other\r\nb\u{2028}"), "a id: other  b\u{2028}");
+        assert_eq!(one_line("a\nid: other\r\nb\u{2028}c"), "a id: other  b c");
     }
 }

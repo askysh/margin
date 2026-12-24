@@ -17,6 +17,7 @@ mod chip;
 mod chip;
 mod claude_job;
 mod commands;
+mod connect;
 mod connections;
 mod corecfg;
 #[cfg(test)]
@@ -29,6 +30,7 @@ mod folders;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;
+mod jsonedit;
 mod library;
 mod logs;
 mod mcp;
@@ -242,7 +244,6 @@ fn main() {
             commands::tauri_cmds::forget_voice,
             commands::tauri_cmds::reset_preview,
             commands::tauri_cmds::reset_app,
-            commands::tauri_cmds::mcp_snippet,
             commands::tauri_cmds::chat_status,
             commands::tauri_cmds::chat_thread,
             commands::tauri_cmds::chat_send,
@@ -254,6 +255,12 @@ fn main() {
             commands::tauri_cmds::set_folder_color,
             commands::tauri_cmds::set_folder_rules,
             commands::tauri_cmds::set_folder_claude,
+            commands::tauri_cmds::connect_state,
+            commands::tauri_cmds::connect_plan,
+            commands::tauri_cmds::connect_claude,
+            commands::tauri_cmds::disconnect_claude,
+            commands::tauri_cmds::old_claude_entries,
+            commands::tauri_cmds::remove_old_claude_entry,
             commands::tauri_cmds::delete_folder,
             commands::tauri_cmds::move_meetings,
             commands::tauri_cmds::undo_moves,
