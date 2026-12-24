@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{chat, claude_job, connect, connections, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
+use crate::{calendar, chat, claude_job, connect, connections, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -37,19 +37,7 @@ pub mod ops {
         })
     }
 
-    /// The QA bridge and the developer CLI save here. They have no app to ask with, so
-    /// turning on the calendar is refused (calendar_access.rs).
     pub fn save_settings(settings: corecfg::AppSettings) -> Res<corecfg::AppSettings> {
-        save_settings_with(settings, &crate::calendar_access::refuse_in_bridge)
-    }
-
-    /// `ask` raises the Calendars prompt. It runs before anything is saved, and without
-    /// the save lock, because it can wait up to 2 minutes for an answer.
-    pub fn save_settings_with(
-        settings: corecfg::AppSettings,
-        ask: &dyn Fn() -> Res<crate::calendar_access::Access>,
-    ) -> Res<corecfg::AppSettings> {
-        crate::calendar_access::gate(settings.calendar, corecfg::load().calendar.enabled, ask)?;
         static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one_at_a_time = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let first_save = !corecfg::exists();
@@ -240,10 +228,15 @@ pub mod ops {
     }
 
     pub fn start_recording(kind: Kind, title: Option<String>) -> Res<RecorderView> {
+        start_recording_of(kind, title, None)
+    }
+
+    /// `offer` is the calendar event that the person clicked (calendar_watch.rs).
+    pub fn start_recording_of(kind: Kind, title: Option<String>, offer: Option<crate::calendar::Event>) -> Res<RecorderView> {
         if !models::ready_to_record(&corecfg::load()) {
             return Err("The speech models aren't downloaded yet. Open Settings → Transcription.".into());
         }
-        let view = recorder().start(kind, title)?;
+        let view = recorder().start(kind, title, offer)?;
         // However the recording started, the window makes room for the call (D53).
         if prefs::load().recording_chip() {
             crate::events::emit(crate::events::SHRINK_TO_CHIP, ());
@@ -251,10 +244,85 @@ pub mod ops {
         Ok(view)
     }
 
-    /// Start notes for a calendar offer: a call under the event's title, and its call
-    /// link when that is an `https://` link (calendar_watch.rs).
+    /// Record for a calendar offer: a call under the event's title, and its call link when
+    /// that is an `https://` link (calendar_watch.rs).
     pub fn start_calendar_notes(offer: crate::events::CalendarOffer) -> Res<RecorderView> {
         crate::calendar_watch::start_notes(&offer)
+    }
+
+    pub fn calendar_state() -> Res<calendar::settings::View> {
+        Ok(calendar::settings::view())
+    }
+
+    /// Settings opened: ask every provider now.
+    pub fn refresh_calendars() -> Res<calendar::settings::View> {
+        Ok(calendar::settings::refresh())
+    }
+
+    pub fn set_calendar_on(on: bool) -> Res<calendar::settings::View> {
+        calendar::settings::set_on(on)
+    }
+
+    /// The QA bridge and the developer CLI have no app to ask with, so they are refused.
+    pub fn set_system_calendars(on: bool) -> Res<calendar::settings::View> {
+        calendar::settings::set_system(on, &crate::calendar_access::refuse_in_bridge)
+    }
+
+    pub fn add_calendar_link(link: String, name: String) -> Res<calendar::settings::View> {
+        calendar::settings::add_link(calendar::net::Wire::of_the_app(), &link, &name)
+    }
+
+    pub fn replace_calendar_link(id: String, link: String) -> Res<calendar::settings::View> {
+        calendar::settings::replace_link(calendar::net::Wire::of_the_app(), &id, &link)
+    }
+
+    pub fn remove_calendar_source(id: String) -> Res<calendar::settings::View> {
+        calendar::settings::remove(&id)
+    }
+
+    /// Google's page of the apps that can read an account.
+    pub fn open_google_connections() -> Res<()> {
+        crate::calendar_watch::open_url(calendar::google::CONNECTIONS);
+        Ok(())
+    }
+
+    /// The user says which meeting the recording is. The answer is the title now.
+    pub fn pick_live_meeting(id: String) -> Res<Option<String>> {
+        recorder().pick_meeting(&id)
+    }
+
+    pub fn dismiss_live_question() -> Res<()> {
+        recorder().dismiss_question();
+        Ok(())
+    }
+
+    /// "Is this Weekly review?", for a finished meeting that started by hand.
+    pub fn meeting_question(path: String) -> Res<Option<calendar::suggest::Question>> {
+        Ok(calendar::suggest::about(Path::new(&path)))
+    }
+
+    /// Yes. `folder` is the id of the folder that the window showed.
+    pub fn answer_question(path: String, id: String, folder: Option<String>) -> Res<()> {
+        calendar::suggest::answer(Path::new(&path), &id, folder.as_deref())
+    }
+
+    pub fn dismiss_question(path: String) -> Res<()> {
+        calendar::suggest::dismiss(Path::new(&path));
+        Ok(())
+    }
+
+    /// Waits until the person is done in the browser. `again` is the id of a source.
+    pub fn google_sign_in(again: Option<String>) -> Res<calendar::settings::View> {
+        calendar::settings::sign_in(again.as_deref(), crate::calendar_watch::open_url)
+    }
+
+    pub fn cancel_sign_in() -> Res<()> {
+        calendar::google::cancel();
+        Ok(())
+    }
+
+    pub fn set_calendar(source: String, calendar: String, on: bool, folder: calendar::sources::Choice) -> Res<calendar::settings::View> {
+        crate::calendar::settings::set_calendar(&source, &calendar, on, folder)
     }
 
     /// The live view's control: hide the window, so only the chip shows.
@@ -339,6 +407,7 @@ pub mod ops {
     /// works. The job watcher sees the changed record and pushes the `jobs` event.
     pub fn dismiss_job(id: String) -> Res<()> {
         minutes_core::jobs::dismiss_job_notice(&id).map_err(|e| e.to_string())?;
+        calendar::suggest::forget(&id);
         Ok(())
     }
 
@@ -435,7 +504,9 @@ pub mod ops {
     pub fn set_meeting_title(path: String, title: String) -> Res<()> {
         moves::at_current(Path::new(&path), |p| {
             processing::ensure_not_processing(p)?;
-            library::set_title(p, &title)
+            library::set_title(p, &title)?;
+            calendar::suggest::named(p);
+            Ok(())
         })?;
         crate::events::refresh_tray();
         Ok(())
@@ -776,8 +847,25 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "summary_backends" => out(ops::summary_backends()),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
-        // The bridge has no calendar, and it never opens a link in a browser.
-        "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
+        // The bridge never opens a link in a browser.
+        "start_calendar_notes" => out(crate::calendar_watch::start_notes_with(&arg(a, "offer")?, |_| {})),
+        "calendar_state" => out(ops::calendar_state()),
+        "refresh_calendars" => out(ops::refresh_calendars()),
+        "set_calendar_on" => out(ops::set_calendar_on(arg(a, "on")?)),
+        "set_system_calendars" => out(ops::set_system_calendars(arg(a, "on")?)),
+        "add_calendar_link" => out(ops::add_calendar_link(arg(a, "link")?, arg(a, "name")?)),
+        "replace_calendar_link" => out(ops::replace_calendar_link(arg(a, "id")?, arg(a, "link")?)),
+        "open_google_connections" => out(Ok::<_, String>(crate::events::emit("open-url", calendar::google::CONNECTIONS))),
+        "pick_live_meeting" => out(ops::pick_live_meeting(arg(a, "id")?)),
+        "dismiss_live_question" => out(ops::dismiss_live_question()),
+        "meeting_question" => out(ops::meeting_question(arg(a, "path")?)),
+        "answer_question" => out(ops::answer_question(arg(a, "path")?, arg(a, "id")?, arg(a, "folder")?)),
+        "dismiss_question" => out(ops::dismiss_question(arg(a, "path")?)),
+        "remove_calendar_source" => out(ops::remove_calendar_source(arg(a, "id")?)),
+        // The bridge opens no browser. The test does what the person does, at a stand-in.
+        "google_sign_in" => out(calendar::settings::sign_in(arg::<Option<String>>(a, "again")?.as_deref(), |url| crate::events::emit("open-url", url))),
+        "cancel_sign_in" => out(ops::cancel_sign_in()),
+        "set_calendar" => out(ops::set_calendar(arg(a, "source")?, arg(a, "calendar")?, arg(a, "on")?, arg(a, "folder")?)),
         "recorder_view" => out(ops::recorder_view()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
@@ -864,18 +952,34 @@ pub mod tauri_cmds {
     }
 
     cmd!(boot() -> ops::Boot);
-    /// Turning on the calendar asks macOS for access first. The prompt must follow the
-    /// click, so the window comes forward, and the wait runs here on the blocking pool.
+    cmd!(save_settings(settings: corecfg::AppSettings) -> corecfg::AppSettings);
+    /// Turning on the calendars of the Mac asks macOS for access first. The prompt must follow
+    /// the click, so the window comes forward, and the wait runs here on the blocking pool.
     #[tauri::command]
-    pub async fn save_settings(app: tauri::AppHandle, settings: corecfg::AppSettings) -> Res<corecfg::AppSettings> {
+    pub async fn set_system_calendars(app: tauri::AppHandle, on: bool) -> Res<calendar::settings::View> {
         blocking(move || {
-            ops::save_settings_with(settings, &|| {
+            calendar::settings::set_system(on, &|| {
                 crate::tray::show_main(&app);
                 Ok(crate::calendar_access::request(&app))
             })
         })
         .await
     }
+    cmd!(calendar_state() -> calendar::settings::View);
+    cmd!(refresh_calendars() -> calendar::settings::View);
+    cmd!(set_calendar_on(on: bool) -> calendar::settings::View);
+    cmd!(add_calendar_link(link: String, name: String) -> calendar::settings::View);
+    cmd!(replace_calendar_link(id: String, link: String) -> calendar::settings::View);
+    cmd!(remove_calendar_source(id: String) -> calendar::settings::View);
+    cmd!(open_google_connections() -> ());
+    cmd!(pick_live_meeting(id: String) -> Option<String>);
+    cmd!(dismiss_live_question() -> ());
+    cmd!(meeting_question(path: String) -> Option<calendar::suggest::Question>);
+    cmd!(answer_question(path: String, id: String, folder: Option<String>) -> ());
+    cmd!(dismiss_question(path: String) -> ());
+    cmd!(google_sign_in(again: Option<String>) -> calendar::settings::View);
+    cmd!(cancel_sign_in() -> ());
+    cmd!(set_calendar(source: String, calendar: String, on: bool, folder: crate::calendar::sources::Choice) -> crate::calendar::settings::View);
     cmd!(settings_options() -> ops::SettingsOptions);
     cmd!(save_app_prefs(prefs: prefs::AppPrefs) -> prefs::AppPrefs);
     cmd!(folder_choices() -> ops::FolderChoices);

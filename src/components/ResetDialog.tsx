@@ -24,6 +24,8 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
     try {
       const r = await api.reset({ delete_meetings: deleteMeetings, delete_models: deleteModels, forget_voices: forgetVoices });
       notify(r.meetings_trashed ? `Margin was reset. ${r.meetings_trashed} meetings moved to the Trash.` : "Margin was reset. Your meetings are untouched.");
+      // The reset is done, but the Keychain kept something. This says what to do.
+      if (r.calendars_left) notify(r.calendars_left, "error");
       onDone();
     } catch (e) {
       notify(errorText(e), "error");

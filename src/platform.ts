@@ -19,11 +19,6 @@ export const ENTER_KEY = isWindows ? "Enter" : "Return";
 /** The global shortcut, as shortcut.rs registers it. */
 export const GLOBAL_SHORTCUT = isWindows ? "Ctrl+Alt+Shift+R" : "⌃⌥⌘R";
 
-/** Start notes from my calendar reads the macOS calendar. Windows has no such switch yet. */
-export const hasCalendar = !isWindows;
-export const CALENDAR_TITLE = "Start notes from my calendar";
-export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
-
 /** Suggest recording when a call starts looks for open call apps. Zoom and Teams stay open
  * all day on Windows, so a list of open apps does not say that a call started (D104). */
 export const hasCallSuggestions = !isWindows;

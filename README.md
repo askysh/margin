@@ -132,18 +132,20 @@ meetings in the room too. It has no calendar, no recording chip and no call sugg
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
   app. A banner offers to record when a call app such as Zoom starts.
-- **Notes from your calendar (macOS).** Off until you switch on *Start notes from my
-  calendar* in Settings → Recording, or in the last step of setup. macOS then asks to read
-  your calendar. When an event with a call link or two or more attendees starts, a banner
-  (and a notification, when the window is not in front) offers *Start notes*. It opens the
-  call link when the link is an `https://` link, and records the call under the event's
-  title. Nothing records until you click it.
+- **Your calendars.** Off until you switch on *Start notes from my calendar* in Settings →
+  Calendar, or add a calendar in setup. Add a Google account, private links from Google, Outlook
+  and others, and on a Mac the calendars of the Mac. When a call or a meeting with two or more
+  people starts, a banner (and a notification, when the window is not in front) names it and
+  offers *Record call*. The recording gets the title and the people, and it can go to the
+  folder of its calendar. When you start a recording yourself, Margin asks "Is this…?" and one
+  click does the same. Nothing records, and nothing is sorted, until you click.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin
     from screen sharing, open at login.
-  - **Recording:** the microphone, stop after silence, call suggestions, starting notes
-    from your calendar, the global shortcut, sounds and the recording chip.
+  - **Recording:** the microphone, stop after silence, call suggestions, the
+    global shortcut, sounds and the recording chip.
+  - **Calendar:** your calendars, their state, and the folder for the meetings of each.
   - **Phone recordings:** the folder that your phone saves recordings to.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
@@ -197,12 +199,10 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
   the meetings folder only, or for one folder when you use folders. It cannot write files or
   run commands.
-- **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
-  switch it on. While it is on and nothing records, Margin reads the title, time,
-  attendees, call link and calendar name of the events that start soon, every 30 seconds.
-  It also reads them at the first rolling piece of a recording, or when it processes a
-  meeting that has no pieces. It uses them to offer to start notes, to name the meeting and
-  to help the transcript spell names. They stay on your Mac.
+- **Your calendars.** Off by default. Margin asks each provider directly, every 5 minutes,
+  and keeps the next 7 days on your computer. Links and keys are only in the Keychain or the
+  Windows Credential Manager. The titles and names of a meeting that you record are part of the
+  meeting. [PRIVACY.md](PRIVACY.md) says what Margin reads and how to remove it.
 
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which

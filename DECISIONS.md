@@ -1794,6 +1794,8 @@ come after D102, in their own section. The other numbers stay reserved for pull 
 ## The wait after Stop (0.0.13)
 
 ### D105. The calendar is read once for each recording, and the job gets that event
+- **Changed by D118:** the hints come from a copy of core's rule, compared with core by a test, and
+  not from a replay through the helper. The one read is at Start.
 - New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
   large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
   again. The median processing time was 1885 s, against 219 s when core took the pieces. The
@@ -1879,6 +1881,8 @@ ported the feature by hand onto the code of 0.0.12, not with a merge. The first 
 decision says what differs from the pull request.
 
 ### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- **Changed by D118:** the switch is in Settings → Calendar, on both systems, with links and
+  accounts beside the calendars of the Mac. The offer says *Record call*.
 - **Changed by D105:** Margin looks up the event once and gives it to the job. A calendar that
   changes no longer makes core refuse the pieces.
 - Ported from pull request 25. Differs:
@@ -2352,17 +2356,18 @@ decision says what differs from the pull request.
   now does this only when the user chose Claude for summaries and has no folders.
 - **Rules.** A folder can list domains and addresses. When a meeting is ready, Margin looks
   at the people invited to its calendar event. One folder matches: the meeting goes there.
+  **Changed by D118 on 25 December 2026:** this happens only after a click. You start the
+  recording from Margin's message, or you say yes to "Is this…?". A recording that you start
+  yourself stays in *Not sorted*. The reason is in D118.
   None or two match: *Not sorted*. A second event at the same time that belongs to another
   folder also gives *Not sorted*, because core picks between two events by time alone.
   Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
-- **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
-  - The rule uses that event: the title and the start in the job record. Two events can have
-    one title. So only an event that starts within a minute of the one in the record counts.
-  - Core takes an event up to 2 hours away. For a folder, that is too far. The event must be
-    on when the recording starts, or start in the next 10 minutes.
-  - When the event is gone, or has another title at the end, no event matches. The meeting
-    goes to *Not sorted*. An invited person who is added during the meeting counts for the
-    rule, and is not in the file.
+- **The event of a meeting.** The third review found an event that took the place of one that was
+  gone, and an event long after the start. D118 then ended the search for the event of a new
+  meeting: the click names it.
+  - *Sort them now* still finds the event of an old meeting in the calendar. It is the event with
+    the title in the file and the nearest start. It must be on when the recording starts, or start
+    in the next 10 minutes. When it is gone, or has another title, the meeting stays.
   - The job record keeps the title and the people of the event, also after a move. It is in
     Margin's own folder, and no run of `claude` can read that. So Margin refuses a folder that
     holds its own files. Before, a meetings folder above that place made this possible.
@@ -2909,6 +2914,155 @@ decision says what differs from the pull request.
   same words. Until the mark is in the file, Claude does not get the meeting, and Ask refuses
   the folder where it is. When the mark cannot be written, the meeting stays in *Not sorted*
   with no summary.
+
+## Calendars (0.0.13)
+
+### D118. Calendars from any provider, on both systems, and a calendar can choose the folder
+- New facts: the owner wants the offer to record on Windows too, where Margin had no calendar.
+  The owner uses several calendars, accounts and providers at the same time. D67 read only the
+  calendars of the Mac, through core.
+- **A source** (`src-tauri/src/calendar/`) is one place with calendars: the calendars of this Mac,
+  a private calendar link, or a Google account. Each source gives the same thing, a list of
+  events. The offer, the title and the folder do not know where an event comes from. Microsoft
+  sign-in comes later as one more kind.
+- **How to read a calendar.** Options: (a) private links (ICS), (b) sign-in with each provider,
+  (c) CalDAV, (d) a server of the publisher in between.
+  - Pick: **(a) and (b)**. A link works with every provider and needs no permission from
+    Google. A sign-in is easier, says who declined, and works in some companies that switch links
+    off. (c) needs an app password at most providers. (d) breaks the rule that the
+    publisher never sees user data.
+- **The switch** *Start notes from my calendar* moved to its own page, Settings → Calendar. While
+  it is off, Margin asks nobody and keeps no events. The switch no longer asks macOS. Adding the
+  calendars of the Mac asks. A user who had the switch on keeps those calendars.
+- **Secrets.** A link and the refresh key of an account are only in the Keychain or the Credential
+  Manager. `keyring` 4 tells an app to use `keyring-core` with the store of each system, so
+  Margin does that. The `keyring` crate itself adds a D-Bus client to `Cargo.lock`.
+  - The type `Secret` cannot print itself and cannot become JSON. No error of the network or of
+    the store goes to a log, because it can hold the secret. The HTTP library never writes to the
+    log, whatever `MARGIN_LOG` says.
+  - A feed can name its own address in a title or a UID. Margin blanks each text that holds a
+    secret part of the link before it saves an event.
+  - On Windows an entry is for this PC only. The default would copy it to the other PCs of a
+    company account.
+  - A sandbox, the developer CLI and the tests keep secrets in memory.
+- **Requests** (`net.rs`). Only `https` and only public addresses, checked for the first address,
+  for each of at most 3 redirects, and for the address that the name leads to. That last check
+  uses the same addresses as the connection. No proxy, 40 s and 25 MB for a feed.
+  - Every 5 minutes, after a wake and when Settings opens. After an error 10, 20, 40 and 60
+    minutes. A provider that asks for fewer requests decides itself, and Settings does not bring
+    that forward.
+  - One wrong answer is no news: the notification for a link comes after the second. An account
+    that ended says so at once. Each comes once, also over a restart.
+- **The cache** has yesterday and the next 7 days, in `state/calendars/`. A file is read again on a
+  new day, because the 7 days moved. It is private to the user (mode 0600).
+- **ICS** (`ics.rs`). `calcard` 0.3.14 reads the properties, the time zones with their Windows
+  names, and the repeat rules. Two things are Margin's own, because `calcard` gives wrong days
+  for real feeds: it compares UNTIL (UTC) with a local time, so a zone east of London loses the
+  last day, and it finds an exception by SEQUENCE and not by UID. So Margin expands each rule in
+  local time and applies EXDATE, RECURRENCE-ID and RDATE itself. `rrule` was not needed.
+  - The file is cut in events before the parser sees it. An old event costs nothing, and a broken
+    one hides no other. Each event is read behind a panic guard, with limits.
+  - A rule for each minute or second is ignored. A meeting does not repeat like that.
+- **Google sign-in** (`google.rs`) follows Google's page for desktop apps: the browser of the
+  system, `127.0.0.1` with a free port, PKCE with S256, a random `state`, 5 minutes.
+  - Scopes: `calendar.events.readonly` and `calendar.calendarlist.readonly`. Google also has
+    `calendar.events.owned.readonly`, which is narrower. It cannot read a calendar that somebody
+    shared, such as a team calendar, so the choice of a calendar would be empty for those.
+  - No profile scope. The id of the main calendar is the address of the account. It is the label,
+    and it finds an account that is there already.
+  - Events: a full list for 9 days and not `syncToken`. A token cannot go with a time limit, and
+    with `updatedMin` an event that moved out of the 7 days would stay. The two times are whole
+    days, so the ETag of Google can answer "nothing changed".
+  - A tick is on for the calendars that the user owns. A calendar of a colleague would offer the
+    meetings of the colleague.
+  - The client id and secret come from the build. A repository that is public must not have them,
+    also when Google says that the secret of a desktop app is not one.
+  - *Remove* deletes the key and the events on this computer. It does not revoke. Google revokes
+    the whole app, so a revoke would also sign out Margin on the user's other computer. Beside
+    *Remove* is a link to Google's page of connected apps, which ends the access everywhere.
+    Margin revokes nothing in any other case either: not after a half sign-in, not after a second
+    sign-in to one account, and not at a Reset.
+- **One meeting in two calendars** has the same start and end, and the same UID, call link or
+  title. It shows once and is offered once. The copies add up their people and calendars.
+- **Only a click sorts a meeting.** Three reviews found recordings by hand that took the folder of
+  an event nearby: a private call at the time of a work meeting, an event that Margin could not
+  read, a link that had stopped working, and an invitation from a stranger. Each fix closed one
+  case. A guess from the time cannot know what the user records, and a wrong folder gives a
+  private meeting to a work account. Options: (a) more checks on the guess, (b) no folder from a
+  calendar at all, (c) a folder only after a click that names the event.
+  - Pick: **(c)**. The user clicks *Record call* in the message for an event, within the time of that
+    event. Then the choice of its calendar decides, or the invited people. Any doubt gives *Not
+    sorted*.
+  - A start by hand never sorts itself. The recording takes no title and no people from an event,
+    and nothing of an event goes to Claude.
+  - The live view and the finished meeting ask one quiet question: "Is this Weekly review? Record
+    it as this meeting, in Work." One click gives the title, the people and the folder. With two
+    or three events, each is a choice. With no click, nothing happens. The question ends with an
+    answer, a dismissal, a move into a folder, or after a week.
+  - Margin asks only when every calendar gave its whole answer in the last hour, and the event is
+    on or starts within 10 minutes. An invitation that the user did not answer, and a time that
+    shows as free, are choices beside a sure meeting. They are never the only one.
+  - A title that the user typed stays. A yes then gives the people and the folder.
+  - The question names the folder. When the folder of the calendar changed since, a yes does
+    nothing and says so.
+  - *Sort them now* in the dialog of a folder still sorts old meetings by who was invited. It is a
+    click, and the message has *Undo*.
+- **The folder.** For each calendar: a folder, *By who is invited* (D107) or *No folder*. The
+  folder decides which Claude account reads a meeting. After the click, these still give *Not
+  sorted*: two calendars that say different things, a calendar and the invited people that
+  disagree, a folder that is gone, an event that is over, and a calendar that gave no whole answer,
+  because it can have the same meeting with another folder.
+  - An answer is not whole when an event could not be read, a feed was cut at a limit, a calendar
+    of an account gave an error, or the last answer is older than an hour. Then Margin asks no
+    question. A question with "maybe" was the other option, and none is better.
+  - Margin keeps what the calendars said at Start in `drafts/<job>.event` until the meeting has
+    its folder. Options were to ask the calendars again at the end. A link has only 7 days, and an
+    event can change during the meeting.
+  - An open question keeps its events in `state/meeting-questions.json` for a week at most.
+- **Changed from D105:** Margin reads all calendars once, at Start and beside the recording. The
+  job always gets an event, also with no pieces, so core reads no calendar any more
+  (`calendar.enabled` is off in core's config).
+  - After a start by hand, the event of the job has no title and no people. Core then uses none and
+    looks for none. A yes during the recording cannot change the hints of pieces that are made
+    already, and core refuses a piece with other hints. So the title and the people of a yes go
+    into the file and decide the folder, and the decoder does not get the names. The title follows
+    D96: it goes to core when no piece is made yet.
+  - Fast gets no title in its hints (the fix of D105 in `hinttitle.rs`), and core makes hints from
+    the title of the event too. So with Fast, the event of a clicked offer goes to core with its
+    people and no title. The title goes into the file when the meeting is ready.
+  - An added recording and a Note that becomes a meeting (D108) get the same empty event as a
+    start by hand, from one function (`no_event`). They also follow the rule for Fast.
+  - The hints of the pieces come from a copy of core's rule in place of the replay through the
+    helper. New fact: core's lookup exists only on macOS and only for the calendars of the Mac. So
+    the replay gives no names for a link, and nothing on Windows.
+  - D105 refused a copy because it can drift. A test now compares it with core's own function for
+    90 events with difficult names and titles, with and without a word list, and fails when a new
+    core changes the rule. A miss makes a meeting slow and not wrong.
+- **The offer** says the title and the time and has *Record call*. It never records by itself. The
+  window gets the title, the time and an id. The people and the call link stay in the backend.
+  A click records a call, on both systems (D104).
+  - At most three offers at one time, with one notification. An offer ends with its event. A click
+    after that starts a recording by hand.
+  - `state/offered.json` has a hash of each offer for a day, so a restart does not offer it again.
+- **Limits.** A feed can be broken or hostile. It has 10 s to be read, 5,000 events after the
+  repeat rules, and 500 changes for one time zone, which all events of the zone share. Copies are
+  found by key, so no event is compared with all the others.
+- **Remove, Reset, Add and a new key** take one lock and check that the source is still there. So
+  a request that ends late cannot bring back a link. A Reset says so when the Keychain refuses.
+- **A calendar that is missing from one answer** keeps its tick and its folder, and is a doubt for
+  a day.
+- Costs:
+  - A meeting that you record by hand needs one click for its folder.
+  - After a yes during the recording, the transcript can spell a name of the event wrong.
+  - The event is the one at Start. Before, it was the one at the first piece, about 2 minutes later.
+  - A change in a calendar shows after 5 minutes, and later when the provider updates its feed
+    slowly.
+  - An Outlook link does not say who the owner is, so a declined meeting can still be offered.
+- Tests: the unit tests of `src-tauri/src/calendar/`, with the attacks of the review in
+  `attack_tests.rs`, and the passes `scripts/e2e/calendar.mjs` and `calendar-attack.mjs`. The first pass and each
+  test with a secret look for the secret in every file of the sandbox and in the log at its most
+  talkative level. Not tested: a real provider, the real Keychain and Credential Manager, and
+  Windows ([open-risks.md](docs/open-risks.md)).
 
 ## Licenses
 

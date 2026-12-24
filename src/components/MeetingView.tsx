@@ -1,11 +1,12 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
+import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Question, type Speaker, type Turn } from "../api";
 import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
 import { durationSecs, durationText, readyNote, whenParts } from "../times";
 import { Markdown } from "./Markdown";
+import { MeetingQuestion } from "./MeetingQuestion";
 import { NotesEditor } from "./NotesEditor";
 import { Rule } from "./LiveView";
 import { ActionItems } from "./ActionItems";
@@ -94,6 +95,16 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const jobState = job?.state;
   useEffect(load, [load, jobState]);
   useEffect(() => { if (m) setWriting(m.summarizing); }, [m]);
+  // "Is this Weekly review?", after a start by hand (D118).
+  const [question, setQuestion] = useState<Question | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => { api.meetingQuestion(path).then((q) => live && setQuestion(q)).catch(() => {}); };
+    setQuestion(null);
+    read();
+    const subs = [on<null>("meeting-questions", read), on<unknown>("calendars", read), on<unknown>("folders", read)];
+    return () => { live = false; subs.forEach((s) => s.then((u) => u())); };
+  }, [path]);
   // The facts of the job that wrote this file, for Details. An older meeting has none.
   const [facts, setFacts] = useState<JobFacts | null>(null);
   useEffect(() => {
@@ -363,6 +374,14 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             {m.made_into.path ? "Margin made a meeting from this note: " : "The meeting from this note is not ready: "}
             <button className="link-btn" onClick={() => onOpenCopy(m.made_into!)}>{m.made_into.title ?? "Open it"}</button>
           </p>
+        )}
+        {question && !processing && (
+          <MeetingQuestion
+            meetings={question.meetings}
+            live={false}
+            onPick={(c) => api.answerQuestion(path, c.id, c.folder?.id ?? null).catch((e) => notify(errorText(e), "error")).then(() => { load(); onChanged(); })}
+            onDismiss={() => { api.dismissQuestion(path).catch(() => {}); }}
+          />
         )}
 
         {m.capture_notice && (

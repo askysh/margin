@@ -14,12 +14,13 @@
 //!
 //! The words in Settings and the people of a calendar event stay in the hints with every model.
 //! Core takes them from the vocabulary file and from the job's event, and the meeting needs
-//! that event.
+//! that event. An event has a title too: `calendar_lookup.rs` leaves it out for Fast, and the
+//! title goes into the file when the meeting is ready.
 
 use minutes_core::config::Config;
 use minutes_core::jobs::{self, DecodeInputs, ProcessingJob};
 
-fn drops_title(cfg: &Config) -> bool {
+pub fn drops_title(cfg: &Config) -> bool {
     cfg.transcription.model == "base"
 }
 
@@ -28,17 +29,22 @@ pub fn for_hints<'a>(title: Option<&'a str>, cfg: &Config) -> Option<&'a str> {
     title.filter(|_| !drops_title(cfg))
 }
 
-/// Takes the title out of the hints of a queued job, before the worker starts. `has_event` is
-/// true when the job has its calendar event.
-pub fn settle(job_id: &str, cfg: &Config, has_event: bool) {
-    // Without an event, core looks up the calendar with this same title. No title would give
-    // the meeting the closest event, which can be another meeting.
-    if !drops_title(cfg) || (cfg.calendar.enabled && !has_event) {
+/// Takes the title out of the hints of a queued job, before the worker starts. The job has an
+/// event, also when it is an empty one, so core looks for no event with this title.
+pub fn settle(job_id: &str, cfg: &Config) {
+    if !drops_title(cfg) {
         return;
     }
     // When this fails, core refuses the pieces and transcribes the audio again. Nothing is lost.
     if let Err(error) = jobs::update_job_state(job_id, decode_without_title) {
         tracing::warn!(%error, "could not take the title out of the decode hints");
+    }
+}
+
+/// The same for a job that is not in the queue yet.
+pub fn settle_new(job: &mut ProcessingJob, cfg: &Config) {
+    if drops_title(cfg) {
+        decode_without_title(job);
     }
 }
 

@@ -169,10 +169,10 @@ pub struct Session {
 /// title when the first piece starts, and they never change after that.
 ///
 /// `started_at` is the time that the recorder later gives the job as `recording_started_at`.
-/// Core's final pass looks up the calendar event at that time, so the hints here use the
-/// same time. This function makes no hints and does no calendar lookup. The worker thread
-/// does, because the lookup runs a helper and may take up to 3 s.
-pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime<Local>) -> Option<Session> {
+/// `calendar` gives the event that the hints come from (calendar_lookup.rs). This function
+/// makes no hints and reads no calendar. The worker thread does, because that can take some
+/// seconds.
+pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime<Local>, calendar: Arc<crate::calendar_lookup::Lookup>) -> Option<Session> {
     // The worker transcribes with this same config (processing.rs changes only the
     // summary engine), so the pieces match the final pass.
     let cfg = corecfg::load();
@@ -195,7 +195,7 @@ pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime
     };
     let stop = Arc::new(AtomicBool::new(false));
     let shared: Arc<Mutex<Shared>> = Arc::new(Mutex::new(Shared { title, ..Default::default() }));
-    let worker = Worker::new(cfg, piece_samples(), sources, real_env(), started_at, stop.clone(), shared.clone());
+    let worker = Worker::new(cfg, piece_samples(), sources, real_env(calendar), started_at, stop.clone(), shared.clone());
     tracing::info!(model = %worker.cfg.transcription.model, call, "rolling transcription on");
     Session::spawn(worker, stop, shared)
 }
@@ -338,16 +338,15 @@ struct Env {
     new_transcriber: Box<dyn Fn(&Config, &DecodeHints) -> Box<dyn PieceTranscriber> + Send>,
 }
 
-fn real_env() -> Env {
+fn real_env(calendar: Arc<crate::calendar_lookup::Lookup>) -> Env {
     let modified = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let calendar = crate::calendar_lookup::Lookup::default();
     Env {
         claim_model: Box::new(|| crate::modellock::try_rolling(&crate::paths::state_dir())),
         model_wanted: Box::new(|| crate::modellock::worker_wants(&crate::paths::state_dir())),
         stamp: Box::new(move || (modified(crate::paths::config_path()), modified(minutes_core::vocabulary::default_path()))),
         load_config: Box::new(corecfg::load),
         model_ready: Box::new(|cfg| model_path(cfg).exists()),
-        hints: Box::new(move |title, recorded_at, cfg| calendar.hints(title, recorded_at, cfg)),
+        hints: Box::new(move |title, _, cfg| calendar.hints(title, cfg)),
         new_transcriber: Box::new(|cfg, hints| Box::new(CoreTranscriber { inner: Some(SpanTranscriber::new(cfg, hints)) })),
     }
 }
@@ -993,7 +992,7 @@ fn write_i16(path: &Path, samples: &[i16]) -> Result<(), String> {
 
 // ---------------------------------------------------------------- measurement
 
-/// `margin --dev rolling-job <wav> [speed] [--off] [--untitled]`: what a recording of `<wav>`
+/// `margin --dev rolling-job <wav> [speed] [--off] [--untitled] [--offer]`: what a recording of `<wav>`
 /// (and its call stems) does from Start to Complete, without a microphone.
 ///
 /// The files grow at `speed` × real time at the path the recorder uses, while the real
@@ -1001,11 +1000,11 @@ fn write_i16(path: &Path, samples: &[i16]) -> Result<(), String> {
 /// the job with the checkpoint and processes it in this process. It prints the time after
 /// Stop to transcript-ready and to Complete. With `--off` there is no rolling session and
 /// the files are written at once. With `--untitled` the recording has no title, as one that
-/// the person never named. Core then picks the calendar event itself, and with the calendar
-/// on it can name the meeting after the event (scripts/e2e/calendar-rolling.mjs).
+/// the person never named. With `--offer` it is of the calendar event that is on now, as after a
+/// click on Margin's message (scripts/e2e/calendar-rolling.mjs).
 pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     use minutes_core::{jobs, pid};
-    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off] [--untitled]")?);
+    let wav = PathBuf::from(args.first().ok_or("usage: rolling-job <wav> [speed] [--off] [--untitled] [--offer]")?);
     let speed: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let off = args.iter().any(|a| a == "--off");
     let untitled = args.iter().any(|a| a == "--untitled");
@@ -1026,7 +1025,10 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let title = (!untitled).then(|| "Rolling measurement".to_string());
     // The same time goes to the session and to the job, as in the app.
     let started_at = chrono::Local::now();
-    let session = if off { None } else { start(call, &dest, title.clone(), started_at) };
+    // `--offer` is a click on Margin's message for the first meeting of now.
+    let offer = args.iter().any(|a| a == "--offer").then(|| crate::calendar::events_near(started_at.timestamp()).into_iter().next()).flatten();
+    let calendar = Arc::new(crate::calendar_lookup::Lookup::new(started_at, offer));
+    let session = if off { None } else { start(call, &dest, title.clone(), started_at, calendar.clone()) };
     eprintln!("rolling {}", if session.is_some() { "on" } else { "off" });
     let total = tracks[0].0.len();
     let started = Instant::now();
@@ -1055,8 +1057,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let progress = session.as_ref().map(|s| s.progress());
     let finished = session.map(|s| s.finish(STOP_WAIT));
     let checkpoint = finished.as_ref().and_then(|done| done.checkpoint.clone());
-    let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event);
-    let has_event = event.is_some();
+    let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event).or_else(|| Some(calendar.job_event(cfg)));
     let waited = stop.elapsed().as_secs_f64();
     eprintln!("stop waited {waited:.1}s for the piece in progress; before Stop: {progress:?}");
     let job = jobs::queue_live_capture_with_transcript_checkpoint(
@@ -1076,7 +1077,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         checkpoint.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    crate::hinttitle::settle(&job.id, cfg, has_event);
+    crate::hinttitle::settle(&job.id, cfg);
     let worker_cfg = crate::processing::worker_config(cfg.clone());
     let mut transcript_ready = None;
     jobs::process_pending_jobs(&worker_cfg, |j| {

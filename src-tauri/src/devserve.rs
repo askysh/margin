@@ -40,6 +40,8 @@ pub fn serve(port: u16) -> Result<(), String> {
     processing::spawn_watcher();
     crate::inbox::spawn();
     calldetect::spawn();
+    crate::calendar::start();
+    crate::calendar_watch::spawn();
 
     let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
     // With port 0 the system picks a free one. A test reads it from this line.

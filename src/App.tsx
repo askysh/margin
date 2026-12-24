@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { FirstCopy } from "./added";
 import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Tick } from "./api";
+import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
 import { FoldersProvider } from "./components/Folders";
 import { LiveView, liveDraft } from "./components/LiveView";
@@ -17,7 +18,7 @@ import { FINISHING } from "./facts";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { hasCalendar, hasCallSuggestions, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { hasCallSuggestions, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -55,11 +56,20 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [callApp, setCallApp] = useState<string | null>(null);
-  // A calendar event that Margin offers to take notes for (calendar_watch.rs).
-  const [calendarOffer, setCalendarOffer] = useState<CalendarOffer | null>(null);
+  // The meetings that start now (calendar_watch.rs). Two can start at the same time.
+  const [offers, setOffers] = useState<CalendarOffer[]>([]);
   // A recording that started another way (the menu bar, the notification) ends the offer.
   const isRecording = !!recorder?.recording;
-  useEffect(() => { if (isRecording) setCalendarOffer(null); }, [isRecording]);
+  useEffect(() => { if (isRecording) setOffers([]); }, [isRecording]);
+  // An offer ends with its meeting. A click some hours later must not record as that meeting.
+  useEffect(() => {
+    if (offers.length === 0) return;
+    const timer = window.setInterval(() => setOffers((was) => {
+      const open = openOffers(was, Date.now() / 1000);
+      return open.length === was.length ? was : open;
+    }), 15_000);
+    return () => window.clearInterval(timer);
+  }, [offers]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -160,7 +170,7 @@ export default function App() {
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
       on<string | null>("call-detected", (a) => setCallApp(a)),
-      on<CalendarOffer>("calendar-upcoming", (o) => setCalendarOffer(o)),
+      on<CalendarOffer[]>("calendar-upcoming", (now) => setOffers((was) => [...openOffers(was, Date.now() / 1000), ...now].slice(-3))),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
@@ -277,7 +287,7 @@ export default function App() {
   const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
     setCallApp(null);
-    setCalendarOffer(null);
+    setOffers([]);
     try {
       const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
       recorderRef.current = v;
@@ -321,7 +331,7 @@ export default function App() {
 
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
-  const showOffer = !!calendarOffer && !recording && hasCalendar;
+  const showOffer = offers.length > 0 && !recording;
   const showCall = !!callApp && !showOffer && !recording && hasCallSuggestions;
   const active = jobs.filter(isActiveJob);
   const listed = listedJobs(jobs);
@@ -391,11 +401,15 @@ export default function App() {
           <div className="toolbar-spacer" data-tauri-drag-region />
           {/* One banner at a time. A calendar event is often the call that Margin also detects. */}
           {showOffer && (
-            <div className="call-banner" role="status">
-              <span title={calendarOffer.title}>{calendarOffer.title}</span>
-              {eventTime(calendarOffer.start) && <span className="banner-time">{eventTime(calendarOffer.start)}</span>}
-              <button className="link-btn" onClick={() => start("call", calendarOffer)}>Start notes</button>
-              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
+            <div className="call-banner call-offers" role="status">
+              {offers.map((o) => (
+                <span className="call-offer" key={o.id}>
+                  <span className="call-title" title={o.title}>{o.title}</span>
+                  {eventTime(o.start) && <span className="banner-time">{eventTime(o.start)}</span>}
+                  <button className="link-btn" aria-label={`Record call: ${o.title}`} onClick={() => start("call", o)}>Record call</button>
+                </span>
+              ))}
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setOffers([])}>×</button>
             </div>
           )}
           {showCall && (
@@ -447,7 +461,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} tick={tick} active={!settings} />
+            <LiveView notify={notify} recorder={recorder} lines={lines} tick={tick} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView

@@ -338,21 +338,22 @@ await check("permissions step explains and never prompts", async () => {
 await check("summaries step: none preselected and saved", async () => {
   assert((await page.getByRole("radio", { name: /No summaries/ }).getAttribute("aria-checked")) === "true", "No summaries not preselected");
   await button("Continue").click();
-  await page.getByText("You're ready.").waitFor();
+  await page.getByText("Add your calendar?").waitFor();
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   assert(/\[summarization\][^[]*engine = "none"/s.test(cfg), "summaries choice not saved");
 });
-await macOnly("ready step: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
-  const calendar = page.getByRole("switch", { name: "Start notes from my calendar" });
-  await calendar.waitFor();
-  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
-  await page.getByText(/asks to read your calendar when you switch this on/).waitFor();
-  // The bridge never asks for Calendars access. The save is refused and the switch stays off.
-  await calendar.click();
-  const refusal = await page.locator(".ob-error").waitFor({ timeout: 15000 }).then(() => page.locator(".ob-error").innerText());
-  assert(refusal.includes("The QA bridge cannot ask for Calendars access. Turn this on in the Margin app."), `refusal: ${refusal}`);
-  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
-  assert(/\[calendar\][^[]*enabled = false/s.test(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8")), "calendar was turned on without access");
+await check("calendar step: nothing is added, the QA bridge refuses the calendars of the Mac, and Return goes on (D67, D118)", async () => {
+  await page.getByText(/It never records by itself/).waitFor();
+  if (!windows) {
+    // The bridge never asks for Calendars access.
+    await button("Add from this Mac").click();
+    await page.getByRole("alert").filter({ hasText: "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app." }).waitFor({ timeout: 15000 });
+  }
+  const calendars = JSON.parse(fs.readFileSync(path.join(marginHome, "calendars.json"), "utf8"));
+  assert(calendars.sources.length === 0, "a calendar was added without access");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Enter");
+  await page.getByText("You're ready.").waitFor();
 });
 await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText(`From the ${ON.tray}.`).waitFor();
@@ -1133,7 +1134,7 @@ const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
 // A Windows build folder does not update itself, so it has no Updates section (D66).
-const SECTIONS = ["General", "Recording", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
+const SECTIONS = ["General", "Recording", "Calendar", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -1168,11 +1169,10 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
 await check("settings: arrow keys move through the sections, Return opens one", async () => {
   await settingsNav().getByRole("button", { name: "Recording", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert((await focusedText()) === "Phone recordings", `ArrowDown moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === "Calendar", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
-  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await page.keyboard.press("End");
   assert((await focusedText()) === "Start over", `End moved focus to ${await focusedText()}`);
 });
@@ -1182,7 +1182,7 @@ await check("settings: Back returns to the meeting you had open", async () => {
   assert(await page.locator(".row.selected").filter({ hasText: openTitle }).isVisible(), "sidebar selection lost");
   // ⌘, again opens the section you were on.
   await page.keyboard.press(`${ON.mod}+Comma`);
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await closeSettings();
 });
 missing = nothing;
@@ -1344,16 +1344,17 @@ await check("settings: a refused text box keeps its text and says why (D111)", a
   assert((await box.getAttribute("aria-invalid")) === null, "the mark stays after an edit");
   await box.blur();
 });
-await macOnly("settings: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
-  await openSettings("Recording");
+await check("settings: the calendar has its own page, and the switch works without the calendars of the Mac (D118)", async () => {
+  await openSettings("Calendar");
   const calendar = toggle(/Start notes from my calendar/);
-  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
-  await settingsPage().getByText(/asks to read your calendar when you switch this on/).waitFor();
+  await calendar.waitFor();
+  if (await calendar.isChecked()) await calendar.click();
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor({ state: "detached" });
   await calendar.click();
-  await page.locator(".toast").filter({ hasText: "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app." }).waitFor({ timeout: 15000 });
-  await settled();
-  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
-  assert(inSection("calendar", "enabled = false"), "calendar was turned on without access");
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor();
+  assert(inSection("calendar", "enabled = false") && inSection("calendar", "use_event_title_for_meeting_title = true"), "core reads the calendar itself, or does not take the title");
+  await calendar.click();
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor({ state: "detached" });
 });
 await macOnly("settings: call suggestions follow the switch", async () => {
   // A stand-in process for a call app. (A copy of /bin/sleep is killed by macOS; a symlink
@@ -1971,7 +1972,7 @@ await check("reset also clears Ask history", async () => {
 missing = noLaunchSync;
 await check("after re-onboarding the kept meetings are back", async () => {
   // Keyboard only: Return takes each step with its default.
-  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "You're ready."]) {
+  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "Add your calendar?", "You're ready."]) {
     await page.keyboard.press("Enter");
     await page.getByText(heading).waitFor({ timeout: 5000 });
   }

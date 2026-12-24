@@ -5,10 +5,16 @@
 //! before the summary starts (`processing::finish`).
 //!
 //! - The user chose a folder while core still worked: `drafts/<job>.folder` holds it.
-//! - Else the rules decide, from the invited addresses of the meeting's calendar event. The
-//!   job names that event (D105). Its record has names and no addresses, so the addresses
-//!   come from the calendar, for that one event.
+//! - Else the user said which calendar event the recording is of, with a click on Margin's
+//!   message or on the question in the window (calendar/suggest.rs). Then the calendar and the
+//!   invited people decide (calendar/merge.rs, D118).
+//! - Else the meeting stays in Not sorted. A start by hand never sorts itself. A guess from the
+//!   time of an event put private recordings into the wrong folder in three reviews.
+//!
+//! The rules below are only for "Sort them now", which the user clicks. It is for the meetings
+//! from before.
 
+use crate::calendar::{sources, suggest};
 use crate::folders::{self, Place, Store};
 use crate::moves::{self, Report, Target};
 use crate::{events, library, paths, processing};
@@ -49,19 +55,24 @@ pub fn waiting() -> Vec<(PathBuf, Place)> {
         .collect()
 }
 
-/// Called once when a job ended. Returns where the meeting is now. `fresh` is false for an
-/// old job that the watcher only sees again: a rule must not move that meeting.
-pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
+/// Called once when a job ended. Returns where the meeting is now.
+pub fn place(job_id: &str, out: &Path) -> PathBuf {
     let chosen = take(job_id);
-    let store = folders::load();
-    if !store.started {
-        return out.to_path_buf();
+    let pending = suggest::take(job_id);
+    if let Some(event) = &pending.picked {
+        if let Err(error) = library::set_event(out, None, &event.names(), &event.title) {
+            tracing::warn!(%error, "could not put the people of a calendar event into the meeting");
+        }
     }
-    let place = chosen.or_else(|| {
+    let store = folders::load();
+    let by_event = || {
         let unsorted = store.place_of(&library::output_dir(), out) == Place::NotSorted;
-        (fresh && unsorted).then(|| by_rules(&store, out, job_event(job_id))).flatten().map(Place::Folder)
-    });
-    let Some(place) = place else { return out.to_path_buf() };
+        unsorted.then(|| pending.seen.folder(&sources::load(), &store)).flatten().map(Place::Folder)
+    };
+    let Some(place) = chosen.or_else(by_event).filter(|_| store.started) else {
+        suggest::ask(out, pending);
+        return out.to_path_buf();
+    };
     match moves::move_meetings(&[out.display().to_string()], &Target::To(place)) {
         Ok(Report { failed, .. }) if !failed.is_empty() => {
             events::emit("error-toast", format!("A meeting stays in Not sorted. {}", failed[0].error));
@@ -74,8 +85,8 @@ pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
 
 // ---------------------------------------------------------------- rules
 
-/// An event of the calendar near the start of a meeting (calendar_people.rs).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+/// An event of the calendars near the start of a meeting.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub title: String,
     /// Seconds since 1970.
@@ -90,8 +101,6 @@ struct Invite {
     /// The title of the event that core matched, or None when it matched none.
     event: Option<String>,
     start: Option<f64>,
-    /// The start of the event that Margin gave to the job, when there is one (D105).
-    event_start: Option<f64>,
     /// Attendees that core could only name by their address.
     emails: Vec<String>,
 }
@@ -104,52 +113,35 @@ fn invite_of(content: &str) -> Invite {
     Invite {
         // Core writes the empty title of "no event" too.
         event: text("calendar_event").filter(|title| !title.trim().is_empty()),
-        event_start: None,
         start: text("date").and_then(|d| chrono::DateTime::parse_from_rfc3339(&d).ok()).map(|d| d.timestamp() as f64),
         emails: attendees.iter().filter_map(|a| a.as_str()).filter(|a| a.contains('@') && !a.contains(char::is_whitespace)).map(String::from).collect(),
     }
 }
 
+/// The 2 hours on each side of a start that core looks at.
+const NEAR: i64 = 2 * 60 * 60;
+
 /// How long before its start an event can begin a recording and still count as the same time.
 const EARLY: f64 = 10.0 * 60.0;
-
-/// How far the start in the job record can be from the start in the calendar. The record has no
-/// seconds.
-const SAME_START: f64 = 60.0;
-
-/// The title and the start of the event in the job record. An event with no title is "no event".
-fn job_event(job_id: &str) -> Option<(String, f64)> {
-    let event = minutes_core::jobs::load_job(job_id)?.calendar_event?;
-    Some((event.title, event_start(&event.start)?)).filter(|(title, _)| !title.trim().is_empty())
-}
-
-/// Core writes the start as local time, to the minute.
-fn event_start(text: &str) -> Option<f64> {
-    let local = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").ok()?.and_local_timezone(chrono::Local).earliest()?;
-    Some(local.timestamp() as f64)
-}
 
 /// The event is on when the recording starts, or starts soon after.
 fn is_now(event: &Event, start: f64) -> bool {
     event.start <= start + EARLY && event.end > start
 }
 
-/// The folder for an invite. The event is the one that core matched: the same title, and the
-/// start that the job names, else the nearest start. Core looks up to 2 hours away, so the
-/// event must also be at the time of the recording. When no event passes, the answer is None,
-/// also when the file has addresses, because they came from that event.
+/// The folder for an invite. The event is the one that the file names: the same title and the
+/// nearest start. It must also be at the time of the recording. When no event passes, the answer
+/// is None, also when the file has addresses, because they came from that event.
 ///
-/// Another event at the same time that belongs to another folder makes the answer unsure,
-/// because core picks between two events by time alone. Then it is None too.
+/// Another event at the same time that belongs to another folder makes the answer unsure. Then
+/// it is None too.
 fn decide(store: &Store, invite: &Invite, events: &[Event]) -> Option<String> {
     let mut emails = invite.emails.clone();
     if let Some(title) = &invite.event {
         let start = invite.start?;
-        let at = invite.event_start.unwrap_or(start);
         let same = events.iter().filter(|e| e.title.trim() == title.trim());
-        let nearest = same.min_by(|a, b| (a.start - at).abs().total_cmp(&(b.start - at).abs()))?;
-        let is_the_one = invite.event_start.is_none_or(|named| (nearest.start - named).abs() <= SAME_START);
-        if !is_the_one || !is_now(nearest, start) {
+        let nearest = same.min_by(|a, b| (a.start - start).abs().total_cmp(&(b.start - start).abs()))?;
+        if !is_now(nearest, start) {
             return None;
         }
         emails.extend(nearest.emails.iter().cloned());
@@ -164,21 +156,25 @@ fn decide(store: &Store, invite: &Invite, events: &[Event]) -> Option<String> {
     (!rival).then_some(id)
 }
 
-/// `given` is the event of the job. Core leaves out a title such as "Busy" in the file, but the
-/// people in the file still came from that event.
-fn by_rules(store: &Store, path: &Path, given: Option<(String, f64)>) -> Option<String> {
+/// `near` gives the events around a time.
+fn by_rules(store: &Store, path: &Path, near: impl Fn(i64) -> Vec<crate::calendar::Event>) -> Option<String> {
     if store.folders.iter().all(|f| f.rules.is_empty()) {
         return None;
     }
-    let mut invite = invite_of(&crate::fsutil::read_meeting(path).ok()?);
-    if let Some((title, start)) = given {
-        (invite.event, invite.event_start) = (Some(title), Some(start));
-    }
-    let events = match (&invite.event, invite.start) {
-        (Some(_), Some(start)) => crate::calendar_people::events_near(start),
+    let invite = invite_of(&crate::fsutil::read_meeting(path).ok()?);
+    let sources = sources::load();
+    let near = match (&invite.event, invite.start) {
+        (Some(_), Some(start)) => near(start as i64),
         _ => vec![],
     };
-    decide(store, &invite, &events)
+    let events: Vec<Event> = near.iter().map(|e| Event { title: e.title.clone(), start: e.start as f64, end: e.end as f64, emails: e.emails() }).collect();
+    let id = decide(store, &invite, &events)?;
+    // A calendar that says something else wins. When a calendar can say something and the event
+    // is not there any more, nobody knows what it would say.
+    let title = invite.event.as_deref().map(str::trim);
+    let mut same = near.iter().filter(|e| Some(e.title.trim()) == title).peekable();
+    let unknown = title.is_some() && same.peek().is_none() && sources.any_choice();
+    (!unknown && same.all(|e| crate::calendar::merge::folder_of(e, &sources, store).as_deref() == Some(id.as_str()))).then_some(id)
 }
 
 /// The meetings in Not sorted that the rules send to this folder. Meetings that are in a
@@ -186,12 +182,21 @@ fn by_rules(store: &Store, path: &Path, given: Option<(String, f64)>) -> Option<
 fn matches_of(id: &str) -> Vec<String> {
     let store = folders::load();
     let root = library::output_dir();
-    library::list()
+    let unsorted: Vec<_> = library::list()
         .into_iter()
-        .map(|m| m.path)
-        .filter(|p| store.place_of(&root, Path::new(p)) == Place::NotSorted && processing::active_job_for(Path::new(p)).is_none())
-        .filter(|p| by_rules(&store, Path::new(p), None).as_deref() == Some(id))
-        .collect()
+        .filter(|m| store.place_of(&root, Path::new(&m.path)) == Place::NotSorted && processing::active_job_for(Path::new(&m.path)).is_none())
+        .collect();
+    // The calendars of the Mac are read in another process, so one question covers all the
+    // meetings. macOS answers for 4 years at most.
+    let starts: Vec<i64> = unsorted.iter().filter_map(|m| m.date.as_deref()).filter_map(|d| chrono::DateTime::parse_from_rfc3339(d).ok()).map(|d| d.timestamp()).collect();
+    let last = starts.iter().max().copied().unwrap_or(0);
+    let first = starts.iter().min().copied().unwrap_or(0).max(last - 4 * 365 * 24 * 3600);
+    let all = std::cell::OnceCell::new();
+    let near = |at: i64| -> Vec<crate::calendar::Event> {
+        let all: &Vec<_> = all.get_or_init(|| crate::calendar::events(first - NEAR..last + NEAR));
+        all.iter().filter(|e| e.end > at - NEAR && e.start < at + NEAR).cloned().collect()
+    };
+    unsorted.into_iter().map(|m| m.path).filter(|p| by_rules(&store, Path::new(p), near).as_deref() == Some(id)).collect()
 }
 
 /// How many meetings "Sort them now" would move.
@@ -217,7 +222,7 @@ mod tests {
     }
 
     fn invite(title: &str, start: f64) -> Invite {
-        Invite { event: Some(title.into()), start: Some(start), event_start: None, emails: vec![] }
+        Invite { event: Some(title.into()), start: Some(start), emails: vec![] }
     }
 
     #[test]
@@ -229,35 +234,24 @@ mod tests {
         assert_eq!(decide(&store(), &Invite::default(), &events), None, "a meeting with no event");
     }
 
-    /// You click Record some minutes before the meeting, or join it late.
-    #[test]
-    fn an_early_and_a_late_start_still_sort() {
-        let events = [event("Sync", 6000.0, &["maya@example.com"])];
-        // From 10 minutes before the start to the last second. The event is 30 minutes long.
-        for (start, folder) in [(5399.0, None), (5400.0, Some("w")), (5700.0, Some("w")), (6000.0, Some("w")), (7200.0, Some("w")), (7799.0, Some("w")), (7800.0, None)] {
-            for event_start in [None, Some(6000.0), Some(6059.0)] {
-                assert_eq!(decide(&store(), &Invite { event_start, ..invite("Sync", start) }, &events).as_deref(), folder, "{start} {event_start:?}");
-            }
-        }
-        // Moved in the calendar since: it is not the event of the job any more.
-        assert_eq!(decide(&store(), &Invite { event_start: Some(5900.0), ..invite("Sync", 6000.0) }, &events), None);
-    }
-
     /// The addresses in the file came from the event. They do not decide without it.
     #[test]
-    fn the_addresses_of_an_event_that_does_not_count_do_not_decide() {
+    fn an_event_that_is_gone_or_at_another_time_does_not_decide() {
         let named = Invite { emails: vec!["maya@example.com".into()], ..invite("Board prep", 0.0) };
         assert_eq!(decide(&store(), &named, &[]), None, "the event is gone");
         assert_eq!(decide(&store(), &named, &[event("Board prep", 6300.0, &["maya@example.com"])]), None, "the event is later");
-        assert_eq!(decide(&store(), &named, &[event("Board prep", 300.0, &[])]).as_deref(), Some("w"));
+        for (start, folder) in [(601.0, None), (600.0, Some("w")), (0.0, Some("w")), (-1799.0, Some("w")), (-1800.0, None)] {
+            assert_eq!(decide(&store(), &named, &[event("Board prep", start, &[])]).as_deref(), folder, "{start}");
+        }
     }
 
+    /// You join a meeting late, or click Record some minutes before it.
     #[test]
-    fn the_start_in_a_job_record_is_read() {
-        // Core's form of the start, and the empty one of "no event".
-        let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap().and_hms_opt(12, 0, 0).unwrap();
-        assert_eq!(event_start("2026-12-24 12:00"), Some(noon.and_local_timezone(chrono::Local).unwrap().timestamp() as f64));
-        assert_eq!(event_start(""), None);
+    fn an_early_and_a_late_start_still_sort() {
+        let events = [event("Sync", 6000.0, &["maya@example.com"])];
+        for (start, folder) in [(5399.0, None), (5400.0, Some("w")), (6000.0, Some("w")), (7799.0, Some("w")), (7800.0, None)] {
+            assert_eq!(decide(&store(), &invite("Sync", start), &events).as_deref(), folder, "{start}");
+        }
     }
 
     /// D107: "When the event is gone, or has another title at the end, no event matches." Many
@@ -265,17 +259,7 @@ mod tests {
     #[test]
     fn an_event_that_is_gone_is_not_replaced_by_one_with_its_title() {
         let other = [event("Sync", 5400.0, &["sam@example.org"])];
-        let i = Invite { event_start: Some(0.0), ..invite("Sync", 60.0) };
-        assert_eq!(decide(&store(), &i, &other), None);
-    }
-
-    /// Core takes the nearest event within 2 hours of the start. PRIVACY.md promises that a rule
-    /// needs a call "at the time of" the event.
-    #[test]
-    fn an_event_long_after_the_start_does_not_decide() {
-        let later = [event("Board prep", 6300.0, &["maya@example.com"])];
-        let i = Invite { event_start: Some(6300.0), ..invite("Board prep", 0.0) };
-        assert_eq!(decide(&store(), &i, &later), None);
+        assert_eq!(decide(&store(), &invite("Sync", 60.0), &other), None);
     }
 
     #[test]

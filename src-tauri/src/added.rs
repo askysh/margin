@@ -413,7 +413,7 @@ pub fn job(id: &str, mode: CaptureMode, title: Option<&str>, audio: &Path, recor
     // An empty event, and never none: with none, core asks the calendar for the time in the
     // file. That time can be a guess, and with folders the event decides which Claude account
     // reads the meeting (placement.rs, D107).
-    serde_json::from_value(serde_json::json!({
+    let mut job = serde_json::from_value(serde_json::json!({
         "id": id,
         "mode": mode,
         "content_type": mode.content_type(),
@@ -425,7 +425,9 @@ pub fn job(id: &str, mode: CaptureMode, title: Option<&str>, audio: &Path, recor
         "recording_started_at": recorded_at,
         "calendar_event": crate::calendar_lookup::no_event(),
         "template_slug": crate::extras::summary_template_slug(),
-    }))
+    }))?;
+    crate::hinttitle::settle_new(&mut job, &crate::corecfg::load());
+    Ok(job)
 }
 
 /// The job has the name of its audio file as its id. Core changes the path of the audio when

@@ -269,9 +269,9 @@ fn a_reset_leaves_what_it_must_and_nothing_else() {
         s.margin.ask(Some(&in_work), None).unwrap();
         // What Margin keeps for itself.
         for file in [
-            "drafts/current.md", "drafts/j.md", "drafts/j.title", "drafts/j.untitled", "drafts/j.live.json", "drafts/j.folder", "drafts/j.restricted", "drafts/j.lost.json",
+            "drafts/current.md", "drafts/j.md", "drafts/j.title", "drafts/j.untitled", "drafts/j.live.json", "drafts/j.folder", "drafts/j.restricted", "drafts/j.lost.json", "drafts/j.event",
             "state/moved.json", "state/missing-audio/a.json", "state/added/added.json", "state/added/inbox.json", "state/added/1.part", "state/added-copy.json", "state/added-damaged-1.json",
-            "state/job-facts/j.json", "state/calendar-replay/e.json", "state/chat/c.json", "state/live-transcript.jsonl", "state/vocabulary.toml", "state/jobs/failed.wav", "state/jobs/failed.m4a", "state/models/ggml-tiny.bin",
+            "state/job-facts/j.json", "state/calendars/s.json", "state/offered.json", "state/meeting-questions.json", "state/chat/c.json", "state/live-transcript.jsonl", "state/vocabulary.toml", "state/jobs/failed.wav", "state/jobs/failed.m4a", "state/models/ggml-tiny.bin",
         ] {
             let path = margin.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

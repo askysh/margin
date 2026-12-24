@@ -82,7 +82,7 @@ Run the Rust tests and the end-to-end pass locally.
 - It uses a sandbox `HOME` and `MARGIN_HOME`. Your settings, meetings and voices are never
   touched.
 - The bridge refuses permission requests, so no macOS prompt can appear. It also refuses
-  the "Start notes from my calendar" switch, and the pass checks that.
+  to add the calendars of the Mac, and the pass checks that.
 - On macOS the pass runs a copy of `debug/margin` in `$E2E_DIR/bin/`. It puts a fake
   `calendar-events` beside the copy. Core looks for the helper beside the running binary
   first, so the real helper, which reads your calendar, never runs. The fake logs its
@@ -119,33 +119,46 @@ Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 raises the default wait of each action, for a loaded machine. The comment at the
 top of `run.mjs` lists every option.
 
-### The calendar and rolling transcription
+### The calendars
 
-`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when the
-calendar is on and gives the attendees in another order each time (D105). It needs the same
-build, the `call.wav` fixture and the models:
+`scripts/e2e/calendar.mjs` drives setup, Settings → Calendar and the offer in the window (D118).
+The script itself stands in for every provider: calendar links, Google's sign-in and Google's
+Calendar API. It records one of two meetings that start now, and waits until the meeting is in
+the right folder. Then it records by hand and answers the question "Is this…?", during a recording
+and after one. At the end it looks for each secret in every file of the sandbox:
+
+```bash
+node scripts/e2e/calendar.mjs --simulate $F/call.wav --seed-models $F/models [--shots <dir>]
+```
+
+A debug build has these doors for it. A release build has none of them:
+
+- `MARGIN_CALENDAR_FAKE=127.0.0.1:<port>`: `https://host/path` goes to
+  `http://127.0.0.1:<port>/host/path`, after all the checks of the address.
+- `MARGIN_CALENDAR_EVERY_MS`: how often the watcher looks for a meeting.
+- `MARGIN_GOOGLE_CLIENT_ID` and `MARGIN_GOOGLE_CLIENT_SECRET`, at run time.
+
+`scripts/e2e/calendar-attack.mjs` sends a hostile feed to the backend, with no browser: a title that
+wants to be code, 400 meetings at one time, and a restart in the middle. It takes the same
+options, without `--shots`.
+
+`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when a meeting has a
+calendar event (D105, D118): for the calendars of the Mac, with a fake helper, for a link, and for a
+start by hand, where core gets an empty event:
 
 ```bash
 node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
 ```
 
-- It makes two sandboxes under `$E2E_DIR/calendar-rolling`. Each runs a copy of
-  `debug/margin` with a fake `calendar-events` beside it. The fake logs its calls and
-  answers with one generic event of six people that overlaps the recording.
-- The binary writes a fresh config, and the script turns the calendar on in it. The QA bridge
-  refuses that switch, so the script does not use the bridge.
-- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`.
-- Run 1 (`fixed`) asserts that the calendar was read once, that core took every piece and
-  refused none, and that the meeting has the event title and its people. The fake starts the
-  helper that Margin ships to print the event that Margin gives it, in a sandbox that reaches
-  no system service.
-- Run 2 (`control`) is the control. The fake ignores that event and answers from the calendar,
-  so the pieces and the job have the names in another order. Core must refuse the pieces as
-  `settings_or_hints`. It shows that the check can fail, and the time after Stop of a refusal.
-- `--speed`, `--piece-secs`, `--only fixed|control` and `--keep` are the options.
+`--speed`, `--piece-secs`, `--only mac|link|hand` and `--keep` are the options.
 
-The unit tests in `calendar_lookup.rs` use the same kind of fake for the other cases: an event
-that changes, two copies of one event, a typed title, a slow calendar and the calendar off.
+The unit tests of `src-tauri/src/calendar/` need no network. A test that reads or writes files
+runs in a process and a home folder of its own (`calendar/sandbox.rs`). No test uses the real
+Keychain or Credential Manager, except one that runs only by hand:
+
+```bash
+(cd src-tauri && cargo test the_store_of_this_system -- --ignored)
+```
 
 ### Folders and Claude accounts
 

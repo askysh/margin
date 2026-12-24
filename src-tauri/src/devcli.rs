@@ -78,7 +78,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
             eprintln!("queued job {}", job.id);
-            crate::hinttitle::settle(&job.id, &cfg, false);
+            crate::hinttitle::settle(&job.id, &cfg);
             let t = std::time::Instant::now();
             minutes_core::jobs::process_pending_jobs(&crate::processing::worker_config(cfg), |j| {
                 eprintln!("  {:>7.1}s {:?} {:?}", t.elapsed().as_secs_f32(), j.state, j.stage)
@@ -133,7 +133,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            crate::hinttitle::settle(&job.id, &cfg, false);
+            crate::hinttitle::settle(&job.id, &cfg);
             if job.title.is_none() {
                 crate::processing::mark_untitled(&job.id);
             }
@@ -149,8 +149,6 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if let Some(engine) = args.get(2) {
                 let mut s = corecfg::settings(&cfg);
                 s.summary_engine = engine.clone();
-                // The CLI never asks for Calendars access, so it leaves the calendar alone.
-                s.calendar = None;
                 corecfg::apply(&mut cfg, &s)?;
                 corecfg::save(&mut cfg)?;
             }

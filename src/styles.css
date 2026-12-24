@@ -70,6 +70,9 @@ button { cursor: default; }
 
 .call-banner { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12.5px; color: var(--ink-2); background: var(--rule-wash); border: 1px solid color-mix(in srgb, var(--rule) 35%, transparent); padding: 3px 4px 3px 12px; border-radius: 8px; }
 .call-banner .link-btn, .banner-time { flex: none; white-space: nowrap; }
+.call-offer { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.call-offer + .call-offer { border-left: 1px solid color-mix(in srgb, var(--rule) 35%, transparent); padding-left: 10px; }
+.call-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn.small { width: 22px; height: 22px; font-size: 15px; line-height: 1; padding: 0 0 2px; flex: none; }
 /* A narrow window has no room for a banner beside the buttons, so it takes its own row. */
 .is-compact .toolbar { flex-wrap: wrap; row-gap: 0; }
@@ -77,6 +80,12 @@ button { cursor: default; }
 .is-compact .toolbar > .toolbar-spacer { margin: 0; min-height: 52px; }
 .is-compact .call-banner { order: 1; flex: 1 0 calc(100% + var(--bar-left) - 24px); margin: 0 0 8px calc(24px - var(--bar-left)); }
 .is-compact .call-banner > span:first-child { flex: 1; }
+/* Two meetings at once stand on two lines there. */
+.is-compact .call-offers { flex-wrap: wrap; row-gap: 2px; position: relative; padding-right: 30px; }
+.is-compact .call-offers .call-offer { flex: 1 0 100%; }
+.is-compact .call-offers .call-offer + .call-offer { border-left: none; padding-left: 0; }
+.is-compact .call-offers .call-title { flex: 1; }
+.is-compact .call-offers .icon-btn { position: absolute; right: 4px; top: 3px; }
 
 /* ---------------------------------------------------------------- sidebar */
 .search { margin: 0 12px 10px; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--pencil); }
@@ -278,6 +287,17 @@ button { cursor: default; }
 .facts-row { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 14px; }
 .facts dt { color: var(--pencil); }
 .facts dd { margin: 0; display: grid; gap: 2px; }
+/* "Is this Weekly review?", after a start by hand. Quiet, because no answer is an answer too. */
+.meeting-question { display: flex; align-items: flex-start; gap: 8px; max-width: 680px; margin: 12px 0; padding: 8px 8px 8px 14px; border: 1px solid var(--hair); border-radius: 10px; background: var(--sheet); font-size: 13px; color: var(--ink-2); }
+.mq-body { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.mq-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.mq-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.mq-body > .mq-text { padding-top: 3px; }
+.mq-text strong { font-weight: 600; color: var(--ink); }
+.mq-row .btn { flex: none; }
+.mq-choice { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.mq-title { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-where { flex: none; font-size: 12px; color: var(--pencil); }
 .callout { background: var(--sheet); border: 1px solid var(--hair); border-radius: 10px; padding: 14px 16px; margin: 16px 0; display: grid; gap: 10px; justify-items: start; max-width: 680px; }
 .callout p { margin: 0; }
 .callout-actions { display: flex; gap: 8px; }
@@ -331,8 +351,6 @@ button { cursor: default; }
 /* The OneDrive note (Windows). A span, so that it can sit in the help text of a row. */
 .onedrive-note { display: block; }
 .onedrive-note.set-help { margin-top: 4px; }
-.ob-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 0; padding: 12px 16px; border: 1px solid var(--hair); border-radius: 11px; background: var(--sheet); font-size: 13.5px; line-height: 1.45; color: var(--ink-2); cursor: pointer; }
-.ob-toggle .switch { margin-top: 2px; }
 .ob-actions { margin-top: 28px; display: flex; align-items: center; gap: 14px; }
 .ob-key { font-size: 12px; color: var(--pencil); }
 .ob-foot { margin-top: 30px; width: 100%; }
@@ -705,6 +723,29 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .os-windows .sidebar-toggle { left: 12px; }
 .os-windows .notepad-toggle { left: 44px; }
 .os-windows .shell.sidebar-hidden .toolbar { --bar-left: 84px; }
+
+/* ---------------------------------------------------------------- calendars (D118) */
+.cal-source { padding: 12px 16px; display: grid; gap: 8px; }
+.cal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.cal-problem { color: var(--danger); }
+.cal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.cal-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px; font-size: 13px; }
+.cal-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cal-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-name input { flex: none; margin: 0; accent-color: var(--rule); }
+.cal-quiet { color: var(--ink-2); }
+.cal-folder { width: 170px; flex: none; }
+.cal-folder:disabled { opacity: 0.5; }
+.cal-caption { justify-self: end; width: 170px; margin-bottom: -4px; font-size: 12px; color: var(--pencil); }
+.cal-form { display: grid; gap: 10px; padding: 2px 16px 16px; }
+.cal-source .cal-form { padding: 4px 0 8px; }
+.cal-form .field { max-width: none; font-size: 13px; }
+.cal-where { margin: 0 0 2px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12px; line-height: 1.45; color: var(--pencil); }
+.cal-where strong { font-weight: 600; color: var(--ink-2); }
+.cal-actions { display: flex; gap: 8px; }
+.ob-calendar { width: 100%; }
+.cal-added { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; font-size: 13.5px; color: var(--ink-2); }
+.cal-added strong { color: var(--ink); font-weight: 600; }
 
 /* ---------------------------------------------------------------- folders (D107) */
 .folder-dot { width: 9px; height: 9px; border-radius: 3px; flex: none; display: inline-block; background: var(--pencil); }

@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, on, type LiveLine, type RecorderView, type RollingProgress, type Sides, type Tick } from "../api";
+import { api, errorText, on, type LiveLine, type RecorderView, type RollingProgress, type Sides, type Tick } from "../api";
 import { FINISHING, rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
 import { isEditable, keyGoesToNotes } from "../notesFocus";
+import { MeetingQuestion } from "./MeetingQuestion";
 import { NotesEditor } from "./NotesEditor";
 import { TitleArea } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
@@ -13,6 +14,7 @@ interface Props {
   tick: Tick;
   /** False while Settings covers the notes. App keeps this view mounted underneath it. */
   active: boolean;
+  notify: (t: string, tone?: "info" | "error") => void;
 }
 
 /** The latest notes and title typed, newer than the last debounced save. Stop sends them,
@@ -22,7 +24,7 @@ export const liveDraft: { session: string | null; notes: string | null; title: s
 /** The notepad during a meeting: your notes on the left and the live transcript on the
  * right. The rule between them is the recording light and level meter. A narrow window
  * shows one of the two, picked with a switch. */
-export function LiveView({ recorder, lines, tick, active }: Props) {
+export function LiveView({ recorder, lines, tick, active, notify }: Props) {
   // The first tick comes after the snapshot, so a new view shows the snapshot until then.
   const ticked = tick.elapsed_secs > 0;
   const sides = ticked ? tick.sides : recorder.sides;
@@ -83,6 +85,14 @@ export function LiveView({ recorder, lines, tick, active }: Props) {
           <span>{kindLabel}</span>
           {sides && <SideLevels sides={sides} />}
         </div>
+        {recorder.question && (
+          <MeetingQuestion
+            meetings={recorder.question.meetings}
+            live
+            onPick={(c) => api.pickLiveMeeting(c.id).then((t) => setTitle((typed) => typed.trim() ? typed : t ?? "")).catch((e) => notify(errorText(e), "error"))}
+            onDismiss={() => { api.dismissLiveQuestion().catch(() => {}); }}
+          />
+        )}
         {recorder.capture_alert && (
           <div className="callout callout-error" role="alert">
             <p>{recorder.capture_alert}</p>

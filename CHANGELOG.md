@@ -23,6 +23,22 @@ on) point to [DECISIONS.md](DECISIONS.md).
   Margin made (D117).
 - During a call, a small meter for your side and one for the other side show which of the
   two has sound (D117).
+- Calendars, on macOS and Windows. Settings → Calendar takes a Google account, private calendar
+  links from Google, Outlook and others, and on a Mac the calendars of the Mac. You can add
+  several of each. When a meeting starts, Margin names it and offers *Record call*, with the title
+  filled in. It never records by itself (D118).
+- A calendar can choose the folder of its meetings. When there is a doubt, the meeting stays in
+  *Not sorted* (D118).
+- A meeting goes into a folder by itself only when you start it from Margin's message. When you
+  start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
+  the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
+  takes nothing from your calendar (D107, D118).
+- The same meeting in two calendars shows once. Two meetings at the same time are both offered
+  (D118).
+- A calendar link and the key of an account are only in the Keychain or the Credential Manager.
+  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
+  Google's page that ends the access everywhere (D118).
+- Setup has a calendar step that you can skip.
 - Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
   or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
   folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
@@ -30,8 +46,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   and answers in Ask. A new folder starts with *No Claude*, and meetings in no folder have
   none. Nothing changes until you make your first folder (D107).
 - *Hide* takes a meeting out of the list, the search and the menu bar.
-- On a Mac, a folder can take meetings by who is invited, such as `@example.com`. With new
-  rules, Margin offers to sort the meetings that you already have.
+- A folder can take meetings by who is invited, such as `@example.com`. With new rules, Margin
+  offers to sort the meetings that you already have.
+- Settings → Summaries shows the email of each Claude account on this computer.
 - *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
   search and read the meetings of that folder, and nothing else. It cannot change them. What
   Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
@@ -62,7 +79,6 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - *Keep audio* counts the days of an added recording from the day that you added it. It
   deletes only a file that Margin's own records name, so the audio of a meeting that you
   renamed or moved in another app stays (D108).
-- Settings → Summaries shows the email of each Claude account on this computer.
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
@@ -77,6 +93,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- *Start notes from my calendar* moved from Settings → Recording to Settings → Calendar. When it
+  was on, the calendars of your Mac stay on (D118).
+- Margin sees a call link that is only in the notes of an event, such as a Google Meet link. It
+  offers no meeting that you declined (D118).
 - Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
   the settings of a folder (D113).
 - Only one Margin runs at a time. A second start shows the window of the first.

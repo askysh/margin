@@ -6,9 +6,9 @@ mod adts;
 mod applespeech;
 mod audio;
 mod audiofile;
+mod calendar;
 mod calendar_access;
 mod calendar_lookup;
-mod calendar_people;
 mod calendar_watch;
 mod calldetect;
 mod capturenotice;
@@ -201,10 +201,8 @@ fn main() {
                 }
             }
             calldetect::spawn();
-            // It reads the macOS calendar (D67).
-            if cfg!(target_os = "macos") {
-                calendar_watch::spawn();
-            }
+            calendar::start();
+            calendar_watch::spawn();
             updater::spawn(&handle);
             Ok(())
         })
@@ -251,6 +249,22 @@ fn main() {
             commands::tauri_cmds::chip_open_notes,
             commands::tauri_cmds::chip_stop,
             commands::tauri_cmds::start_calendar_notes,
+            commands::tauri_cmds::calendar_state,
+            commands::tauri_cmds::refresh_calendars,
+            commands::tauri_cmds::set_calendar_on,
+            commands::tauri_cmds::set_system_calendars,
+            commands::tauri_cmds::add_calendar_link,
+            commands::tauri_cmds::replace_calendar_link,
+            commands::tauri_cmds::remove_calendar_source,
+            commands::tauri_cmds::open_google_connections,
+            commands::tauri_cmds::pick_live_meeting,
+            commands::tauri_cmds::dismiss_live_question,
+            commands::tauri_cmds::meeting_question,
+            commands::tauri_cmds::answer_question,
+            commands::tauri_cmds::dismiss_question,
+            commands::tauri_cmds::set_calendar,
+            commands::tauri_cmds::google_sign_in,
+            commands::tauri_cmds::cancel_sign_in,
             chip::chip_hello,
             chip::chip_width,
             chip::chip_drag_start,
@@ -388,8 +402,7 @@ fn init_logging() {
     use tracing_subscriber::EnvFilter;
     let dir = paths::state_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
-    let filter = EnvFilter::try_from_env("MARGIN_LOG")
-        .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
+    let filter = EnvFilter::try_new(logs::filter(std::env::var("MARGIN_LOG").ok())).unwrap_or_else(|_| EnvFilter::new(logs::filter(None)));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
     let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG);

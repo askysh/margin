@@ -21,7 +21,7 @@ the Markdown file in the meetings folder.
  Margin app process (Tauri)                      started by the user, or at login
  +-----------------------------------------------------------------------------+
  | main window    chip window    menu bar item    job watcher    updater       |
- | calendar watcher (macOS)                                                    |
+ | calendar watcher, calendar refresh                                          |
  | recorder: capture thread (core), rolling thread, live transcript reader     |
  | core live transcript sidecar (a thread in core, Whisper)                    |
  +--+--------------+--------------------+--------------------+-----------------+
@@ -45,9 +45,10 @@ the Markdown file in the meetings folder.
 | **Core live transcript sidecar** | Core, inside the capture thread, as a thread. Off when Apple Speech is on. | At Stop. | The growing recording. | `state/live-transcript.jsonl`. |
 | **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it finishes the piece that it is on, and Stop waits for that at most 20 s). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs and no worker wants it, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
-| **Calendar watcher** (`calendar_watch.rs`) | The app, at launch, on macOS only. | Quit. | Every 30 s, when setup is done, nothing records and Settings → Recording → "Start notes from my calendar" is on, it asks core for the events that start within a minute or started up to 5 minutes ago (`schedule_events`). | One offer for each event: the `calendar-upcoming` event, and a notification with Start notes. It records nothing until the click (D67). |
+| **Calendar refresh** (`calendar/refresh.rs`) | The app, at launch. | Quit. | Every 5 minutes for each source, after a wake, and when Settings opens, it asks the provider of each calendar link and each account. While the switch in Settings → Calendar is off, it asks nobody (D118). | `state/calendars/<source>.json`, and one notification when a source ended. |
+| **Calendar watcher** (`calendar_watch.rs`) | The app, at launch. | Quit. | Every 30 s, when setup is done, nothing records and the switch is on, it looks for meetings that start within a minute or started up to 5 minutes ago (`calendar::events`). Links and accounts come from `state/calendars/`, the calendars of the Mac from the helper. | At most three offers at one time: the `calendar-upcoming` event, and one notification. `state/offered.json` has a hash of each, for a day, so a restart does not offer it again. It records nothing until the click (D67). |
 | **Phone folder thread** (`inbox.rs`) | The app, at launch. It sleeps while Settings → Phone recordings is off. | Quit. | Every 10 s, while nothing records: the names, sizes and times in the folder that the user chose. It opens a file only to add it (D108). | A copy of each new file, as in "An added recording" (section 4). Nothing in the folder. |
-| **`calendar-events`** (core's helper) | Core, when the watcher, the first rolling piece or the worker asks for events. The helper is a short-lived child process. Core stops it after 3 s. | When it prints the events. | The calendar, through EventKit. When Margin gives it an event, only the file in `state/calendar-replay/` (D105). | JSON lines on stdout. It never asks for access. |
+| **`calendar-events`** (the EventKit helper, macOS) | Margin, for the watcher, at Start and for Settings (`calendar/system.rs`). It is a short-lived child process, and Margin stops it after 3 s. Core has a use for it only when a job has no event, and Margin gives each job one. | When it prints the events. | The calendars of the Mac, through EventKit. | JSON lines on stdout. It never asks for access. |
 | **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
 | **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. Core starts the audio decode role only from a binary that is named `minutes`, so in Margin it never runs, and `decode.rs` makes the WAV (D108). The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
 | **Claude job** (`claude_job.rs`) | The app, for a summary or a title as the Claude account of a folder (D107). The same binary with `--claude-job`, in `state/claude-run/`. Core runs in it and starts `claude`. Without folders, core runs in the app process. | When the summary ends, when the meeting moves, or when the app ends. | One meeting file, the summary instructions. | The meeting file (core's rewrite). |
@@ -80,12 +81,12 @@ Facts that the table does not show:
 
 | Part | Owns | Where |
 |---|---|---|
-| **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `folders.json` (the folders with their rules, accounts and connections, D107, D113), `mcp-reads/` (the last read of each connection), `mcp-dead/` (the ids that ended, kept by a Reset), `locks/` (locks between Margin processes, `locks.rs`), `drafts/`, `state/` (with `state/wall`, the second sign that folders are in use). |
-| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/model.lock` and `state/model.want` (D114), `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/added/` (the added recordings by content, and the phone folder's list of files it leaves alone, D108), `state/added-copy.json` and `state/added.lock` (the copy and the lock of that list), `state/missing-audio/` (the parts that each meeting misses, D117), `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
-| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `<job>.folder` (a folder chosen while core still works, or the folder of the Note that the meeting comes from), `<job>.restricted` (the meeting gets the mark of its Note, D108), `<job>.lost.json` (the times when the other side was lost, D117), `summary-<hash>.json` (notes typed during a summary). |
+| **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `folders.json` (the folders with their rules, accounts and connections, D107, D113), `calendars.json` (the calendar sources, their ticks and folders, never a link or a key, D118), `mcp-reads/` (the last read of each connection), `mcp-dead/` (the ids that ended, kept by a Reset), `locks/` (locks between Margin processes, `locks.rs`), `drafts/`, `state/` (with `state/wall`, the second sign that folders are in use). |
+| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/model.lock` and `state/model.want` (D114), `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendars/` (the events of yesterday and the next 7 days for each calendar link and account, mode 0600, D118), `state/offered.json` (a hash of each meeting that was offered), `state/meeting-questions.json` (the open "Is this…?" questions with their events, a week at most, mode 0600, D118), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/added/` (the added recordings by content, and the phone folder's list of files it leaves alone, D108), `state/added-copy.json` and `state/added.lock` (the copy and the lock of that list), `state/missing-audio/` (the parts that each meeting misses, D117), `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
+| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `<job>.folder` (a folder chosen while core still works, or the folder of the Note that the meeting comes from), `<job>.restricted` (the meeting gets the mark of its Note, D108), `<job>.lost.json` (the times when the other side was lost, D117), `<job>.event` (the event that the user clicked, or the events to ask about, with the addresses, until the meeting is ready, D118), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, `<folder>/<meeting>.md`, `Hidden/<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
-| **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash. Margin does not use the Keychain. |
+| **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash, the Keychain or the Credential Manager (the links and keys of calendars, D118). |
 | **`claude` CLI** | Its own sign-in and settings. | The user's `~/.claude` and its install path. Margin looks in a few places and then asks a login shell (`summaries::find_claude`). |
 | **Ollama** | Its models and server. | `ollama_url` in the config. |
 | **Obsidian, iCloud, OneDrive** | The sync of the meetings folder, and the vault around it. They can change a meeting file while Margin runs. | The meetings folder. When notes changed there and in Margin, both stay (`processing::restore_notes`). |
@@ -96,8 +97,9 @@ Facts that the table does not show:
 |---|---|
 | **Margin** | The updater (`updater.rs`, D38). It checks `latest.json` on GitHub Releases 20 s after launch and then every 6 hours. It downloads in the background and verifies the minisign signature against the `pubkey` in `tauri.conf.json`. It installs on "Restart to update" or on Quit. It never installs during a recording. The Microsoft Store and a build folder do not self-update. See [releasing.md](releasing.md). |
 | **minutes-core** | Compiled into the binary. It changes only with a Margin release. The move to a new ref goes through `scripts/bump-upstream.sh` (see [Updating minutes-core](development.md#updating-minutes-core)). The upstream-bump workflow opens a pull request for each new upstream release. |
-| **`calendar-events`** | Built by `build.rs` from `calendar/calendar-replay.swift` and the script in the pinned core checkout, and bundled beside the binary (`bundle.externalBin`). Core finds it there first. It updates with Margin. |
-| **Calendars access** | `calendar_access.rs` and `calendar/calendar-access.swift`, which `build.rs` links into the app. The helper only reads the status, so the app asks macOS in its own process. Turning the switch on asks first, in the foreground, and saves only when the answer is full access. The QA bridge and `--dev` refuse the switch. |
+| **`calendar-events`** | Built by `build.rs` from `calendar/calendar-margin.swift` and the script in the pinned core checkout, and bundled beside the binary (`bundle.externalBin`). Margin's part answers Margin's questions and ends before core's part. It updates with Margin. |
+| **Calendars access** | `calendar_access.rs` and `calendar/calendar-access.swift`, which `build.rs` links into the app. The helper only reads the status, so the app asks macOS in its own process. Adding the calendars of the Mac asks first, in the foreground, and saves only when the answer is full access. The QA bridge and `--dev` refuse it. |
+| **Links and keys of calendars** | `calendar/secrets.rs`. The Keychain or the Credential Manager, one entry for each source. With `MARGIN_HOME`, and in `--dev`, they are only in memory. |
 | **`margin-speech`** | Built by `build.rs` with `xcrun swiftc` and bundled in the app (`bundle.externalBin`). It updates with Margin. |
 | **Models** | They download separately into `state/models/` (`models.rs`), in onboarding and in the background when a Margin version needs one that an earlier version did not. They never change with a Margin update. |
 | **`claude`, Ollama, Obsidian, sync clients** | They update on their own. Margin does not pin or check their versions, except that Ask reads `claude --help` and reports a version that is too old (`chat.rs`). |
@@ -124,8 +126,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    also writes the stems `state/current.voice.wav` and `state/current.system.wav`.
 9. `rolling::start` starts the rolling thread with the title from Start. The thread makes
    the decode hints when it starts its first piece, from the title then. They hold for
-   the whole meeting (D96). With the calendar on, it reads the calendar once then,
-   and chooses the event that the hints come from (D105).
+   the whole meeting (D96). The hints get the event of the message that the user clicked.
+   After a start by hand they get none (`calendar_lookup.rs`, D105, D118). A thread beside it
+   reads the calendars once, at Start, for the question "Is this…?" (`calendar/suggest.rs`).
 10. `applespeech::start` starts one `margin-speech` for each source, when Apple Speech is
     on. Without it, core's sidecar thread writes `state/live-transcript.jsonl`.
 
@@ -190,8 +193,10 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    checkpoint. When the checkpoint has pieces, the job carries the title that their hints
    came from (the title when the first piece started), because core makes the final
    decode hints from it. For the same reason, it carries the calendar event that the hints
-   came from (D105). Without pieces, the job carries the title at Stop (D96) and no event,
-   and core looks up the calendar.
+   came from (D105). Without pieces, the job carries the title at Stop (D96) and the event
+   of the message. A job always has an event, and after a start by hand it is empty, so core
+   reads no calendar (D118).
+   `drafts/<job>.event` keeps what decides the folder.
 6. Margin writes the job facts (`state/job-facts/<job>.json`, D98). The audio left for
    each source at Stop is in them. The worker may have written the file already. The write
    merges with it under a file lock.
@@ -261,11 +266,12 @@ it says that the job is complete, so the watcher waits for that, for 2 minutes a
    to its end. Then it removes the draft. `voicenote::settle_mark` writes the mark of a
    restricted Note.
 3. `placement::place` moves the meeting to its folder: the one that the user chose while
-   core worked, or the one whose rules match the invite. The invite is the event of the job
-   (D105). Its addresses come from the calendar at this moment. Until then it is in Not sorted,
-   and no Claude account can read it (D107). A move updates the path of the audio in the job
-   record and the entry in `state/missing-audio/` (`moves.rs`). Then it removes
-   `drafts/<job>.live.json` and `drafts/<job>.untitled`.
+   core worked, or the one that the calendar and the invited people of the clicked event give
+   (`drafts/<job>.event`, `calendar/merge.rs`, D118). A start by hand stays in Not sorted, and
+   the open question goes to `state/meeting-questions.json`. Until then it is in Not sorted,
+   and no Claude account can read it (D107). A move updates the path
+   of the audio in the job record and the entry in `state/missing-audio/` (`moves.rs`). Then it
+   removes `drafts/<job>.live.json` and `drafts/<job>.untitled`.
 4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`). A click on
    the notification opens the meeting.
 5. `summaries::summarize_in_background` writes the summary with the engine from Settings,
