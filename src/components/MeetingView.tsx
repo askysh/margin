@@ -152,6 +152,16 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     [starts],
   );
 
+  // The empty paper below the notes is part of the notepad: a click there puts the caret
+  // at the end of the notes (D112).
+  const toEndOfNotes = (e: React.MouseEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.querySelector<HTMLTextAreaElement>("textarea.notes");
+    // A drag that selects text also ends in a click.
+    if (!box || e.target !== e.currentTarget || e.clientY <= box.getBoundingClientRect().bottom || window.getSelection()?.toString()) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  };
+
   if (error) return <div className="page page-empty"><p className="empty-title">Couldn't open this meeting</p><p className="empty-body">{error}</p></div>;
   if (!m) return <div className="page" />;
 
@@ -232,7 +242,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   return (
     <div className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
       {split && <SideSwitch side={side} onSide={setSide} />}
-      <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`}>
+      <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`} onClick={toEndOfNotes}>
         <TitleField
           value={m.title}
           disabled={processing}
