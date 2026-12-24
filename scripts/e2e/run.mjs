@@ -1776,10 +1776,15 @@ const openChip = async () => {
   await p.addInitScript(`window.__E2E_BRIDGE__ = "http://127.0.0.1:${port.bridge}";`);
   await p.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
   await p.setViewportSize({ width: 260, height: 52 });
+  // The page asks for the state once at its start. An answer that comes after the events of a
+  // check hides the chip again, because the backend records nothing.
+  const asked = ["chip_hello", "recorder_view"].map((cmd) => p.waitForResponse((r) => r.request().postData()?.includes(`"cmd":"${cmd}"`)));
   await p.goto(`http://localhost:${port.ui}/chip.html`);
   // The window is transparent. A backdrop makes the screenshots readable.
   await p.addStyleTag({ content: `html { background: ${flag("--dark") ? "#05070a" : "#c7d9e8"} }` });
   await p.locator(".chip").waitFor({ state: "attached" });
+  for (const answer of await Promise.all(asked)) await answer.finished();
+  await p.waitForTimeout(100);
   return p;
 };
 const chipCalls = (p) => p.evaluate(() => window.__E2E__.calls);
