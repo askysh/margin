@@ -121,7 +121,7 @@ function StepYou({ s, onNext, saving }: { s: Settings; onNext: (name: string) =>
   const [name, setName] = useState(s.user_name);
   return (
     <>
-      <div className="ob-logo"><Logo size={88} /></div>
+      <div className="ob-logo"><Logo size={72} /></div>
       <h1 className="ob-title">Notes in your words.<br />Transcripts on the side.</h1>
       <p className="ob-body">
         Margin records your meetings and transcribes them on this {DEVICE}. Each one is a Markdown file you own.
