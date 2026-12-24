@@ -19,8 +19,17 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - On a Mac, a folder can take meetings by who is invited, such as `@example.com`. With new
   rules, Margin offers to sort the meetings that you already have.
 - Settings → Summaries shows the email of each Claude account on this computer.
+- *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
+  search and read the meetings of that folder, and nothing else. It cannot change them. What
+  Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
+  (D113).
+- Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
+  offers to remove it.
 
 ### Changed
+
+- Settings → Integrations no longer shows an MCP snippet. It points to *Connect Claude* in
+  the settings of a folder (D113).
 
 - Only one Margin runs at a time. A second start shows the window of the first.
 - With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No

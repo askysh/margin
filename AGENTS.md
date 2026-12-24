@@ -20,6 +20,8 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |
 | `src-tauri/src/wall.rs`, `claude_job.rs` | Which folder and which Claude account a `claude` run gets, and the process that runs a summary (D107). Every start of `claude` asks `wall.rs` first. |
 | `src-tauri/src/folders.rs`, `moves.rs`, `placement.rs` | The folders, moving a meeting with all its files, and the rules for new meetings (D107). |
+| `src-tauri/src/mcp.rs`, `mcp_tools.rs`, `mcp_guard.rs` | `margin --mcp`, the read-only MCP server for one folder (D113). Every call opens the folder through `mcp_guard.rs`. |
+| `src-tauri/src/connect.rs`, `connections.rs`, `jsonedit.rs` | *Connect Claude*: the entries in Claude Code and Claude Desktop, and the records that give them access (D113). |
 | `src-tauri/src/reset.rs`, `paths.rs`, `corecfg.rs` | Reset, every path Margin uses, and the minutes-core config. |
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |
 | `src-tauri/Cargo.toml`, `Cargo.lock` | The minutes-core pin and the lock seeded from upstream. |

@@ -297,7 +297,6 @@ fn without_folders_everything_is_as_before_and_the_first_folder_starts_the_wall(
     assert!(before[1].stdin.contains("Loose plan") && before[1].stdin.contains("Work plan"));
     assert!(s.read("n.md").contains(&format!("Written by {DEFAULT}")));
     assert_eq!(s.call("folders_state", json!({})), json!({ "started": false, "folders": [] }));
-    assert!(s.call("mcp_snippet", json!({})).as_str().unwrap().contains("meetings"));
 
     // An answer about all meetings is running. The first folder stops it: it could read on.
     std::fs::write(s.bin().join("hold"), "").unwrap();
@@ -318,7 +317,7 @@ fn without_folders_everything_is_as_before_and_the_first_folder_starts_the_wall(
         assert!(s.try_call("chat_send", json!({ "meeting": path, "text": "Hi" })).is_err());
     }
     assert!(s.try_call("chat_send", json!({ "text": "Hi" })).unwrap_err().contains("Choose a folder"));
-    assert_eq!(s.call("mcp_snippet", json!({})), json!(""), "no snippet for all meetings");
+    assert!(s.try_call("connect_claude", json!({ "id": "", "program": "desktop" })).is_err(), "no connection for all meetings");
     assert_eq!(s.calls().len(), before.len(), "no run after the first folder");
 
     // The last folder goes, and the wall stays: nothing opens again by itself.

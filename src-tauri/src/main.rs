@@ -17,6 +17,8 @@ mod chip;
 mod chip;
 mod claude_job;
 mod commands;
+mod connect;
+mod connections;
 mod corecfg;
 #[cfg(test)]
 mod coresrc;
@@ -28,9 +30,13 @@ mod folders;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;
+mod jsonedit;
 mod library;
 mod locks;
 mod logs;
+mod mcp;
+mod mcp_guard;
+mod mcp_tools;
 mod models;
 mod moves;
 #[cfg(target_os = "macos")]
@@ -64,6 +70,13 @@ mod win;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 fn main() {
+    // The MCP server for a Claude program (mcp.rs, D113). Before anything that makes a
+    // folder, writes a log or starts the app: it only reads, and its output is the protocol.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(mcp::FLAG) {
+        paths::point_core();
+        minutes_core::exit_without_cxx_teardown(mcp::run(&args));
+    }
     // Isolate minutes-core from any other Minutes install before anything reads its env.
     paths::install_env();
     // Before any thread starts, and before Whisper looks for a graphics card.
@@ -242,7 +255,6 @@ fn main() {
             commands::tauri_cmds::forget_voice,
             commands::tauri_cmds::reset_preview,
             commands::tauri_cmds::reset_app,
-            commands::tauri_cmds::mcp_snippet,
             commands::tauri_cmds::chat_status,
             commands::tauri_cmds::chat_thread,
             commands::tauri_cmds::chat_send,
@@ -254,6 +266,12 @@ fn main() {
             commands::tauri_cmds::set_folder_color,
             commands::tauri_cmds::set_folder_rules,
             commands::tauri_cmds::set_folder_claude,
+            commands::tauri_cmds::connect_state,
+            commands::tauri_cmds::connect_plan,
+            commands::tauri_cmds::connect_claude,
+            commands::tauri_cmds::disconnect_claude,
+            commands::tauri_cmds::old_claude_entries,
+            commands::tauri_cmds::remove_old_claude_entry,
             commands::tauri_cmds::delete_folder,
             commands::tauri_cmds::move_meetings,
             commands::tauri_cmds::undo_moves,

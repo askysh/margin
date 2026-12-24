@@ -90,6 +90,12 @@ pub fn list() -> Vec<MeetingSummary> {
     let store = crate::folders::load();
     collect(&root, &root, &store, &mut files);
     let mut out = cached_summaries(files);
+    newest_first(&mut out);
+    crate::folders::tag(&mut out);
+    out
+}
+
+pub(crate) fn newest_first(meetings: &mut [MeetingSummary]) {
     // Dates carry different UTC offsets, so compare instants, not strings.
     let instant = |m: &MeetingSummary| {
         m.date
@@ -98,9 +104,7 @@ pub fn list() -> Vec<MeetingSummary> {
             .map(|d| d.timestamp_millis())
             .unwrap_or(0)
     };
-    out.sort_by(|a, b| instant(b).cmp(&instant(a)).then_with(|| b.path.cmp(&a.path)));
-    crate::folders::tag(&mut out);
-    out
+    meetings.sort_by(|a, b| instant(b).cmp(&instant(a)).then_with(|| b.path.cmp(&a.path)));
 }
 
 /// The library without the hidden meetings: the menu bar and search show only these.
@@ -176,7 +180,7 @@ pub fn meeting_files_in(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn frontmatter(content: &str) -> (serde_yaml::Value, &str) {
+pub(crate) fn frontmatter(content: &str) -> (serde_yaml::Value, &str) {
     let (fm, body) = split_frontmatter(content);
     let value = serde_yaml::from_str(fm).unwrap_or(serde_yaml::Value::Null);
     (value, body)
@@ -224,8 +228,12 @@ fn read_head(path: &Path) -> Option<String> {
 }
 
 fn summarize_file(path: &Path) -> Option<MeetingSummary> {
-    let content = read_head(path)?;
-    let (fm, body) = frontmatter(&content);
+    summarize_text(path, &read_head(path)?)
+}
+
+/// The list entry of a meeting file from its text, or from the start of its text.
+pub(crate) fn summarize_text(path: &Path, content: &str) -> Option<MeetingSummary> {
+    let (fm, body) = frontmatter(content);
     if fm.is_null() {
         return None;
     }
@@ -380,7 +388,7 @@ fn turn_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^\[(?:(.+?) )?(\d+:\d{2}(?::\d{2})?)\]\s?(.*)$").unwrap())
 }
 
-fn parse_transcript(body: &str) -> Vec<Turn> {
+pub(crate) fn parse_transcript(body: &str) -> Vec<Turn> {
     let re = turn_re();
     let mut turns: Vec<Turn> = Vec::new();
     for line in body.lines() {
@@ -769,12 +777,21 @@ pub fn search(query: &str) -> SearchResults {
 /// `search` over a given list of meetings. The extra pass for a typo reads every file once
 /// more, and runs only when the first pass found nothing.
 fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
-    let hits = search_exact(meetings, query);
+    search_with(meetings, query, &|m| std::fs::read_to_string(&m.path).ok())
+}
+
+/// The text of one meeting file, for a search.
+pub(crate) type Reader<'a> = dyn Fn(&MeetingSummary) -> Option<String> + Sync + 'a;
+
+/// The search rules, with the caller's way to read a file. The MCP server (mcp.rs) reads
+/// each file through its guard.
+pub(crate) fn search_with(meetings: &[MeetingSummary], query: &str, read: &Reader) -> SearchResults {
+    let hits = search_exact(meetings, query, read);
     if !hits.is_empty() {
         return SearchResults { hits, corrected: None };
     }
-    let corrected = corrected_query_in(query, &corpus_words(meetings));
-    let hits = corrected.as_deref().map(|c| search_exact(meetings, c)).unwrap_or_default();
+    let corrected = corrected_query_in(query, &corpus_words(meetings, read));
+    let hits = corrected.as_deref().map(|c| search_exact(meetings, c, read)).unwrap_or_default();
     // A correction that finds nothing is not shown: the person sees "no results" for the
     // query as typed.
     SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits }
@@ -792,19 +809,19 @@ fn par_filter_map<T: Send>(meetings: &[MeetingSummary], f: impl Fn(&MeetingSumma
 
 /// Substring search over whole files. Fine for thousands of meetings, and it takes no lock,
 /// unlike core's per-query FTS index. Files are read on a few threads.
-fn search_exact(meetings: &[MeetingSummary], query: &str) -> Vec<SearchHit> {
+fn search_exact(meetings: &[MeetingSummary], query: &str, read: &Reader) -> Vec<SearchHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
     }
-    par_filter_map(meetings, |m| search_file(m, &q))
+    par_filter_map(meetings, |m| search_file(m, &read(m)?, &q))
 }
 
 /// Every word of 3 to 24 letters in the library with the number of times it occurs, in
 /// titles, people and bodies.
-fn corpus_words(meetings: &[MeetingSummary]) -> HashMap<String, usize> {
+fn corpus_words(meetings: &[MeetingSummary], read: &Reader) -> HashMap<String, usize> {
     let per_meeting = par_filter_map(meetings, |m| {
-        let content = std::fs::read_to_string(&m.path).ok()?;
+        let content = read(m)?;
         let (_, body) = split_frontmatter(&content);
         let mut counts: HashMap<String, usize> = HashMap::new();
         for word in format!("{} {} {body}", m.title, m.people.join(" ")).to_lowercase().split(|c: char| !c.is_alphabetic()) {
@@ -883,9 +900,8 @@ fn edit_distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
 
 /// A meeting is a hit when each word of `q` is in its title, its people or its text, in any
 /// order. People remember "pricing" and "Maya", not the exact words that stood together.
-fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
-    let content = std::fs::read_to_string(&m.path).ok()?;
-    let (_, body) = split_frontmatter(&content);
+fn search_file(m: &MeetingSummary, content: &str, q: &str) -> Option<SearchHit> {
+    let (_, body) = split_frontmatter(content);
     let title = m.title.to_lowercase();
     // The words as typed, side by side, are the best line to show.
     let phrase = find_line(body, q);
@@ -1386,7 +1402,7 @@ mod tests {
             let r = last.unwrap();
             println!("{query:>14}: median {:7.1} ms, min {:7.1} ms, hits {}, corrected {:?}", runs[2], runs[0], r.hits.len(), r.corrected);
         };
-        println!("{} files, {} KB of text, {} distinct words in the files", meetings.len(), bytes / 1024, corpus_words(&meetings).len());
+        println!("{} files, {} KB of text, {} distinct words in the files", meetings.len(), bytes / 1024, corpus_words(&meetings, &|m| std::fs::read_to_string(&m.path).ok()).len());
         time(&known);
         time(&typo);
         time("qqqqzzzzxxxx");

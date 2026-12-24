@@ -240,6 +240,16 @@ fn steers_claude(name: &str) -> bool {
 const MODES: [&str; 3] = ["CLAUDE_CODE_RESTRICTED", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS"];
 
 fn use_account(command: &mut Command, config_dir: Option<&str>) {
+    account_env(command, config_dir);
+    for mode in MODES {
+        command.env(mode, "1");
+    }
+}
+
+/// The environment of an account alone, for `claude mcp add` and `claude mcp remove`
+/// (connect.rs). They run no model and read no meeting, and the safe mode could keep the
+/// CLI away from the MCP settings that they change.
+pub(crate) fn account_env(command: &mut Command, config_dir: Option<&str>) {
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_none_or(steers_claude) {
             command.env_remove(&name);
@@ -247,9 +257,6 @@ fn use_account(command: &mut Command, config_dir: Option<&str>) {
     }
     if let Some(dir) = config_dir {
         command.env("CLAUDE_CONFIG_DIR", dir);
-    }
-    for mode in MODES {
-        command.env(mode, "1");
     }
 }
 
@@ -368,7 +375,7 @@ fn read_status(json: &str, config_dir: Option<&str>) -> Who {
     }
 }
 
-fn label(email: &str, org: Option<&str>) -> String {
+pub(crate) fn label(email: &str, org: Option<&str>) -> String {
     org.filter(|o| !o.contains(email)).map_or_else(|| email.to_string(), |o| format!("{email} ({o})"))
 }
 
@@ -678,8 +685,9 @@ mod tests {
         }
         found.sort();
         // chat.rs: the question, and the short `--help` and `auth status`. claude_job.rs: the
-        // relay, which stands between core and `claude` with folders.
-        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "claude_job.rs Command::new(&order.claude)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
+        // relay, which stands between core and `claude` with folders. connect.rs: only
+        // `claude mcp add` and `claude mcp remove`, which send nothing to a model.
+        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "claude_job.rs Command::new(&order.claude)", "connect.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
     }
 
     #[test]

@@ -155,6 +155,17 @@ records what Margin gave it, and it reads all that Claude could read with those 
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
 
+Three passes check the MCP server and *Connect Claude* (D113). They use a second stand-in,
+`src-tauri/tests/fake/claude_mcp.rs`, and made-up Claude settings in a sandbox.
+
+- `cargo test --test mcp` starts `margin --mcp` and talks to it over its protocol. Run it
+  after each change to the server, to the folders or to the wall.
+- `cargo test --test mcp_connect` adds and removes the entries, and starts them.
+- `node scripts/e2e/connect.mjs [--shots <dir>]` drives the folder settings.
+
+To look at the server by hand, use the MCP Inspector with a sandbox `HOME`:
+`npx @modelcontextprotocol/inspector --cli <margin> --mcp --connection <id> --method tools/list`.
+
 ### README screenshots
 
 `scripts/e2e/screenshots.mjs` makes the images in `docs/images/`. It uses the same sandbox

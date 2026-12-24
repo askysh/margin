@@ -341,7 +341,7 @@ fn names_that_lead_out_of_the_meetings_folder_are_refused() {
         assert!(s.margin.try_call("rename_folder", json!({ "id": ok, "name": name })).is_err(), "{name:?}");
     }
     for id in ["..", "hidden", "", "Fine"] {
-        assert!(s.margin.try_call("mcp_snippet", json!({ "folder": id })).is_err(), "{id:?}");
+        assert!(s.margin.try_call("connect_claude", json!({ "id": id, "program": "desktop" })).is_err(), "{id:?}");
     }
 }
 
@@ -626,9 +626,11 @@ fn two_accounts_that_share_a_config_folder_never_mix() {
 }
 
 #[test]
-fn a_folder_with_no_claude_has_no_mcp_snippet() {
+fn a_folder_with_no_claude_gets_no_connection() {
     let s = Sandbox::new("snippet");
     let plain = s.margin.folder("Notes");
-    let snippet = s.margin.try_call("mcp_snippet", json!({ "folder": plain }));
-    assert!(snippet.is_err() || snippet == Ok(json!("")), "a Claude app gets a folder that has No Claude: {snippet:?}");
+    for program in ["desktop", "code"] {
+        let answer = s.margin.try_call("connect_claude", json!({ "id": plain, "program": program }));
+        assert!(answer.is_err(), "a Claude app gets a folder that has No Claude: {answer:?}");
+    }
 }

@@ -81,24 +81,3 @@ export function ClaudeAccountsCard({ notify }: { notify: Notify }) {
     </Card>
   );
 }
-
-/** Settings → Integrations, with folders: the MCP snippet opens one folder, never all. */
-export function FolderSnippet({ notify }: { notify: Notify }) {
-  // The snippet opens the folder to a Claude app, so a folder with No Claude has none.
-  const folders = useFolders().folders.filter((f) => f.claude);
-  const [id, setId] = useState(folders[0]?.id ?? "");
-  const [snippet, setSnippet] = useState("");
-  useEffect(() => { if (id) api.mcpSnippet(id).then(setSnippet).catch(() => setSnippet("")); }, [id]);
-  if (folders.length === 0) return <Row title="Minutes MCP server" help="Choose a Claude account for a folder first. A Claude app gets one folder, never all your meetings." />;
-  return (
-    <>
-      <Row title="Minutes MCP server" htmlFor="mcp-folder" help="Add this to the MCP config of the Claude app that may read this folder. Margin cannot see which account that app uses. If you gave a Claude app all your meetings before, replace that entry: it still opens every folder.">
-        <select id="mcp-folder" className="field set-select" value={id} onChange={(e) => setId(e.target.value)}>
-          {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-        </select>
-        <button className="btn btn-quiet" onClick={async () => notify((await copyText(snippet)) ? "Copied." : `Couldn't copy. Select the text and press ${keys("⌘C", "Ctrl+C")}.`)}>Copy</button>
-      </Row>
-      <div className="set-pad"><pre className="code">{snippet}</pre></div>
-    </>
-  );
-}
