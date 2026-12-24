@@ -38,8 +38,9 @@ regex = "1"
 trash = "5"
 tiny_http = "0.12"
 hound = "3.5"
-# Every other compressed recording (decode.rs). Already in the lock for minutes-core.
-symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mp3", "ogg", "vorbis"] }
+# Every other compressed recording (decode.rs). Already in the lock for minutes-core,
+# but for the Apple Lossless decoder.
+symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "isomp4", "mp3", "ogg", "vorbis"] }
 # Opus voice notes, which core reads only with ffmpeg (opusfile.rs, DECISIONS.md D108). A
 # Rust port of libopus: no C compiler and no system library.
 ropus = "0.14"

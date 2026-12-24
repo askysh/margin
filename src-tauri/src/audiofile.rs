@@ -2,7 +2,7 @@
 //! (DECISIONS.md D108): the container, the codec, the length and the time it was recorded.
 //!
 //! Why: core finds out what a file is when it decodes it, minutes later and in the worker.
-//! A clean PC has no ffmpeg, and core's own decoder has no Opus and no Apple Lossless. So
+//! A clean PC has no ffmpeg, and the decoders here do not read every codec. So
 //! Margin reads the header first and says at once which file it cannot take, and why. It
 //! also says which file Margin turns into a WAV itself: Ogg Opus (opusfile.rs) and every
 //! other compressed format (decode.rs).
@@ -238,8 +238,6 @@ fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
     if codec == Mp4Codec::Protected {
         return Ok(Err("is protected by its shop or app, so Margin cannot read it.".into()));
     }
-    // macOS reads Apple Lossless by itself.
-    let needs_ffmpeg = needs_ffmpeg.filter(|codec| !(cfg!(target_os = "macos") && *codec == APPLE_LOSSLESS));
     let header = child(&moov, b"mvhd");
     let (created, scale, duration) = header.and_then(mvhd).unwrap_or((0, 0, 0));
     // A recording that was written in parts has its length in the parts, not here.
@@ -333,8 +331,6 @@ fn since_1904(secs: u64) -> Option<DateTime<Local>> {
     plausible(at.with_timezone(&Local))
 }
 
-const APPLE_LOSSLESS: &str = "Apple Lossless";
-
 #[derive(PartialEq)]
 enum Mp4Codec {
     Clear,
@@ -348,9 +344,8 @@ fn mp4_codec(moov: &[u8]) -> Option<(Mp4Codec, Option<&'static str>)> {
     let entry = child(child(child(sound_track(moov)?, b"minf")?, b"stbl")?, b"stsd")?.get(8..)?;
     let needs = match entry.get(4..8)? {
         b"mp4a" => return Some((Mp4Codec::Clear, aac_needs(entry))),
-        b".mp3" => None,
+        b".mp3" | b"alac" => None,
         b"enca" | b"drms" => return Some((Mp4Codec::Protected, None)),
-        b"alac" => Some(APPLE_LOSSLESS),
         b"Opus" => Some("Opus"),
         b"samr" | b"sawb" => Some("AMR"),
         _ => Some("an unusual kind of"),

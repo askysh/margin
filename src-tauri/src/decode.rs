@@ -1,5 +1,5 @@
-//! Turns a compressed recording (m4a, mp3, raw AAC, Ogg Vorbis, and Apple Lossless on macOS)
-//! into a mono 16-bit WAV, the form of Margin's own recordings (DECISIONS.md D108). Opus has
+//! Turns a compressed recording (m4a, mp3, raw AAC, Ogg Vorbis and Apple Lossless) into a
+//! mono 16-bit WAV, the form of Margin's own recordings (DECISIONS.md D108). Opus has
 //! its own module (opusfile.rs).
 //!
 //! Why: core reads these with ffmpeg, which a clean computer does not have. Without ffmpeg it
@@ -9,7 +9,7 @@
 //!
 //! On macOS `afconvert`, which is part of the system, does the work with Apple's decoders.
 //! Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia, the
-//! decoder that core has.
+//! decoder that core has, with its Apple Lossless part, which core leaves out.
 //!
 //! A file can be damaged, and it can be made to do harm. So a packet that cannot be read
 //! becomes silence and the rest goes on, a panic is an answer, and each decoder has a limit
@@ -23,7 +23,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CodecParameters, Decoder, CODEC_TYPE_AAC, CODEC_TYPE_NULL};
+use symphonia::core::codecs::{CodecParameters, Decoder, CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as Broken;
 use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
@@ -37,6 +37,8 @@ const TOO_SLOW: &str = "could not be read in 10 minutes, so Margin stopped. It c
 const TIME_LIMIT: Duration = Duration::from_secs(600);
 /// Faults in a row while the reader looks for the next packet.
 const MAX_FAULTS: u32 = 1000;
+/// The samples in one packet of Apple Lossless. Its encoder writes 4096.
+const MAX_ALAC_FRAMES: u32 = 1 << 16;
 
 fn refused(reason: &str) -> Fault {
     Fault::Refused(reason.into())
@@ -168,6 +170,9 @@ fn container(file: Timed, out: &mut Out) -> Result<(), Fault> {
     let mut format = symphonia::default::get_probe().format(&Hint::new(), stream, &options, &Default::default()).map_err(|_| damaged())?.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(damaged)?;
     let (id, tick) = (track.id, track.codec_params.time_base.map_or(0.0, |t| f64::from(t.numer) / f64::from(t.denom.max(1))));
+    if track.codec_params.codec == CODEC_TYPE_ALAC && !alac_fits(&track.codec_params) {
+        return Err(damaged());
+    }
     let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(|_| damaged())?;
     while let Some(packet) = next_packet(&mut *format) {
         if packet.track_id() == id {
@@ -175,6 +180,13 @@ fn container(file: Timed, out: &mut Out) -> Result<(), Fault> {
         }
     }
     Ok(())
+}
+
+/// False when the settings of an Apple Lossless file ask for very large packets. Symphonia asks
+/// for the memory of one packet at the start, and a program that gets no memory ends.
+fn alac_fits(track: &CodecParameters) -> bool {
+    let frames = track.extra_data.as_deref().and_then(|settings| settings.first_chunk::<4>());
+    frames.is_some_and(|frames| u32::from_be_bytes(*frames) <= MAX_ALAC_FRAMES)
 }
 
 /// The next packet that can be read. None at the end of the file, which is an error too.
@@ -322,6 +334,9 @@ mod tests {
     use super::*;
     use crate::audiofile::tests::temp_dir;
 
+    /// Two seconds of a tone, from the encoder of Windows.
+    const ALAC: &[u8] = include_bytes!("../testdata/tone-alac.m4a");
+
     /// The decoder of Windows. macOS takes `afconvert` first, so the test calls it directly.
     #[test]
     fn symphonia_reads_an_aac_recording() {
@@ -334,6 +349,33 @@ mod tests {
         let secs = f64::from(reader.duration()) / f64::from(reader.spec().sample_rate);
         assert!((2.0..2.4).contains(&secs) && (said - secs).abs() < 0.001, "{secs} s, {said} s");
         assert!(reader.samples::<i16>().any(|s| s.unwrap().unsigned_abs() > 3_000), "no sound");
+    }
+
+    /// The sound of this file is in the right channel only.
+    #[test]
+    fn symphonia_reads_apple_lossless_and_mixes_the_channels() {
+        let dir = temp_dir("decode-alac");
+        let (alac, wav) = (dir.join("a.m4a"), dir.join("out.wav"));
+        std::fs::write(&alac, ALAC).unwrap();
+        let probe = audiofile::check(&alac, &|| false).unwrap();
+        assert!(probe.decode && probe.stored_as == "wav" && probe.needs_ffmpeg.is_none(), "{probe:?}");
+        let secs = symphonia(&alac, &wav, 60.0).unwrap();
+        assert!((secs - 2.0).abs() < 0.3, "{secs} s");
+        assert!(hound::WavReader::open(&wav).unwrap().samples::<i16>().any(|s| s.unwrap().unsigned_abs() > 3_000), "no sound");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The memory for one packet is not asked for before its size is checked.
+    #[test]
+    fn apple_lossless_with_a_false_packet_size_is_refused() {
+        let dir = temp_dir("decode-alac-size");
+        let mut bytes = ALAC.to_vec();
+        // The settings: the name of the box, its version, and 4096 samples in a packet.
+        let at = bytes.windows(12).position(|w| w == b"alac\0\0\0\0\0\0\x10\0").unwrap() + 8;
+        bytes[at..at + 4].copy_from_slice(&[0x7F, 0xFF, 0xFF, 0xFF]);
+        std::fs::write(dir.join("a.m4a"), &bytes).unwrap();
+        assert!(matches!(symphonia(&dir.join("a.m4a"), &dir.join("a.wav"), 60.0), Err(Fault::Refused(_))));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Sound in the right channel only must stay after the mix to mono.
@@ -421,7 +463,7 @@ mod tests {
     fn symphonia_ends_with_an_answer_for_any_damage() {
         let dir = temp_dir("decode-fuzz");
         let (source, wav) = (dir.join("a.m4a"), dir.join("a.wav"));
-        let good = include_bytes!("../testdata/tone.m4a");
+        let kinds = [include_bytes!("../testdata/tone.m4a").as_slice(), ALAC];
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = move || {
             seed ^= seed << 13;
@@ -432,7 +474,7 @@ mod tests {
         let start = Instant::now();
         let mut read = 0;
         for round in 0..500 {
-            let mut bytes = good.to_vec();
+            let mut bytes = kinds[round % 2].to_vec();
             for _ in 0..1 + next() % 6 {
                 let n = bytes.len();
                 // The header is in the last part. Hit it more often.

@@ -68,13 +68,10 @@ fn an_m4a_gives_its_length_and_its_own_date() {
 #[test]
 fn a_format_that_needs_ffmpeg_is_refused_with_its_name_and_a_way_out() {
     let dir = temp_dir("probe-ffmpeg");
-    // macOS reads Apple Lossless by itself (applelossless.rs), so only Windows needs ffmpeg.
-    let lossless = write(&dir, "lossless.m4a", &m4a(CREATED, 5, b"alac", 0));
-    let lossless = (!cfg!(target_os = "macos")).then_some((lossless, "Apple Lossless"));
-    for (path, codec) in lossless.into_iter().chain([
+    for (path, codec) in [
         (write(&dir, "amr.m4a", &m4a(CREATED, 5, b"samr", 0)), "AMR"),
         (write(&dir, "usac.m4a", &m4a(CREATED, 5, b"mp4a", 31)), "newer kind of AAC"),
-    ]) {
+    ] {
         let why = check(&path, NONE).unwrap_err();
         assert!(why.contains(codec) && why.contains("Install ffmpeg") && why.contains("m4a, mp3 or wav"), "{why}");
         assert!(check(&path, &|| true).is_ok(), "ffmpeg reads {codec}");

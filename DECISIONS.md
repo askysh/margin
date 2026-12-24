@@ -2744,8 +2744,13 @@ decision says what differs from the pull request.
   Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
   channel.
 - Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia. It is in the lock for
-  minutes-core, and it is now a direct dependency. Apple Lossless on Windows still needs
-  ffmpeg, and Margin says so.
+  minutes-core, and it is now a direct dependency.
+- Apple Lossless on Windows (new fact, 2026-12-25): Symphonia has a decoder for it, which core
+  leaves out. Its feature `alac` adds one crate, `symphonia-codec-alac`, with the same license
+  (MPL-2.0) as the other parts. An iPhone records Voice Memos in this format when its setting
+  *Audio Quality* is *Lossless*. So Margin reads it on both systems, with no ffmpeg. The
+  decoder asks for the memory of one packet at the start, and the file says how large that is.
+  Margin checks the number first.
 - Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
   other WAV files. Symphonia keeps the 0.3 s of silence that an AAC encoder adds.
 - When ffmpeg is installed, core uses it to resample each WAV, also the recordings that
