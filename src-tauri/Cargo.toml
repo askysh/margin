@@ -18,8 +18,10 @@ serde_json = "1"
 [dependencies]
 # minutes-core from upstream: a tag, or a commit on main when Margin needs a change that no
 # tag has yet (DECISIONS.md, "Back on upstream minutes-core").
+# Now: v0.34.2 plus two changes, the Windows call capture and the fix for Hindi lines, from
+# askysh/minutes until upstream has both (DECISIONS.md D104).
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/silverstein/minutes", tag = "v0.34.2", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "7faf0e48c65c0ffb0a476b83842710b49211a9c7", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -46,7 +48,7 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/silverstein/minutes", tag = "v0.34.2", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "7faf0e48c65c0ffb0a476b83842710b49211a9c7", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
 libc = "0.2"
 block2 = "0.6"
@@ -58,7 +60,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Windows only: Job Objects, the registry, the shell and thread priority (win.rs,
 # permissions.rs). minutes-core uses the same windows-sys release.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The WebView2 settings that Tauri does not set: the browser keys and the context menu
 # (win.rs). Tauri uses the same releases.
 webview2-com = "0.39"

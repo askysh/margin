@@ -2,7 +2,8 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. Line numbers are for the commit that the entry
+found no change. Margin did not check the rest. #25 and #26 are in the core that Margin pins
+now (DECISIONS.md D104). Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -358,3 +359,36 @@ names.
   again, core writes the whole file and Margin puts the unknown keys back afterwards, each
   one after the key that came before it. Margin cannot fix the order of the keys that core
   knows: they stay in the order of core's new file.
+
+## 25. Windows: record what the PC plays, for a call
+- **Status:** in Margin's pinned core, not sent yet. Upstream gave issue 253 to Margin's
+  owner.
+- **Where:** a new module `crates/core/src/wasapi_loopback/`, and the backend
+  `wasapi-loopback` in `system_audio_backend.rs` and `capture.rs`.
+- **Why:** core records the other people on a call on macOS only. On Windows a user must
+  install a virtual cable.
+- **Patch:** WASAPI loopback as a call source. It follows the default output and the output
+  for calls, fills idle time with silence, and opens the stream again when a device goes.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 26. Keep Hindi lines in a call that is mostly English
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/whisper-guard/src/segments.rs` `strip_foreign_script`.
+- **Why:** the function removes the lines in another script when 70 % or more of the lines
+  are in one script, as Whisper invents such lines on silence. It counts Devanagari as
+  foreign to Latin. So a call in Hindi and English loses every Hindi line, and the reader
+  sees no sign of it.
+- **Patch:** Latin and the Indic scripts are never foreign to each other. The other scripts
+  are removed as before.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 27. Windows: let the host read the recording while it grows
+- **Where:** `crates/core/src/capture.rs` (~line 1360 at `1eeef6d`), where the capture locks
+  the new WAV file with `fs2::FileExt::try_lock_exclusive`.
+- **Why:** on Windows the lock covers the whole file and is mandatory. A read from any other
+  handle fails with error 33, also inside the same process. A host cannot read the stems
+  while core records. `pid.rs` has a note about the same problem for the PID file.
+- **Patch:** on Windows, lock one byte far past the end of the file (`LockFileEx` with an
+  offset). It still tells a second recorder that the file is in use, and reads work.
+- **Workaround:** `src-tauri/src/growing.rs` reads through a mapped view, which such a lock
+  does not stop.

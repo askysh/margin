@@ -3020,7 +3020,7 @@ dependencies = [
 [[package]]
 name = "minutes-core"
 version = "0.34.2"
-source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#1eeef6d0c98c20edb9e11188bf039bc6a0f14e54"
+source = "git+https://github.com/askysh/minutes?rev=7faf0e48c65c0ffb0a476b83842710b49211a9c7#7faf0e48c65c0ffb0a476b83842710b49211a9c7"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -3069,6 +3069,7 @@ dependencies = [
  "which 8.0.6",
  "whisper-guard",
  "whisper-rs",
+ "windows",
  "windows-sys 0.59.0",
  "zbus",
  "zeroize",
@@ -6699,7 +6700,7 @@ dependencies = [
 [[package]]
 name = "whisper-guard"
 version = "0.3.3"
-source = "git+https://github.com/silverstein/minutes?tag=v0.34.2#1eeef6d0c98c20edb9e11188bf039bc6a0f14e54"
+source = "git+https://github.com/askysh/minutes?rev=7faf0e48c65c0ffb0a476b83842710b49211a9c7#7faf0e48c65c0ffb0a476b83842710b49211a9c7"
 dependencies = [
  "tracing",
  "whisper-rs",
