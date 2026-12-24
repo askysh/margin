@@ -37,6 +37,10 @@ transcript spell names.
 The events stay on your computer. To stop this, switch the setting off, or turn off
 Calendars for Margin in System Settings → Privacy & Security.
 
+While *Suggest recording when a call starts* is on, and while a call records, Margin asks
+the system which programs use the microphone. It reads the names of those programs. It gets
+no sound from them, needs no permission for this, and saves nothing about them.
+
 Margin shows a recording state for the whole time it records. On Windows, the microphone
 icon of Windows also shows in the taskbar.
 

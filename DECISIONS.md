@@ -1287,7 +1287,7 @@ The full comparison is in `docs/parity/app.md`.
     This is the way to look at next.
 - Core keeps a recording through a long silence while a call app is open. It finds no call
   app on Windows. So *Stop after silence* counts in a call there, and Settings says so
-  (**changed by D119**).
+  (**changed by D119**, which also found that core does not keep it on macOS).
 - The end-to-end pass runs on Windows, against the Windows page, and
   `.github/workflows/windows-e2e.yml` runs it on each pull request. A runner has no real
   `%USERPROFILE%\.minutes`, so the pass can link that folder into its sandbox there (D62).
@@ -2349,6 +2349,8 @@ decision says what differs from the pull request.
 ## Windows gets what the Mac has (0.0.13)
 
 ### D119. Open at login, the call suggestion and the recording chip are on Windows too
+The call suggestion and the silent call recording below now apply to macOS too. The new facts
+are under *Both systems*.
 - New fact against D62: the owner's rule is that each feature exists on both systems.
 - **Open at login, two builds.** The installer and the Store package need different ways to
   start at sign-in.
@@ -2385,14 +2387,9 @@ decision says what differs from the pull request.
     on threads that Windows owns, and COM work there caused a serious fault in core before.
     Pick: **one look every 5 s** on one thread of Margin, with its own apartment. No callback
     is registered.
-  - Margin asks on the second look, so a test sound does not ask. A call is over after 30 s
-    with no stream, because a call program can open it again when the device changes. One
-    question for each call. None while Margin records, and none after Stop for that call.
-- **A silent call recording on Windows.** Core asks for a call program with `ps`. Options: a
-  change in core, or a use of core's public `write_extend_sentinel`, which resets the silence
-  timers. Pick: **the sentinel**, once a minute, while a call records and a call program or a
-  browser has a microphone open. Core does not change. The words of *Stop after silence* are
-  now the same on both systems.
+  - Margin asks on the second look, so a test sound does not ask. One question for each
+    call. None while Margin records, and none after Stop for that call. How long a call lasts
+    with no stream is under *Both systems*.
 - CPU, measured on 2026-12-25 with a debug build: one look takes less than 1 ms of one core,
   and about 12 ms when a new program has the microphone, because Margin then reads the list
   of processes. It keeps the names, so it reads the list one time. The audio service of
@@ -2401,6 +2398,62 @@ decision says what differs from the pull request.
 - Tried on 2026-12-25 with a test program that opens the microphone and takes no sound. The
   banner came after about 9 s, and Windows kept the notification. In the test of the app,
   the notification went to the notification centre with no banner on screen.
+- **Both systems (2026-12-25).** The owner's rule is that a fault goes to both systems, not
+  only a feature. Two facts about macOS:
+  - The sentence of *Stop after silence*, "A call that is still going keeps recording", was
+    false there. Core's `RecordingSafetyGuard` keeps a silent recording only when its intent
+    is Call and a call app runs. `record_to_wav_dual_source` sets that intent only with
+    `recording.auto_call_intent`, which is off by default, and Margin never sets it. So a
+    call with 30 quiet minutes ended after a one-minute warning.
+  - The suggestion used a list of open programs. Zoom and Teams stay open all day on a Mac
+    too, and a call in a browser was never found.
+- **macOS reads the process objects of Core Audio.** `kAudioHardwarePropertyProcessObjectList`
+  gives one object for each program that talks to Core Audio, with its process id, its bundle
+  id and `kAudioProcessPropertyIsRunningInput` (macOS 14.2 and later). The rules of Windows
+  are now in `calldetect.rs` for both systems. `micwatch.rs` and `micwatch_mac.rs` only read.
+  - Permission: Apple's documentation names none for these properties. It names a prompt for
+    a microphone and for a tap. On 2026-12-25 one read by a developer build saw 32 processes.
+    The privacy log of macOS showed only silent checks (`preflight=true`) by `coreaudiod`,
+    and no prompt.
+  - Names are bundle ids, and an id also covers the ids below it, such as
+    `com.google.Chrome.helper`. A helper with an id of its own belongs to the process that
+    macOS holds responsible for it: Safari records in `com.apple.WebKit.GPU`. The function
+    for that (`responsibility_get_pid_responsible_for_pid`) is not public, so Margin looks it
+    up at run time. Without it, a WebKit process counts as a browser.
+  - Margin's own capture is an open microphone, so Margin leaves out its own process and its
+    bundle id. Dictation, Siri, Voice Memos and other recorders are not in the list. A name
+    in core's `call_detection.apps` counts: a bundle id, an app name or a file name.
+  - The list of open programs is gone. A call program that Margin does not know, and that the
+    config does not list, gets no question. Before, the three default names of core got one.
+- **A program that closes the microphone on mute.** What is known: a study of 2022 (Yang and
+  others, *Are You Really Muted?*, PoPETs 2022) found that each native meeting app it tested
+  could read the microphone while muted. Nobody checked today's versions of the programs in
+  the list. A browser page can close the microphone or keep it open.
+  - Options: 30 s, as before. 2 minutes. 10 minutes or more. Also count a program that plays
+    sound as in a call.
+  - Pick: **2 minutes**, and while a call records, **sound on the call side** also says that
+    the call goes on. A person who only listens is then not cut, however long the mute.
+  - 30 s asked again after a short mute. A much longer time would miss the next call of a day
+    with calls back to back. A program that plays sound is not used: it can keep an output
+    open with no call, and then a call never ends.
+  - Cost: with no recording, a program that closes the microphone for more than 2 minutes
+    asks again. A new call in the same program within 2 minutes gets no question.
+- **A silent call recording.** Options for macOS: set `auto_call_intent` (core then keeps
+  each recording while Zoom is open, which is all day, and it never finds a browser), change
+  core, or send the same extend signal as on Windows. Pick: **the signal**. `Stop after
+  silence` keeps one sentence for both systems, and it is now true on both.
+  - A browser tab or a call window can hold the microphone after the call. **Margin stops
+    the signal after 1 hour with no sound on either side.** Core's limit then counts again,
+    so such a recording ends about an hour and the chosen limit after the last sound. Core's
+    longest recording of 8 hours stays. A room with noise is sound, for core and for Margin,
+    so there only the 8 hours end it, as before.
+- **CPU on macOS**, measured on 2026-12-25 on a MacBook Air M4 with 32 processes, debug
+  build, looks back to back: one look takes 0.2 to 0.5 ms of one core in Margin and 1.5 to
+  3 ms in `coreaudiod`. One look every 5 s is less than 0.1 % of one core. The old check ran
+  `ps`, about 26 ms, every 15 s.
+- Checked on macOS: unit tests with a fake list of programs, and the end-to-end pass with a
+  file in place of the system (`MARGIN_SIMULATE_CALLS`), so that it needs no microphone.
+  Not tried: a real call, and a real program with an open microphone.
 - **The recording chip.** New fact against D62: a window that is topmost, a tool window and
   never active shows above a full-screen window on Windows 11, and takes no key from it. So
   the reason of D62 does not stop a chip.

@@ -105,7 +105,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   link to the meetings they used. Each meeting keeps its own conversation.
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
-  app. A banner offers to record when a call app such as Zoom starts.
+  app. A banner offers to record when a call app such as Zoom, or a browser, starts to use
+  the microphone.
 - **Notes from your calendar (macOS).** Off until you switch on *Start notes from my
   calendar* in Settings → Recording, or in the last step of setup. macOS then asks to read
   your calendar. When an event with a call link or two or more attendees starts, a banner

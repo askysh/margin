@@ -353,23 +353,37 @@ margin --dev login on
 
 ### Call suggestions
 
-`micwatch.rs` looks every 5 s at the audio sessions of the active microphones (D119). A
-program with an active session has a stream open. Margin asks on the second look, so 5 to
-10 s after the start, and one time for each call. A call is over after 30 s with no stream.
-It does not ask while it records, and not after Stop for the same call.
+`calldetect.rs` has the rules, the same on both systems (D119). It looks every 5 s at which
+programs have a microphone open. It asks on the second look, so 5 to 10 s after the start,
+and one time for each call. A call is over after 2 minutes with no open microphone. While a
+call records, sound on the call side also says that the call goes on. It does not ask while
+it records, and not after Stop for the same call.
 
-The names that count are in `micwatch.rs`: the call programs, and the browsers. A file name
-such as `huddle.exe` in `[call_detection] apps` of `config.toml` counts too. To see what
+Only the reading of the system differs:
+
+- `micwatch.rs` (Windows) reads the audio sessions of the active microphones. The names that
+  count are file names, such as `huddle.exe`.
+- `micwatch_mac.rs` (macOS) reads the process objects of Core Audio. The names that count are
+  bundle ids, such as `com.google.Chrome`. An id also covers the ids below it. A helper
+  with an id of its own belongs to the process that macOS holds responsible for it.
+
+A name in `[call_detection] apps` of `config.toml` counts too: a file name on Windows. On
+macOS it is a bundle id, the name of the app, or the file name of the program. To see what
 Margin sees, and what one look costs:
 
 ```bash
-margin --dev calls                    # {"microphones":1,"using":["Zoom"]}
+margin --dev calls                    # {"processes":32,"using":["Zoom"]}
 margin --dev calls --measure 1000     # CPU time of one look, in ms
+margin --dev calls --all              # macOS: each process that Core Audio knows
 ```
 
-To play a call program, build `scripts/e2e/mic-user.rs` with `rustc`, under a name that
-`[call_detection] apps` of your sandbox lists. It opens the default microphone and takes no
-sound from it.
+Run `--all` during a real call to see the id of a program that Margin does not know.
+
+To test without a microphone, a debug build reads `MARGIN_SIMULATE_CALLS`: a file that lists
+the programs with an open microphone, one on each line. The end-to-end pass on macOS uses it.
+To play a call program on Windows, build `scripts/e2e/mic-user.rs` with `rustc`, under a
+name that `[call_detection] apps` of your sandbox lists. It opens the default microphone and
+takes no sound from it.
 
 ### The recording chip
 

@@ -28,6 +28,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   hides and a small chip shows the time at the right edge of the screen, with *Stop* and
   *Notes*. It never takes the keyboard from the call. Settings → Recording → *Show the
   recording chip* turns it off, and then the window stays, as before (D119).
+- On the Mac, the suggestion to record finds a call in a browser too. It says *Your browser
+  is using the microphone* (D119).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
@@ -40,6 +42,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- On the Mac, the suggestion to record now looks at which programs use the microphone, as on
+  Windows. Zoom or Teams that is only open does not count. It asks one time for each call
+  (D119).
 - A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
   that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
   the sidebar, the recording chip and Settings → About (D103).
@@ -81,6 +86,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- On the Mac, *Stop after silence* ended a call that was still going, when both sides were
+  quiet for that long. While a call program or a browser uses the microphone, a call
+  recording now goes on. After an hour with no sound at all, the limit counts again (D119).
 - With the model Fast, a meeting with a title no longer loses words. Fast could write the title
   in place of what people said (D105).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
