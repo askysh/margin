@@ -65,6 +65,8 @@ pub struct Store {
     pub hidden_from: BTreeMap<String, String>,
     /// Claude config folders that the user added by hand.
     pub claude_dirs: Vec<String>,
+    /// The Claude programs that may read a folder (connections.rs, D113).
+    pub connections: Vec<crate::connections::Connection>,
 }
 
 // ---------------------------------------------------------------- the file
@@ -133,12 +135,13 @@ pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T
 pub fn reset(keep_meetings: bool) {
     let _one = editing();
     let store = load();
+    let _ = std::fs::remove_dir_all(crate::connections::reads_dir());
     if !keep_meetings || !store.started {
         let _ = std::fs::remove_file(store_path());
         return;
     }
     let folders = store.folders.into_iter().map(|f| Folder { rules: vec![], claude: None, ..f }).collect();
-    let kept = Store { started: true, folders, hidden_from: store.hidden_from, claude_dirs: vec![] };
+    let kept = Store { started: true, folders, hidden_from: store.hidden_from, claude_dirs: vec![], connections: vec![] };
     if let Err(error) = save(&kept) {
         tracing::error!(%error, "could not write folders.json at Reset");
     }
@@ -441,13 +444,20 @@ pub fn forget(id: &str) -> Result<(), String> {
         store.folder(id)?;
         store.folders.retain(|f| f.id != id);
         store.hidden_from.retain(|_, from| from != id);
+        store.connections.retain(|c| c.folder != id);
         Ok(())
     })
 }
 
 pub fn set_claude(id: &str, choice: Option<ClaudeChoice>) -> Result<(), String> {
     edit(|store| {
-        store.folder_mut(id)?.claude = choice;
+        let folder = store.folder_mut(id)?;
+        let changed = folder.claude != choice;
+        folder.claude = choice;
+        // A connection was made for the old account. It does not move to the new one.
+        if changed {
+            store.connections.retain(|c| c.folder != id);
+        }
         Ok(())
     })
 }
