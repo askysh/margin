@@ -160,6 +160,8 @@ To check that no step needs ffmpeg, give the script a `PATH` that has none.
 
 `--no-processing` leaves the jobs in the queue. Use it on a Windows PC that has a real
 `.minutes` folder. It does not transcribe, so it does not open `voices.db`.
+In a debug build with `MARGIN_HOME`, *Move to Trash* moves files to `$MARGIN_HOME/trash`, and
+not to your Trash (`trashcan.rs`).
 `margin --dev audio <file>` says what Margin finds in a file, and adds nothing.
 
 ### README screenshots

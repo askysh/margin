@@ -15,14 +15,18 @@ on) point to [DECISIONS.md](DECISIONS.md).
   other program. It
   copies the file and never changes the original. The meeting has the date of the recording,
   and the file name as its title when a person wrote that name. The same recording again
-  opens the first one. On Windows, Apple Lossless needs ffmpeg on the computer, and Margin
-  says so when it is not there (D108).
+  opens the first one. When a file is damaged or not complete, Margin adds what it can read
+  and says how much is missing. On Windows, Apple Lossless needs ffmpeg on the computer, and
+  Margin says so when it is not there (D108).
 - An added recording under 3 minutes becomes a Note: the title, the words and the action
-  items, with no speakers. *More* → *Turn into a meeting* makes it again with speakers
-  (D108).
+  items, with no speakers. *More* → *Turn into a meeting* makes it again with speakers. Your
+  own sections stay, and the old file goes to the Trash (D108).
 - *Phone recordings*, in Settings, off by default. Choose a folder in iCloud Drive, Google
   Drive, OneDrive or Dropbox. While Margin runs, it adds each new recording in that folder
-  once. The file stays in the folder. Settings has the steps for iPhone and Android (D108).
+  once. The file stays in the folder. Settings has the steps for iPhone and Android, and
+  names each file that Margin did not add (D108).
+- *Keep audio* counts the days of an added recording from the day that you added it. It never
+  deletes the audio of a meeting that is not ready, or a file of another program (D108).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The

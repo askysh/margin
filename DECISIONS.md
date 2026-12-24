@@ -2218,18 +2218,19 @@ decision says what differs from the pull request.
   and "PTT-20261224-WA0003" have none, so the content gives the title, as in D59. The
   words are a list. A recorder in a language that is not in the list gives its name as the
   title. An iPhone names a memo after a street, which looks like a title too.
-- The same recording again: `state/added/added.json` has the SHA-256 of each copy. Margin
+- The same recording again: the list `state/added/added.json` has the SHA-256 of each copy. Margin
   says so and opens the first one. When the user deleted that meeting, it is added again.
   `sha2` is a new direct dependency. It was in the lock already, for minutes-core. The
   standard library has no hash that is safe to keep in a file.
-- Quit in the middle: the entry in that file comes before the job. At launch, `recover`
-  finishes an add that has its complete copy, and forgets the others.
+- Quit in the middle: the entry in that file comes before the job, and it has the id of the
+  job already. At launch, `recover` finishes an add that has its complete copy, and forgets
+  the others.
 - Limits: over 4 hours is refused, because core refuses it. Over 2 hours has no speaker
   separation, which is core's limit too.
 - *Keep audio*: core deletes WAV and MOV only, and counts from the date of the recording.
   `keepaudio.rs` adds the other types, and counts from the later of that date and the day
   that the file came to Margin. Without it, a recording of last month would lose its audio
-  when its transcript is ready.
+  when its transcript is ready. *After the review* below says which files stay.
 
 **Compressed files** (new fact, measured on a Mac on 2026-12-24)
 - The table above measured core's decoder, not the app. Without ffmpeg, core decodes m4a,
@@ -2242,7 +2243,7 @@ decision says what differs from the pull request.
 - On macOS `decode.rs` uses `afconvert`, which is part of macOS. So Apple Lossless works on a
   Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
   channel.
-- Windows, and a file that `afconvert` refuses, use Symphonia. It is in the lock for
+- Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia. It is in the lock for
   minutes-core, and it is now a direct dependency. Apple Lossless on Windows still needs
   ffmpeg, and Margin says so.
 - Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
@@ -2294,8 +2295,8 @@ decision says what differs from the pull request.
   hurts. Core's watcher has the same rule, with 2 minutes. Two people in a talk of 2 minutes
   become a Note by mistake.
 - So *More → Turn into a meeting* runs the same job again as a meeting. Core writes the same
-  file. The title, the notes and the properties that core does not know come back from
-  drafts. The summary and the action items are made again.
+  file. The title, the notes, and the properties and sections that core does not know come
+  back from drafts. The summary and the action items are made again.
 - A recording that Margin makes itself is a meeting, also when it is short. Not changed.
 - The file format is core's. A Note is in the `memos` folder, where core puts a memo.
 
@@ -2309,7 +2310,7 @@ decision says what differs from the pull request.
   that were there before. Pick: `inbox.rs`, which only reads. Core did not change.
 - Files from before the switch: nothing turns on until the user answers a question that has
   their number. The backend asks, so no page can skip it.
-- Once only: by size and time first, which needs no reading, then by content. A meeting that
+- Once only: by name, size and time together, which needs no reading, then by content. A meeting that
   the user deleted does not come back from the folder.
 - A file that is only in the cloud: reading it makes the service download it. Margin reads
   only the files that it will add. When that fails, it tries again after 5 minutes.
@@ -2322,6 +2323,65 @@ decision says what differs from the pull request.
   and m4a, mp3, WAV, Ogg Opus and Apple Lossless with no ffmpeg.
 - Not tested: a real phone, a real cloud folder with files that are not downloaded, the drop
   in the real window, and compressed files on Windows.
+
+**After the review** (new fact: an independent review of 2026-12-24 made each of these happen)
+- The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
+  it did not make, and it never loses a recording silently.
+- *Keep audio* deleted files that it had to keep. Now these stay: the audio of a job that is
+  not complete, a file of another program beside an added meeting, and everything while the
+  list of added recordings cannot be read. The days count from the date of the meeting only
+  when a job record with a moment of Stop says that Margin recorded it. For every other
+  meeting the later of the date and the time of the audio file decides. This covers a meeting
+  that was renamed or moved, another meetings folder, and a Reset that kept the meetings.
+  Cost: a recording of Margin's own that has no job record, and whose file got a new time
+  from a copy or a sync, keeps its audio some days longer.
+- *Turn into a meeting* lost a section that the user wrote, for example in Obsidian. Now the
+  sections that core does not know go back byte for byte, before or after the transcript as
+  they were. The old file goes to the Trash (D10) and is not deleted, because a changed line
+  in a section of core's own cannot be put back. A run that finds no speech gives the Note
+  back as it was. A run that fails puts the sections back too, and keeps the copy for the
+  retry. In a debug build with `MARGIN_HOME`, the Trash is a folder in the sandbox
+  (`trashcan.rs`).
+- A damaged spot dropped the rest of the recording: `afconvert` stops there and reports no
+  error, and Margin's loop over Symphonia stopped too. Now Symphonia goes on, and silence
+  takes the place of a packet that cannot be read. On macOS Symphonia runs when the result
+  of `afconvert` is shorter than the file says, and the longer one is kept. When more than
+  5 s are missing (or more than a tenth of a short recording), Margin adds what there is and
+  says how much is missing: in the window, in a notification for a phone recording, and in
+  the meeting.
+  Options: refuse such a file, or add it and say so. Pick: add it. It can be the only copy.
+- Limits: normal files only, because a named pipe blocked every add and Reset. 8 GB for a
+  source, 10 minutes for each decoder, and the 4 hours count for what a decoder writes, not
+  only for what the header says. The system stops `afconvert` at the limit (`RLIMIT_FSIZE`).
+  An Ogg file can hold false pages for twice its size at most. The Opus and the Symphonia
+  path are the same on both systems.
+- A panic in a decoder is a refusal of that file. The thread of the phone folder goes on. The
+  table sizes in the header of an m4a are checked before Symphonia asks for memory, because
+  a program that gets no memory ends, and no guard helps.
+- A WAV: Margin counts the sound that is there (`wavfile.rs`) and writes true lengths into its
+  own copy. So a WAV with no length in its header works, and a WAV that was cut is added with
+  the same message. Raw AAC: Margin reads the frames itself (`adts.rs`), because Symphonia's
+  reader takes the MPEG-4 header only.
+- The phone folder did not see a new file with the size and time of another one, or with the
+  name and size of one that the user did not want. Now a file is known by its name, size and
+  time together, and content decides when one differs. A file that was refused is tried again
+  when it changed. For the files that the user did not want, Margin keeps a print of 16 places
+  in each file, because a full hash of a folder reads all of it. A file that is only in the
+  cloud at that moment gets no print, because reading makes the service download it. When such
+  a file has a new time later, Margin cannot compare. Settings then names it, and Margin does
+  not add it.
+- The list of added recordings has a copy, `state/added-copy.json`. A damaged list is set
+  aside and the copy takes its place. With both damaged, Margin starts a new list, turns the
+  phone folder off and says so. The switch then asks about the files that are there. The
+  meeting files cannot give the list back, because they do not have the hash of the source,
+  and the file format does not change for this.
+- Two Margin processes: a file lock for the list, `state/added.lock`. Reset holds it and does
+  not delete it. The branch with folders has a lock that keeps a second app out. The
+  developer CLI and the QA bridge do not take that one, so the list needs its own.
+- Core's `enqueue_capture_job` makes the id itself, so a crash after it left a job that the
+  list did not know. Margin writes the same job record with an id from the list. A test
+  compares the record with core's.
+- A time in a file name with `Z` or an offset (`20261201T103122Z`) is read in that zone.
 
 ## Licenses
 
