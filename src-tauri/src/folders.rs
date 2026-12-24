@@ -412,11 +412,17 @@ fn check_free(store: &Store, own_id: &str, name: &str) -> Result<(), String> {
 }
 
 /// A folder must be a real directory in the meetings folder. A link would put its meetings,
-/// and what an account can read, somewhere else.
+/// and what an account can read, somewhere else. Margin's own files are not in it: the job
+/// records there name the people of the meetings of every folder (D105).
 pub fn real_dir(dir: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("Couldn't open the folder “{}”: {e}", file_name(dir)))?;
     if !meta.is_dir() || crate::fsutil::is_link(&meta) {
         return Err(format!("“{}” in your meetings folder is not a normal folder.", file_name(dir)));
+    }
+    if let (Ok(own), Ok(dir)) = (paths::app_root().canonicalize(), dir.canonicalize()) {
+        if own.starts_with(&dir) || dir.starts_with(&own) {
+            return Err(format!("Margin keeps its own files in “{}”. Choose another name.", file_name(&dir)));
+        }
     }
     Ok(())
 }
