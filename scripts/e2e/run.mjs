@@ -643,6 +643,31 @@ await check("action items from the frontmatter can be ticked and copied", async 
   await page.locator(".action-items").getByRole("button", { name: "Copy" }).click();
   assert((await copied()) === "- [x] @Priya: send the deck (due Friday)\n- [ ] book the room", `copied: ${await copied()}`);
 });
+await check("a call shows one name for each person, and a rename names every label (D106)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-02-qa-one-name.md");
+  const body = [
+    "---", "title: QA one name", "type: meeting", "date: 2026-11-02T11:00:00+05:30", "duration: 1m", "---", "",
+    "## Transcript", "", "[SPEAKER_0 0:00] [MICROPHONE] Shall we start?", "[SPEAKER_2 0:05] [SYSTEM] Yes, I am ready.",
+    "[MICROPHONE 0:10] Good.", "[SYSTEM 0:15] The plan is short.", "",
+  ].join("\n");
+  fs.writeFileSync(fixture, body, { mode: 0o600 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.locator(".row").filter({ hasText: "QA one name" }).first().click();
+  await page.locator(".turn", { hasText: "The plan is short." }).waitFor({ timeout: 5000 });
+  const chips = async () => (await page.locator(".chip").allInnerTexts()).join(", ");
+  assert((await chips()) === "You, Speaker 1", `chips: ${await chips()}`);
+  await button("Show file labels").click();
+  assert((await chips()) === "SPEAKER_0, SPEAKER_2, MICROPHONE, SYSTEM", `file labels: ${await chips()}`);
+  await button("Show people").click();
+  assert(fs.readFileSync(fixture, "utf8") === body, "looking at the labels changed the file");
+  await page.locator(".chip", { hasText: "Speaker 1" }).click();
+  await page.locator(".popover input:not([type])").fill("Ravi");
+  await button("Rename everywhere").click();
+  await page.locator(".chip", { hasText: "Ravi" }).waitFor({ timeout: 8000 });
+  const md = fs.readFileSync(fixture, "utf8");
+  assert(md.includes("[Ravi 0:05] [SYSTEM] Yes, I am ready.") && md.includes("[Ravi 0:15] The plan is short."), "a label of the person was not renamed");
+  assert(md.includes("[SPEAKER_0 0:00] [MICROPHONE]") && md.includes("[MICROPHONE 0:10] Good."), "the rename changed another person");
+});
 await check("a speaker labelled UNKNOWN shows as Unknown speaker with the unnamed chip, and the file keeps it (D76)", async () => {
   const fixture = path.join(meetingsDir, "2026-11-02-qa-unknown-speaker.md");
   const body = [
@@ -657,7 +682,7 @@ await check("a speaker labelled UNKNOWN shows as Unknown speaker with the unname
   assert((await chip.getAttribute("class")).includes("unnamed"), "the Unknown speaker chip is not the unnamed chip");
   assert(!(await page.locator(".chip", { hasText: /^UNKNOWN$/ }).count()), "a chip shows the raw label UNKNOWN");
   const rows = await page.locator(".turn-speaker").allInnerTexts();
-  assert(rows[0] === "Unknown speaker" && rows[1] === "Speaker 2", `row labels: ${rows.join(", ")}`);
+  assert(rows[0] === "Unknown speaker" && rows[1] === "Speaker 1", `row labels: ${rows.join(", ")}`);
   assert(fs.readFileSync(fixture, "utf8") === body, "opening the meeting changed the file");
   assert(fs.readFileSync(fixture, "utf8").includes("[UNKNOWN 0:00]"), "the file lost the UNKNOWN label");
 });

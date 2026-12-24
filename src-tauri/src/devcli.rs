@@ -156,7 +156,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         Some("rename") => {
             let [_, md, label, name, ..] = args else { return Err("usage: rename <md> <label> <name>".into()) };
             let remember = !args.iter().any(|a| a == "--no-voice");
-            let r = speakers::rename(&PathBuf::from(md), label, name, remember)?;
+            let r = speakers::rename(&PathBuf::from(md), std::slice::from_ref(label), name, remember)?;
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
             Ok(())
         }

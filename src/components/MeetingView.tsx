@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Turn } from "../api";
-import { copyText, isRawSpeaker, speakerNames, useDebounced } from "../util";
+import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
+import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
 import { readyText, whenParts } from "../times";
 import { Markdown } from "./Markdown";
@@ -33,7 +33,10 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
 export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson }: Props) {
   const processing = !!job;
-  const [m, setM] = useState<MeetingDetail | null>(null);
+  const [read, setM] = useState<MeetingDetail | null>(null);
+  // The file can have more than one label for a person. Show one, or each label (D106).
+  const [everyLabel, setEveryLabel] = useState(false);
+  const m = useMemo(() => read && bySpeaker(read, everyLabel), [read, everyLabel]);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [save, setSave] = useState<SaveState>("idle");
@@ -123,13 +126,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     );
   });
 
-  // One display name per label, used by chips and transcript rows alike: a name from
-  // speaker_map wins, then "You" / "Them" / "Speaker n".
-  const names = useMemo(() => {
-    const base = speakerNames((m?.transcript ?? []).map((t) => t.speaker ?? "").filter(Boolean));
-    for (const s of m?.speakers ?? []) if (s.name) base.set(s.label, s.name);
-    return base;
-  }, [m]);
+  // One display name per label, used by chips and transcript rows alike.
+  const names = useMemo(() => speakerNames(m?.speakers ?? []), [m]);
 
   // Transcript start times in seconds, for following playback.
   const starts = useMemo(() => (m?.transcript ?? []).map((t) => tsSeconds(t.ts)), [m]);
@@ -147,12 +145,12 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
 
   const hasActions = m.action_items.length > 0;
   // The action items block replaces core's plain checklist section.
-  const sections = m.sections.map((s) => ({ ...s, ...withoutCoverage(s.body) }));
+  const sections = m.sections.map((s) => ({ ...s, ...withoutCoverage(withNames(s.body, names)) }));
   const summaryIncomplete = sections.some((s) => s.incomplete);
   const summary = sections.filter((s) => s.body.trim() && !(hasActions && s.heading === ACTION_HEADING));
   const hasSummary = summary.some((s) => s.heading === "Summary");
   const copyChoices = [
-    hasSummary && { label: "Summary", hint: "The summary sections, as Markdown", done: "Summary copied.", text: () => summaryMarkdown(m) },
+    hasSummary && { label: "Summary", hint: "The summary sections, as Markdown", done: "Summary copied.", text: () => summaryMarkdown(m, names) },
     notes.trim() && { label: "Your notes", hint: "What you typed", done: "Notes copied.", text: () => notes.trim() + "\n" },
     m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
     { label: "Whole meeting", hint: "Title, summary, notes and transcript", done: "Meeting copied as Markdown.", text: () => meetingMarkdown(m, names, notes) },
@@ -359,6 +357,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             meeting={m}
             names={names}
             locked={processing}
+            everyLabel={everyLabel}
+            onEveryLabel={read && (everyLabel || hasJoined(read)) ? setEveryLabel : undefined}
             onRenamed={() => { load(); onChanged(); }}
             notify={notify}
             active={activeTurn}
@@ -406,10 +406,14 @@ function TitleField({ value, onSave, disabled }: { value: string; onSave: (t: st
   );
 }
 
-function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
   locked: boolean;
+  /** Each label of the file stands alone, to check or undo a join. */
+  everyLabel: boolean;
+  /** Not given when the file has one label for each person: there is nothing to check. */
+  onEveryLabel?: (on: boolean) => void;
   onRenamed: () => void;
   notify: Props["notify"];
   /** The turn the recording is playing, or -1. */
@@ -419,6 +423,7 @@ function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek 
   const [renaming, setRenaming] = useState<string | null>(null);
   const turns = meeting.transcript;
   const hasSpeakers = meeting.speakers.length > 0;
+  const unsure = new Set(meeting.speakers.filter((s) => s.unsure).map((s) => s.label));
 
   return (
     <aside className="transcript-col" aria-label="Transcript">
@@ -428,8 +433,7 @@ function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek 
           {meeting.speakers.map((s) => (
             <SpeakerChip
               key={s.label}
-              label={s.label}
-              display={s.name ?? names.get(s.label) ?? s.label}
+              speaker={s}
               unnamed={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
@@ -439,6 +443,11 @@ function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek 
               notify={notify}
             />
           ))}
+          {onEveryLabel && (
+            <button className="link-btn" title="Margin shows two or more labels of the file as one person. Check them, or name one alone." onClick={() => { setRenaming(null); onEveryLabel(!everyLabel); }}>
+              {everyLabel ? "Show people" : "Show file labels"}
+            </button>
+          )}
         </div>
       )}
       {turns.map((t, i) => (
@@ -447,6 +456,7 @@ function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek 
           turn={t}
           showSpeaker={!!t.speaker && t.speaker !== turns[i - 1]?.speaker}
           display={t.speaker ? names.get(t.speaker) ?? t.speaker : ""}
+          unsure={!!t.speaker && unsure.has(t.speaker)}
           onSpeaker={() => !locked && t.speaker && setRenaming(t.speaker)}
           active={i === active}
           onSeek={onSeek}
@@ -456,10 +466,11 @@ function Transcript({ meeting, names, locked, onRenamed, notify, active, onSeek 
   );
 }
 
-function TurnRow({ turn, showSpeaker, display, onSpeaker, active, onSeek }: {
+function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek }: {
   turn: Turn;
   showSpeaker: boolean;
   display: string;
+  unsure: boolean;
   onSpeaker: () => void;
   active: boolean;
   onSeek?: (secs: number) => void;
@@ -471,7 +482,7 @@ function TurnRow({ turn, showSpeaker, display, onSpeaker, active, onSeek }: {
   return (
     <div className={`turn ${active ? "playing" : ""}`} ref={row}>
       {showSpeaker && (
-        <button className={`turn-speaker ${isRawSpeaker(turn.speaker) ? "unnamed" : ""}`} onClick={onSpeaker} title="Rename this speaker">
+        <button className={`turn-speaker ${isRawSpeaker(turn.speaker) ? "unnamed" : ""}${unsure ? " unsure" : ""}`} onClick={onSpeaker} title="Rename this speaker">
           {display}
         </button>
       )}
@@ -486,8 +497,7 @@ function TurnRow({ turn, showSpeaker, display, onSpeaker, active, onSeek }: {
 }
 
 function SpeakerChip(props: {
-  label: string;
-  display: string;
+  speaker: Speaker;
   unnamed: boolean;
   open: boolean;
   onOpen: () => void;
@@ -496,20 +506,21 @@ function SpeakerChip(props: {
   onRenamed: (msg: string) => void;
   notify: Props["notify"];
 }) {
-  const [name, setName] = useState(props.unnamed ? "" : props.display);
+  const { label, labels, display, unsure } = props.speaker;
+  const [name, setName] = useState(props.unnamed ? "" : display);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (props.open) setName(props.unnamed ? "" : props.display);
-  }, [props.open, props.unnamed, props.display]);
+    if (props.open) setName(props.unnamed ? "" : display);
+  }, [props.open, props.unnamed, display]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
     try {
-      const r = await api.renameSpeaker(props.path, props.label, name.trim(), remember);
+      const r = await api.renameSpeaker(props.path, labels, name.trim(), remember);
       props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${name.trim()}. Margin will recognise this voice next time.` : `Renamed to ${name.trim()}.`));
     } catch (err) {
       props.notify(errorText(err), "error");
@@ -520,15 +531,15 @@ function SpeakerChip(props: {
 
   return (
     <div className="chip-wrap">
-      <button className={`chip ${props.unnamed ? "unnamed" : ""}`} onClick={props.onOpen} aria-expanded={props.open}>
-        {props.display}
+      <button className={`chip ${props.unnamed ? "unnamed" : ""}${unsure ? " unsure" : ""}`} title={labels.length > 1 ? `In the file: ${labels.join(", ")}` : undefined} onClick={props.onOpen} aria-expanded={props.open}>
+        {display}
       </button>
       {props.open && (
         <form className="popover" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
-          <label className="field-label" htmlFor={`rn-${props.label}`}>
-            {props.label === "SYSTEM" ? "Who was on the other end of the call?" : props.label === "MICROPHONE" ? "Who was speaking on your mic?" : `Who is ${props.display}?`}
+          <label className="field-label" htmlFor={`rn-${label}`}>
+            {unsure ? "Who said the lines that Margin could not match?" : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
           </label>
-          <input id={`rn-${props.label}`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
+          <input id={`rn-${label}`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
           <label className="check">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             Recognise this voice in future meetings

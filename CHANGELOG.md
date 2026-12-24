@@ -9,6 +9,19 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- Each person in a call has one name. Your side was often split between "You" and
+  "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
+  labels when it is safe, also in older meetings, and the files stay as they are. A rename
+  names every line of the person. *Show file labels* above the transcript shows what
+  Margin joined, and lets you name one label alone (D106).
+- A meeting in one room that you record with *Record call* no longer shows everyone as "You"
+  (D106).
+- A name that is only a guess stays on the voice that it was guessed for. Lines that Margin
+  matched to no voice keep "You" or "Them" until you give the name yourself (D106).
+- "You", "Them" and "Unknown speaker" no longer take a speaker number, so the numbers have
+  no holes (D106).
+- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
+  the text of a line.
 - Search finds a meeting when it has all your words, in any order: in the title, the people
   or the text. Before, the words had to stand side by side, and people were not searched.
 - The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
