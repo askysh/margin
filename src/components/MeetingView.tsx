@@ -15,6 +15,7 @@ import { PeopleLine } from "./PeopleLine";
 import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
+import { renameChoices } from "../people";
 import { speakerTones } from "../speakerColors";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
@@ -356,6 +357,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             meeting={m}
             names={names}
             tones={tones}
+            userName={userName}
             locked={processing}
             everyLabel={everyLabel}
             onEveryLabel={read && (everyLabel || hasJoined(read)) ? setEveryLabel : undefined}
@@ -376,11 +378,12 @@ function finishingLabel(state: Job["state"]) {
   return "Finishing: separating speakers…";
 }
 
-function Transcript({ meeting, names, tones, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
   /** The colour class of each label. */
   tones: Map<string, string>;
+  userName: string;
   locked: boolean;
   /** Each label of the file stands alone, to check or undo a join. */
   everyLabel: boolean;
@@ -408,6 +411,7 @@ function Transcript({ meeting, names, tones, locked, everyLabel, onEveryLabel, o
               key={s.label}
               speaker={s}
               tone={tones.get(s.label) ?? ""}
+              choices={renameChoices(meeting.attendees, userName, meeting.speakers, s)}
               unnamed={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
@@ -473,6 +477,8 @@ function TurnRow({ turn, showSpeaker, display, tone, onSpeaker, active, onSeek }
 function SpeakerChip(props: {
   speaker: Speaker;
   tone: string;
+  /** People of the meeting who no speaker has yet. */
+  choices: string[];
   unnamed: boolean;
   open: boolean;
   onOpen: () => void;
@@ -490,13 +496,12 @@ function SpeakerChip(props: {
     if (props.open) setName(props.unnamed ? "" : display);
   }, [props.open, props.unnamed, display]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+  const rename = async (to: string) => {
+    if (!to) return;
     setBusy(true);
     try {
-      const r = await api.renameSpeaker(props.path, labels, name.trim(), remember);
-      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${name.trim()}. Margin will recognize this voice next time.` : `Renamed to ${name.trim()}.`));
+      const r = await api.renameSpeaker(props.path, labels, to, remember);
+      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. Margin will recognize this voice next time.` : `Renamed to ${to}.`));
     } catch (err) {
       props.notify(errorText(err), "error");
     } finally {
@@ -510,10 +515,17 @@ function SpeakerChip(props: {
         {display}
       </button>
       {props.open && (
-        <form className="popover" onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
+        <form className="popover" onSubmit={(e) => { e.preventDefault(); void rename(name.trim()); }} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
           <label className="field-label" htmlFor={`rn-${label}`}>
             {unsure ? "Who said the lines that Margin could not match?" : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
           </label>
+          {props.choices.length > 0 && (
+            <div className="name-choices" role="group" aria-label="People in this meeting">
+              {props.choices.map((c) => (
+                <button key={c} type="button" className="name-choice" disabled={busy} onClick={() => void rename(c)}>{c}</button>
+              ))}
+            </div>
+          )}
           <input id={`rn-${label}`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Type the person's name" />
           <label className="check">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />

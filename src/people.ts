@@ -4,6 +4,7 @@
 //
 // This file is about the attendees of a meeting. `src-tauri/src/people.rs` is about another
 // thing: who is who in a transcript (D106).
+import type { Speaker } from "./api";
 
 const NAMED_ADDRESS = /^"?(.*?)"?\s*<\s*(?:mailto:)?([^<>\s]+@[^<>\s]+)\s*>$/i;
 const ADDRESS = /^(?:mailto:)?([^<>\s@]+@[^<>\s@]+)$/i;
@@ -84,6 +85,24 @@ export const PEOPLE_SHOWN = 5;
 export function foldPeople(people: Person[], open: boolean): { shown: Person[]; hidden: number } {
   if (open || people.length <= PEOPLE_SHOWN + 1) return { shown: people, hidden: 0 };
   return { shown: people.slice(0, PEOPLE_SHOWN), hidden: people.length - PEOPLE_SHOWN };
+}
+
+/** The names that a rename of `renaming` offers as one click: the people of the meeting who
+ * no speaker has yet. Margin chooses none of them (DECISIONS.md D112). */
+export function renameChoices(attendees: string[], userName: string, speakers: Speaker[], renaming: Speaker): string[] {
+  const fold = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const used = new Set(speakers.flatMap((s) => (s.name ? [fold(s.name)] : [])));
+  // Your own name is for your own lines, and for a meeting where no speaker is you yet.
+  const youElsewhere = !renaming.you && speakers.some((s) => s.you);
+  const names = new Map<string, string>();
+  for (const p of meetingPeople(attendees, userName)) {
+    const you = p.name === "You";
+    if (you && youElsewhere) continue;
+    const name = you ? userName.trim() : p.name;
+    // An address with no name in it is not a name to write into a transcript.
+    if (!personAddress(name) && !used.has(fold(name))) names.set(fold(name), name);
+  }
+  return [...names.values()];
 }
 
 function localPart(address: string): string {

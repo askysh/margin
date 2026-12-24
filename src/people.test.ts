@@ -1,6 +1,7 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { foldPeople, isYou, meetingPeople, personAddress, personName, samePerson } from "./people";
+import type { Speaker } from "./api";
+import { foldPeople, isYou, meetingPeople, personAddress, personName, samePerson, renameChoices } from "./people";
 
 describe("personName", () => {
   test.each([
@@ -71,5 +72,31 @@ describe("meetingPeople", () => {
     expect(foldPeople(list(6), false).hidden).toBe(0);
     expect(foldPeople(list(12), false)).toMatchObject({ hidden: 7, shown: { length: 5 } });
     expect(foldPeople(list(12), true)).toMatchObject({ hidden: 0, shown: { length: 12 } });
+  });
+});
+
+describe("renameChoices", () => {
+  const speaker = (name: string | null, you = false): Speaker => ({ label: name ?? "SPEAKER_2", labels: [name ?? "SPEAKER_2"], name, display: name ?? "Speaker 1", unsure: false, you, turns: 1 });
+  const attendees = ["Maya Chen", "daniel.okafor@example.com", "Priya Raman <priya@example.com>", "12345@example.com"];
+
+  test("offers the people who no speaker has yet, by name", () => {
+    const you = speaker(null, true);
+    const them = speaker(null);
+    expect(renameChoices(attendees, "Maya Chen", [you, them], them)).toEqual(["Daniel Okafor", "Priya Raman"]);
+    const named = speaker("priya  raman");
+    expect(renameChoices(attendees, "Maya Chen", [you, named, them], them)).toEqual(["Daniel Okafor"]);
+  });
+
+  test("your name is offered for your own lines, and when no speaker is you", () => {
+    const you = speaker(null, true);
+    expect(renameChoices(attendees, "Maya Chen", [you], you)).toEqual(["Daniel Okafor", "Priya Raman", "Maya Chen"]);
+    const room = speaker(null);
+    expect(renameChoices(attendees, "Maya Chen", [room], room)).toContain("Maya Chen");
+  });
+
+  test("one name shows once, and a meeting with no people offers none", () => {
+    const them = speaker(null);
+    expect(renameChoices(["sam@example.com", "sam@example.org"], "", [them], them)).toEqual(["Sam"]);
+    expect(renameChoices([], "Maya Chen", [them], them)).toEqual([]);
   });
 });

@@ -754,6 +754,20 @@ await check("a calendar meeting: names from addresses, a long title, the length 
   await page.getByRole("button", { name: "Show all meetings" }).click();
   await page.locator(".filter-pill").waitFor({ state: "detached" });
 });
+await check("each speaker has a colour, and a rename offers the people of the meeting (D112)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
+  const tones = async () => (await page.locator(".chip").evaluateAll((all) => all.map((c) => c.className.match(/tone-\w+/)?.[0]))).join(", ");
+  assert((await tones()) === "tone-1, tone-3, tone-unsure", `chip colours: ${await tones()}`);
+  await page.locator(".chip", { hasText: "Speaker 1" }).click();
+  const choices = page.getByRole("group", { name: "People in this meeting" });
+  assert((await choices.getByRole("button").first().innerText()) === "Daniel Okafor", `choices: ${await choices.innerText()}`);
+  assert(!(await choices.innerText()).includes("@"), "a choice is an address");
+  assert((await page.locator(".popover input:not([type])").inputValue()) === "", "a name was chosen for the user");
+  await choices.getByRole("button", { name: "Daniel Okafor" }).click();
+  await page.locator(".chip", { hasText: "Daniel Okafor" }).waitFor({ timeout: 8000 });
+  assert(fs.readFileSync(fixture, "utf8").includes("[Daniel Okafor 0:00] One."), "one click did not rename");
+  assert((await tones()) === "tone-1, tone-3, tone-unsure", `the rename moved a colour: ${await tones()}`);
+});
 await check("rename the meeting from its title", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
   const title = page.getByLabel("Meeting title");
