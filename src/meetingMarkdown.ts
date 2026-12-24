@@ -1,4 +1,6 @@
 import type { ActionItem, MeetingDetail } from "./api";
+import { meetingPeople } from "./people";
+import { durationText } from "./times";
 import { meetingDate } from "./util";
 
 /** Markdown for each part of a meeting, as Copy puts it on the clipboard. Speaker labels
@@ -60,7 +62,7 @@ export function transcriptMarkdown(m: MeetingDetail, names: Map<string, string>)
 
 /** The whole meeting: title, date line, summary, notes and transcript. No frontmatter. */
 export function meetingMarkdown(m: MeetingDetail, names: Map<string, string>, notes: string): string {
-  const meta = [meetingDate(m.date), m.duration, m.attendees.join(", ")].filter(Boolean).join(" · ");
+  const meta = [meetingDate(m.date), durationText(m.duration), meetingPeople(m.attendees, "").map((p) => p.name).join(", ")].filter(Boolean).join(" · ");
   const parts = [`# ${m.title}`, meta, summaryMarkdown(m)];
   if (notes.trim()) parts.push(`## Notes\n\n${notes.trim()}`);
   if (m.transcript.length) parts.push(`## Transcript\n\n${transcriptMarkdown(m, names)}`);

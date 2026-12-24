@@ -3,6 +3,8 @@ import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
 import { clock, groupLabel, shortTime } from "../util";
 import { jobSelection } from "../jobs";
+import { personName, samePerson } from "../people";
+import { durationText } from "../times";
 import { Logo } from "./Logo";
 
 interface Props {
@@ -53,10 +55,9 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
   }, [query]);
 
   const groups = useMemo(() => {
-    const who = person?.toLowerCase();
     // A meeting that is still finishing shows once, as its job row.
     const finishing = new Set(jobs.map((j) => j.output_path));
-    const shown = meetings.filter((m) => !finishing.has(m.path) && (!hits || hits.has(m.path)) && (!who || m.people.some((p) => p.toLowerCase() === who)));
+    const shown = meetings.filter((m) => !finishing.has(m.path) && (!hits || hits.has(m.path)) && (!person || m.people.some((p) => samePerson(p, person))));
     const out: Group[] = [];
     for (const m of shown) {
       const label = groupLabel(m.date);
@@ -87,7 +88,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
       {hits && corrected && <p className="search-corrected" role="status">Showing results for “{corrected}”</p>}
       {person && (
         <div className="filter-pill" role="status">
-          <span>With <strong>{person}</strong></span>
+          <span title={person}>With <strong>{personName(person)}</strong></span>
           <button className="icon-btn small" aria-label="Show all meetings" onClick={() => onPerson(null)}>×</button>
         </div>
       )}
@@ -105,7 +106,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
             onClick={() => onSelect(jobSelection(j))}
           >
-            <span className="row-title">{j.title || "New meeting"}</span>
+            <span className="row-title" title={j.title ?? undefined}>{j.title || "New meeting"}</span>
             {j.state === "failed" ? (
               <span className="row-meta">Couldn't process</span>
             ) : (
@@ -116,7 +117,8 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
 
         <MeetingRows groups={groups} hits={hits} selectedPath={selectedPath} onSelect={onSelect} />
         {hits && groups.length === 0 && <p className="list-empty">No meetings mention “{query.trim()}”.</p>}
-        {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {person}.</p>}
+        {!hits && !person && !recording && jobs.length === 0 && groups.length === 0 && <p className="list-empty">Your meetings show here.</p>}
+        {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {personName(person)}.</p>}
       </nav>
     </aside>
   );
@@ -143,10 +145,10 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
               className={`row ${selectedPath === m.path ? "selected" : ""}`}
               onClick={() => onSelect({ type: "meeting", path: m.path })}
             >
-              <span className="row-title">{m.title}</span>
+              <span className="row-title" title={m.title}>{m.title}</span>
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
-                <span className="mono">{[shortTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
+                <span className="mono">{[shortTime(m.date), durationText(m.duration)].filter(Boolean).join(" · ")}</span>
                 {m.kind === "memo" && <span>&nbsp;· memo</span>}
               </span>
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}
