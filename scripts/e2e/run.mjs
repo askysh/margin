@@ -843,7 +843,7 @@ const inSection = (section, line) => new RegExp(`^\\[${section}\\]\\n(?:[^\\[].*
 const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.login.plist");
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
-const SECTIONS = ["General", "Recording", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"];
+const SECTIONS = ["General", "Recording", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"];
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -878,8 +878,9 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
 await check("settings: arrow keys move through the sections, Return opens one", async () => {
   await settingsNav().getByRole("button", { name: "Recording", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert((await focusedText()) === "Transcription", `ArrowDown moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === "Phone recordings", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
   await page.keyboard.press("End");
