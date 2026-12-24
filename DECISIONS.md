@@ -2416,6 +2416,16 @@ decision says what differs from the pull request.
   records its account, arguments, directory and prompt, and reads all that it could read.
   `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
   part on a Mac ([open-risks.md](docs/open-risks.md)).
+- **A move and the audio** (new fact: D108 deletes only a file that a job record names).
+  - A move takes the files of the meeting with it, and writes the new place of the audio into
+    the job record. Before, *Keep audio* did not find the audio of a meeting that had moved.
+  - Core says that a job is complete, and moves the audio beside the meeting after that. A move
+    to a folder in that moment left the audio behind. Margin now waits until core has moved the
+    audio, for 2 minutes at most. After that, an error of core holds up nothing.
+- **Notes that changed in two places** (new fact: Margin removed the draft when the notes in
+  the file had changed too). Options: the draft wins, the file wins, or both stay. Pick: **both
+  stay**. The lines of the draft that are not in the file go to the end of the notes. The same
+  holds for a job that failed. Cost: a line that you deleted in the other app can come back.
 
 ### D113. Claude reads one folder through an MCP server inside Margin
 - New fact: the owner copies meetings into Claude by hand. Claude must read them itself. One
@@ -2769,13 +2779,13 @@ decision says what differs from the pull request.
 - The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
   it did not make, and it never loses a recording silently.
 - *Keep audio* deleted files that it had to keep. Now only the audio file that the record of a
-  complete job names goes, with its two stems. A file of another program stays, also one with
-  the name of the meeting, and a `.mov` always stays. The audio of a job that is not complete
-  stays, and everything stays while the list of added recordings cannot be read. The days
-  count from the date of the meeting only when the record has a moment of Stop, else from the
-  later of that date and the time of the file.
-  Cost: a meeting that was renamed or moved, another meetings folder, and the meetings from
-  before a Reset keep their audio for ever, because no record names it.
+  complete job names goes, with its two stems. A move in Margin updates the record (D107). A
+  file of another program stays, also one with the name of the meeting, and a `.mov` always
+  stays. The audio of a job that is not complete stays, and everything stays while the list of
+  added recordings cannot be read. The days count from the date of the meeting only when the
+  record has a moment of Stop, else from the later of that date and the time of the file. Cost:
+  a meeting that was renamed or moved in another app, another meetings folder, and the meetings
+  from before a Reset keep their audio for ever, because no record names it.
 - Core wrote over a sound file: it looks for a free name for the `.md` only. When a note was
   deleted in Obsidian and its sound stayed, the next meeting with that name took its place.
   This was so for Margin's own recordings too. Now `nooverwrite.rs` runs in the worker before
@@ -2823,12 +2833,23 @@ decision says what differs from the pull request.
   meeting files cannot give the list back, because they do not have the hash of the source,
   and the file format does not change for this.
 - Two Margin processes: a file lock for the list, `state/added.lock`. Reset holds it and does
-  not delete it. The branch with folders has a lock that keeps a second app out. The
-  developer CLI and the QA bridge do not take that one, so the list needs its own.
+  not delete it. The app lock of D107 keeps a second app out. The developer CLI and the QA
+  bridge do not take that one, so the list needs its own.
 - Core's `enqueue_capture_job` makes the id itself, so a crash after it left a job that the
   list did not know. Margin writes the same job record with an id from the list. A test
   compares the record with core's.
 - A time in a file name with `Z` or an offset (`20261201T103122Z`) is read in that zone.
+
+**With folders** (D107)
+- An added file, a Note and a phone recording start in *Not sorted*, so no Claude account
+  reads them. Their job has an empty calendar event. Without it, core looks up an event at the
+  date of the file, which can be a guess, and a rule could then send the file to an account.
+- *Turn into a meeting* puts the new meeting in the folder of the Note, also when the Note is
+  in *Not sorted* or *Hidden*, or moves while the job runs. No rule decides.
+- A Note with `sensitivity: restricted` gives a meeting with the same mark, because it has the
+  same words. Until the mark is in the file, Claude does not get the meeting, and Ask refuses
+  the folder where it is. When the mark cannot be written, the meeting stays in *Not sorted*
+  with no summary.
 
 ## Licenses
 
@@ -2879,9 +2900,9 @@ decision says what differs from the pull request.
   `recording_part_lost` with the side, the start and the end of each part. Margin reads the
   lines of the call side when they are there, during the recording and once more after
   Stop. A part of less than 5 s is a switch of the output and is left out. In the finished
-  meeting it still counts only where the system stem is exact zeros. An end that is within
-  2 s of an end of the zeros is that end. With the present pin no such line comes, and
-  Margin uses the steps above. For your side, exact zeros stay the proof.
+  meeting it still counts only where the system stem is exact zeros, but for a `stand_in`. An
+  end that is within 2 s of an end of the zeros is that end. With the present pin no such line
+  comes, and Margin uses the steps above. For your side, exact zeros stay the proof.
 - Words. The sentence names the side and the time, asks to check the device, and says that
   Margin keeps trying. It is true for a mute button too. When your side is zeros and the
   call is silent at the same time, one sentence says both. When a side is back, the live
@@ -2905,9 +2926,18 @@ decision says what differs from the pull request.
   Its notice stays (D99). The notice for gaps with no side is left out when the parts say
   more.
 - Cost: a microphone with a noise gate can give exact zeros while you are silent. It then
-  gets a warning that is not needed. A meeting from an imported file with digital silence
-  gets the line "Sound is missing", which is true and may not matter. A meeting that was
-  not opened before its audio was deleted has no parts.
+  gets a warning that is not needed. A meeting that was not opened before its audio was
+  deleted has no parts.
+- Only a recording that Margin made gets the line (new fact: D108 adds files of other
+  programs, and digital silence in them is no fault of a microphone). The moment of Stop in
+  the job record is the proof. Cost: a meeting with no job record, such as one from before a
+  Reset, gets no new line.
+- Core's `seconds` in `recording_part_lost` count the time that the computer slept. Margin
+  does not show them. It keeps a list of where the clock is in the audio, and changes the
+  start and the end of each part into a time of the recording.
+- `stand_in` in that line means that core recorded another output in place of the one that it
+  lost. Then there is sound, and the call can still be missing. Margin says "may be missing"
+  and does not ask for zeros in the stem. The present pin does not write the line.
 - Not tested on a real device or a real call. The tests use a fake clock, made audio files
   and a simulated recording.
 

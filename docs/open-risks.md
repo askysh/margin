@@ -136,7 +136,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D108 | A cloud service that never ends a download holds the add of that file, and every add and Reset after it. | Open. Only a read in its own thread could have a time limit. |
 | D108 | A voice note in Opus that lost more than 60 s in one place is added with no message, and the later words have earlier times. | Open. Every sound that is there is kept. |
 | D108 | The decoders were tried with made-up damage in m4a, raw AAC, WAV, mp3 and Ogg Opus. A damaged Vorbis file was not tried. | Open. |
-| D108 | The audio of a renamed or moved meeting, and of the time before a Reset, stays for ever, whatever *Keep audio* says. | Known cost. No record says whose file it is. |
+| D108 | The audio of a meeting that was renamed or moved in another app, and of the time before a Reset, stays for ever, whatever *Keep audio* says. | Known cost. No record says whose file it is. |
 | D108 | An m4a in parts that has no length in its header can lose sound with no message. | Open. The length of each part would need a read of every part. |
 | D108 | Core can still write over a sound file that appears between the last stage of a job and its end. | Open. It is a moment of less than a second. UPSTREAM-PATCHES.md #34 closes it. |
 | D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* makes the meeting. |
@@ -156,6 +156,10 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
 | D117 | Not run on a real device: the warning for a side that is not recorded, the lines of core's log for a lost call output, and the missing parts of a real recording. | Open. |
 | D117 | On macOS Margin cannot say that the other side is lost: core gives no sign (UPSTREAM-PATCHES.md #29). | Open. |
+| D117 | Not run: core's line `recording_part_lost` with `stand_in`, and the times of lost parts after a real sleep. The present pin of core does not write that line. | Open. Tested with made-up lines and a fake clock. |
+| D117 | A meeting with no job record, such as one from before a Reset, gets no line about a missing side. | Known cost. No record says that Margin made the recording. |
+| D107 | Core can need more than 2 minutes to move the audio beside the meeting, for example to a slow network drive. The meeting then goes to its folder without its audio. | Known. The audio stays where core puts it. |
+| D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |
 | D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Open. Not measured. |
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |

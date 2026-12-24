@@ -81,14 +81,14 @@ Facts that the table does not show:
 | Part | Owns | Where |
 |---|---|---|
 | **Margin** | Settings it adds to core's config, its own preferences, drafts, chat threads, logs, model downloads, the recording chip, the job watcher. | `app_root` = `~/Library/Application Support/Margin` (`$MARGIN_HOME` in tests, `%LOCALAPPDATA%\Margin` on Windows). Inside it: `config.toml` (core's file, Margin writes it), `prefs.json`, `folders.json` (the folders with their rules, accounts and connections, D107, D113), `mcp-reads/` (the last read of each connection), `mcp-dead/` (the ids that ended, kept by a Reset), `locks/` (locks between Margin processes, `locks.rs`), `drafts/`, `state/` (with `state/wall`, the second sign that folders are in use). |
-| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/model.lock` and `state/model.want` (D114), `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/added/` (the added recordings by content, and the phone folder's list of files it leaves alone, D108), `state/added-copy.json` and `state/added.lock` (the copy and the lock of that list), `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
-| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `<job>.folder` (a folder chosen while core still works), `summary-<hash>.json` (notes typed during a summary). |
+| **Margin, in `state/`** | Core's `MINUTES_HOME` and `MINUTES_DATA_DIR` point here (D3, `paths::install_env`). | `state/model.lock` and `state/model.want` (D114), `state/jobs/` (job records, the audio of queued jobs, checkpoints), `state/jobs/archive/` (finished job records), `state/models/` and `state/models/diarization/`, `state/job-facts/` (one file for each job, mode 0600), `state/calendar-replay/` (one calendar event, only while core makes the hints from it, mode 0600, D105), `state/logs/` (`margin.log`, rotated; see below), `state/chat/`, `state/added/` (the added recordings by content, and the phone folder's list of files it leaves alone, D108), `state/added-copy.json` and `state/added.lock` (the copy and the lock of that list), `state/missing-audio/` (the parts that each meeting misses, D117), `state/vocabulary.toml`, `state/.minutes/templates/` (the summary instructions), `state/current.wav`, `state/live-transcript.jsonl`, pid files. |
+| **Margin, in `drafts/`** | Anything typed or kept before the meeting file is final. | `current.md` (notes while recording), `<job>.md` (notes draft), `<job>.live.json` (live transcript draft), `<job>.title` (the title typed or changed after the first piece started, until the meeting is ready, D96), `<job>.untitled` (no title at Stop), `<job>.folder` (a folder chosen while core still works, or the folder of the Note that the meeting comes from), `<job>.restricted` (the meeting gets the mark of its Note, D108), `<job>.lost.json` (the times when the other side was lost, D117), `summary-<hash>.json` (notes typed during a summary). |
 | **Margin, in the meetings folder** | Edits to the `## Notes` section, the title, speaker names and action items. It keeps the frontmatter and the other sections byte for byte. | The folder from Settings (default `~/Documents/Meetings`): `<meeting>.md`, `<folder>/<meeting>.md`, `Hidden/<meeting>.md`, and `failed-captures/` for audio from an interrupted recording. |
 | **minutes-core** (compiled in) | The pipeline: capture, transcription, speakers, the meeting file format, job records, the voices database, the config schema. | The meeting file format and `~/.minutes/voices.db`. Core always uses `~/.minutes/voices.db`, so Margin shares that one file with the Minutes app (AGENTS.md). |
 | **The OS** | The microphone and System Audio Recording permissions, the Core Audio process tap, notifications, the login item (a LaunchAgent that Margin writes), the Trash, sleep. | TCC database, `~/Library/LaunchAgents/`, the system Trash. Margin does not use the Keychain. |
 | **`claude` CLI** | Its own sign-in and settings. | The user's `~/.claude` and its install path. Margin looks in a few places and then asks a login shell (`summaries::find_claude`). |
 | **Ollama** | Its models and server. | `ollama_url` in the config. |
-| **Obsidian, iCloud, OneDrive** | The sync of the meetings folder, and the vault around it. They can change a meeting file while Margin runs. | The meetings folder. Margin checks that notes were not changed outside before it puts a draft in the file (`processing::restore_notes`). |
+| **Obsidian, iCloud, OneDrive** | The sync of the meetings folder, and the vault around it. They can change a meeting file while Margin runs. | The meetings folder. When notes changed there and in Margin, both stay (`processing::restore_notes`). |
 
 ## 3. How each part updates
 
@@ -222,7 +222,9 @@ queues an entry that has its copy and no job, and forgets an entry whose copy wa
 
 A recording under 3 minutes is queued as core's memo type, a Note. The worker then skips the
 speakers. `voicenote::to_meeting` copies the audio of a Note to `state/jobs/` and queues it as
-a new job, `from-<job of the Note>`. The Note does not change.
+a new job, `from-<job of the Note>`. The Note does not change. The meeting goes to the folder
+of the Note, and gets its mark `sensitivity: restricted`. Both kinds of job have an empty
+calendar event, so core looks up none and no rule of a folder applies.
 
 `nooverwrite::guard` runs in the worker at each stage of every job, before core goes on. It gives
 a free name to a sound file that lies where core will put the audio of the meeting.
@@ -248,17 +250,22 @@ a free name to a sound file that lies where core will put the audio of the meeti
 
 ### After the job (`processing::spawn_watcher` and `finish`)
 
-The watcher polls the job files once a second. For a job that ended, it does these:
+The watcher polls the job files once a second. Core moves the audio beside the meeting after
+it says that the job is complete, so the watcher waits for that, for 2 minutes at most
+(`processing::audio_on_its_way`). For a job that ended, it does these:
 
 1. `settle_title` puts the title from `drafts/<job>.title` into the frontmatter and
    removes the marker. The file name stays (D59, D96).
-2. `restore_notes` puts `drafts/<job>.md` into the `## Notes` section, unless the section
-   changed outside Margin since core wrote it. Then it removes the draft.
+2. `restore_notes` puts `drafts/<job>.md` into the `## Notes` section. When the section
+   changed outside Margin since core wrote it, the lines of the draft that are not there go
+   to its end. Then it removes the draft. `voicenote::settle_mark` writes the mark of a
+   restricted Note.
 3. `placement::place` moves the meeting to its folder: the one that the user chose while
    core worked, or the one whose rules match the invite. The invite is the event of the job
    (D105). Its addresses come from the calendar at this moment. Until then it is in Not sorted,
-   and no Claude account can read it (D107). Then it removes `drafts/<job>.live.json` and
-   `drafts/<job>.untitled`.
+   and no Claude account can read it (D107). A move updates the path of the audio in the job
+   record and the entry in `state/missing-audio/` (`moves.rs`). Then it removes
+   `drafts/<job>.live.json` and `drafts/<job>.untitled`.
 4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`). A click on
    the notification opens the meeting.
 5. `summaries::summarize_in_background` writes the summary with the engine from Settings,

@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 24 December 2026.
+Last change: 25 December 2026.
 
 ## The short version
 
@@ -14,6 +14,8 @@ Last change: 24 December 2026.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
   connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
   OneDrive (on Windows).
+- A folder for phone recordings is off until you turn it on. Your own cloud service then
+  brings the recordings from your phone. Margin only reads them.
 
 ## What Margin accesses
 
@@ -71,12 +73,13 @@ choose it.
   are in no folder, and hidden meetings, go to no Claude account. Margin asks the `claude`
   program for the email of each account, to show you which one is which. The sign-in stays
   in that program. Margin does not read it.
-
+  A Note, an added file and a phone recording start in no folder, so no Claude account gets
+  them until you move them. A meeting that you make from a Note goes to the folder of the Note.
 - **A meeting that Claude must never get.** Write `sensitivity: restricted` in the
   properties at the top of the meeting file. Margin then does not give that meeting to
   Claude: not for a summary, not in Ask, and not through *Connect Claude*. In Ask, Claude can
   read every meeting beside it, so Ask stops for that folder until you hide or move the
-  meeting. Ollama on your own computer can still write its summary.
+  meeting. A meeting that you make from such a Note has the same mark. Ollama on your own computer can still write its summary.
 - **Connect Claude.** In the settings of a folder you can connect Claude Code or Claude
   Desktop. That program can then list, search and read the meetings of that folder, at any
   time while it runs. It gets their titles, dates, lengths, people, summaries, action items,
@@ -89,7 +92,8 @@ choose it.
   copy of the file from before, next to it. The copy holds everything that the file held,
   also keys of other servers. Margin keeps the time of the last read, and a list
   of the connections that ended, so that none of them works again. The list has random ids
-  and no names. *Disconnect* ends the access. It does not remove what Claude already read from that program or from Anthropic.
+  and no names. *Disconnect* ends the access. It does not remove what Claude already read
+  from that program or from Anthropic.
 - **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
   in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the
   default folder, in Documents. On Windows, the meetings folder can be in OneDrive. The
@@ -98,7 +102,6 @@ choose it.
   it detects one, Setup and Settings show a note. Margin does not detect other services,
   such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
   Margin shows no note for them. Choose a folder that does not sync to stop this.
-
 - **Phone recordings.** This is off until you switch it on in Settings and choose a folder.
   The recordings go from your phone to your computer through the cloud service of that
   folder, such as iCloud Drive, Google Drive, OneDrive or Dropbox, under your own account
@@ -106,7 +109,8 @@ choose it.
   recording stays in the cloud folder until you delete it there.
 
 To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask. To stop a
-connected Claude app, choose *Disconnect* in the settings of the folder.
+connected Claude app, choose *Disconnect* in the settings of the folder. To stop phone
+recordings, turn them off in Settings.
 
 ## What Margin still cannot promise
 

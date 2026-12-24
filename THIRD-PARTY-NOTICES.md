@@ -7284,8 +7284,8 @@ The font Recursive is in the package `@fontsource-variable/recursive`, under the
 | Package | Version | License | Source |
 |---|---|---|---|
 | @fontsource-variable/recursive | 5.3.0 | OFL-1.1 | https://github.com/fontsource/font-files |
-| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
-| @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
+| @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
+| @tauri-apps/plugin-dialog | 2.8.4 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | js-tokens | 4.0.0 | MIT | lydell/js-tokens |
 | loose-envify | 1.4.0 | MIT | git://github.com/zertosh/loose-envify |
 | react | 18.3.1 | MIT | https://github.com/facebook/react |
@@ -7392,7 +7392,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ~~~
 
-Used by: @tauri-apps/api 2.13.0, allocator-api2 0.2.21, anyhow 1.0.104, constant_time_eq 0.6.1, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, fdeflate 0.3.7, image 0.25.10, indenter 0.3.4, interprocess 2.4.9, itoa 1.0.17, libc 0.2.191, mach2 0.6.0, mach2 0.7.0, miniz_oxide 0.8.9, miniz_oxide 0.9.1, osakit 0.3.1, pin-project-lite 0.2.17, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, ref-cast 1.0.25, rustc-hash 2.1.1, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_json 1.0.154, serde_yaml 0.9.34+deprecated, sync_wrapper 1.0.2, tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, tauri-winrt-notification 0.8.1, thiserror 2.0.21, time 0.3.47, time-core 0.1.8, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.24, utf-8 0.7.6, utf8-zero 0.8.1, widestring 1.2.1
+Used by: @tauri-apps/api 2.12.5, allocator-api2 0.2.21, anyhow 1.0.104, constant_time_eq 0.6.1, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, fdeflate 0.3.7, image 0.25.10, indenter 0.3.4, interprocess 2.4.9, itoa 1.0.17, libc 0.2.191, mach2 0.6.0, mach2 0.7.0, miniz_oxide 0.8.9, miniz_oxide 0.9.1, osakit 0.3.1, pin-project-lite 0.2.17, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, ref-cast 1.0.25, rustc-hash 2.1.1, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_json 1.0.154, serde_yaml 0.9.34+deprecated, sync_wrapper 1.0.2, tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, tauri-winrt-notification 0.8.1, thiserror 2.0.21, time 0.3.47, time-core 0.1.8, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.24, utf-8 0.7.6, utf8-zero 0.8.1, widestring 1.2.1
 
 ~~~text
                               Apache License
@@ -7573,7 +7573,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ~~~
 
-Used by: @tauri-apps/api 2.13.0, tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, tauri-winrt-notification 0.8.1
+Used by: @tauri-apps/api 2.12.5, tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, tauri-winrt-notification 0.8.1
 
 ~~~text
 MIT License
@@ -7599,7 +7599,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-Used by: @tauri-apps/plugin-dialog 2.9.0, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1
+Used by: @tauri-apps/plugin-dialog 2.8.4, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-updater 2.14.1
 
 ~~~text
 SPDXVersion: SPDX-2.1

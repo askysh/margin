@@ -50,6 +50,9 @@ Margin needs an Apple Silicon Mac with macOS 14.4 or later. It updates itself: i
 downloads a new version in the background and installs it when you restart or quit
 Margin, never during a recording. Settings → Updates turns the automatic check off.
 
+This page describes the Mac app. The Windows app is *Margin Notes*. It records calls and
+meetings in the room too. It has no calendar, no recording chip and no call suggestions.
+
 ## What it does
 
 - **Setup in five steps.** Each step has a default, so Return alone finishes setup:
@@ -78,6 +81,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     yet. In nine calls of 30 minutes or more on a MacBook Air M4 with Margin 0.0.11, the
     pieces stopped in seven, and the wait after *Stop* was 13 to 104 minutes in those seven.
     Settings → Transcription → "Transcribe during the meeting" turns this off.
+  - When your side of a call is not recorded, Margin says so within seconds. The finished
+    meeting says which parts are missing.
   - A meeting shows when it started and stopped, and when it was ready after *Stop*.
   - After *Stop*, the meeting opens as soon as its transcript is ready. Speaker names and
     the summary fill in when they are done. Your notes stay editable the whole time.
@@ -89,7 +94,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   Apple Lossless needs [ffmpeg](https://ffmpeg.org). Margin copies the file and never changes
   the original. The meeting has the date of the recording.
   - A recording under 3 minutes becomes a Note: the words and the action items, with no
-    speakers. *More* → *Turn into a meeting* makes a meeting with speakers from it.
+    speakers. *More* → *Turn into a meeting* makes a meeting with speakers from it, in the
+    same folder.
   - **Phone recordings** (Settings, off by default) adds each new recording from a folder in
     iCloud Drive, Google Drive, OneDrive or Dropbox. The recording passes through that
     service, and Margin transcribes it on your computer.
@@ -120,8 +126,9 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   it. What Claude reads leaves your computer. Claude on the web and on the phone cannot
   connect (D113).
 - **Ask.** Click the bar at the bottom or press ⌘J to ask Claude about one meeting or all
-  of them. Ask uses your own `claude` CLI and can only read the meetings folder. Answers
-  link to the meetings they used. Each meeting keeps its own conversation.
+  of them. Ask uses your own `claude` CLI and can only read the meetings folder. With
+  folders, it reads one folder, with the account of that folder. Answers link to the meetings
+  they used. Each meeting keeps its own conversation.
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
   app. A banner offers to record when a call app such as Zoom starts.
@@ -149,6 +156,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   - To delete meetings you must type `delete`. Margin moves only the files it recognises
     as meetings to the Trash, so a vault keeps its other notes.
   - Audio that was not processed goes to `failed-captures/` and is never deleted.
+  - With folders, a Reset that keeps the meetings keeps the folders, with no Claude account
+    until you choose one again.
 - **Crash safety.** Notes typed during a recording are saved as you type. If Margin stops
   unexpectedly, the next launch shows them and resumes unfinished processing.
 
@@ -186,8 +195,8 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Connect Claude.** A Claude app that you connect to a folder sends what it reads of that
   folder to Anthropic, under its own account.
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
-  the meetings folder only. It cannot write files or run commands.
-
+  the meetings folder only, or for one folder when you use folders. It cannot write files or
+  run commands.
 - **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
   switch it on. While it is on and nothing records, Margin reads the title, time,
   attendees, call link and calendar name of the events that start soon, every 30 seconds.

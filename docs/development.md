@@ -155,6 +155,9 @@ records what Margin gave it, and it reads all that Claude could read with those 
 
 - `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
   starts `claude`, moves a meeting file, or changes a prompt.
+- `cargo test --test seams` runs the real binary where folders, added recordings, lost audio
+  and Reset meet. It also checks that `--mcp`, `--claude-job`, `--claude-relay`, the worker
+  and `--dev` start beside a running app.
 - `cargo test --test wall_attacks`, `wall_attacks_2` and `wall_attacks_3` hold the tests of
   three independent reviews, and `mcp_attacks` and `mcp_attacks_3` those of *Connect Claude*
   (D113). Each one is a way through the wall. Do not weaken one to make it pass.

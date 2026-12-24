@@ -9,19 +9,20 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
-- Margin says when your side is not recorded, within seconds: in the window, in the
-  recording chip and in one notification. It says since when, and from when it works again.
-  On Windows it says the same when it loses the sound of the call (D117).
-- A finished meeting says which parts were not recorded, at the top and in the transcript,
-  for example "Your side is missing from 0:41 to 2:16." (D117).
-- During a call, a small meter for your side and one for the other side show which of the
-  two has sound (D117).
 - Margin Notes for Windows records a call: your microphone and the other people, with no
   extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
   and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
   nothing from the other side while you speak, and when the PC plays no sound at all for two
   minutes (D104).
+- Margin says when your side is not recorded, within seconds: in the window, in the
+  recording chip and in one notification. It says since when, and from when it works again.
+  On Windows it says the same when it loses the sound of the call (D117).
+- A finished meeting says which parts were not recorded, at the top and in the transcript,
+  for example "Your side is missing from 0:41 to 2:16." It says this only for a recording that
+  Margin made (D117).
+- During a call, a small meter for your side and one for the other side show which of the
+  two has sound (D117).
 - Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
   or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
   folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
@@ -31,38 +32,37 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - *Hide* takes a meeting out of the list, the search and the menu bar.
 - On a Mac, a folder can take meetings by who is invited, such as `@example.com`. With new
   rules, Margin offers to sort the meetings that you already have.
-- Settings → Summaries shows the email of each Claude account on this computer.
 - *Connect Claude* in the settings of a folder. Claude Code or Claude Desktop can then list,
   search and read the meetings of that folder, and nothing else. It cannot change them. What
   Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
   (D113).
-- Before you go back to a Margin version from before this one, choose *Disconnect* for each
-  connected Claude app. An older Margin does not know the connection. When Claude starts it,
-  the app opens, and Claude gets no meetings (D113).
 - A meeting with `sensitivity: restricted` in its properties never goes to Claude: not for a
   summary, not in Ask and not through *Connect Claude*. Ollama on this computer can still
   write its summary (D113).
 - Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
   offers to remove it.
+- Before you go back to a Margin version from before this one, choose *Disconnect* for each
+  connected Claude app. An older Margin does not know the connection. When Claude starts it,
+  the app opens, and Claude gets no meetings (D113).
 - *Add a recording*: drop audio files on the window, or choose them from Home, from the menu
   of the Record button or from the menu bar. Margin takes m4a, mp3, wav, aac, Ogg and Opus
   files (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. It needs no
-  other program. It
-  copies the file and never changes the original. The meeting has the date of the recording,
-  and the file name as its title when a person wrote that name. The same recording again
-  opens the first one. When a file is damaged or not complete, Margin adds what it can read
-  and says how much is missing. On Windows, Apple Lossless needs ffmpeg on the computer, and
-  Margin says so when it is not there (D108).
+  other program. It copies the file and never changes the original. The meeting has the date
+  of the recording, and the file name as its title when a person wrote that name. The same
+  recording again opens the first one. When a file is damaged or not complete, Margin adds
+  what it can read and says how much is missing. On Windows, Apple Lossless needs ffmpeg on
+  the computer, and Margin says so when it is not there (D108).
 - An added recording under 3 minutes becomes a Note: the title, the words and the action
-  items, with no speakers. *More* → *Turn into a meeting* makes a meeting with
-  speakers from it, as a new file. The Note stays as it is (D108).
+  items, with no speakers. *More* → *Turn into a meeting* makes a meeting with speakers from
+  it, as a new file in the same folder. The Note stays as it is (D108).
 - *Phone recordings*, in Settings, off by default. Choose a folder in iCloud Drive, Google
   Drive, OneDrive or Dropbox. While Margin runs, it adds each new recording in that folder
   once. The file stays in the folder. Settings has the steps for iPhone and Android, and
   names each file that Margin did not add (D108).
 - *Keep audio* counts the days of an added recording from the day that you added it. It
   deletes only a file that Margin's own records name, so the audio of a meeting that you
-  renamed or moved stays (D108).
+  renamed or moved in another app stays (D108).
+- Settings → Summaries shows the email of each Claude account on this computer.
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
@@ -126,12 +126,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
-- With the model Fast, a meeting with a title no longer loses words. Fast could write the title
-  in place of what people said (D105).
 - A new meeting no longer writes over the sound file of a meeting with the same name whose
   note you deleted in another app. The old file gets the name "… (kept 1)" (D108).
 - Your text in a meeting that failed is not lost on *Retry*. Margin keeps a hidden copy of the
   file beside it (D108).
+- Notes that you typed in Margin while a meeting was not ready are not lost when you also
+  changed its notes in another app. Margin adds your lines at the end of them.
+- With the model Fast, a meeting with a title no longer loses words. Fast could write the title
+  in place of what people said (D105).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
   *Stop* again. Margin threw away the text that it made during the meeting when the calendar
   listed the people in another order, and transcribed the whole call a second time. In 14 of
@@ -163,9 +165,6 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - When summaries were off, or written by Ollama, Margin could still send the start of a
   transcript to Claude, to find the names of the speakers. This happened for a meeting with
   a calendar event when Claude Code was installed. It does not happen any more (D107).
-
-### Fixed
-
 - Windows: Margin transcribes during the meeting. Before, it could not read the audio while
   it recorded, so all of the work was left until after Stop. The same fault turned off the
   warning for a dead microphone (D104).
