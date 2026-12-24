@@ -393,10 +393,15 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 
 /// The job that core may still write `path` for, if any, or whose audio core still brings.
 pub(crate) fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
-    jobs::active_jobs()
-        .into_iter()
-        .find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)))
-        .or_else(|| job_for(path).filter(|j| audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)))
+    job_in_work(path, || job_for(path).into_iter().collect())
+}
+
+/// `active_job_for`, when the caller knows the jobs of the file (moves.rs). `jobs_of` gives
+/// their records of this moment.
+pub(crate) fn job_in_work(path: &Path, jobs_of: impl FnOnce() -> Vec<jobs::ProcessingJob>) -> Option<jobs::ProcessingJob> {
+    let active = jobs::active_jobs().into_iter().find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)));
+    // Only a worker that runs brings audio, so most times no record is read.
+    active.or_else(|| jobs::worker_active().then(jobs_of)?.into_iter().find(|j| audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)))
 }
 
 /// Core says that a job is complete, and moves its audio beside the meeting after that. A
@@ -503,10 +508,20 @@ fn quit_message(titles: &[Option<String>]) -> String {
     format!("{what} If you quit now, transcription can stop and start again from the beginning when you open Margin.")
 }
 
+/// The window shows this many jobs. The watcher has a list of its own (`spawn_watcher`).
+const SHOWN: usize = 30;
+
 pub fn job_views() -> Vec<JobView> {
+    let mut newest = jobs::active_jobs();
+    let finished = crate::records::finished();
+    newest.extend(finished.jobs.iter().take(SHOWN).map(|j| jobs::ProcessingJob::clone(j)));
+    newest.truncate(SHOWN);
+    views_of(newest)
+}
+
+fn views_of(some: Vec<jobs::ProcessingJob>) -> Vec<JobView> {
     let added = crate::added::desk().ledger();
-    jobs::display_jobs(Some(30), true)
-        .into_iter()
+    some.into_iter()
         .map(|j| JobView {
             times: JobTimes::of(&j),
             added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
@@ -536,26 +551,20 @@ pub fn made_here(job: &jobs::ProcessingJob) -> bool {
     job.recording_finished_at.is_some()
 }
 
-/// The newest job that wrote the meeting file at `path`, active or archived.
+/// The newest job that wrote the meeting file at `path`, active or archived. A file can have
+/// more than one job when it was processed again.
 pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     let key = path_key(&path.to_string_lossy());
     if let Some(found) = newest_job(&jobs::list_jobs(), &key) {
         return Some(found.clone());
     }
-    // The archive listing reads one file per finished job. Keep it until the archive
-    // folder changes, as the jobs watcher does (D32).
-    static ARCHIVE: Mutex<Option<(Option<std::time::SystemTime>, Vec<jobs::ProcessingJob>)>> = Mutex::new(None);
-    let stamp = std::fs::metadata(jobs::archive_dir()).and_then(|m| m.modified()).ok();
-    let mut cache = ARCHIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.as_ref().map(|(s, _)| s) != Some(&stamp) {
-        let finished = jobs::display_jobs(None, true).into_iter().filter(|j| j.state.is_terminal()).collect();
-        *cache = Some((stamp, finished));
-    }
-    cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
+    let finished = crate::records::finished();
+    let newest = finished.of_file(path).into_iter().filter(|j| j.state.is_terminal()).max_by_key(|j| j.created_at);
+    newest.map(|j| jobs::ProcessingJob::clone(j))
 }
 
-/// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
-/// processed again. A file that came back from the Trash is found by its mark (forget.rs).
+/// Of the jobs that wrote `key`, the newest. A file that came back from the Trash is found by
+/// its mark (forget.rs).
 fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
     let mark = crate::forget::mark(key);
     all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| p == mark || path_key(p) == key)).max_by_key(|j| j.created_at)

@@ -77,6 +77,7 @@ mod prefs;
 mod processing;
 mod recorder;
 mod recordingname;
+mod records;
 mod reset;
 mod rolling;
 mod screenshare;

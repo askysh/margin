@@ -3492,3 +3492,26 @@ New fact: the calendar offer (D118), the call suggestion (D119) and the warning 
 - **On Windows the window hides at Start**, as on macOS. Each warning about a side has a
   notification, and the chip shows *Audio problem*. The calendar question waits: it is in the
   window during the recording, and on the finished meeting.
+
+### D131. The records of the finished jobs stay in memory
+New fact: core keeps one record for each job for ever, and with 5,000 of them Margin was slow.
+Many questions ask which job wrote a meeting file. Each answer asked the disk for the real path
+of every record. Opening one meeting did that about eight times. Each move of a meeting changed
+one record, and after it Margin read all the records again, two times for each meeting.
+- Options: delete old records, keep a list of our own on the disk, or keep the records in memory.
+  Pick: **in memory** (`records.rs`). Old records have the times of each meeting (D58), and a
+  second list on the disk can say something else than the records.
+- A record is found by the file name of its meeting, and only then by the real path. When the
+  folder of the records changes, Margin reads the records that changed, and no other.
+- A move of many meetings, *Sort them now* and *Move to Trash* look at the records once.
+- After one second, a move says how far it is. *Move to Trash* says that it works.
+- Measured on 2026-12-25 (M4, debug build, a sandbox with 1,000 meetings and 5,000 records):
+
+| | Before | After |
+|---|---|---|
+| Open a meeting, first time | 0.43 s | 0.02 s |
+| Open a meeting, second time | 0.23 s | 0.01 s |
+| Move 100 meetings | 58.4 s | 2.1 s |
+| Move one meeting to the Trash | 0.73 s | 0.12 s |
+
+- Cost: about 1 kB of memory for each record.
