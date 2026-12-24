@@ -195,3 +195,27 @@ fn a_calendar_that_was_not_asked_for_a_week_knows_nothing_about_today() {
         assert!(all_know(&sources::Sources { sources: vec![Source::system()], ..sources }, NOW), "the calendars of the Mac are asked at that moment");
     });
 }
+
+/// "While the switch is off, Margin asks nobody."
+#[test]
+#[ignore = "fails: a round that runs goes on to the next calendar after the switch went off"]
+fn the_switch_stops_a_round_that_runs() {
+    crate::calendar::sandbox::run("calendar::refresh::tests::the_switch_stops_a_round_that_runs", || {
+        crate::calendar::settings::set_on(true).unwrap();
+        let off = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let now_off = off.clone();
+        let server = server(move |_, r| {
+            if now_off.load(std::sync::atomic::Ordering::SeqCst) {
+                crate::calendar::settings::set_on(false).unwrap();
+            }
+            r.respond(text(200, &feed(""), &[])).unwrap();
+        });
+        for n in 0..3 {
+            crate::calendar::settings::add_link(server.wire, &format!("https://a.example.com/SECRET{n}.ics"), &n.to_string()).unwrap();
+        }
+        off.store(true, std::sync::atomic::Ordering::SeqCst);
+        server.asked.store(0, std::sync::atomic::Ordering::SeqCst);
+        round(server.wire, true);
+        assert_eq!(server.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    });
+}

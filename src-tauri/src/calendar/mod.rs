@@ -4,6 +4,8 @@
 //! link, or an account. Each source gives the same thing, a list of `Event`. So the offer to
 //! record, the title and the folder do not know where an event comes from.
 
+#[cfg(test)]
+mod attack_tests;
 pub mod google;
 pub mod ics;
 pub mod merge;
