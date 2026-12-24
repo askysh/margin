@@ -68,11 +68,6 @@ impl Entry {
     pub fn id(&self) -> &str {
         self.job_id.as_deref().or_else(|| self.audio.file_stem()?.to_str()).unwrap_or_default()
     }
-
-    /// The extension of the audio that Margin stored.
-    pub fn stored_as(&self) -> String {
-        self.audio.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default()
-    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -319,7 +319,6 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
         return 0;
     }
     let (days, restricted) = (cfg.retention.successful_audio_days, cfg.retention.restricted_audio_days);
-    let _no_new_job = crate::keepaudio::gate();
     let Some(records) = crate::keepaudio::Records::load() else {
         tracing::warn!("the list of added recordings cannot be read, so no audio is deleted");
         return 0;

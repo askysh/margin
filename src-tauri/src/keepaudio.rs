@@ -7,33 +7,25 @@
 //!   audio in the second that its transcript is ready.
 //! - It does not look at the jobs. A Note that becomes a meeting needs its audio again.
 //!
-//! What is not certain stays:
+//! What is not certain stays. Only the file that a job record names goes: the audio that
+//! core put beside the meeting when the job was complete, with its two stems. So these stay:
 //!
-//! - The days count from the date only when a job record says that Margin made the recording.
-//!   For every other meeting they count from the date and from the time of the audio file, and
-//!   the later one decides. That also covers a meeting that the user renamed or moved, another
-//!   meetings folder, and a Reset that kept the meetings: then no record says where the audio
-//!   came from.
-//! - The audio of a job that is not complete stays.
-//! - Beside an added meeting, only the file that the list says Margin stored goes. Another
-//!   file with that name is not Margin's to delete.
-//! - When the list cannot be read, nothing goes.
+//! - The file of another program, also with the name of the meeting. A `.mov` is always one.
+//! - The audio of a meeting that the user renamed or moved, of another meetings folder, and
+//!   of the time before a Reset. No record names it.
+//! - The audio of a job that is not complete.
+//! - Everything, while the list of added recordings cannot be read.
+//!
+//! The days count from the date of the meeting only when the record has a moment of Stop, so
+//! Margin made the recording. Else the later of that date and the time of the file decides.
 
-use crate::{added, library};
+use crate::{added, audiofile, library};
 use chrono::{DateTime, Local};
 use minutes_core::jobs::{self, JobState};
 use minutes_core::retention::{RetentionAction, RetentionAudioClass, RetentionPlan};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
-
-/// Held while a cleanup runs, and while a Note becomes a job again. Else the cleanup could
-/// read the jobs just before that job, and delete its audio just after.
-pub fn gate() -> MutexGuard<'static, ()> {
-    static GATE: Mutex<()> = Mutex::new(());
-    GATE.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Core counts whole days, and deletes when more than `days` of them are over.
 fn is_over(since: SystemTime, days: u32, now: SystemTime) -> bool {
@@ -51,13 +43,11 @@ fn real(path: impl AsRef<Path>) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// What the job records and the list of added recordings say about the meetings.
+/// What the job records say about the audio in the meetings folder.
 #[derive(Default)]
 pub struct Records {
-    /// The meetings of added recordings, with the extension of the audio that Margin stored.
-    added: HashMap<PathBuf, String>,
-    /// The meetings that Margin recorded itself.
-    made_here: HashSet<PathBuf>,
+    /// The audio of the complete jobs. True when Margin recorded it itself.
+    stored: HashMap<PathBuf, bool>,
     /// The meetings and the audio files of jobs that are not complete.
     busy: HashSet<PathBuf>,
 }
@@ -65,21 +55,16 @@ pub struct Records {
 impl Records {
     /// None when the list of added recordings cannot be read.
     pub fn load() -> Option<Self> {
-        let ledger = added::desk().list().read().ok()?;
+        added::desk().list().read().ok()?;
         let mut records = Records::default();
         for job in jobs::display_jobs(None, true) {
-            let meeting = job.output_path.as_deref().map(real);
             if job.state != JobState::Complete {
                 records.busy.insert(real(&job.audio_path));
-                records.busy.extend(meeting.clone());
+                records.busy.extend(job.output_path.as_deref().map(real));
+                continue;
             }
-            let Some(meeting) = meeting else { continue };
-            if let Some(entry) = ledger.for_job(&job.id) {
-                records.added.insert(meeting, entry.stored_as());
-            } else if job.recording_finished_at.is_some() {
-                // Only a recording that Margin made has a moment of Stop.
-                records.made_here.insert(meeting);
-            }
+            let made_here = job.recording_finished_at.is_some();
+            records.stored.entry(real(&job.audio_path)).and_modify(|all| *all &= made_here).or_insert(made_here);
         }
         Some(records)
     }
@@ -95,23 +80,26 @@ impl Records {
     }
 
     fn is_spared(&self, audio: &Path, meeting: &Path, days: u32, now: SystemTime) -> bool {
-        let (file, meeting) = (meeting, real(meeting));
-        let made_here = self.made_here.contains(&meeting) && !self.added.contains_key(&meeting);
-        let foreign = self.added.get(&meeting).is_some_and(|ext| audio != file.with_extension(ext));
-        self.busy.contains(&real(audio)) || self.busy.contains(&meeting) || foreign || !(made_here || is_old_file(audio, days, now))
+        let name = audio.to_string_lossy();
+        // The two sides of a call lie beside the mix, which the record names.
+        let mix = [".voice.wav", ".system.wav"].iter().find_map(|end| name.strip_suffix(end)).map_or(audio.to_path_buf(), |base| PathBuf::from(format!("{base}.wav")));
+        let Some(made_here) = self.stored.get(&real(&mix)) else { return true };
+        let video = audio.extension().is_some_and(|x| x.eq_ignore_ascii_case("mov"));
+        video || self.busy.contains(&real(&mix)) || self.busy.contains(&real(meeting)) || !(*made_here || is_old_file(audio, days, now))
     }
 
-    /// The added recordings that core's plan does not see and that are too old now.
+    /// The stored recordings that core's plan does not see and that are too old now.
     pub fn due(&self, days: u32, restricted_days: u32) -> Vec<PathBuf> {
         self.due_in(library::list().into_iter().map(|m| (PathBuf::from(m.path), m.date)), days, restricted_days, SystemTime::now())
     }
 
     fn due_in(&self, meetings: impl Iterator<Item = (PathBuf, Option<String>)>, days: u32, restricted_days: u32, now: SystemTime) -> Vec<PathBuf> {
         meetings.filter_map(|(meeting, date)| {
-            let audio = meeting.with_extension(self.added.get(&real(&meeting)).filter(|ext| *ext != "wav")?);
+            let others = audiofile::STORED.iter().filter(|ext| **ext != "wav").map(|ext| meeting.with_extension(ext));
+            let audio = others.into_iter().find(|p| p.is_file() && self.stored.contains_key(&real(p)))?;
             let date: DateTime<Local> = DateTime::parse_from_rfc3339(&date?).ok()?.into();
             let days = if has(&meeting, "sensitivity", |v| is(v, "restricted")) { restricted_days } else { days };
-            let old = audio.is_file() && is_over(date.into(), days, now) && !self.is_spared(&audio, &meeting, days, now);
+            let old = is_over(date.into(), days, now) && !self.is_spared(&audio, &meeting, days, now);
             let pinned = || has(&meeting, "audio_retention", |v| is(v, "pinned")) || has(&meeting, "keep_audio", |v| v.as_bool() == Some(true));
             (old && !pinned()).then_some(audio)
         })
@@ -137,24 +125,18 @@ mod tests {
     use crate::audiofile::tests::temp_dir;
 
     #[test]
-    fn a_new_file_time_keeps_what_margin_did_not_record() {
+    fn only_the_file_that_a_record_names_goes() {
         let dir = real(temp_dir("keep-audio-new"));
         // Both files were written now, as after a copy or a sync of the meetings folder.
-        let [made, given, unknown, stems, foreign] = ["made.wav", "given.wav", "unknown.wav", "stems.voice.wav", "given.m4a"].map(|n| dir.join(n));
-        for path in [&made, &given, &unknown, &stems, &foreign] {
+        let [made, stem, given, unknown, foreign, video] = ["made.wav", "made.voice.wav", "given.wav", "unknown.wav", "given.m4a", "made.mov"].map(|n| dir.join(n));
+        for path in [&made, &stem, &given, &unknown, &foreign, &video] {
             std::fs::write(path, b"x").unwrap();
         }
-        let md = |name: &str| dir.join(name);
-        let records = Records {
-            added: HashMap::from([(md("given.md"), "wav".into())]),
-            made_here: HashSet::from([md("made.md"), md("stems.md")]),
-            busy: HashSet::new(),
-        };
-        let spared = |audio: &Path, meeting: &str, later: u64| records.is_spared(audio, &md(meeting), 7, SystemTime::now() + Duration::from_secs(later * 86_400));
-        assert!(!spared(&made, "made.md", 0) && !spared(&stems, "stems.md", 0), "a recording of Margin goes on its day");
-        assert!(spared(&given, "given.md", 0) && !spared(&given, "given.md", 9));
-        assert!(spared(&unknown, "unknown.md", 0) && !spared(&unknown, "unknown.md", 9), "no record: count from the file");
-        assert!(spared(&foreign, "given.md", 9), "Margin stored a WAV there");
+        let records = Records { stored: HashMap::from([(made.clone(), true), (given.clone(), false), (video.clone(), true)]), busy: HashSet::new() };
+        let spared = |audio: &Path, later: u64| records.is_spared(audio, &audio.with_extension("md"), 7, SystemTime::now() + Duration::from_secs(later * 86_400));
+        assert!(!spared(&made, 0) && !spared(&stem, 0), "a recording of Margin goes on its day");
+        assert!(spared(&given, 0) && !spared(&given, 9));
+        assert!(spared(&unknown, 900) && spared(&foreign, 900) && spared(&video, 900));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -178,8 +160,8 @@ mod tests {
             make("kept", 40, 40, "keep_audio: true\n"),
             make("restricted", 40, 3, "sensitivity: restricted\n"),
         ];
-        let added = meetings.iter().map(|(md, _)| (real(md), "m4a".to_string())).collect();
-        let records = Records { added, ..Default::default() };
+        let stored = meetings.iter().map(|(md, _)| (real(md.with_extension("m4a")), false)).collect();
+        let records = Records { stored, ..Default::default() };
         let names: Vec<_> = records.due_in(meetings.into_iter(), 7, 1, now).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         assert_eq!(names, ["old.m4a", "restricted.m4a"]);
         std::fs::remove_dir_all(dir).unwrap();
