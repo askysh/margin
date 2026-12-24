@@ -12,9 +12,10 @@ export interface FirstCopy {
   job_id: string;
 }
 
-/** What happened to one file. `reason` completes a sentence that starts with the name. */
+/** What happened to one file. `reason` completes a sentence that starts with the name, and so
+ * does `missing`, which says that Margin could read only a part of a file that it added. */
 export type AddOutcome =
-  | { result: "added"; name: string; job_id: string; note: boolean }
+  | { result: "added"; name: string; job_id: string; note: boolean; missing?: string }
   | { result: "duplicate"; name: string; first: FirstCopy | null }
   | { result: "refused" | "not-now"; name: string; reason: string };
 
@@ -22,10 +23,12 @@ export interface AddLine {
   text: string;
   /** Set for a recording that Margin has already: what "Open it" opens. */
   open?: FirstCopy;
+  /** The recording was added, but not all of it. */
+  inPart?: true;
 }
 
 export interface AddReport {
-  /** The files that were not added, each with its reason. */
+  /** The files that were not added, or not in full, each with its reason. */
   lines: AddLine[];
   /** One sentence when every file was added and there is more than one. */
   toast: string | null;
@@ -37,7 +40,7 @@ export interface AddReport {
 export function addReport(outcomes: AddOutcome[]): AddReport {
   const added = outcomes.filter((o) => o.result === "added");
   const lines = outcomes.flatMap((o): AddLine[] => {
-    if (o.result === "added") return [];
+    if (o.result === "added") return o.missing ? [{ text: `“${o.name}” ${o.missing}`, inPart: true }] : [];
     if (o.result !== "duplicate") return [{ text: `“${o.name}” ${o.reason}` }];
     const title = o.first?.title;
     return [{ text: `“${o.name}” is in Margin already${title ? `, as “${title}”` : ""}.`, open: o.first ?? undefined }];
@@ -52,7 +55,8 @@ export function addReport(outcomes: AddOutcome[]): AddReport {
 
 /** The heading of the report. */
 export function reportTitle(report: AddReport): string {
-  const left = report.lines.length;
+  const left = report.lines.filter((l) => !l.inPart).length;
+  if (left === 0) return report.lines.length > 1 ? `Parts of ${report.lines.length} recordings are missing` : "A part of the recording is missing";
   if (report.added > 0) return `${report.added} added, ${left} not added`;
   if (left > 1) return `${left} recordings were not added`;
   return report.lines[0]?.open ? "You added this recording before" : "The recording was not added";

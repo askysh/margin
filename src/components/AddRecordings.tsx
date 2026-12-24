@@ -82,7 +82,7 @@ export function AddingNote({ count }: { count: number }) {
   );
 }
 
-/** The files that were not added, and why. It stays until the user closes it. */
+/** The files that were not added, or not in full, and why. It stays until the user closes it. */
 export function AddReportDialog({ report, onOpen, onClose }: { report: AddReport; onOpen: (first: FirstCopy) => void; onClose: () => void }) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);

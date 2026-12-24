@@ -25,6 +25,16 @@ describe("the report after adding recordings", () => {
     expect(r.follow).toBeNull();
     expect(reportTitle(r)).toBe("1 added, 1 not added");
   });
+  test("a recording that was added in part says how much is missing", () => {
+    const part: AddOutcome = { result: "added", name: "talk.m4a", job_id: "j1", note: false, missing: "is damaged or not complete." };
+    const one = addReport([part]);
+    expect(one.lines).toEqual([{ text: "“talk.m4a” is damaged or not complete.", inPart: true }]);
+    expect(one.follow).toBe("j1");
+    expect(reportTitle(one)).toBe("A part of the recording is missing");
+    expect(addReport([part, added("j2")]).toast).toBeNull();
+    const mixed = addReport([part, { result: "refused", name: "a.m4a", reason: "is empty." }]);
+    expect(reportTitle(mixed)).toBe("1 added, 1 not added");
+  });
   test("titles for failures only", () => {
     const no = (name: string): AddOutcome => ({ result: "not-now", name, reason: "is still being written." });
     expect(reportTitle(addReport([no("a.m4a")]))).toBe("The recording was not added");

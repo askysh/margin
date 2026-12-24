@@ -251,6 +251,19 @@ await check("files that Margin cannot take are named, each with its reason", asy
   await shot("refused");
   await button("OK").click();
 });
+await check("a cut file is added, and says how much is missing", async () => {
+  const half = cut("Half a talk.wav", 21);
+  const bytes = fs.readFileSync(half);
+  fs.writeFileSync(half, bytes.subarray(0, 44 + (bytes.length - 44) / 3));
+  const print = fingerprint(half);
+  await drop(half);
+  await page.getByText("A part of the recording is missing").waitFor();
+  const text = await page.locator(".add-report").innerText();
+  assert(text.includes("Margin added the 7 s that it could read") && text.includes("it has 21 s"), text);
+  assert(fingerprint(half) === print, "the source changed");
+  await shot("in-part");
+  await button("OK").click();
+});
 await check("phone recordings: off at first, and a question about old files with their number", async () => {
   cut("Old idea.wav", 7, phone);
   cut("Older idea.wav", 8, phone);
@@ -305,12 +318,18 @@ if (processing) {
     await page.locator(".note-text").waitFor();
     await page.getByPlaceholder(/Add notes/).fill("Ask Maya about the seeds");
     await page.getByText("Saved", { exact: true }).waitFor();
+    const own = "\n## My thoughts\n\nWritten by hand in Obsidian.\n";
+    const note = path.join(meetings, "memos", fs.readdirSync(path.join(meetings, "memos")).find((f) => f.includes("garden-plan") && f.endsWith(".md")));
+    fs.appendFileSync(note, own);
     await button("More").click();
     await page.getByRole("menuitem", { name: "Turn into a meeting…" }).click();
     await until("the meeting", async () => (await jobs()).every((j) => ["complete", "needs-review"].includes(j.state)) && (await page.locator(".transcript-col .turn-speaker").count()) > 0, 240_000);
     const file = path.join(meetings, "memos", fs.readdirSync(path.join(meetings, "memos")).find((f) => f.includes("garden-plan") && f.endsWith(".md")));
     const text = fs.readFileSync(file, "utf8");
     assert(/^type: meeting$/m.test(text) && text.includes("Ask Maya about the seeds") && /^title: Garden plan$/m.test(text), text.slice(0, 300));
+    await until("the section of the user", () => fs.readFileSync(file, "utf8").includes(own));
+    // The Trash of a sandbox is a folder in it.
+    await until("the old file in the Trash", () => fs.existsSync(path.join(marginHome, "trash")) && fs.readdirSync(path.join(marginHome, "trash")).some((f) => f.includes("before it became a meeting")));
     await shot("note-to-meeting");
   });
   if (m4a) {
