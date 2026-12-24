@@ -108,7 +108,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | A rule can be wrong: core matches a recording to an event by time. A private call during a work meeting can go to the work folder, and its summary then goes to that account. | Known. Two events of two folders at the same time give Not sorted. One event does not. A move stops the summary, but it cannot take back what was sent. |
 | D107 | A meeting that was in a folder when Claude read it stays in the history of that account, on this computer and at Anthropic. | Known. A move ends the Ask conversations of the folder, so Margin does not send it again. |
 | D107 | Your name, the vocabulary and the summary instructions from Settings are the same for every account. | Known. They hold no meeting text. |
-| D107 | An MCP entry from before folders still opens the whole meetings folder. Settings says to replace it. | Known. Margin cannot see or change it. |
+| D107 | An MCP entry from before folders still opens the whole meetings folder. | Margin now finds it in the Claude configs and offers to remove it (D113). |
 | D107 | The folders and the wall are on one computer. Someone who deletes both `folders.json` and `state/wall` opens it again. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
 | D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
 | D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
@@ -124,6 +124,23 @@ The state column uses only what the decisions, the issue texts and the field log
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+
+## Claude reads a folder (MCP)
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D113 | Not tested: a real Claude Code and a real Claude Desktop. The tests use a stand-in for `claude`, made-up config files and the MCP Inspector. | Open. The owner's three steps check it. |
+| D113 | The folders limit this server, not the computer. A program that runs as you, such as a Claude Code session that may run commands or read files, can read the meeting files itself, or start the server with an id that it found. | Known. |
+| D113 | Margin cannot see which account Claude Desktop uses. Whoever is signed in there can read the folder. | Known. The window says so, and the user confirms. |
+| D113 | With Claude Code, a later sign-in with another account is seen only in the field `oauthAccount` of `.claude.json`, which is not documented. If a new version of Claude Code drops it, the new account can read the folder. | Open. |
+| D113 | A copy of the entry is found only in the Claude Code configs that Margin knows: the default one, `~/.claude-*`, and the ones of folders and Settings. A copy in another config folder, in a project's `.mcp.json`, in a plugin or in another MCP program is not found. | Known. |
+| D113 | The text of a meeting is what people said, and it can hold instructions to Claude. The server cannot change anything, but the Claude session can have tools that can. | Known. The server tells Claude not to follow such text. |
+| D113 | What Claude read stays in the history of that program and account, on this computer and at Anthropic. *Disconnect* does not take it back. | Known. |
+| D113 | On a Mac, a meetings folder in Documents, Desktop or iCloud Drive can make macOS ask for access for the Claude program that started the server. | Open. Not seen yet. |
+| D113 | Claude Code can pass `CLAUDE_CONFIG_DIR` to the server. The server refuses another folder when it sees one. It is not known if Claude Code passes it. | Open. |
+| D113 | Windows: the server, the path of the Claude Desktop config of its Store version and the hard-link check were not built or tested there. | Open. |
+| D113 | The Microsoft Store build shows no *Connect Claude* button. It needs an app execution alias, which is not tested. | Open. |
+| D113 | An old `minutes` entry is found only in the Claude Code configs and Claude Desktop, by its name or its command. | Known. |
 
 ## The logo
 

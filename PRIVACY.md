@@ -12,7 +12,8 @@ Last change: 24 December 2026.
 - The publisher has no server that receives your data. The publisher cannot see your
   meetings.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
-  or the meetings folder is in iCloud Drive (on a Mac) or OneDrive (on Windows).
+  connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
+  OneDrive (on Windows).
 
 ## What Margin accesses
 
@@ -43,9 +44,10 @@ icon of Windows also shows in the taskbar.
 
 ## When data leaves your computer
 
-Nothing leaves your computer unless you turn on Summaries or Ask, or the meetings folder
-is in iCloud Drive or OneDrive. Summaries and Ask are off after setup until you choose an engine in
-Settings.
+Nothing leaves your computer unless you turn on Summaries or Ask, connect a Claude app to
+a folder, or the meetings folder is in iCloud Drive or OneDrive. Summaries and Ask are off
+after setup until you choose an engine in Settings. No Claude app is connected until you
+choose it.
 
 - **Summaries.** With **Claude**, Margin gives the transcript and your notes to the
   `claude` program that you installed and signed in to. That program sends them to
@@ -68,6 +70,19 @@ Settings.
   program for the email of each account, to show you which one is which. The sign-in stays
   in that program. Margin does not read it.
 
+- **Connect Claude.** In the settings of a folder you can connect Claude Code or Claude
+  Desktop. That program can then list, search and read the meetings of that folder, at any
+  time while it runs. It gets their titles, dates, lengths, people, summaries, action items,
+  notes and transcripts, and your name. What it reads leaves your computer and goes to
+  Anthropic under the account of that program. It cannot read other folders, *Not sorted* or
+  *Hidden*, and it cannot change anything. A meeting with `sensitivity: restricted` in its
+  frontmatter is left out.
+  With Claude Code, Margin connects the account of the folder. With Claude Desktop, Margin
+  cannot see the account: whoever is signed in there can read the folder.
+  Margin puts one entry in the settings of the Claude program. For Claude Desktop it keeps a
+  copy of the file from before, next to it. The copy holds everything that the file held,
+  also keys of other servers. Margin keeps the time of the last read. *Disconnect* ends the
+  access. It does not remove what Claude already read from that program or from Anthropic.
 - **A meetings folder in iCloud Drive or OneDrive.** On a Mac, the meetings folder can be
   in iCloud Drive. The "Desktop & Documents Folders" setting of iCloud also syncs the
   default folder, in Documents. On Windows, the meetings folder can be in OneDrive. The
@@ -77,7 +92,8 @@ Settings.
   such as Dropbox or Google Drive. Their sync also sends the files off your computer, and
   Margin shows no note for them. Choose a folder that does not sync to stop this.
 
-To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask.
+To stop Summaries and Ask, set Summaries to None in Settings, and do not use Ask. To stop a
+connected Claude app, choose *Disconnect* in the settings of the folder.
 
 ## Other connections to the internet
 

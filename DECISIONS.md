@@ -2055,7 +2055,8 @@ decision says what differs from the pull request.
 - Cost: with folders, core does not guess speaker names with Claude. A name that a voice
   match or a two-person invite gives still works.
 - Not done on purpose: tags, folders in folders, and an MCP setup in one click. The MCP
-  snippet in Settings is for one folder when folders exist.
+  snippet in Settings is for one folder when folders exist. D113 replaces the snippet with a
+  server of Margin.
 - An independent review attacked the first version of the wall and found these holes: the
   engine "auto", a missing `folders.json`, `@path` in a meeting, Unhide by file name, files
   below a folder, the parts of a long summary, and more. Its tests are
@@ -2064,3 +2065,77 @@ decision says what differs from the pull request.
   records its account, arguments, directory and prompt, and reads all that it could read.
   `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
   part on a Mac ([open-risks.md](docs/open-risks.md)).
+
+### D113. Claude reads one folder through an MCP server inside Margin
+- New fact: the owner copies meetings into Claude by hand. Claude must read them itself. One
+  Margin holds work and personal meetings, and a meeting of one folder must never reach the
+  account of the other. The MCP snippet of D107 was a manual step, and the server that it
+  started has no wall.
+- **Which server.** Options: (a) the server of the minutes project (`npx minutes-mcp`) with
+  `MEETINGS_DIR` set to one folder, (b) a server inside Margin, (c) a helper program or a
+  desktop extension of its own.
+  - Pick: **(b)**, `margin --mcp --connection <id>`. (a) needs Node. It has tools that Margin
+    cannot limit, it does not know the folders or the accounts, and one entry is the same for
+    every account. (c) is a second program to build, sign and update.
+  - The server reads only. It opens no window and no port, starts no program, takes no lock
+    of the app and writes no meeting file. It writes the time of the last read in
+    `mcp-reads/` in Margin's folder.
+  - It has three tools: `list_meetings`, `search_meetings` and `read_meeting`. Search is the
+    search of the app (D93). A long meeting comes in parts of 20,000 characters, because
+    Claude Code limits the answer of a tool.
+- **Protocol.** MCP 2026-07-28 has no handshake: each request names its version. Claude
+  programs from before that revision start with `initialize`. The server answers both.
+  Options: the `rmcp` crate, or the small JSON-RPC part by hand. Pick: by hand, because a
+  crate adds packages to `Cargo.lock`. Tested with the MCP Inspector 2.18.0 in both forms.
+- **A connection** is one folder and one Claude program, with a random id. Its record is in
+  `folders.json`, with the account that the folder had at that moment. The record is the
+  permission, not the entry in Claude's settings. Each call checks:
+  - The record is there, and the folder still has that account. Another account, *No Claude*,
+    *Delete folder* and *Disconnect* end the connection, and it does not come back.
+  - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
+    checks apply.
+  - No entry with the id is in another Claude Code config that Margin knows. A copied config
+    folder, or an import from Claude Desktop, would give the folder to another account.
+  - For Claude Code: `.claude.json` of the config folder does not name another person. The
+    field is not documented, so it can only refuse.
+  - Each meeting is a normal file below the folder with one name. A meeting that waits to move
+    out counts as gone. A meeting with `sensitivity: restricted`, or with a value that Margin
+    does not know, is left out, as core does for agent programs.
+  - An id from Claude is never made into a path. It is compared with the names of the files
+    that passed, letter for letter.
+  - A refusal is one sentence that names no folder, file or title.
+- **Claude Code.** Margin runs `claude mcp add --scope user` with the config folder of the
+  folder's account, and checks the sign-in first.
+- **Claude Desktop.** Options: (a) a desktop extension (`.mcpb`), (b) its config file. Pick:
+  **(b)**. Margin can remove its entry again. It changes one member and keeps every other
+  byte, writes the file in one step and keeps a copy. It refuses a file that is not valid
+  JSON.
+  - Margin cannot see which account Claude Desktop uses. The window says so, and the user
+    confirms.
+- **The old `minutes` entry** reads every meeting with no checks. Margin names it and removes
+  it only on a yes. The snippet in Settings → Integrations is gone.
+- **Windows.** The installer build uses the path of `margin.exe`. A program from outside
+  cannot start a Store package by its path, so the Store build shows no button. It needs an
+  app execution alias in the package manifest, which leaves the package identity as it is:
+
+  ```xml
+  <!-- On <Package>: xmlns:uap3=".../uap/windows10/3" and xmlns:desktop=".../desktop/windows10" -->
+  <Extensions>  <!-- inside <Application> -->
+    <uap3:Extension Category="windows.appExecutionAlias" Executable="margin.exe"
+                    EntryPoint="Windows.FullTrustApplication">
+      <uap3:AppExecutionAlias>
+        <desktop:ExecutionAlias Alias="marginnotes.exe" />
+      </uap3:AppExecutionAlias>
+    </uap3:Extension>
+  </Extensions>
+  ```
+
+  The entry would then start `%LOCALAPPDATA%\Microsoft\WindowsApps\marginnotes.exe`. Not
+  tested: that a program of the windowed subsystem gets the input and output of Claude
+  through an alias.
+- **Not done.** claude.ai on the web and on the phone cannot reach a server on this computer.
+- Cost: the folders limit this server, not the computer. A program that runs as the user, such
+  as a Claude Code session that may run commands, can still read the meeting files.
+- Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
+  (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
+  tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
