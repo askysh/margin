@@ -135,27 +135,30 @@ export function Dot({ color, open }: { color?: string; open?: boolean }) {
   return <i className={`folder-dot${open ? " open" : ""}`} style={color ? { background: colorVar(color) } : undefined} aria-hidden />;
 }
 
-/** The folder of the open meeting. A click opens the places. */
+/** The folder of the open meeting, as one part of the line with the facts. A small square has
+ * the colour, and the name is plain text: coloured text means a speaker (D112). A click opens
+ * the places. */
 export function FolderChip({ path, folder }: { path: string; folder: string }) {
   const { started, folders, openMenu } = useFolders();
   if (!started) return null;
   const own = folders.find((f) => f.id === folder);
   const name = placeName(folders, folder);
   return (
-    <button
-      className="chip folder-chip"
-      aria-haspopup="menu"
-      aria-label={`Folder: ${name}. Move this meeting`}
-      title="Move this meeting to another folder"
-      onClick={(e) => {
-        e.stopPropagation();
-        const r = e.currentTarget.getBoundingClientRect();
-        openMenu([path], folder, { x: r.left, y: r.bottom + 4 });
-      }}
-    >
-      <Dot color={own?.color} open={!own} />
-      <span className="folder-chip-name">{name}</span>
-      <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden><path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.5" fill="none" /></svg>
-    </button>
+    <span className="folder-part">
+      <button
+        className="folder-chip"
+        aria-haspopup="menu"
+        aria-label={`Folder: ${name}. Move this meeting`}
+        title="Move this meeting to another folder"
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          openMenu([path], folder, { x: r.left, y: r.bottom + 4 });
+        }}
+      >
+        <Dot color={own?.color} open={!own} />
+        <span className="folder-chip-name">{name}</span>
+      </button>
+    </span>
   );
 }
