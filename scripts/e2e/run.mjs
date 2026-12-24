@@ -219,7 +219,9 @@ const audioRecorded = async (secs = 2) => {
 
 const browser = await webkit.launch();
 // src/platform.ts looks for "Windows" in the user agent, as WebView2 has it.
-const agent = windows ? { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
+// Headless WebKit on Windows draws in software. One spinner takes 1.3 cores there, and none
+// with reduced motion. A runner has two cores, and Whisper needs them while a spinner shows.
+const agent = windows ? { reducedMotion: "reduce", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
 const ctx = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, colorScheme: flag("--dark") ? "dark" : "light", ...agent });
 const page = await ctx.newPage();
 if (process.env.E2E_TIMEOUT) page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT));
