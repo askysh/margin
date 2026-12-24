@@ -22,6 +22,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- Only one Margin runs at a time. A second start shows the window of the first.
+- With folders, Ollama gets a meeting that is in no folder, hidden, or in a folder with *No
+  Claude* only when it runs on this computer with a model that is not a cloud model (D107).
+- With folders, Margin needs Claude Code 2.1.248 or later (D107).
 - With folders, Ask is about a meeting or a folder, not about all meetings.
 - Search says which folder a meeting is in.
 - Search finds a meeting when it has all your words, in any order: in the title, the people

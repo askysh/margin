@@ -54,6 +54,11 @@ Settings.
   on your own computer.
   When you chose Claude and have no folders, Margin also gives it the first lines of the
   transcript and the names of the invited people, to put names on the speakers.
+  With **Ollama** and folders, a meeting that no Claude account may read (in *Not sorted*,
+  in *Hidden*, or in a folder with *No Claude*) goes only to an Ollama on your own computer,
+  and only to a model that runs there. A cloud model of Ollama sends the text to Ollama's
+  servers. Margin gives it only meetings of a folder that has a Claude account, or any
+  meeting when you have no folders.
 - **Ask.** Ask runs your own `claude` program. It can read the files in your meetings
   folder, and it sends what it reads to Anthropic in the same way. It cannot write files
   or run commands.

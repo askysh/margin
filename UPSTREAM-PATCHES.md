@@ -381,3 +381,11 @@ names.
 - **Patch:** add `attendee_emails: Vec<String>` to the event, from `EKParticipant.url` when
   it is a `mailto:` link, with the organizer.
 - **Workaround:** `src-tauri/calendar/calendar-people.swift` reads them in Margin (D107).
+
+## 27. Check the caller's authority before each agent call
+
+- **Where:** `summarize_agent_with_runner` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** a long transcript goes to the agent CLI in parts. A caller that must know who
+  is signed in can check only before the first part.
+- **Patch:** a `pre_egress` callback before each call, as `map_speakers_with_pre_egress` has.
+- **Workaround:** a script stands in for the CLI and checks each time (`claude_job.rs`, D107).
