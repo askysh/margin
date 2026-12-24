@@ -66,6 +66,21 @@ if (!audio) throw new Error("--audio <wav> is required");
 
 const fast = flag("--fast");
 const windows = process.platform === "win32";
+if (windows) {
+  // Windows refuses a read while core has the file locked, which is for a moment. Try again
+  // for up to 5 s, as Margin does (fsutil.rs).
+  const read = fs.readFileSync;
+  fs.readFileSync = (...args) => {
+    for (let tries = 0; ; tries++) {
+      try {
+        return read(...args);
+      } catch (e) {
+        if (e.code !== "EBUSY" || tries === 100) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+  };
+}
 const base = process.env.E2E_DIR || (windows ? path.join(os.tmpdir(), "margin-e2e") : "/tmp/margin-e2e");
 const out = process.env.E2E_OUT || path.join(base, "out");
 const home = path.join(base, "home");
@@ -177,15 +192,7 @@ const meetingFiles = () => (fs.existsSync(meetingsDir) ? fs.readdirSync(meetings
 // D96: a title typed after the first piece started does not name the file. It reaches the
 // frontmatter when the meeting is ready, so look for the file by the title in it.
 const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(readMeeting(f)));
-// Windows refuses a read while core has the file locked. The callers look again.
-const readMeeting = (f) => {
-  try {
-    return fs.readFileSync(path.join(meetingsDir, f), "utf8");
-  } catch (e) {
-    if (e.code === "EBUSY") return "";
-    throw e;
-  }
-};
+const readMeeting = (f) => fs.readFileSync(path.join(meetingsDir, f), "utf8");
 
 // Margin does not save a recording of less than one second. The simulated microphone reads its
 // WAV files before it gives audio, which takes seconds in a debug build on a busy machine. So a
@@ -1158,7 +1165,8 @@ await check("settings: language, microphone and silence limit are saved for core
   await settled();
   assert(inSection("transcription", 'language = "en"'), "transcription.language not written");
   assert(inSection("recording", "silence_auto_stop_secs = 900"), "silence limit not written");
-  if (mic) assert(inSection("recording", `device = "${mic}"`), "microphone not written");
+  // The name can have characters with a meaning in a pattern, such as "Headset (USB)".
+  if (mic) assert(inSection("recording", `device = "${mic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), "microphone not written");
   await closeSettings();
   await openSettings("Transcription");
   assert((await page.getByLabel("Language spoken in meetings").inputValue()) === "en", "language not kept");
