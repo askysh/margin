@@ -1,12 +1,15 @@
 //! Rolling transcription (DECISIONS.md "Rolling transcription", docs/research/live-transcription.md).
 //!
-//! While a meeting records, a background thread transcribes each source in pieces of
-//! about two minutes: the mic and call stems for a call, the recording itself in person.
+//! While a meeting records, a background thread transcribes each source: the mic and call
+//! stems for a call, the recording itself in person. It waits for about two minutes of audio,
+//! and then makes one piece for each decode group in it, at most about 30 s of speech each
+//! (DECISIONS.md D114).
 //! Each piece goes through core's `transcript_checkpoint::SpanTranscriber`, which uses the
 //! same chunking, model and settings as the final pass. One transcriber serves the whole
-//! meeting, both sources, so the model loads once. The worker owns it, and it is dropped
-//! when the thread ends, so the model is out of memory before the job's own worker loads
-//! it. A piece ends at a cut of core's decode plan (piece_cut.rs), so its decode groups,
+//! meeting, both sources, so the model loads once. The thread owns it, and drops it when it
+//! ends, or earlier when the processing worker wants the model. Two file locks make sure
+//! that the app and the worker never hold it at the same time (modellock.rs).
+//! A piece ends at a cut of core's decode plan (piece_cut.rs), so its decode groups,
 //! and so its words, are those of the final pass. Core accepts a piece only then.
 //! At Stop, the finished pieces go to the job as a transcript checkpoint, and core
 //! transcribes only what they don't cover, usually the last minute or two. Core checks
@@ -61,7 +64,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Audio per piece. Shorter pieces leave less at Stop but load the model more often.
+/// Audio that a source waits for before the thread makes pieces of it.
 const PIECE_SECS: usize = 120;
 /// How often an idle thread reads the growing files.
 const READ_EVERY: Duration = Duration::from_secs(2);

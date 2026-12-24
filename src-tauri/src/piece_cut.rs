@@ -1,4 +1,5 @@
-//! Where a rolling piece ends (DECISIONS.md D49).
+//! Where a rolling piece ends (DECISIONS.md D49). `cut` says where a batch of about two
+//! minutes ends, and `split` makes one piece of each decode group in it (D114).
 //!
 //! Core accepts a rolling piece at Stop only when its decode groups are exactly the groups
 //! of the whole stem (`DecodePlan::matches_span`). A group gets a cut only when the next
@@ -125,7 +126,7 @@ pub fn split(batch: &[f32]) -> Vec<usize> {
         .collect()
 }
 
-/// The pieces that the rolling thread cuts `samples` into, when the source grows by `step`
+/// The batches that the rolling thread cuts `samples` into, when the source grows by `step`
 /// samples at a time. The window is capped at `max_window`, as the worker caps it. The
 /// last piece is the audio after the last cut, which the final pass transcribes.
 pub fn pieces(samples: &[f32], piece: usize, step: usize, max_window: usize) -> Vec<(usize, usize)> {

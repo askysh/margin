@@ -2178,3 +2178,85 @@ decision says what differs from the pull request.
   that name, until you forget that voice in Settings. A very small voice keeps its place when
   its lines show as *Them*, so a colour can be skipped, and two people six places apart share
   a colour.
+
+## One model in memory (0.0.13)
+
+### D114. One copy of the model at a time: one piece for each decode group, and the worker goes first
+- New fact against D102: the model is in the app from the first rolling piece until Stop, about
+  2 GB for large-v3-turbo. Stop waited 20 s for the piece in progress, and then queued the
+  job. The worker loaded the model while the app still held it. A recording that started
+  while the worker ran did the same. In 12 of 26 real meetings the worker started 20 s or
+  more after Stop, which fits the first case. A person with a 16 GB MacBook Air complained
+  about memory.
+- A smaller model is not the answer now. Its results on Hindi are not clear.
+- Core v0.34.2 has no way to stop a call that runs. It installs its own abort callback in
+  whisper for its watchdog, and no public function takes one. To kill a thread is not safe.
+  But Whisper decodes each group of up to 30 s on its own, with no state from the group
+  before (`decode_groups_reporting`).
+- Options at Stop:
+  - (a) Keep the wait of 20 s and then start the worker. Two copies.
+  - (b) Wait for the whole piece of about 2 minutes, however long. One copy. The person waits
+    at Stop, and the work is the same as in the worker.
+  - (c) Stop the piece and drop it. It needs a change in core, and it loses finished work.
+  - (d) Make each piece one decode group, and stop after the group that runs. One copy, and
+    no finished work is lost. The words are the same, because core accepts a span only when
+    its groups are the groups of the whole stem.
+- Pick: **(d)**. The thread still waits for about 2 minutes of audio, and then gives core one
+  span for each group (`piece_cut::split`). D102's cuts and its acceptance rule do not
+  change. D105 does not change.
+- The order at Stop: the thread makes no new piece from the click. It finishes its piece,
+  drops the model and releases the lock. Then the job is queued and the worker starts. The
+  app says "Finishing the last minutes" while it waits.
+- The limit stays at 20 s, and it now applies to one group. The worker cannot load the model
+  before the app releases it, so a wait for the group costs no time. A job that goes on
+  without the group must do the group again. In one run of 16 pieces on the M4 (synthetic
+  speech, large-v3-turbo), a piece took 3.5 to 8.8 s of compute, 4.4 s at the median. So 20 s
+  is more than twice the longest one. The limit only ends a wait for a call that hangs or
+  runs very slowly. Then the job is queued without that piece, and the worker waits for the
+  lock. Core's watchdog ends a call with no progress after 20 minutes.
+- The lock: `state/model.lock` and `state/model.want` (`modellock.rs`), advisory file locks.
+  The system frees them when a process ends, so a crash or a Quit needs no cleanup.
+- Who goes first: the worker. The person waits for it, and rolling transcription only saves
+  time later. Rolling gives up the model between two pieces and waits. So a new recording
+  during a long transcription falls behind with its rolling text and catches up after. The
+  recording never waits and loses no audio. The other choice, the worker waits for the end of
+  the new recording, would hold the last meeting back for as long as the meeting runs.
+- A crash or a Quit while Stop waits: the audio is still the current capture, as before. The
+  next Start moves it to `failed-captures`. The wait is now shorter.
+- The live transcript model (small) has no lock. Core frees it when the capture ends, before
+  the worker starts.
+- Also: `margin --version` and `margin --help` started a second full copy of the app on the
+  real data. They now print and end before Margin touches a file (`launch.rs`). An unknown
+  option ends with a message and code 2. macOS and Windows pass arguments of their own at a
+  normal launch (`-psn_…`, `-NS…`, `-Apple…`, `-com.apple.…`, `-Embedding`,
+  `-ToastActivated`), and those still start the app. A new flag goes into `launch::FLAGS`.
+- Measured on 2026-12-24 on a MacBook Air M4 (16 GB): `margin --dev serve` in a sandbox, with
+  synthetic calls in English and Hindi, large-v3-turbo, and the small live model from core's
+  sidecar (a change for this measurement only, because a simulated capture has no sidecar).
+  Release builds with debug assertions. The memory is the physical footprint of the app and
+  the worker together, sampled each 0.5 s from Start to ready. The window and its web views
+  are not in it. Stop was clicked 2 s after rolling transcription started to load the model.
+
+  | Case | Peak memory, before → after | Stop returns, before → after | Transcript ready after Stop, before → after |
+  |---|---|---|---|
+  | 2-minute batch, the old piece ends within 20 s (2 runs each) | 2.1 to 2.2 → 2.1 GB | 15 s → 3 to 5 s | 26 and 28 s → 20 and 34 s |
+  | 2-minute batch, the old piece runs past 20 s (1 run each, busy Mac) | 3.75 → 2.28 GB | 20 s → 4 s | 64 → 21 s |
+  | 7-minute batch (2 runs each) | 3.8 → 2.2 to 2.3 GB | 20 s → 4 to 6 s | 149 and 169 s → 68 and 95 s |
+
+  - Before is `ui-final` (a04eae6). After is this change.
+  - In the old build, the worker loaded the model while the app held it, and the app's work
+    on that piece (37 to 129 s of compute) was lost: core was offered 0 pieces.
+  - In the new build, core was offered 1 piece in each run and accepted 1.
+  - The batch of 7 minutes is a setting of debug builds (`MARGIN_ROLLING_PIECE_SECS`). It
+    stands for a piece on a sparse stem or on a slow Mac.
+  - Another build ran on the Mac during a part of some runs, so the times move. The memory
+    did not. Where the old piece ended in time, the two builds did not differ in the time to
+    the transcript in these runs.
+- Not measured: a real call, a signed build, the memory with the window open, and Apple
+  Speech as the live transcript.
+- Checked: `cargo test` (257 passed, 4 ignored). The order tests use a fake transcriber and
+  the real locks: a piece that ends in time, one that does not, Stop during the first load,
+  Stop with no piece, a recording that starts while the worker runs, a worker that asks while
+  a piece runs, an idle thread, a dropped session, and a process that dies with the lock.
+  The end-to-end pass: 100 of 100, and the meeting with rolling pieces had the same 183
+  words as a normal run of the same call.

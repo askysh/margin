@@ -45,7 +45,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D98 | The facts keep the engine that the config asks for, not the engine that core used. | Open. Core's `effective_batch_engine` is not public in the pin. |
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. The processing view, the meeting's Details and "Copy diagnostics" read these facts. They were not seen with facts of a real job. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
-| D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Open. Not measured. |
+| D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Measured on 2026-12-24 (D114): the app holds about 0.6 GB with the small live model, and about 1.7 to 2.3 GB once the large model loads. Since D114 it gives the model up when the worker wants it. It still keeps the model while a recording runs. |
 | D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Open. Known cost. Tests cover a sparse synthetic stem. Not seen on a real call. |
 | D102 | The job's checkpoint file (`<jobs>/<id>.checkpoint.json`, with transcript lines) stays on disk after a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that removes it. | Open. From upstream (v0.34.0). Not tested in Margin. |
 | D102 | Not measured on v0.34.2: the speed and the wait after Stop on real Hindi and English audio. | Open. Measured on 2026-11-30 on a synthetic call of 8 minutes in Hindi and English (D102): core accepted 6 of 6 pieces, and the wait from Stop to the transcript was 25 s against 60 s for 0.0.11. Synthetic voices are clean speech. On 8 minutes of a real call, a reviewer measured v0.34.1: 91 chunks became 75 calls, and the timing was the same as the pin. |
@@ -54,6 +54,11 @@ The state column uses only what the decisions, the issue texts and the field log
 | D102 | Echo suppression is on by default in core (`transcription.cross_source_echo_suppression`). Not tested on a real call without headphones. | Open. From upstream (v0.33.2). Margin does not set the key. |
 | D105 | Not tested with a real calendar or a signed build. The time after Stop on real meetings is not measured. | Open. Tested with a fake calendar and synthetic speech on 2026-12-24. |
 | D105 | An event or an attendee that is added after the first piece is not in the meeting. | Open. Known cost. |
+| D114 | Peak memory and the wait were measured with synthetic speech, a simulated capture and the headless developer bridge (no window). Not measured on a real call, on battery or with a signed build. | Open. Measured on 2026-12-24 on a MacBook Air M4 (D114). |
+| D114 | A new recording gets no rolling pieces while the worker transcribes the last meeting. After a long meeting, the new one falls behind, and more audio is left at its Stop. | Open. Known cost. |
+| D114 | Two copies can still load: a `margin --dev` command that transcribes in its own process, the Minutes app or CLI (they do not take Margin's lock), a lock file that cannot be opened (the worker then goes on), and a worker of an older version that still runs after an update. | Open. Known. |
+| D114 | A piece that runs longer than 20 s at Stop is not waited for. The worker does its audio again after it gets the lock. | Open. Not seen: a piece is now one decode group. |
+| D114 | The model lock is not compiled or run on Windows. | Open. |
 
 ## Live checks while recording, and the logs
 
