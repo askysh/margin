@@ -13,7 +13,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
   and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
-  nothing from the other side while you speak (D104).
+  nothing from the other side while you speak, and when the PC plays no sound at all for two
+  minutes (D104).
 
 ### Changed
 
@@ -45,6 +46,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Windows: Margin transcribes during the meeting. Before, it could not read the audio while
   it recorded, so all of the work was left until after Stop. The same fault turned off the
   warning for a dead microphone (D104).
+- Windows: a meeting no longer goes missing from the list. When Margin read the list at the
+  moment that a meeting file was being written, it left the meeting out until the next start
+  (D104).
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
   lines were in English, and showed no sign of it (D104).
 

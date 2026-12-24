@@ -1259,6 +1259,10 @@ The full comparison is in `docs/parity/app.md`.
   - The warning that the other side is silent (D99): on Windows each real signal counts as
     sound, down to -80 dBFS. Loopback has no noise of its own, so only silence raises the
     warning. It still needs a minute, with 15 seconds of your speech in it.
+  - A person who only listens gets no warning from D99, as it needs your speech. So on
+    Windows the live view also says when the call side is exact zeros for 2 minutes. That is
+    a line in the window and no notification, because people can wait or be muted. A call
+    that is only quiet is never exact zeros.
   - The text on Windows names the two causes that give silence with no error: the PC is
     muted, or the call plays on another output than Windows.
 - New fact: a real recording on Windows never had rolling transcription, live names on the
@@ -1267,6 +1271,11 @@ The full comparison is in `docs/parity/app.md`.
   tests did not see it, because a simulated recording has no lock. Margin now reads through
   a mapped view (`growing.rs`), which Windows documents as free of such locks. The better
   fix is in core (UPSTREAM-PATCHES.md #27), and it is not one of the two approved changes.
+- New fact: core locks a meeting file too, for a moment, while it writes it. A list that was
+  read then lost the meeting until the next start of Margin. Margin now tries again for up
+  to a second, and it never keeps a failed read in the list.
+- When a recording stops on its own, the window now gives the reason of core, as the
+  notification does already.
 - Suggest recording when a call starts stays off on Windows, and Settings does not show the
   switch. Three ways were looked at:
   - A list of processes. Zoom and Teams stay open all day, so it says nothing about a call.

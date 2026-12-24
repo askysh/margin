@@ -103,6 +103,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without the two changes takes them away. | Open until upstream has both. Check each bump. |
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
+| D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
 
 ## The logo
