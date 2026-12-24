@@ -17,6 +17,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
 | `src-tauri/src/applespeech.rs`, `src-tauri/speech/` | The Apple Speech live transcript and its Swift helper, `margin-speech` (D56). |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
+| `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |
 | `src-tauri/src/reset.rs`, `paths.rs`, `corecfg.rs` | Reset, every path Margin uses, and the minutes-core config. |
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |

@@ -110,3 +110,4 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |
+| D106 | Not measured: the number of names per call on the 31 real calls, and how many voices core finds at the microphone in a room that was recorded as a call. With one voice, the whole room shows as "Speaker 1". | Open. Not measured. |

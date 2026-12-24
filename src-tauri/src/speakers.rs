@@ -1,9 +1,10 @@
-//! Rename a speaker everywhere in a meeting, and optionally remember their voice
+//! Rename a person everywhere in a meeting, and optionally remember their voice
 //! (DECISIONS.md D7).
 //!
 //! Order matters. Every file write happens first, then the overlay confirmation, because
 //! upstream binds that confirmation to the file's sha256.
 
+use crate::people::{self, Named};
 use crate::{corecfg, library};
 use minutes_core::diarize::{AttributionSource, Confidence, SpeakerAttribution};
 use minutes_core::markdown::split_frontmatter;
@@ -18,97 +19,44 @@ pub struct RenameResult {
     pub note: Option<String>,
 }
 
-pub fn rename(path: &Path, label: &str, new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
+/// Rename one person. `labels` are the labels of the file that the app shows as this person
+/// (people.rs, D106), so every one of them gets the name.
+pub fn rename(path: &Path, labels: &[String], new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
     library::ensure_inside_output(path)?;
-    crate::fsutil::with_file_lock(path, || rename_locked(path, label, new_name, remember_voice))
+    crate::fsutil::with_file_lock(path, || rename_locked(path, labels, new_name, remember_voice))
 }
 
-fn rename_locked(path: &Path, label: &str, new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
+fn rename_locked(path: &Path, labels: &[String], new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
     let new_name = new_name.trim();
-    if new_name.is_empty() {
-        return Err("Enter a name.".into());
-    }
-    if new_name.contains(['[', ']', '\n']) {
-        return Err("Names can't contain brackets or line breaks.".into());
-    }
-    if new_name == label {
+    if labels.iter().all(|l| l == new_name) {
         return Ok(RenameResult { voice_saved: false, note: None });
     }
+    // 1. The file.
+    let before = rename_in_file(path, labels, new_name)?;
 
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let (fm_text, _) = split_frontmatter(&content);
-    let fm: serde_yaml::Value = serde_yaml::from_str(fm_text).unwrap_or(serde_yaml::Value::Null);
-    // The diarization label (SPEAKER_n) that voice embeddings are keyed by.
-    let raw_label = library::speaker_map(&fm)
-        .into_iter()
-        .find(|(raw, name)| name == label || raw == label)
-        .map(|(raw, _)| raw)
-        .unwrap_or_else(|| label.to_string());
-    let (speech_seconds, segments) = speech_stats(&content, label);
-
-    // 1. The body (transcript labels, plus whole-word mentions outside the user's notes)
-    // and the frontmatter (speaker_map and attendees), both built in memory. One write, so
-    // a failure in the header cannot leave a half-done rename.
-    let renamed_body = rename_in_body(&content, label, new_name);
-    let updated = crate::frontmatter::edit(&renamed_body, |fm| {
-        match fm
-            .speaker_map
-            .iter_mut()
-            .find(|a| a.speaker_label == raw_label || a.name == label)
-        {
-            Some(entry) => {
-                entry.name = new_name.to_string();
-                entry.confidence = Confidence::High;
-                entry.source = AttributionSource::Manual;
-            }
-            None => fm.speaker_map.push(SpeakerAttribution {
-                speaker_label: raw_label.clone(),
-                name: new_name.to_string(),
-                confidence: Confidence::High,
-                source: AttributionSource::Manual,
-            }),
-        }
-        fm.attendees.retain(|a| a != label);
-        if !fm.attendees.iter().any(|a| a == new_name) {
-            fm.attendees.push(new_name.to_string());
-        }
-        // Summaries assign action items and commitments to labels too.
-        let is_label = |s: &str| s.trim_start_matches('@') == label;
-        for item in fm.action_items.iter_mut().filter(|i| is_label(&i.assignee)) {
-            item.assignee = new_name.to_string();
-        }
-        for intent in fm.intents.iter_mut() {
-            if intent.who.as_deref().is_some_and(is_label) {
-                intent.who = Some(new_name.to_string());
+    // 2. The upstream overlay rows, so the CLI and MCP see the confirmation too.
+    let (turns, map) = library::transcript_of(&before);
+    for label in labels {
+        for raw in origins(&map, label) {
+            if let Err(error) = minutes_core::overlays::write_speaker_confirmation(path, &raw, new_name, Some(label), None) {
+                tracing::warn!(%error, "overlay confirmation not written");
             }
         }
-        if fm.people.iter().any(|p| p == label) {
-            fm.people.retain(|p| p != label);
-            if !fm.people.iter().any(|p| p == new_name) {
-                fm.people.push(new_name.to_string());
-            }
-        }
-    })
-    .map_err(|e| format!("Could not update the meeting header: {e}"))?;
-    if updated != content {
-        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
     }
 
-    // 3. The upstream overlay row, so the CLI and MCP see the confirmation too.
-    if let Err(error) = minutes_core::overlays::write_speaker_confirmation(path, &raw_label, new_name, Some(label), None) {
-        tracing::warn!(%error, "overlay confirmation not written");
-    }
-
-    // 4. Voice memory.
+    // 3. Voice memory: the sample of one voice, never of two that share the name.
     if !remember_voice {
         return Ok(RenameResult { voice_saved: false, note: None });
     }
-    let Some(embedding) = voice::load_meeting_embeddings(path).and_then(|mut m| m.remove(&raw_label)) else {
-        return Ok(RenameResult {
-            voice_saved: false,
-            note: Some("Renamed. This meeting has no voice data for that speaker, so the voice wasn't saved.".into()),
-        });
+    let not_saved = |note: &str| Ok(RenameResult { voice_saved: false, note: Some(note.into()) });
+    let Some(label) = people::one_voice(&turns, &map, labels) else {
+        return not_saved("Renamed. These lines don't come from one clear voice, so no voice was saved.");
     };
+    let mut embeddings = voice::load_meeting_embeddings(path).unwrap_or_default();
+    let Some((raw_label, embedding)) = origins(&map, label).into_iter().find_map(|raw| embeddings.remove(&raw).map(|e| (raw, e))) else {
+        return not_saved("Renamed. This meeting has no voice data for that speaker, so the voice wasn't saved.");
+    };
+    let (speech_seconds, segments) = speech_stats(&before, label);
     let cfg = corecfg::load();
     let conn = voice::open_db().map_err(|e| e.to_string())?;
     voice::insert_voice_sample(
@@ -136,29 +84,128 @@ fn rename_locked(path: &Path, label: &str, new_name: &str, remember_voice: bool)
     Ok(RenameResult { voice_saved: true, note: None })
 }
 
-fn rename_in_body(content: &str, label: &str, new_name: &str) -> String {
+/// Write the name into the meeting file, and return the file as it was before.
+fn rename_in_file(path: &Path, labels: &[String], new_name: &str) -> Result<String, String> {
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let updated = renamed(&content, labels, new_name)?;
+    if updated != content {
+        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
+    }
+    Ok(content)
+}
+
+/// The diarization labels (SPEAKER_n, or a side of the call) behind a label of the
+/// transcript. Voice embeddings are keyed by them. After a rename, `speaker_map` has them.
+fn origins(map: &[Named], label: &str) -> Vec<String> {
+    let known: Vec<String> = map.iter().filter(|n| n.name == label || n.label == label).map(|n| n.label.clone()).collect();
+    if known.is_empty() { vec![label.to_string()] } else { known }
+}
+
+/// The meeting file with `new_name` in place of each label: the transcript, whole-word
+/// mentions outside the user's notes, and the frontmatter. All of it is built in memory for
+/// one write, so a failure in the header cannot leave a half-done rename.
+fn renamed(content: &str, labels: &[String], new_name: &str) -> Result<String, String> {
+    if new_name.is_empty() {
+        return Err("Enter a name.".into());
+    }
+    if new_name.contains(['[', ']', '\n']) {
+        return Err("Names can't contain brackets or line breaks.".into());
+    }
+    let (fm_text, _) = split_frontmatter(content);
+    let map = library::speaker_map(&serde_yaml::from_str(fm_text).unwrap_or(serde_yaml::Value::Null));
+    let mut raw_labels: Vec<String> = Vec::new();
+    for raw in labels.iter().flat_map(|l| origins(&map, l)) {
+        if !raw_labels.contains(&raw) {
+            raw_labels.push(raw);
+        }
+    }
+    let renamed_body = rename_in_body(content, labels, new_name);
+    let is_label = |s: &str| labels.iter().any(|l| l == s);
+    crate::frontmatter::edit(&renamed_body, |fm| {
+        for raw in &raw_labels {
+            match fm.speaker_map.iter_mut().find(|a| a.speaker_label == *raw) {
+                Some(entry) => {
+                    entry.name = new_name.to_string();
+                    entry.confidence = Confidence::High;
+                    entry.source = AttributionSource::Manual;
+                }
+                None => fm.speaker_map.push(SpeakerAttribution {
+                    speaker_label: raw.clone(),
+                    name: new_name.to_string(),
+                    confidence: Confidence::High,
+                    source: AttributionSource::Manual,
+                }),
+            }
+        }
+        // The clear voice stands first in `labels`. Keep it first here too: a later rename
+        // of the name takes the voice sample from the first entry that has one.
+        let place = |a: &SpeakerAttribution| raw_labels.iter().position(|raw| *raw == a.speaker_label);
+        let slots: Vec<usize> = (0..fm.speaker_map.len()).filter(|&i| place(&fm.speaker_map[i]).is_some()).collect();
+        let mut entries: Vec<_> = slots.iter().map(|&i| fm.speaker_map[i].clone()).collect();
+        entries.sort_by_key(|a| place(a));
+        for (slot, entry) in slots.into_iter().zip(entries) {
+            fm.speaker_map[slot] = entry;
+        }
+        fm.attendees.retain(|a| !is_label(a));
+        if !fm.attendees.iter().any(|a| a == new_name) {
+            fm.attendees.push(new_name.to_string());
+        }
+        // Summaries assign action items and commitments to labels too.
+        let is_owner = |s: &str| is_label(s.trim_start_matches('@'));
+        for item in fm.action_items.iter_mut().filter(|i| is_owner(&i.assignee)) {
+            item.assignee = new_name.to_string();
+        }
+        for intent in fm.intents.iter_mut() {
+            if intent.who.as_deref().is_some_and(is_owner) {
+                intent.who = Some(new_name.to_string());
+            }
+        }
+        if fm.people.iter().any(|p| is_label(p)) {
+            fm.people.retain(|p| !is_label(p));
+            if !fm.people.iter().any(|p| p == new_name) {
+                fm.people.push(new_name.to_string());
+            }
+        }
+    })
+    .map_err(|e| format!("Could not update the meeting header: {e}"))
+}
+
+/// Finds the labels in the text of a summary. MICROPHONE, SYSTEM and UNKNOWN are also
+/// normal words ("the SYSTEM is down"), so they count only as an owner, `@SYSTEM`.
+fn mentions(labels: &[String]) -> Option<Regex> {
+    let (sides, names): (Vec<&String>, Vec<&String>) = labels.iter().partition(|l| people::is_side_or_unknown(l));
+    let any = |list: &[&String]| list.iter().map(|l| regex::escape(l)).collect::<Vec<_>>().join("|");
+    let mut parts = Vec::new();
+    if !names.is_empty() {
+        parts.push(format!(r"\b(?:{})\b", any(&names)));
+    }
+    if !sides.is_empty() {
+        parts.push(format!(r"(?P<at>@)(?:{})\b", any(&sides)));
+    }
+    (!parts.is_empty()).then(|| Regex::new(&parts.join("|")).unwrap())
+}
+
+fn rename_in_body(content: &str, labels: &[String], new_name: &str) -> String {
     let (_, body) = split_frontmatter(content);
     let head = &content[..content.len() - body.len()];
-    let tag = format!("[{label} ");
-    let word = Regex::new(&format!(r"\b{}\b", regex::escape(label))).unwrap();
+    let words = mentions(labels);
     // The same sections as the meeting view and the notes save see (`library::section_spans`).
     let spans = library::section_spans(body);
     let mut out = String::from(head);
     let mut at = 0;
     for span in &spans {
         // Text before the first heading is not in a section: word-replace it as before.
-        replace_words(&body[at..span.start], &word, new_name, &mut out);
+        replace_words(&body[at..span.start], words.as_ref(), new_name, &mut out);
         out.push_str(&body[span.start..span.content_start]);
         let text = &body[span.content_start..span.end];
         match span.heading.as_str() {
             "Transcript" => {
                 for line in text.split_inclusive('\n') {
-                    match line.strip_prefix(&tag) {
-                        Some(rest) => {
-                            out.push('[');
+                    match label_in(line).filter(|r| labels.iter().any(|l| *l == line[r.clone()])) {
+                        Some(r) => {
+                            out.push_str(&line[..r.start]);
                             out.push_str(new_name);
-                            out.push(' ');
-                            out.push_str(rest);
+                            out.push_str(&line[r.end..]);
                         }
                         None => out.push_str(line),
                     }
@@ -166,17 +213,29 @@ fn rename_in_body(content: &str, label: &str, new_name: &str) -> String {
             }
             // The user's own words stay as typed.
             "Notes" => out.push_str(text),
-            _ => replace_words(text, &word, new_name, &mut out),
+            _ => replace_words(text, words.as_ref(), new_name, &mut out),
         }
         at = span.end;
     }
-    replace_words(&body[at..], &word, new_name, &mut out);
+    replace_words(&body[at..], words.as_ref(), new_name, &mut out);
     out
 }
 
-fn replace_words(text: &str, word: &Regex, new_name: &str, out: &mut String) {
+/// Where the label is in a transcript line, read the way the meeting view reads it.
+fn label_in(line: &str) -> Option<std::ops::Range<usize>> {
+    let text = line.trim();
+    let start = line.len() - line.trim_start().len();
+    let label = library::turn_re().captures(text)?.get(1)?;
+    Some(start + label.start()..start + label.end())
+}
+
+fn replace_words(text: &str, words: Option<&Regex>, new_name: &str, out: &mut String) {
+    let Some(words) = words else { return out.push_str(text) };
     for line in text.split_inclusive('\n') {
-        out.push_str(&word.replace_all(line, regex::NoExpand(new_name)));
+        out.push_str(&words.replace_all(line, |c: &regex::Captures| {
+            let at = c.name("at").map_or("", |m| m.as_str());
+            format!("{at}{new_name}")
+        }));
     }
 }
 
@@ -202,7 +261,7 @@ fn speech_stats(content: &str, label: &str) -> (f64, u32) {
     (seconds, count)
 }
 
-fn parse_ts(ts: &str) -> f64 {
+pub fn parse_ts(ts: &str) -> f64 {
     ts.split(':').fold(0.0, |acc, part| acc * 60.0 + part.parse::<f64>().unwrap_or(0.0))
 }
 
@@ -231,10 +290,87 @@ pub fn forget_voice(slug: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn labels(list: &[&str]) -> Vec<String> {
+        list.iter().map(|l| l.to_string()).collect()
+    }
+
+    /// A made-up call: one person on each side, with every kind of label.
+    const CALL: &str = "---\ntitle: \"T: one\"\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\naliases: [x]\nattendees:\n- SPEAKER_2\nspeaker_map:\n- speaker_label: SPEAKER_2\n  name: SPEAKER_2\n  confidence: low\n  source: llm\naction_items:\n- assignee: SYSTEM\n  task: send the deck\n  status: open\n- assignee: SPEAKER_0\n  task: book the room\n  status: open\n# a comment\n---\n\n## Summary\n\nSPEAKER_2 asks why the SYSTEM is slow. SPEAKER_20 agrees.\n\n## Action Items\n\n- [ ] @SYSTEM: send the deck\n\n## Notes\n\n- ask SPEAKER_2\n\n## Transcript\n\n[SPEAKER_0 0:00] [MICROPHONE] hello SPEAKER_2\n[SPEAKER_2 0:05] [SYSTEM] hi  there \n[SYSTEM 0:09] the SYSTEM is slow\n[MICROPHONE 0:12] yes\n[SPEAKER_1 0:14] [SYSTEM] \u{0939}\u{093e}\u{0901}\n[SYSTEM Admin 0:20] not a side\n";
+
+    #[test]
+    fn a_rename_after_a_merge_names_every_label_and_keeps_the_other_bytes() {
+        let dir = std::env::temp_dir().join(format!("margin-rename-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, eol) in [("lf.md", "\n"), ("crlf.md", "\r\n")] {
+            let path = dir.join(name);
+            let file = CALL.replace('\n', eol);
+            std::fs::write(&path, &file).unwrap();
+            let shown = |content: &str| {
+                let (turns, map) = library::transcript_of(content);
+                people::speakers(&turns, &map)
+            };
+            let them = shown(&file).into_iter().find(|s| s.labels.contains(&"SPEAKER_2".to_string())).unwrap();
+            assert_eq!(them.display, "Speaker 1");
+            assert_eq!(them.labels, ["SPEAKER_2", "SYSTEM", "SPEAKER_1"]);
+            assert_eq!(rename_in_file(&path, &them.labels, "Priya").unwrap(), file);
+
+            // Byte for byte: only the labels, the owner of one action item and the
+            // attendee change, and `speaker_map` gets one entry for each label.
+            let entry = |raw: &str, name: &str, how: &str, by: &str| format!("- speaker_label: {raw}\n  name: {name}\n  confidence: {how}\n  source: {by}\n");
+            let expected = CALL
+                .replace("attendees:\n- SPEAKER_2", "attendees:\n- Priya")
+                .replace(
+                    &entry("SPEAKER_2", "SPEAKER_2", "low", "llm"),
+                    &["SPEAKER_2", "SYSTEM", "SPEAKER_1"].map(|raw| entry(raw, "Priya", "high", "manual")).concat(),
+                )
+                .replace("assignee: SYSTEM", "assignee: Priya")
+                .replace("SPEAKER_2 asks", "Priya asks")
+                .replace("@SYSTEM:", "@Priya:")
+                .replace("[SPEAKER_2 0:05]", "[Priya 0:05]")
+                .replace("[SYSTEM 0:09]", "[Priya 0:09]")
+                .replace("[SPEAKER_1 0:14]", "[Priya 0:14]")
+                .replace('\n', eol);
+            let after = std::fs::read(&path).unwrap();
+            assert_eq!(String::from_utf8(after).unwrap(), expected);
+
+            // One person still, and a second rename follows all of it.
+            let priya = shown(&expected).into_iter().find(|s| s.display == "Priya").unwrap();
+            assert_eq!((priya.labels.clone(), priya.turns), (labels(&["Priya"]), 3));
+            rename_in_file(&path, &priya.labels, "Priya N").unwrap();
+            let again = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(again.replace("Priya N", "Priya"), expected);
+            assert!(!again.replace("Priya N", "").contains("Priya"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_clear_voice_comes_first_in_the_speaker_map() {
+        let entry = |raw: &str| format!("- speaker_label: {raw}\n  name: {raw}\n  confidence: low\n  source: llm\n");
+        let file = format!("---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\nspeaker_map:\n{}{}---\n\n## Transcript\n\n[SPEAKER_2 0:00] hi\n", entry("SPEAKER_4"), entry("SPEAKER_2"));
+        let out = renamed(&file, &labels(&["SPEAKER_2", "SPEAKER_4"]), "Priya").unwrap();
+        let (_, map) = library::transcript_of(&out);
+        assert_eq!(origins(&map, "Priya"), ["SPEAKER_2", "SPEAKER_4"]);
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_label_stays() {
+        let file = "---\ntitle: T\n---\n\n## Transcript\n\n[Asha 0:00] hi\n[Asha Rao 0:05] yes\n";
+        assert_eq!(rename_in_body(file, &labels(&["Asha"]), "Mina"), file.replace("[Asha 0:00]", "[Mina 0:00]"));
+    }
+
+    #[test]
+    fn a_renamed_voice_keeps_its_origin_for_the_voice_memory() {
+        let map = [("SPEAKER_2", "Priya"), ("SYSTEM", "Priya"), ("SPEAKER_0", "Asha")].map(|(l, n)| Named { label: l.into(), name: n.into(), source: people::Source::User });
+        assert_eq!(origins(&map, "Priya"), ["SPEAKER_2", "SYSTEM"]);
+        assert_eq!(origins(&map, "SPEAKER_0"), ["SPEAKER_0"]);
+        assert_eq!(origins(&map, "SPEAKER_7"), ["SPEAKER_7"]);
+    }
+
     #[test]
     fn renames_everywhere_but_notes() {
         let file = "---\ntitle: T\n---\n\n## Summary\n\nSPEAKER_1 owns pricing.\n\n## Notes\n\n- ask SPEAKER_1\n\n## Transcript\n\n[SPEAKER_1 0:00] hi\n[SPEAKER_10 0:05] no\n";
-        let out = rename_in_body(file, "SPEAKER_1", "Priya");
+        let out = rename_in_body(file, &labels(&["SPEAKER_1"]), "Priya");
         assert!(out.contains("Priya owns pricing."));
         assert!(out.contains("- ask SPEAKER_1"));
         assert!(out.contains("[Priya 0:00] hi"));
@@ -244,7 +380,7 @@ mod tests {
     #[test]
     fn an_open_fence_in_an_ai_section_does_not_hide_the_other_sections() {
         let file = "---\ntitle: T\n---\n\n## Summary\n\n```\nSPEAKER_1 cut off\n\n## Notes\n\n- ask SPEAKER_1\n\n## Transcript\n\n[SPEAKER_1 0:00] hi\n";
-        let out = rename_in_body(file, "SPEAKER_1", "Priya");
+        let out = rename_in_body(file, &labels(&["SPEAKER_1"]), "Priya");
         assert!(out.contains("Priya cut off"));
         assert!(out.contains("- ask SPEAKER_1"));
         assert!(out.contains("[Priya 0:00] hi"));
@@ -257,7 +393,7 @@ mod tests {
         let lf = "---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\naliases: [x]\nspeaker_map:\n- speaker_label: SPEAKER_1\n  name: SPEAKER_1\n  confidence: low\n  source: llm\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] hi\n";
         for eol in ["\n", "\r\n"] {
             let file = lf.replace('\n', eol);
-            let body = rename_in_body(&file, "SPEAKER_1", "Priya");
+            let body = rename_in_body(&file, &labels(&["SPEAKER_1"]), "Priya");
             let out = crate::frontmatter::edit(&body, |fm| fm.speaker_map[0].name = "Priya".into()).unwrap();
             assert!(out.contains(&format!("aliases: [x]{eol}")));
             assert!(out.contains(&format!("name: Priya{eol}")));
