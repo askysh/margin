@@ -604,16 +604,13 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .sidebar-top { display: flex; justify-content: flex-end; align-items: flex-start; padding: 15px 16px 0 0; }
 .sidebar-brand { pointer-events: none; opacity: 0.9; }
 
-/* The mark sits in a square with room above and below the line; the negative margins
-   take that room back so the spacing matches the text around it. */
+/* Home: the mark above the greeting. The mark starts 5.5 % into its square, so a small
+   negative margin puts its green line level with the text. */
+.home-logo { margin: 0 0 18px -2.6px; }
 
-/* Home: the mark above the greeting. */
-.home-logo { margin: -6px 0 10px -6px; }
-
-/* Onboarding: the card's own margin rule stands in for the mark's rule, so the line
-   crosses the page's rule. 0.3506 is where the rule sits across the mark's width. */
-.ob-logo { margin: -22px 0 0 calc(0.75px - 40px - 88px * 0.3506); }
-.ob-logo .logo-rule { display: none; }
+/* Onboarding: the mark's green line sits on the card's own margin rule, which is 40px to the
+   left of the text and 1.5px wide. 0.11 is the middle of the line across the mark's width. */
+.ob-logo { margin: 0 0 20px calc(0.75px - 40px - 72px * 0.11); }
 
 /* ---------------------------------------------------------------- Windows (D61) */
 /* The window has the Windows title bar. So there are no traffic lights to leave room for,

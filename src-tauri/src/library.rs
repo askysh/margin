@@ -774,13 +774,13 @@ fn search_exact(meetings: &[MeetingSummary], query: &str) -> Vec<SearchHit> {
 }
 
 /// Every word of 3 to 24 letters in the library with the number of times it occurs, in
-/// titles and bodies.
+/// titles, people and bodies.
 fn corpus_words(meetings: &[MeetingSummary]) -> HashMap<String, usize> {
     let per_meeting = par_filter_map(meetings, |m| {
         let content = std::fs::read_to_string(&m.path).ok()?;
         let (_, body) = split_frontmatter(&content);
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for word in format!("{} {body}", m.title).to_lowercase().split(|c: char| !c.is_alphabetic()) {
+        for word in format!("{} {} {body}", m.title, m.people.join(" ")).to_lowercase().split(|c: char| !c.is_alphabetic()) {
             if (3..=24).contains(&word.chars().count()) {
                 *counts.entry(word.to_string()).or_default() += 1;
             }
@@ -854,15 +854,49 @@ fn edit_distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
     Some(prev[b.len()]).filter(|d| *d <= limit)
 }
 
+/// A meeting is a hit when each word of `q` is in its title, its people or its text, in any
+/// order. People remember "pricing" and "Maya", not the exact words that stood together.
 fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
     let content = std::fs::read_to_string(&m.path).ok()?;
     let (_, body) = split_frontmatter(&content);
-    let in_title = m.title.to_lowercase().contains(q);
-    let line = find_line(body, q);
-    if !in_title && line.is_none() {
-        return None;
+    let title = m.title.to_lowercase();
+    // The words as typed, side by side, are the best line to show.
+    let phrase = find_line(body, q);
+    let line = match phrase {
+        Some(_) => phrase,
+        None if title.contains(q) => None,
+        None => {
+            let people = m.people.join("\n").to_lowercase();
+            let lowered = body.to_lowercase();
+            let words: Vec<&str> = q.split_whitespace().collect();
+            if !words.iter().all(|w| title.contains(w) || people.contains(w) || lowered.contains(w)) {
+                return None;
+            }
+            best_line(body, &words)
+        }
+    };
+    let person = || {
+        let named = m.people.iter().find(|p| q.split_whitespace().any(|w| p.to_lowercase().contains(w)))?;
+        Some(format!("With {named}"))
+    };
+    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).or_else(person).unwrap_or_default() })
+}
+
+/// The line of `body` with the most of `words` in it, the first one on a tie. `None` when no
+/// line has any.
+fn best_line<'a>(body: &'a str, words: &[&str]) -> Option<&'a str> {
+    let mut best: Option<(usize, &str)> = None;
+    for line in body.lines() {
+        let lowered = line.to_lowercase();
+        let found = words.iter().filter(|w| lowered.contains(**w)).count();
+        if found > best.map_or(0, |(n, _)| n) {
+            best = Some((found, line));
+            if found == words.len() {
+                break;
+            }
+        }
     }
-    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default() })
+    best.map(|(_, line)| line)
 }
 
 /// The first line of `body` that contains the lowercase `q`, ignoring case.
@@ -1199,6 +1233,62 @@ mod tests {
         // The empty query finds nothing and corrects nothing.
         let r = search_in(&meetings, "  ");
         assert_eq!((r.hits.len(), r.corrected), (0, None));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Meetings with a title and attendees, for the word search.
+    fn library_with_people(name: &str) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [
+            ("a.md", "Vendor review", "Maya Chen", "[Maya Chen 0:00] the pricing is final\n[Maya Chen 0:09] we ship the import fix on Friday"),
+            ("b.md", "Hiring sync", "Daniel Okafor", "[Daniel Okafor 0:00] the pricing page can wait"),
+            ("c.md", "\u{92c}\u{91c}\u{91f} review", "Maya Chen", "[Maya Chen 0:00] \u{915}\u{932} \u{92d}\u{947}\u{91c} \u{926}\u{947}\u{902}\u{917}\u{947}"),
+        ];
+        let mut out = Vec::new();
+        for (file, title, person, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {title}\ntype: meeting\nattendees:\n  - {person}\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_file(&path));
+        }
+        (dir, out)
+    }
+
+    fn files_found(meetings: &[MeetingSummary], query: &str) -> Vec<String> {
+        search_in(meetings, query).hits.iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn search_finds_words_that_are_not_side_by_side() {
+        let (dir, meetings) = library_with_people("words");
+        assert_eq!(files_found(&meetings, "friday pricing"), ["a.md"], "any order, on two lines");
+        assert_eq!(files_found(&meetings, "pricing maya"), ["a.md"], "a word of the text and a person");
+        assert_eq!(files_found(&meetings, "vendor friday"), ["a.md"], "the title and the text");
+        assert!(files_found(&meetings, "pricing friday daniel").is_empty(), "each word must be in the same meeting");
+        assert_eq!(files_found(&meetings, "\u{92c}\u{91c}\u{91f} \u{915}\u{932}"), ["c.md"], "Hindi words too");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_finds_people_and_says_who() {
+        let (dir, meetings) = library_with_people("people");
+        // The name is also in the transcript label of b.md, so the excerpt is that line.
+        assert_eq!(files_found(&meetings, "daniel"), ["b.md"]);
+        let only_invited = MeetingSummary { people: vec!["Priya Nair".into()], ..meetings[1].clone() };
+        let r = search_in(&[only_invited], "priya");
+        assert_eq!(r.hits.len(), 1);
+        assert_eq!(r.hits[0].excerpt, "With Priya Nair");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_excerpt_is_the_line_with_the_most_words() {
+        let (dir, meetings) = library_with_people("excerpt");
+        let r = search_in(&meetings, "import pricing ship");
+        assert_eq!(r.hits[0].excerpt, "we ship the import fix on Friday");
+        // The words as typed win over the count.
+        let r = search_in(&meetings, "pricing is");
+        assert_eq!(r.hits[0].excerpt, "the pricing is final");
         std::fs::remove_dir_all(dir).ok();
     }
 

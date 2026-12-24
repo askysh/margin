@@ -59,6 +59,19 @@ export function shortTime(iso: string | null): string {
   return isNaN(d.getTime()) ? "" : timeFmt.format(d);
 }
 
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const monthDayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+/** When a meeting was, for its row in the list. The group label already says "Today" and
+ * "Yesterday". Under "This week" and a month name the row must say which day. */
+export function rowTime(iso: string | null, now = new Date()): string {
+  const time = shortTime(iso);
+  if (!iso || !time) return time;
+  const label = groupLabel(iso, now);
+  if (label === "Today" || label === "Yesterday") return time;
+  return `${(label === "This week" ? weekdayFmt : monthDayFmt).format(new Date(iso))} · ${time}`;
+}
+
 /** Library groups, newest first: Today, Yesterday, This week, then month names. */
 export function groupLabel(iso: string | null, now = new Date()): string {
   if (!iso) return "Undated";
