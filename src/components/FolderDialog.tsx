@@ -197,4 +197,3 @@ export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onR
     </div>
   );
 }
-

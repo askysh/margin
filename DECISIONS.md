@@ -2314,4 +2314,3 @@ decision says what differs from the pull request.
   records its account, arguments, directory and prompt, and reads all that it could read.
   `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
   part on a Mac ([open-risks.md](docs/open-risks.md)).
-
