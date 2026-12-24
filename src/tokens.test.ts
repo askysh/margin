@@ -27,6 +27,10 @@ describe.each([["light", light], ["dark", dark]] as const)("%s theme text colors
     for (const surface of ["paper", "paper-2", "sheet"]) expect(contrast(p.placeholder, p[surface])).toBeGreaterThanOrEqual(4.5);
   });
 
+  test("quiet text (times, help, meta lines) reaches AA on every surface it sits on", () => {
+    for (const surface of ["paper", "paper-2", "sheet"]) expect(contrast(p.pencil, p[surface])).toBeGreaterThanOrEqual(4.5);
+  });
+
   test("the unnamed speaker chip's text and dashed border reach AA on the chip", () => {
     expect(contrast(p["rule-ink"], p.sheet)).toBeGreaterThanOrEqual(4.5);
   });
