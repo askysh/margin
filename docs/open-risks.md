@@ -52,6 +52,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D102 | With decode groups, Whisper detects one language for each group. On audio that mixes Hindi and English sentences, more Hindi comes out as English text or in Latin letters. | Open. Measured on the synthetic call of D102: 19 lines with Devanagari text against 37 for 0.0.11. Not checked on a real call. |
 | D102 | A meeting that used rolling pieces no longer has exactly the words of a normal run. | Open. The e2e pass measures 185 of 188 words the same on a synthetic call. At 209265f it was 69 of 69 on a shorter call. |
 | D102 | Echo suppression is on by default in core (`transcription.cross_source_echo_suppression`). Not tested on a real call without headphones. | Open. From upstream (v0.33.2). Margin does not set the key. |
+| D105 | Not tested with a real calendar or a signed build. The time after Stop on real meetings is not measured. | Open. Tested with a fake calendar and synthetic speech on 2026-12-24. |
+| D105 | An event or an attendee that is added after the first piece is not in the meeting. | Open. Known cost. |
 
 ## Live checks while recording, and the logs
 
@@ -130,3 +132,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | Decision | Risk or open measurement | State today |
 |---|---|---|
 | D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |
+| D106 | Not measured: the number of names per call on the 31 real calls, and how many voices core finds at the microphone in a room that was recorded as a call. With one voice, the whole room shows as "Speaker 1". | Open. Not measured. |
+| D109 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |
+| D112 | A confirm of a wrong name in a rename saves a voice sample under that name when *Recognize this voice* is on. A second rename does not remove it. | Known cost. Settings can forget the voice. |
+| D112 | A very small voice keeps its place in the colour order when its lines show as *Them*. A colour can be skipped, and two people six places apart share a colour. | Known cost. The name is always there. |

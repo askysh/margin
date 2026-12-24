@@ -3,6 +3,8 @@ import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
 import { clock, groupLabel, rowTime } from "../util";
 import { jobSelection } from "../jobs";
+import { personName, samePerson } from "../people";
+import { durationText } from "../times";
 import { Logo } from "./Logo";
 import { ALL, HIDDEN, inPlace, NOT_SORTED, placeName } from "../folders";
 import { FolderList } from "./FolderList";
@@ -58,11 +60,10 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
 
   const { started, folders, place } = useFolders();
   const shown = useMemo(() => {
-    const who = person?.toLowerCase();
     // A meeting that is still finishing shows once, as its job row.
     const finishing = new Set(jobs.map((j) => j.output_path));
     // A search looks everywhere but in Hidden, whatever folder is open.
-    return meetings.filter((m) => !finishing.has(m.path) && (hits ? hits.has(m.path) && m.folder !== HIDDEN : inPlace(m, place)) && (!who || m.people.some((p) => p.toLowerCase() === who)));
+    return meetings.filter((m) => !finishing.has(m.path) && (hits ? hits.has(m.path) && m.folder !== HIDDEN : inPlace(m, place)) && (!person || m.people.some((p) => samePerson(p, person))));
   }, [meetings, jobs, hits, person, place]);
 
   const groups = useMemo(() => {
@@ -99,7 +100,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
       {hits && corrected && <p className="search-corrected" role="status">Showing results for “{corrected}”</p>}
       {person && (
         <div className="filter-pill" role="status">
-          <span>With <strong>{person}</strong></span>
+          <span title={person}>With <strong>{personName(person)}</strong></span>
           <button className="icon-btn small" aria-label="Show all meetings" onClick={() => onPerson(null)}>×</button>
         </div>
       )}
@@ -119,7 +120,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
             className={`row row-job ${(selection.type === "processing" && selection.jobId === j.id) || (!!j.output_path && selectedPath === j.output_path) ? "selected" : ""}`}
             onClick={() => onSelect(jobSelection(j))}
           >
-            <span className="row-title">{j.title || "New meeting"}</span>
+            <span className="row-title" title={j.title ?? undefined}>{j.title || "New meeting"}</span>
             {j.state === "failed" ? (
               <span className="row-meta">Couldn't process</span>
             ) : (
@@ -130,7 +131,8 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
 
         <MeetingRows groups={groups} hits={hits} selectedPath={selectedPath} picked={picked} rows={rows} where={where} />
         {hits && groups.length === 0 && <p className="list-empty">No meetings mention “{query.trim()}”.</p>}
-        {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {person}.</p>}
+        {!hits && !person && !recording && jobs.length === 0 && place === ALL && groups.length === 0 && <p className="list-empty">Your meetings show here.</p>}
+        {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {personName(person)}.</p>}
         {!hits && !person && place !== ALL && groups.length === 0 && (
           <p className="list-empty">{place === HIDDEN ? "No hidden meetings." : place === NOT_SORTED ? "Every meeting is in a folder." : "Drag a meeting here, or right-click it."}</p>
         )}
@@ -178,7 +180,7 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, pick
               <span className="row-title" title={m.title}>{m.title}</span>
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
-                <span className="mono">{[rowTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
+                <span className="mono">{[rowTime(m.date), durationText(m.duration)].filter(Boolean).join(" · ")}</span>
                 {m.kind === "memo" && <span>&nbsp;· memo</span>}
               </span>
               {where && <span className="row-where"><Dot color={where(m.folder).color} open={!where(m.folder).color} />{where(m.folder).name}</span>}

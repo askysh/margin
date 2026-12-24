@@ -1725,6 +1725,72 @@ come after D102, in their own section. The other numbers stay reserved for pull 
 - Not tested: the red dot in the real menu bar, and the new tray files on a Windows PC. The
   images were examined on light, dark and tinted backgrounds.
 
+## The wait after Stop (0.0.13)
+
+### D105. The calendar is read once for each recording, and the job gets that event
+- New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
+  large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
+  again. The median processing time was 1885 s, against 219 s when core took the pieces. The
+  reason in all 14 was `settings_or_hints`. With three or more attendee names in the hints,
+  core refused 11 of 14. D67 expected a refusal only when the event changes or the helper is
+  slow.
+- Cause: core read the calendar for the pieces and again for the final pass, and it hashes the
+  attendee names in the order that it gets them. A test and an end-to-end run with a fake
+  calendar show that another order of the same six names is enough. Core then refuses with the
+  same reason. That the real calendar gives another order was seen in two repeating meetings.
+- A second way, also shown in a test: when one event is in two calendars, the order of the
+  answer decides which copy core takes. One attendee name is enough for that. It can explain
+  the one refused meeting with a single name. Nobody checked that meeting.
+- Options:
+  - (a) Look up one event. Give it to the job, and make the hints of the pieces with a copy of
+    core's rules, because core has no public way to make hints from an event
+    (`queued_meeting_decode_hints_for_event` is `pub(crate)`). A copy can drift.
+  - (b) Sort the attendees in the helper. An event that changes during the meeting still gives
+    other hints, and so do two copies of one event.
+  - (c) Keep the first answer of the calendar in a file, and let the helper print it at each
+    later lookup. The final pass still needs the helper to answer in 3 s. Under a high load it
+    did not in a test, and then core refuses every piece.
+  - (d) Look up one event and give it to the job, as in (a). For the pieces, let core make the
+    hints with its own public function, and give that function the same event through the
+    helper.
+- Pick: **(d)**. `calendar_lookup.rs` reads the calendar once on the rolling thread, before
+  the first hints, and chooses the event that core chooses. It writes the event to
+  `state/calendar-replay/`, calls core's `decode_hints_for_queued_meeting_at` with a time that
+  no recording has, and removes the file. The helper prints the file for that time and does not
+  open the calendar: `build.rs` puts Margin's `calendar/calendar-replay.swift` before core's
+  `calendar-events.swift` and compiles both. `Session::finish` reports the event, and the
+  recorder queues the job with it. No core code is copied or changed.
+- Why it cannot drift: the final pass does no lookup, because core uses the event of the job.
+  The pieces have the hints that core makes from that same event. When the hints come from no
+  event (the calendar is off, there is no event, or a step fails), the job gets an event with no
+  title and no people. Core then makes the same hints as without a calendar, and also does no
+  lookup. A retry reads the event from the job record.
+- When the first answer is empty, Margin asks once more, because core gives the same empty
+  answer when the helper runs longer than 3 s.
+- A recording with no pieces is queued with no event, and core reads the calendar as before.
+- Details already shows how many pieces core refused, and why (D98). Nothing changes there.
+- Costs:
+  - The meeting takes its title and people from the calendar as it was at the first piece, about
+    2 minutes after Start. An event or an attendee that is added after that is not in the
+    meeting. Before, core used the calendar after Stop, and transcribed the whole call again.
+  - The job record keeps the title, the start and the attendees of the event. Core never
+    removes job records. PRIVACY.md says so.
+  - A recording with a typed title and an event that adds nothing to the hints (no people, and
+    the same words in the title) loses the `calendar_event` line in its frontmatter.
+- Still open: a change of the model, the language, the vocabulary or the calendar switch that
+  comes too late to make the pieces again (D60).
+- Tested on 24 December 2026 with synthetic speech and a fake calendar of six people in another
+  order at each read (`scripts/e2e/calendar-rolling.mjs`), debug builds, the `small` model:
+  - A call of 303 s, played at twice the speed. Before: core took 0 of 8 pieces, and the
+    transcript was ready 20.0 s after Stop. After: 8 of 8 pieces, and 8.0 s. One run each, and
+    another end-to-end pass ran on the Mac during a part of the first run.
+  - The same call at 5 times the speed, two runs each, with other work on the GPU. Before: 0 of
+    8 pieces both times. After: 6 of 6 and 5 of 5. Rolling was behind at Stop, so the times
+    (46 s and 75 s before, 39 s and 56 s after) say little.
+  - The call has speech for all of its length, but it is short. These times do not say how long
+    a real meeting takes.
+- Not tested: a real calendar, and a signed build.
+
 ## Ported from pull request 25 (0.0.12)
 
 Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
@@ -1732,6 +1798,8 @@ ported the feature by hand onto the code of 0.0.12, not with a merge. The first 
 decision says what differs from the pull request.
 
 ### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- **Changed by D105:** Margin looks up the event once and gives it to the job. A calendar that
+  changes no longer makes core refuse the pieces.
 - Ported from pull request 25. Differs:
   - The helper comes from the pinned minutes-core, not from a vendored copy, and the app
     asks for access in its own process: the helper of core v0.34.2 never asks.
@@ -1875,6 +1943,7 @@ decision says what differs from the pull request.
 - The switch is not offered on Windows, where calls cannot be recorded (D61).
 
 ### D76. UNKNOWN is shown as "Unknown speaker"
+- **Changed by D106:** an unknown stretch takes no number, so the numbers have no hole.
 - Ported from pull request 25 with no change.
 - New fact: core writes `UNKNOWN` for a stretch that it could not match to a speaker. The
   chip showed it in capitals.
@@ -1948,6 +2017,169 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+### D106. One person has one name in the transcript
+- New fact: 31 real calls with both sides had a median of 5 labels and a maximum of 7. In
+  24 of the 31, the owner's own side had two names, "You" and "Speaker 1". It is mostly a
+  labelling fault. Core writes `[SPEAKER_2 1:05] [SYSTEM] text` for a line that it matched
+  to a voice, and `[SYSTEM 1:09] text` for a line that it did not match. Margin showed the
+  two labels as two people. Core v0.46 writes the same labels.
+- New fact, from core's source (`diarize.rs`, v0.34.2 and v0.46.0): in a call, `SPEAKER_0`
+  is the microphone side, the voices of the other side start at `SPEAKER_2`, and
+  `SPEAKER_1` is loud call audio in which the speaker model found no voice. So
+  `[SPEAKER_1 m:ss] [SYSTEM]` says no more than `[SYSTEM m:ss]`. It is not a person.
+- New fact: in 4 of the 31 calls, the call side had under 1 % of the words. Such a recording
+  is a meeting in one room, made with *Record call*. The microphone hears several people,
+  and the first rule showed all of them as "You".
+- New fact: in 3 of the 31 calls, a name that was only a guess showed on lines that had only
+  a side label. `speaker_map` says how sure each name is (`source` and `confidence`).
+- Options:
+  - Rewrite the labels in the files. The file format must stay, and a wrong join could not
+    be undone.
+  - Join every label of a side, and every voice under 2 % of the words. In the measurement,
+    28 of the 31 calls then have 2 labels. But several remote people often show as one
+    "Them", which hides real people.
+  - Join the labels when Margin reads the file, and only where one person is the safe
+    answer. Older meetings get better at once.
+- Pick: the last one. `people.rs` has the one rule. The meeting view, Copy, the action
+  items, the rename and Ask use it. The rules:
+  - The microphone side is one person, "You". A second voice there is its own person only
+    when someone named it, or when it has 20 % or more of the words of that side. A smaller
+    voice is more likely the owner's voice split in two, or the other side that comes back
+    through the speakers. The 20 % is a choice, not a measurement. The present core gives
+    the microphone side one voice only, so this rule is for names and for a later core.
+  - On the call side, each clear voice is a person. A voice is tiny when it has under 2 % of
+    all words and under 20 s of speech. It must be under both limits, so a person who said
+    little in a long call stays.
+  - Tiny voices and lines with only a side go to the one person on the call side, when there
+    is one. With two or more, they show as "Them" in a quiet style after the people. Margin
+    does not know whose lines they are.
+  - A meeting in person has no sides. A tiny voice goes to the one person, or to "Unknown
+    speaker" when there are more people. `UNKNOWN` lines always stay "Unknown speaker".
+  - A name wins over every rule: Margin never joins two different names, and a named voice
+    is never tiny. The same sure name on two labels is one person.
+  - When the call side has under 1 % of all words, the microphone side is not one person. It
+    follows the rules of a meeting in person, and no line shows as "You" because of its side.
+    A few lines on the call side with no clear voice and no name show as "Them" in the quiet
+    style. One name that the user gave to all microphone lines still goes to the one voice
+    there. The 1 % is a choice.
+  - A name is sure when it is in the line text, or when `speaker_map` has it as `manual` with
+    high confidence, or with neither field (written by hand). Each other name is a guess. A
+    guess shows on the label that it was made for. It goes to no other label, and it joins
+    nothing. The other lines of that person stay "You", "Them" or "Unknown speaker".
+  - One exception: core puts the name from Settings on `SPEAKER_0` (`deterministic`). In a
+    call, that name is as sure as the rule that the microphone is the owner. In a room, it is
+    a guess. Without the exception, a call could show the owner twice, as a name and as "You".
+- Numbers are the order of the first line among the people. "You", "Them" and "Unknown
+  speaker" take no number, so they leave no hole. A person with a name keeps the place:
+  after "Speaker 1" becomes Priya, "Speaker 2" stays "Speaker 2". The other option, to
+  count again after each name, gives the number of one voice to another voice while the user
+  names people one by one. The user could then save a name on the wrong voice.
+- A name that the user gives to the `UNKNOWN` lines takes no number either. The chips of the
+  lines that no person can have for certain come last. This replaces "The other speakers
+  keep their numbers" in D76. The chips read "Speaker 1, Unknown speaker, Speaker 3", and it
+  looked as if Margin lost Speaker 2.
+- Rename: every label of the person gets the name, in one write. `speaker_map` gets an entry
+  for each label. The voice memory gets the sample of the one clear voice. When the labels
+  have no clear voice, or more than one, Margin saves no voice and says so. "SYSTEM" and
+  "MICROPHONE" in the text of a summary are normal words, so they change only as the owner
+  of an action item (`@SYSTEM`).
+- Check and undo: a chip names its labels in the tooltip. *Show file labels* shows each
+  label alone, and a rename there names only that label. A voice with its own name is not
+  joined again. The switch is not remembered, and nothing is written until a rename.
+- Cost: a rename of a joined person is written in the file, so the labels under it cannot
+  be split again later. A guest who says little at the owner's microphone shows as "You". A
+  remote person who says very little in a call with one other remote person shows as that
+  person. *Show file labels* finds both before a rename. A voice with a guessed name can show
+  next to a "Them" or "You" that is the same person, until the user renames one of them. A
+  call in which the other side only listens counts as a room.
+- Not measured: the number of names per call with these exact rules on the 31 real calls. Not
+  measured: how many voices core finds at the microphone in a room that was recorded as a
+  call. With one voice, the whole room shows as "Speaker 1".
+
+## The meeting page after the calendar, 2026-12-24
+
+### D109. The top of a meeting: one line of facts, names for people, two lines of title
+- New fact: with the calendar on (0.0.12), the attendees are often raw email addresses. macOS
+  gives the address as the name when the calendar has no name. The row then ran under the
+  transcript, a long title was cut in a word, and three more lines came before the notes. The
+  player could show "0:00 / 0:00".
+- People. Options: (a) ask core for names. Core passes on what macOS gives, so there is no name
+  to ask for. (b) Write names into the file. That changes what other tools read. (c) Make a name
+  from the address when the page shows it.
+- Pick: (c), in `src/people.ts`. "daniel.okafor@example.com" shows as Daniel Okafor, with the address
+  in the tooltip. The file keeps the address. The people filter matches what the file has, and it
+  also matches a plain name with an address that gives the same name. Two addresses are always
+  two people.
+- You show as *You*, at the end. An address counts as yours when it has each word of the name in
+  Settings, or is exactly that name. A first name alone is not enough, because a colleague can
+  have the same one. So an address with no trace of your name shows as another person.
+- More than 6 people show as 5 and "+N more".
+- The ready time of D58 stays. It moves into the line with the date, and so does *Details* (D98).
+  The two parts of the ready time have a comma, because the dot separates the parts of the line.
+- The title is a text area, because a text field cannot wrap. At rest it shows two lines and "…".
+  With the caret in it, it shows all of its text. Return saves, and never adds a line.
+- The player. WebKit gives the length only after it reads the start of the audio, and gives 0 when
+  the size in the WAV header is 0. The page shows the length from the meeting file until the audio
+  gives a real one.
+- Not measured: which of the two causes is the usual one. Both show the same text, and a
+  user's own files were not opened.
+
+### D110. Not used
+- It was "Unknown speaker takes no number". That rule is now a part of D106.
+
+### D111. A text that Margin refuses stays in the box
+- Ported from pull request 25 (its D75) with no change in the rule.
+- New fact: a refused text in Settings was replaced by the old value. The message said why, but the
+  text was gone.
+- Pick: `save` answers with the reason, or null when the change is saved. The box keeps the text,
+  has `aria-invalid`, a red border and the reason below it. An edit clears the mark.
+
+### D112. The meeting page is quieter
+- New fact: the owner does not like how the meeting page looks and feels. A UI audit named the
+  causes. The actions looked like the links above them. Each name was underlined. The ready
+  time stayed on the page for ever. About eight empty ruled lines sat under short notes. All
+  speakers had one colour. A rename needed a name that the calendar already gave.
+- Actions. Options: keep the links, an icon toolbar, or small quiet buttons. Pick: the buttons,
+  with their words. One button is filled, *Summarize*, and only when the meeting has no summary.
+- A person's name is underlined only under the pointer or the keyboard focus. "+7 more" and
+  *Show fewer* are a little heavier, so they read as controls.
+- Ready time. This changes D58 and D109: the time is news for a short while, or when the wait
+  was long. It is in the line at the top when the meeting got ready in the last 5 minutes, or
+  more than 10 minutes after *Stop*. Else it is the *Ready* row in *Details*. Margin takes
+  "now" when you open the meeting, so the line does not move while you type. The 5 and the 10
+  are choices, not measurements.
+- The notepad of a finished meeting shows 3 ruled lines and grows with the text. The notepad of
+  a recording keeps its tall box, because notes are the main thing there.
+- Speaker colours. Six colours, then they repeat. You keep the green. Lines of no certain
+  person are grey. There is no red, because red means live. The sixth colour is magenta. A
+  teal was too close to the green and to the blue. The name is always there, so the colour is
+  never the only sign. Each colour reaches WCAG AA (4.5:1) on the paper and on a chip, in
+  both themes.
+- The colour follows the place of the voice among the voices of the file: each `SPEAKER_n` in
+  the transcript and in `speaker_map`. A rename keeps the label in `speaker_map`, so a name
+  moves no colour, also when two voices get one name. Lines with only a side, or `UNKNOWN`,
+  have no voice and take no colour. The other options, the order of the people on the page or
+  of their first lines, move colours after a join.
+- A chip has a thin solid edge in a quiet tint of its colour. Dashed edges made each speaker
+  with no name look like a fault, and seven of them were the busiest thing on the page. Your
+  chip has no edge, because you need no name. A speaker with no name shows the hand pointer,
+  and the tooltip says *Name this speaker*.
+- Rename offers the people of the meeting who no speaker has yet, above the text box. A click
+  fills the box and moves the focus to *Rename everywhere*. Return or one more click confirms.
+  Nothing is written and no voice is saved before that. Options: rename on the first click,
+  put a guess in the box, or fill the box on a click. Pick: the last. A wrong name on a voice
+  is hard to see later, so Margin selects none and renames on no single click. Your own name is
+  offered for your lines, and when no speaker is you. An address with no name in it is not
+  offered.
+- A click on the empty paper below the notes puts the caret at the end of the notes. The short
+  notepad would otherwise lose the large place to click.
+- Cost: a confirm of a wrong name with *Recognize this voice* on saves a voice sample under
+  that name, until you forget that voice in Settings. A very small voice keeps its place when
+  its lines show as *Them*, so a colour can be skipped, and two people six places apart share
+  a colour.
+
+## Folders and Claude accounts (0.0.13)
 
 ### D107. Folders for meetings, and a wall between Claude accounts
 - New fact: the owner keeps work and personal meetings in one Margin, and has a Claude
@@ -2064,3 +2296,4 @@ decision says what differs from the pull request.
   records its account, arguments, directory and prompt, and reads all that it could read.
   `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
   part on a Mac ([open-risks.md](docs/open-risks.md)).
+

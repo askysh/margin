@@ -3,6 +3,7 @@
 mod applespeech;
 mod audio;
 mod calendar_access;
+mod calendar_lookup;
 mod calendar_people;
 mod calendar_watch;
 mod calldetect;
@@ -41,6 +42,7 @@ mod notepad;
 mod notepad;
 mod notify;
 mod paths;
+mod people;
 mod permissions;
 mod piece_cut;
 mod placement;

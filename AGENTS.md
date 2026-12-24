@@ -17,6 +17,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
 | `src-tauri/src/applespeech.rs`, `src-tauri/speech/` | The Apple Speech live transcript and its Swift helper, `margin-speech` (D56). |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
+| `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |
 | `src-tauri/src/wall.rs`, `claude_job.rs` | Which folder and which Claude account a `claude` run gets, and the process that runs a summary (D107). Every start of `claude` asks `wall.rs` first. |
 | `src-tauri/src/folders.rs`, `moves.rs`, `placement.rs` | The folders, moving a meeting with all its files, and the rules for new meetings (D107). |

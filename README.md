@@ -96,7 +96,7 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   - **Play** the recording, or click a time in the transcript to play from there.
 - **Speaker names.** Click a speaker, type a name and choose *Rename everywhere*. Margin
   updates the transcript, the summary, action items, `attendees` and `speaker_map`.
-  With "Recognise this voice" on, the next meeting labels that person by voice.
+  With "Recognize this voice" on, the next meeting labels that person by voice.
 - **Library and search.** Meetings are grouped by Today, Yesterday, This week and month.
   Search covers titles, notes and transcripts. Click an attendee to list only the meetings
   with that person.
@@ -127,7 +127,7 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     Claude can read your meetings), **Updates** and **About**.
 - **Reset.** *Reset Margin…* under *Start over* clears settings, the processing queue,
   logs and state, then runs setup again.
-  - "Keep my meetings", "Keep downloaded speech models" and "Keep recognised voices" are
+  - "Keep my meetings", "Keep downloaded speech models" and "Keep recognized voices" are
     on by default.
   - To delete meetings you must type `delete`. Margin moves only the files it recognises
     as meetings to the Trash, so a vault keeps its other notes.
@@ -172,9 +172,9 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
   switch it on. While it is on and nothing records, Margin reads the title, time,
   attendees, call link and calendar name of the events that start soon, every 30 seconds.
-  It also reads them at the first rolling piece of a recording and when it processes the
-  meeting. It uses them to offer to start notes, to name the meeting and to help the
-  transcript spell names. They stay on your Mac.
+  It also reads them at the first rolling piece of a recording, or when it processes a
+  meeting that has no pieces. It uses them to offer to start notes, to name the meeting and
+  to help the transcript spell names. They stay on your Mac.
 
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which

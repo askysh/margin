@@ -114,13 +114,15 @@ node scripts/e2e/run.mjs --audio $F/meeting.wav --seed-models $F/models \
 Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 `scripts/e2e/fake-claude.py` stand in for Ollama and the `claude` CLI. `$E2E_OUT` is
 `/tmp/margin-e2e/out` by default. `E2E_BRIDGE_PORT`, `E2E_UI_PORT`, `E2E_OLLAMA_PORT` and
-`CARGO_TARGET_DIR` move a run off the default ports and build folder. The comment at the
+`CARGO_TARGET_DIR` move a run off the default ports and build folder. `E2E_TIMEOUT` (ms)
+raises the default wait of each action, for a loaded machine. The comment at the
 top of `run.mjs` lists every option.
 
 ### The calendar and rolling transcription
 
 `scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when the
-calendar is on (issue 29). It needs the same build, the `call.wav` fixture and the models:
+calendar is on and gives the attendees in another order each time (D105). It needs the same
+build, the `call.wav` fixture and the models:
 
 ```bash
 node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
@@ -128,19 +130,21 @@ node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/model
 
 - It makes two sandboxes under `$E2E_DIR/calendar-rolling`. Each runs a copy of
   `debug/margin` with a fake `calendar-events` beside it. The fake logs its calls and
-  answers with one generic event that overlaps the recording.
+  answers with one generic event of six people that overlaps the recording.
 - The binary writes a fresh config, and the script turns the calendar on in it. The QA bridge
   refuses that switch, so the script does not use the bridge.
-- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`. The pieces are long and
-  the speed is low, so the first piece starts more than 60 s after Start. Inside 60 s core
-  asks the helper for "now" and sends no reference time. Later it sends the recording start.
-  The script checks the arguments that the fake logged.
-- Run 1 asserts that the helper ran at least twice with the same reference time, that core
-  took every piece and refused none, and that the meeting has the event title.
-- Run 2 is the control. The fake gives another title from the second call on, and core must
-  refuse the pieces as `settings_or_hints`. It shows that the check can fail.
-- The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
-  the options.
+- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`.
+- Run 1 (`fixed`) asserts that the calendar was read once, that core took every piece and
+  refused none, and that the meeting has the event title and its people. The fake starts the
+  helper that Margin ships to print the event that Margin gives it, in a sandbox that reaches
+  no system service.
+- Run 2 (`control`) is the control. The fake ignores that event and answers from the calendar,
+  so the pieces and the job have the names in another order. Core must refuse the pieces as
+  `settings_or_hints`. It shows that the check can fail, and the time after Stop of a refusal.
+- `--speed`, `--piece-secs`, `--only fixed|control` and `--keep` are the options.
+
+The unit tests in `calendar_lookup.rs` use the same kind of fake for the other cases: an event
+that changes, two copies of one event, a typed title, a slow calendar and the calendar off.
 
 ### Folders and Claude accounts
 
