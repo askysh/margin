@@ -102,7 +102,7 @@ fn clean_terms(terms: &[String]) -> Vec<String> {
 
 // ---------------------------------------------------------------- summary instructions
 
-fn template_path() -> PathBuf {
+pub(crate) fn template_path() -> PathBuf {
     paths::state_dir().join(".minutes/templates").join(format!("{TEMPLATE_SLUG}.md"))
 }
 

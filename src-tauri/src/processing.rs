@@ -66,11 +66,7 @@ pub fn install_panic_hook() {
 
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
-    let mut cfg = corecfg::load();
-    // The meeting opens as soon as the transcript and speakers are done; Margin writes the
-    // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
-    // minutes for its summary before you can read it.
-    cfg.summarization.engine = "none".into();
+    let cfg = worker_config(corecfg::load(), crate::folders::load().started);
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
@@ -97,6 +93,26 @@ pub fn run_worker_mode() -> i32 {
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
+}
+
+/// The config of the worker.
+///
+/// The meeting opens as soon as the transcript and speakers are done; Margin writes the
+/// summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits minutes
+/// for its summary before you can read it.
+///
+/// With the engine "none", core still runs the agent CLI for one thing: it sends the first
+/// 3000 characters of the transcript and the attendees to `claude`, to match speakers to
+/// names (`run_speaker_mapping_via_agent`). In the worker the meeting has no folder yet, so
+/// with folders no account may see it (D107). Without folders, this stays only for a user who
+/// chose Claude for summaries: "No summaries" and Ollama promise that nothing goes to Claude.
+fn worker_config(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
+    if folders || cfg.summarization.engine != "agent" {
+        // A full path that does not exist: core looks for nothing else, and the start fails.
+        cfg.summarization.agent_command = paths::state_dir().join("no-claude-here").join("none").display().to_string();
+    }
+    cfg.summarization.engine = "none".into();
+    cfg
 }
 
 pub fn spawn_worker() {
@@ -275,7 +291,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The job that core may still write `path` for, if any.
-fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
+pub(crate) fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     jobs::active_jobs()
         .into_iter()
         .find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)))
@@ -531,7 +547,12 @@ fn finish(job: &JobView, announce: bool) {
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
+    // A draft is still there when this job ended while Margin was closed.
+    let fresh = announce || live_draft_path(&job.id).exists() || notes_draft_path(&job.id).exists();
     restore_notes(job, Path::new(output));
+    // The folder comes before the summary: it decides which Claude account may see the
+    // meeting (D107).
+    let output = &crate::placement::place(&job.id, Path::new(output), fresh).display().to_string();
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {
@@ -621,6 +642,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Core runs `claude` for speaker names although the engine is "none". The worker's
+    /// config must make that start fail, and core must then find no names.
+    #[test]
+    fn the_worker_never_sends_a_transcript_to_claude_behind_the_wall() {
+        let mut cfg = minutes_core::config::Config::default();
+        cfg.summarization.engine = "agent".into();
+        cfg.summarization.agent_command = "/usr/local/bin/claude".into();
+        let open = worker_config(cfg.clone(), false);
+        assert_eq!((open.summarization.engine.as_str(), open.summarization.agent_command.as_str()), ("none", "/usr/local/bin/claude"), "as before folders");
+        let mut off = cfg.clone();
+        off.summarization.engine = "none".into();
+        let mut ollama = cfg.clone();
+        ollama.summarization.engine = "ollama".into();
+        for closed in [worker_config(cfg, true), worker_config(off, false), worker_config(ollama, false)] {
+            assert_eq!(closed.summarization.engine, "none");
+            let program = Path::new(&closed.summarization.agent_command);
+            assert!(program.is_absolute() && !program.exists(), "{program:?}");
+            let names = minutes_core::summarize::map_speakers("[SPEAKER_1 0:00] hi, Daniel here", &["Daniel Okafor".into()], &closed, None);
+            assert!(names.is_empty());
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{chat, corecfg, extras, library, models, paths, permissions, prefs, processing, reset, speakers, summaries};
+use crate::{chat, claude_job, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -349,7 +349,7 @@ pub mod ops {
 
     /// The facts of the newest job that wrote the meeting file at `path`.
     pub fn meeting_facts(path: String) -> Res<Option<crate::jobfacts::FactsView>> {
-        Ok(crate::jobfacts::view_for_meeting(&PathBuf::from(path)))
+        Ok(crate::jobfacts::view_for_meeting(&moves::follow(Path::new(&path))))
     }
 
     /// The facts as plain text lines, with no title, name or file name, for "Copy diagnostics".
@@ -372,7 +372,9 @@ pub mod ops {
     }
 
     pub fn read_meeting(path: String) -> Res<library::MeetingDetail> {
-        let p = PathBuf::from(&path);
+        // The caller can still have the path from before a move.
+        let p = moves::follow(Path::new(&path));
+        let path = p.display().to_string();
         let mut detail = library::read(&p)?;
         detail.summarizing = summaries::is_running(&path);
         detail.times = processing::times_for(&p);
@@ -387,15 +389,17 @@ pub mod ops {
     }
 
     pub fn save_notes(path: String, notes: String) -> Res<()> {
-        let p = PathBuf::from(path);
-        library::ensure_inside_output(&p)?;
-        processing::save_notes(&p, &notes)
+        moves::at_current(Path::new(&path), |p| {
+            library::ensure_inside_output(p)?;
+            processing::save_notes(p, &notes)
+        })
     }
 
     pub fn set_meeting_title(path: String, title: String) -> Res<()> {
-        let p = PathBuf::from(path);
-        processing::ensure_not_processing(&p)?;
-        library::set_title(&p, &title)?;
+        moves::at_current(Path::new(&path), |p| {
+            processing::ensure_not_processing(p)?;
+            library::set_title(p, &title)
+        })?;
         crate::events::refresh_tray();
         Ok(())
     }
@@ -405,10 +409,10 @@ pub mod ops {
     }
 
     pub fn trash_meeting(path: String) -> Res<()> {
-        let p = PathBuf::from(&path);
+        let p = moves::follow(Path::new(&path));
         processing::ensure_not_processing(&p)?;
         library::trash(&p)?;
-        let _ = chat::clear(Some(&path));
+        let _ = chat::clear(chat::About::Meeting(&p.display().to_string()));
         crate::events::refresh_tray();
         Ok(())
     }
@@ -416,18 +420,19 @@ pub mod ops {
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
-        crate::win::reveal(std::path::Path::new(&path));
+        crate::win::reveal(&moves::follow(Path::new(&path)));
         Ok(())
     }
 
     #[cfg(not(windows))]
     pub fn reveal_in_finder(path: String) -> Res<()> {
-        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(moves::follow(Path::new(&path))).spawn();
         Ok(())
     }
 
     pub fn open_in_obsidian(path: String) -> Res<()> {
-        let p = PathBuf::from(&path);
+        let p = moves::follow(Path::new(&path));
+        let path = p.display().to_string();
         library::obsidian_vault_for(&p).ok_or("This meeting isn't inside an Obsidian vault.")?;
         let url = format!("obsidian://open?path={}", percent_encode(&path));
         #[cfg(windows)]
@@ -438,13 +443,24 @@ pub mod ops {
     }
 
     pub fn rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> Res<speakers::RenameResult> {
-        let p = PathBuf::from(path);
-        processing::ensure_not_processing(&p)?;
-        speakers::rename(&p, &label, &name, remember_voice)
+        moves::at_current(Path::new(&path), |p| {
+            processing::ensure_not_processing(p)?;
+            speakers::rename(p, &label, &name, remember_voice)
+        })
     }
 
+    /// Writes the summary. A move, or a new Claude account for the folder, stops the run, and
+    /// it starts again with the folder of that moment (D107).
     pub fn summarize_meeting(path: String) -> Res<()> {
-        let p = PathBuf::from(path);
+        while !summarize_once(Path::new(&path))? {}
+        Ok(())
+    }
+
+    /// False when a move stopped the run.
+    fn summarize_once(path: &Path) -> Res<bool> {
+        // Until the run is registered, no meeting moves.
+        let gate = moves::gate();
+        let p = moves::follow(path);
         library::ensure_inside_output(&p)?;
         processing::ensure_not_processing(&p)?;
         let cfg = corecfg::load();
@@ -461,26 +477,35 @@ pub mod ops {
                 _ => {}
             }
         }
+        let grant = match cfg.summarization.engine.as_str() {
+            "agent" => Some(wall::for_meeting(&p).map_err(wall::Refusal::message)?).filter(|g| !g.is_open()),
+            _ => None,
+        };
         let Some(_running) = summaries::start(&p.display().to_string()) else {
             return Err("Margin is already writing this meeting's summary.".into());
         };
+        let registered = grant.as_ref().map(|_| claude_job::register(&p));
+        drop(gate);
+        let mut interrupted = false;
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
         let report = crate::fsutil::with_file_lock(&p, || {
             // Core writes the whole file, and drops the frontmatter keys it does not know.
             // Read the file first, then put those keys back before the lock is released.
             let before = std::fs::read_to_string(&p).ok();
-            let report = minutes_core::resummarize::resummarize_meeting(
-                &p,
-                &cfg,
-                &minutes_core::resummarize::ResummarizeOptions {
-                    apply: true,
-                    template_override: extras::summary_template_slug(),
-                    refresh: Default::default(),
+            let applied = match (&grant, &registered) {
+                (Some(grant), Some(run)) => match claude_job::run(run, grant, &p, claude_job::Kind::Summary) {
+                    claude_job::Outcome::Done { applied, .. } => Ok(applied),
+                    claude_job::Outcome::Failed(error) => Err(error),
+                    claude_job::Outcome::Interrupted => {
+                        interrupted = true;
+                        Ok(false)
+                    }
                 },
-            );
-            if let (Ok(r), Some(before)) = (&report, &before) {
-                if r.applied {
+                _ => summaries::resummarize(&p, &cfg).map(|r| r.applied).map_err(|e| e.to_string()),
+            };
+            if let (Ok(applied), Some(before)) = (&applied, &before) {
+                if *applied {
                     if let Err(error) = crate::frontmatter::restore_unknown_keys(&p, before) {
                         tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
                     }
@@ -492,8 +517,12 @@ pub mod ops {
                     }
                 }
             }
-            report
-        })
+            applied
+        });
+        if interrupted {
+            return Ok(false);
+        }
+        let applied = report
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
                 format!(
@@ -503,14 +532,15 @@ pub mod ops {
                 format!("Summary failed: {e}")
             }
         })?;
-        if !report.applied {
+        if !applied {
             return Err("The summary engine returned nothing. Check that it's running, then try again.".into());
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn set_action_item(path: String, index: usize, done: bool, task: Option<String>) -> Res<()> {
-        let p = PathBuf::from(&path);
+        let p = moves::follow(Path::new(&path));
+        let path = p.display().to_string();
         processing::ensure_not_processing(&p)?;
         // A summary replaces the action items, so an index from before it names another item.
         if summaries::is_running(&path) {
@@ -539,33 +569,112 @@ pub mod ops {
         Ok(report)
     }
 
-    pub fn mcp_snippet() -> Res<String> {
-        let dir = corecfg::load().output_dir.display().to_string();
+    /// With folders, the snippet is for one folder: the whole meetings folder would give one
+    /// Claude account every meeting (D107).
+    pub fn mcp_snippet(folder: Option<String>) -> Res<String> {
+        let store = folders::load();
+        let root = corecfg::load().output_dir;
+        let dir = match folder {
+            Some(id) => store.dir(&root, &folders::Place::Folder(id))?,
+            None if store.started => return Ok(String::new()),
+            None => root,
+        };
+        let dir = dir.display().to_string();
         Ok(serde_json::to_string_pretty(&serde_json::json!({
             "mcpServers": { "minutes": { "command": "npx", "args": ["-y", "minutes-mcp"], "env": { "MEETINGS_DIR": dir } } }
         }))
         .unwrap_or_default())
     }
 
-    pub fn chat_status() -> Res<chat::Readiness> {
-        Ok(chat::readiness())
+    /// The meeting as it is now, for the chat commands: its key comes from its path.
+    fn current(meeting: Option<String>) -> Option<String> {
+        meeting.map(|p| moves::follow(Path::new(&p)).display().to_string())
     }
 
-    pub fn chat_thread(meeting: Option<String>) -> Res<chat::Thread> {
-        Ok(chat::load(meeting.as_deref()))
+    pub fn chat_status(meeting: Option<String>, folder: Option<String>) -> Res<chat::Readiness> {
+        Ok(chat::readiness(chat::About::of(current(meeting).as_deref(), folder.as_deref())))
     }
 
-    pub fn chat_send(meeting: Option<String>, text: String) -> Res<chat::Thread> {
-        chat::send(meeting.as_deref(), &text)
+    pub fn chat_thread(meeting: Option<String>, folder: Option<String>) -> Res<chat::Thread> {
+        Ok(chat::load(chat::About::of(current(meeting).as_deref(), folder.as_deref())))
     }
 
-    pub fn chat_stop(meeting: Option<String>) -> Res<()> {
-        chat::stop(meeting.as_deref());
+    pub fn chat_send(meeting: Option<String>, folder: Option<String>, text: String) -> Res<chat::Thread> {
+        chat::send(chat::About::of(current(meeting).as_deref(), folder.as_deref()), &text)
+    }
+
+    pub fn chat_stop(meeting: Option<String>, folder: Option<String>) -> Res<()> {
+        chat::stop(chat::About::of(current(meeting).as_deref(), folder.as_deref()));
         Ok(())
     }
 
-    pub fn chat_clear(meeting: Option<String>) -> Res<()> {
-        chat::clear(meeting.as_deref())
+    pub fn chat_clear(meeting: Option<String>, folder: Option<String>) -> Res<()> {
+        chat::clear(chat::About::of(current(meeting).as_deref(), folder.as_deref()))
+    }
+
+    #[derive(Serialize)]
+    pub struct FoldersState {
+        /// The wall is on: each folder says which Claude account may read it.
+        started: bool,
+        folders: Vec<folders::Folder>,
+    }
+
+    pub fn folders_state() -> Res<FoldersState> {
+        let store = folders::load();
+        Ok(FoldersState { started: store.started, folders: store.folders })
+    }
+
+    /// The new folder. The window gets the whole state from `folders_state`.
+    pub fn create_folder(name: String, color: String) -> Res<folders::Folder> {
+        folders::create(&name, &color)
+    }
+
+    pub fn rename_folder(id: String, name: String) -> Res<()> {
+        moves::rename_folder(&id, &name)
+    }
+
+    pub fn set_folder_color(id: String, color: String) -> Res<()> {
+        folders::set_color(&id, &color)
+    }
+
+    pub fn set_folder_rules(id: String, rules: Vec<String>) -> Res<()> {
+        folders::set_rules(&id, &rules)
+    }
+
+    /// `account` null is "No Claude".
+    pub fn set_folder_claude(id: String, account: Option<wall::Pick>) -> Res<()> {
+        wall::choose(&id, account)
+    }
+
+    pub fn delete_folder(id: String) -> Res<moves::Report> {
+        moves::delete_folder(&id)
+    }
+
+    /// `to` is a folder's id, "hidden", "" for Not sorted, or "back" for Unhide.
+    pub fn move_meetings(paths: Vec<String>, to: String) -> Res<moves::Report> {
+        let target = if to == "back" { moves::Target::Back } else { moves::Target::To(folders::Place::from_id(&to)) };
+        moves::move_meetings(&paths, &target)
+    }
+
+    pub fn undo_moves(moved: Vec<moves::Moved>) -> Res<moves::Report> {
+        moves::undo(&moved)
+    }
+
+    /// How many meetings in Not sorted the rules of this folder would take.
+    pub fn folder_matches(id: String) -> Res<usize> {
+        Ok(placement::preview(&id))
+    }
+
+    pub fn sort_into_folder(id: String) -> Res<moves::Report> {
+        placement::sort_existing(&id)
+    }
+
+    pub fn claude_accounts() -> Res<wall::Accounts> {
+        Ok(wall::accounts())
+    }
+
+    pub fn add_claude_dir(path: String) -> Res<()> {
+        wall::add_config_dir(&path)
     }
 
     fn percent_encode(s: &str) -> String {
@@ -646,12 +755,25 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "forget_voice" => out(ops::forget_voice(arg(a, "slug")?)),
         "reset_preview" => out(ops::reset_preview()),
         "reset_app" => out(ops::reset_app(arg(a, "options")?)),
-        "mcp_snippet" => out(ops::mcp_snippet()),
-        "chat_status" => out(ops::chat_status()),
-        "chat_thread" => out(ops::chat_thread(arg(a, "meeting")?)),
-        "chat_send" => out(ops::chat_send(arg(a, "meeting")?, arg(a, "text")?)),
-        "chat_stop" => out(ops::chat_stop(arg(a, "meeting")?)),
-        "chat_clear" => out(ops::chat_clear(arg(a, "meeting")?)),
+        "mcp_snippet" => out(ops::mcp_snippet(arg(a, "folder")?)),
+        "chat_status" => out(ops::chat_status(arg(a, "meeting")?, arg(a, "folder")?)),
+        "chat_thread" => out(ops::chat_thread(arg(a, "meeting")?, arg(a, "folder")?)),
+        "chat_send" => out(ops::chat_send(arg(a, "meeting")?, arg(a, "folder")?, arg(a, "text")?)),
+        "chat_stop" => out(ops::chat_stop(arg(a, "meeting")?, arg(a, "folder")?)),
+        "chat_clear" => out(ops::chat_clear(arg(a, "meeting")?, arg(a, "folder")?)),
+        "folders_state" => out(ops::folders_state()),
+        "create_folder" => out(ops::create_folder(arg(a, "name")?, arg(a, "color")?)),
+        "rename_folder" => out(ops::rename_folder(arg(a, "id")?, arg(a, "name")?)),
+        "set_folder_color" => out(ops::set_folder_color(arg(a, "id")?, arg(a, "color")?)),
+        "set_folder_rules" => out(ops::set_folder_rules(arg(a, "id")?, arg(a, "rules")?)),
+        "set_folder_claude" => out(ops::set_folder_claude(arg(a, "id")?, arg(a, "account")?)),
+        "delete_folder" => out(ops::delete_folder(arg(a, "id")?)),
+        "move_meetings" => out(ops::move_meetings(arg(a, "paths")?, arg(a, "to")?)),
+        "undo_moves" => out(ops::undo_moves(arg(a, "moved")?)),
+        "folder_matches" => out(ops::folder_matches(arg(a, "id")?)),
+        "sort_into_folder" => out(ops::sort_into_folder(arg(a, "id")?)),
+        "claude_accounts" => out(ops::claude_accounts()),
+        "add_claude_dir" => out(ops::add_claude_dir(arg(a, "path")?)),
         other => Err(format!("unknown command {other}")),
     }
 }
@@ -730,10 +852,23 @@ pub mod tauri_cmds {
     cmd!(forget_voice(slug: String) -> ());
     cmd!(reset_preview() -> reset::ResetPreview);
     cmd!(reset_app(options: reset::ResetOptions) -> reset::ResetReport);
-    cmd!(mcp_snippet() -> String);
-    cmd!(chat_status() -> chat::Readiness);
-    cmd!(chat_thread(meeting: Option<String>) -> chat::Thread);
-    cmd!(chat_send(meeting: Option<String>, text: String) -> chat::Thread);
-    cmd!(chat_stop(meeting: Option<String>) -> ());
-    cmd!(chat_clear(meeting: Option<String>) -> ());
+    cmd!(mcp_snippet(folder: Option<String>) -> String);
+    cmd!(chat_status(meeting: Option<String>, folder: Option<String>) -> chat::Readiness);
+    cmd!(chat_thread(meeting: Option<String>, folder: Option<String>) -> chat::Thread);
+    cmd!(chat_send(meeting: Option<String>, folder: Option<String>, text: String) -> chat::Thread);
+    cmd!(chat_stop(meeting: Option<String>, folder: Option<String>) -> ());
+    cmd!(chat_clear(meeting: Option<String>, folder: Option<String>) -> ());
+    cmd!(folders_state() -> ops::FoldersState);
+    cmd!(create_folder(name: String, color: String) -> folders::Folder);
+    cmd!(rename_folder(id: String, name: String) -> ());
+    cmd!(set_folder_color(id: String, color: String) -> ());
+    cmd!(set_folder_rules(id: String, rules: Vec<String>) -> ());
+    cmd!(set_folder_claude(id: String, account: Option<wall::Pick>) -> ());
+    cmd!(delete_folder(id: String) -> moves::Report);
+    cmd!(move_meetings(paths: Vec<String>, to: String) -> moves::Report);
+    cmd!(undo_moves(moved: Vec<moves::Moved>) -> moves::Report);
+    cmd!(folder_matches(id: String) -> usize);
+    cmd!(sort_into_folder(id: String) -> moves::Report);
+    cmd!(claude_accounts() -> wall::Accounts);
+    cmd!(add_claude_dir(path: String) -> ());
 }

@@ -35,6 +35,7 @@ pub fn serve(port: u16) -> Result<(), String> {
         items.push((seq, name.to_string(), payload));
         q.ready.notify_all();
     }));
+    crate::moves::recover();
     processing::spawn_watcher();
     calldetect::spawn();
 

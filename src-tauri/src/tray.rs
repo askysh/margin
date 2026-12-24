@@ -48,7 +48,7 @@ fn gather() -> MenuState {
     let view = recorder().view();
     let onboarded = crate::prefs::load().onboarding_complete;
     let recent = if onboarded {
-        crate::library::list().into_iter().take(RECENT).map(|m| (m.path, recent_label(&m.title, m.date.as_deref()))).collect()
+        crate::library::list_shown().into_iter().take(RECENT).map(|m| (m.path, recent_label(&m.title, m.date.as_deref()))).collect()
     } else {
         vec![]
     };

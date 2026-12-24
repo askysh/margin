@@ -60,6 +60,28 @@ fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Rename a file or a folder, and wait up to half a second on Windows while another program
+/// has it open. An existing file at `to` is replaced: the caller made sure that it may be.
+pub fn rename_patient(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            // 5 is "access denied" and 32 is "in use by another process".
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32)) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// A symlink, or a junction on Windows. A file that OneDrive keeps online is not a link.
+/// `meta` comes from `symlink_metadata`.
+pub fn is_link(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
 /// One lock per meeting file, held for a whole read-modify-write, so the notes autosave,
 /// a title edit, a speaker rename and the processing watcher can't undo each other.
 pub fn with_file_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {

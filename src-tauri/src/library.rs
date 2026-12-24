@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-const SKIP_DIRS: &[&str] = &["archive", "failed-captures", "processed", "failed", "daily", "dictations"];
+pub(crate) const SKIP_DIRS: &[&str] = &["archive", "failed-captures", "processed", "failed", "daily", "dictations"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MeetingSummary {
@@ -24,6 +24,8 @@ pub struct MeetingSummary {
     pub snippet: String,
     /// Attendees from the frontmatter, for the library's people filter.
     pub people: Vec<String>,
+    /// The folder's id, "hidden", or "" for Not sorted (folders.rs, D107).
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,7 +98,13 @@ pub fn list() -> Vec<MeetingSummary> {
             .unwrap_or(0)
     };
     out.sort_by(|a, b| instant(b).cmp(&instant(a)).then_with(|| b.path.cmp(&a.path)));
+    crate::folders::tag(&mut out);
     out
+}
+
+/// The library without the hidden meetings: the menu bar and search show only these.
+pub fn list_shown() -> Vec<MeetingSummary> {
+    list().into_iter().filter(|m| m.folder != crate::folders::HIDDEN).collect()
 }
 
 /// List entries by file, kept while the file's size and modification time stay the same.
@@ -228,6 +236,7 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         status: str_field(&fm, "status"),
         snippet,
         people: string_list(&fm, "attendees"),
+        folder: String::new(),
     })
 }
 
@@ -409,7 +418,8 @@ pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
     let content = std::fs::read_to_string(path).map_err(|e| format!("Could not open meeting: {e}"))?;
-    let summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    let mut summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    crate::folders::tag(std::slice::from_mut(&mut summary));
     let (fm, body) = frontmatter(&content);
     let all = sections(body);
     let notes = all.iter().find(|s| s.heading == "Notes").map(|s| s.body.clone()).unwrap_or_default();
@@ -583,6 +593,7 @@ fn task_at(fm: &serde_yaml::Value, body: &str, index: usize, task: &str) -> bool
 
 /// The recording next to a meeting file, if there is one.
 pub fn audio_path(path: &Path) -> Result<PathBuf, String> {
+    let path = &crate::moves::follow(path);
     ensure_inside_output(path)?;
     let wav = path.with_extension("wav");
     if wav.is_file() {
@@ -740,8 +751,9 @@ pub struct SearchResults {
 }
 
 /// Case-insensitive search over whole files, with a typo fallback when nothing matches.
+/// Hidden meetings are left out.
 pub fn search(query: &str) -> SearchResults {
-    search_in(&list(), query)
+    search_in(&list_shown(), query)
 }
 
 /// `search` over a given list of meetings. The extra pass for a typo reads every file once

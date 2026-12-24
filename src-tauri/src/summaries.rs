@@ -104,6 +104,12 @@ pub fn is_running(path: &str) -> bool {
     RUNNING.lock().unwrap().iter().any(|p| p == path)
 }
 
+/// The same, when the caller can have another spelling of the path.
+pub fn is_running_file(path: &std::path::Path) -> bool {
+    let running = RUNNING.lock().unwrap().clone();
+    running.iter().any(|p| crate::processing::same_file(std::path::Path::new(p), path))
+}
+
 /// Marks a meeting as summarizing for as long as the guard lives. `None` when a summary
 /// for it is already being written.
 pub fn start(path: &str) -> Option<RunningGuard> {
@@ -176,7 +182,7 @@ fn apply_notes_draft(draft: &std::path::Path) {
         let _ = std::fs::remove_file(draft);
         return;
     };
-    let path = std::path::Path::new(&d.path);
+    let path = &crate::moves::follow(std::path::Path::new(&d.path));
     if !path.exists() {
         tracing::info!("the meeting of a notes draft is gone; dropping the draft");
         let _ = std::fs::remove_file(draft);
@@ -209,13 +215,27 @@ pub fn summarize_in_background(path: String, untitled: bool) {
     if crate::corecfg::load().summarization.engine == "none" {
         return;
     }
+    // A folder with no Claude is a choice, not a failure: say nothing (D107).
+    let no_claude = |path: &str| {
+        crate::corecfg::load().summarization.engine == "agent"
+            && matches!(crate::wall::for_meeting(&crate::moves::follow(std::path::Path::new(path))), Err(crate::wall::Refusal::NoClaude(_)))
+    };
+    if no_claude(&path) {
+        tracing::info!("no summary: no Claude account may read this meeting");
+        return;
+    }
     std::thread::Builder::new()
         .name("margin-summary".into())
         .spawn(move || {
             let fallback = untitled.then(|| file_title(std::path::Path::new(&path))).flatten();
-            let result = crate::commands::ops::summarize_meeting(path.clone());
+            let mut result = crate::commands::ops::summarize_meeting(path.clone());
+            // The meeting can move while the summary is written.
+            let path = crate::moves::follow(std::path::Path::new(&path)).display().to_string();
             if let Err(error) = &result {
                 tracing::warn!(%error, path, "summary after processing failed");
+                if no_claude(&path) {
+                    result = Ok(());
+                }
             }
             if let (Ok(()), Some(fallback)) = (&result, fallback) {
                 title_from_summary(std::path::Path::new(&path), &fallback);
@@ -241,30 +261,11 @@ fn file_title(path: &std::path::Path) -> Option<String> {
 /// changes. The file keeps its name, so links and the job record still find it, as with a
 /// title typed in the meeting view. A title changed since Stop is kept.
 fn title_from_summary(path: &std::path::Path, fallback: &str) {
-    let refined = (|| -> Result<Option<String>, String> {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
-        let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
-        if fm.title != fallback {
-            return Ok(None);
-        }
-        let Some(text) = crate::library::sections(body).into_iter().find(|s| s.heading == "Summary").map(|s| s.body) else {
-            return Ok(None);
-        };
-        let summary = minutes_core::summarize::Summary {
-            title: None,
-            text: text.clone(),
-            decisions: fm.decisions.iter().map(|d| d.text.clone()).collect(),
-            action_items: fm.action_items.iter().map(|a| a.task.clone()).collect(),
-            open_questions: vec![],
-            commitments: vec![],
-            key_points: vec![],
-            participants: fm.attendees.clone(),
-        };
-        let cfg = crate::corecfg::load();
-        let answer = minutes_core::summarize::refine_title(&text, &summary, &fm.entities, &cfg).map_err(|e| e.to_string())?;
-        Ok(clean_title(&answer.title))
-    })();
+    if file_title(path).as_deref() != Some(fallback) {
+        return;
+    }
+    let refined = title_as_account(path);
+    let path = &crate::moves::follow(path);
     match refined {
         Ok(Some(title)) => {
             // The user may have renamed it while the model ran: check again under the lock.
@@ -280,6 +281,63 @@ fn title_from_summary(path: &std::path::Path, fallback: &str) {
         Ok(None) => tracing::info!("no title from the summary; the meeting keeps its title"),
         Err(error) => tracing::warn!(%error, "title from the summary failed"),
     }
+}
+
+/// Ask for the title as the account of the meeting's folder at this moment (D107).
+fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
+    let cfg = crate::corecfg::load();
+    if cfg.summarization.engine != "agent" {
+        return ask_title(path, &cfg);
+    }
+    loop {
+        let gate = crate::moves::gate();
+        let path = crate::moves::follow(path);
+        let grant = crate::wall::for_meeting(&path).map_err(crate::wall::Refusal::message)?;
+        if grant.is_open() {
+            drop(gate);
+            return ask_title(&path, &cfg);
+        }
+        let registered = crate::claude_job::register(&path);
+        drop(gate);
+        match crate::claude_job::run(&registered, &grant, &path, crate::claude_job::Kind::Title) {
+            crate::claude_job::Outcome::Done { title, .. } => return Ok(title),
+            crate::claude_job::Outcome::Failed(error) => return Err(error),
+            crate::claude_job::Outcome::Interrupted => {}
+        }
+    }
+}
+
+/// Core's title prompt over the summary in the file. It runs in the app, or in the process
+/// that has the account (claude_job.rs).
+pub fn ask_title(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<Option<String>, String> {
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
+    let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
+    let Some(text) = crate::library::sections(body).into_iter().find(|s| s.heading == "Summary").map(|s| s.body) else {
+        return Ok(None);
+    };
+    let summary = minutes_core::summarize::Summary {
+        title: None,
+        text: text.clone(),
+        decisions: fm.decisions.iter().map(|d| d.text.clone()).collect(),
+        action_items: fm.action_items.iter().map(|a| a.task.clone()).collect(),
+        open_questions: vec![],
+        commitments: vec![],
+        key_points: vec![],
+        participants: fm.attendees.clone(),
+    };
+    let answer = minutes_core::summarize::refine_title(&text, &summary, &fm.entities, cfg).map_err(|e| e.to_string())?;
+    Ok(clean_title(&answer.title))
+}
+
+/// Core's rewrite of the summary, with the instructions from Settings. It runs in the app, or
+/// in the process that has the account (claude_job.rs).
+pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<minutes_core::resummarize::ResummarizeReport, minutes_core::error::ResummarizeError> {
+    minutes_core::resummarize::resummarize_meeting(
+        path,
+        cfg,
+        &minutes_core::resummarize::ResummarizeOptions { apply: true, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
+    )
 }
 
 const PREAMBLE_OPENERS: &[&str] = &[

@@ -1,0 +1,554 @@
+//! The user's folders for meetings (D107).
+//!
+//! A folder is a real subfolder of the meetings folder, with the same name. So the place of
+//! a meeting file is the one answer to "which folder is it in", and Obsidian shows the same
+//! folders. The settings of a folder (its colour, its rules and its Claude account) are in
+//! Margin's own `folders.json`, never in a meeting file.
+//!
+//! - A meeting directly in the meetings folder, or in a subfolder that Margin does not know,
+//!   is **Not sorted**.
+//! - A meeting in the subfolder `Hidden` is **Hidden**.
+//!
+//! `started` turns the wall on (wall.rs). It is false until the first folder or the first
+//! hidden meeting, and it never goes back to false by itself. A file that cannot be read
+//! counts as started with no folders: then no Claude account can read anything.
+
+use crate::{library, paths};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+/// The id, and the file system name, of the place for hidden meetings.
+pub const HIDDEN: &str = "hidden";
+const HIDDEN_DIR: &str = "Hidden";
+/// The colours that a folder can have. `src/folders.ts` and `tokens.css` have the same list.
+pub const COLORS: &[&str] = &["clay", "blue", "green", "plum", "gold", "slate"];
+const MAX_NAME: usize = 60;
+const MAX_RULES: usize = 50;
+
+/// The Claude account of a folder, as the CLI named it when the user chose it. The choice
+/// holds for this identity and this directory only (wall.rs checks both).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClaudeChoice {
+    /// `CLAUDE_CONFIG_DIR` for this account. `None` is the CLI's own default sign-in.
+    pub config_dir: Option<String>,
+    pub email: String,
+    #[serde(default)]
+    pub org_id: Option<String>,
+    #[serde(default)]
+    pub org_name: Option<String>,
+    /// The folder on disk that the choice was made for.
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: String,
+    /// Also the name of the subfolder.
+    pub name: String,
+    pub color: String,
+    /// `@example.com` or `maya@example.com`, in lower case.
+    #[serde(default)]
+    pub rules: Vec<String>,
+    /// `None` is "No Claude", the default.
+    #[serde(default)]
+    pub claude: Option<ClaudeChoice>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Store {
+    pub started: bool,
+    pub folders: Vec<Folder>,
+    /// File name in `Hidden` → the id of the folder it came from, for Unhide.
+    pub hidden_from: BTreeMap<String, String>,
+    /// Claude config folders that the user added by hand.
+    pub claude_dirs: Vec<String>,
+}
+
+// ---------------------------------------------------------------- the file
+
+fn store_path() -> PathBuf {
+    paths::app_root().join("folders.json")
+}
+
+pub fn load() -> Store {
+    load_from(&store_path())
+}
+
+fn load_from(path: &Path) -> Store {
+    match std::fs::read(path) {
+        Ok(bytes) => parse(&bytes).unwrap_or_else(|error| {
+            tracing::error!(%error, "folders.json is not readable; no Claude account can read any meeting");
+            // Keep the bytes: the next save replaces the file.
+            let _ = std::fs::copy(path, path.with_extension("json.unreadable"));
+            closed()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
+        Err(error) => {
+            tracing::error!(%error, "folders.json cannot be opened; no Claude account can read any meeting");
+            closed()
+        }
+    }
+}
+
+/// `started` must be there. serde also reads a struct from a list, and fills in what is
+/// missing, so `[]` or `{}` would else count as "no folders yet" and open the wall.
+fn parse(bytes: &[u8]) -> Result<Store, String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if !value["started"].is_boolean() {
+        return Err("no `started` value".into());
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+/// The wall is on, and no folder has an account.
+fn closed() -> Store {
+    Store { started: true, ..Store::default() }
+}
+
+fn save(store: &Store) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic(&store_path(), &json, Some(0o600)).map_err(|e| format!("Couldn't save your folders: {e}"))
+}
+
+/// One change at a time, from load to save.
+fn editing() -> MutexGuard<'static, ()> {
+    static EDIT: Mutex<()> = Mutex::new(());
+    EDIT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Load, change and save as one step.
+pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
+    let _one = editing();
+    let mut store = load();
+    let out = change(&mut store)?;
+    save(&store)?;
+    Ok(out)
+}
+
+/// Reset. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
+/// with no Claude account and no rule. A reset must not open a folder to an account.
+pub fn reset(keep_meetings: bool) {
+    let _one = editing();
+    let store = load();
+    if !keep_meetings || !store.started {
+        let _ = std::fs::remove_file(store_path());
+        return;
+    }
+    let folders = store.folders.into_iter().map(|f| Folder { rules: vec![], claude: None, ..f }).collect();
+    let kept = Store { started: true, folders, hidden_from: store.hidden_from, claude_dirs: vec![] };
+    if let Err(error) = save(&kept) {
+        tracing::error!(%error, "could not write folders.json at Reset");
+    }
+}
+
+// ---------------------------------------------------------------- places
+
+/// Where a meeting is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    NotSorted,
+    Hidden,
+    Folder(String),
+}
+
+impl Place {
+    /// What the UI and the pending marker call it: a folder id, "hidden" or "".
+    pub fn id(&self) -> &str {
+        match self {
+            Place::NotSorted => "",
+            Place::Hidden => HIDDEN,
+            Place::Folder(id) => id,
+        }
+    }
+
+    pub fn from_id(id: &str) -> Place {
+        match id {
+            "" => Place::NotSorted,
+            HIDDEN => Place::Hidden,
+            id => Place::Folder(id.to_string()),
+        }
+    }
+}
+
+impl Store {
+    pub fn folder(&self, id: &str) -> Result<&Folder, String> {
+        self.folders.iter().find(|f| f.id == id).ok_or_else(|| "That folder is gone.".to_string())
+    }
+
+    fn folder_mut(&mut self, id: &str) -> Result<&mut Folder, String> {
+        self.folders.iter_mut().find(|f| f.id == id).ok_or_else(|| "That folder is gone.".to_string())
+    }
+
+    /// The directory of a place under `root`.
+    pub fn dir(&self, root: &Path, place: &Place) -> Result<PathBuf, String> {
+        Ok(match place {
+            Place::NotSorted => root.to_path_buf(),
+            Place::Hidden => root.join(HIDDEN_DIR),
+            Place::Folder(id) => root.join(&self.folder(id)?.name),
+        })
+    }
+
+    /// The place of the meeting file `path`, from its directory. File systems on macOS and
+    /// Windows ignore the case of a name, so this does too.
+    pub fn place_of(&self, root: &Path, path: &Path) -> Place {
+        let Some(name) = path.parent().and_then(|dir| dir.strip_prefix(root).ok()).and_then(|rel| rel.to_str()) else {
+            return Place::NotSorted;
+        };
+        if !self.started || name.is_empty() {
+            return Place::NotSorted;
+        }
+        if same_name(name, HIDDEN_DIR) {
+            return Place::Hidden;
+        }
+        self.folders.iter().find(|f| same_name(&f.name, name)).map_or(Place::NotSorted, |f| Place::Folder(f.id.clone()))
+    }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Fill in the folder of each meeting. A meeting that core still finishes shows the folder
+/// that waits for it (placement.rs).
+pub fn tag(meetings: &mut [library::MeetingSummary]) {
+    let store = load();
+    if !store.started {
+        return;
+    }
+    let root = library::output_dir();
+    let waiting = crate::placement::waiting();
+    for m in meetings {
+        let path = Path::new(&m.path);
+        let place = waiting
+            .iter()
+            .find(|(out, _)| crate::processing::same_file(out, path))
+            .map(|(_, place)| place.clone())
+            .unwrap_or_else(|| store.place_of(&root, path));
+        m.folder = place.id().to_string();
+    }
+}
+
+// ---------------------------------------------------------------- names and rules
+
+/// Names that Windows keeps for devices. A synced folder must work on both systems.
+const DEVICE_NAMES: &[&str] = &["con", "prn", "aux", "nul"];
+/// Names that Margin or core use in the meetings folder, or that the sidebar shows.
+const TAKEN: &[&str] = &["all meetings", "not sorted", "hidden", "memos"];
+
+/// The name as a file system on macOS and on Windows takes it, or why not.
+pub fn check_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the folder a name.".into());
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(format!("Keep the name under {MAX_NAME} characters."));
+    }
+    if let Some(c) = name.chars().find(|c| c.is_control() || r#"/\:*?"<>|"#.contains(*c)) {
+        return Err(if c.is_control() { "A folder name can't have line breaks.".into() } else { format!("A folder name can't have {c}") });
+    }
+    if name.starts_with('.') || name.ends_with('.') {
+        return Err("A folder name can't start or end with a dot.".into());
+    }
+    let lower = name.to_lowercase();
+    let stem = lower.split('.').next().unwrap_or_default().trim_end();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit()));
+    if DEVICE_NAMES.contains(&stem) || port("com") || port("lpt") {
+        return Err(format!("Windows can't use the name “{name}”. Choose another."));
+    }
+    if TAKEN.contains(&lower.as_str()) || library::SKIP_DIRS.contains(&lower.as_str()) {
+        return Err(format!("Margin uses the name “{name}” itself. Choose another."));
+    }
+    Ok(name.to_string())
+}
+
+/// `example.com`, `@example.com` or `Maya@Example.com` → the stored form, or why not.
+pub fn check_rule(rule: &str) -> Result<String, String> {
+    let rule = rule.trim().to_lowercase();
+    let (who, domain) = rule.split_once('@').unwrap_or(("", &rule));
+    let domain_ok = domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && domain.chars().all(|c| c.is_alphanumeric() || c == '.' || c == '-');
+    if !domain_ok || who.contains(char::is_whitespace) {
+        return Err(format!("“{rule}” is not an email domain or an address. Use @example.com or maya@example.com."));
+    }
+    Ok(format!("{who}@{domain}"))
+}
+
+fn check_rules(store: &Store, own_id: &str, rules: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for rule in rules.iter().filter(|r| !r.trim().is_empty()) {
+        let rule = check_rule(rule)?;
+        if let Some(other) = store.folders.iter().find(|f| f.id != own_id && f.rules.contains(&rule)) {
+            return Err(format!("“{}” already takes meetings with {rule}.", other.name));
+        }
+        if !out.contains(&rule) {
+            out.push(rule);
+        }
+    }
+    if out.len() > MAX_RULES {
+        return Err(format!("A folder can have {MAX_RULES} rules at most."));
+    }
+    Ok(out)
+}
+
+fn rule_matches(rule: &str, email: &str) -> bool {
+    match rule.strip_prefix('@') {
+        Some(domain) => email.rsplit_once('@').is_some_and(|(_, d)| d.eq_ignore_ascii_case(domain)),
+        None => email.eq_ignore_ascii_case(rule),
+    }
+}
+
+/// The one folder whose rules match one of these addresses. `None` when no folder matches,
+/// and also when two do: Margin does not guess between two accounts.
+pub fn match_rules(store: &Store, emails: &[String]) -> Option<String> {
+    let mut hits = store.folders.iter().filter(|f| f.rules.iter().any(|r| emails.iter().any(|e| rule_matches(r, e.trim()))));
+    match (hits.next(), hits.next()) {
+        (Some(one), None) => Some(one.id.clone()),
+        _ => None,
+    }
+}
+
+/// True when these addresses match a folder that is not `id`.
+pub fn matches_other(store: &Store, emails: &[String], id: &str) -> bool {
+    store.folders.iter().any(|f| f.id != id && f.rules.iter().any(|r| emails.iter().any(|e| rule_matches(r, e.trim()))))
+}
+
+// ---------------------------------------------------------------- changes
+
+fn new_id(store: &Store) -> String {
+    let mut n = chrono::Utc::now().timestamp_millis();
+    loop {
+        let id = format!("f{n:x}");
+        if !store.folders.iter().any(|f| f.id == id) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
+fn check_free(store: &Store, own_id: &str, name: &str) -> Result<(), String> {
+    match store.folders.iter().find(|f| f.id != own_id && same_name(&f.name, name)) {
+        Some(f) => Err(format!("You already have a folder named “{}”.", f.name)),
+        None => Ok(()),
+    }
+}
+
+/// A folder must be a real directory in the meetings folder. A link would put its meetings,
+/// and what an account can read, somewhere else.
+pub fn real_dir(dir: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("Couldn't open the folder “{}”: {e}", file_name(dir)))?;
+    if !meta.is_dir() || crate::fsutil::is_link(&meta) {
+        return Err(format!("“{}” in your meetings folder is not a normal folder.", file_name(dir)));
+    }
+    Ok(())
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn check_color(color: &str) -> Result<String, String> {
+    COLORS.contains(&color).then(|| color.to_string()).ok_or_else(|| format!("Unknown colour {color}"))
+}
+
+/// Make a folder. A subfolder with this name that is already there is used as it is: after a
+/// Reset, on a second computer, or one that the user made in Obsidian. It starts with no
+/// Claude account in every case.
+pub fn create(name: &str, color: &str) -> Result<Folder, String> {
+    let root = library::output_dir();
+    check_name(name)?;
+    start()?;
+    edit(|store| {
+        let name = check_name(name)?;
+        check_free(store, "", &name)?;
+        let dir = root.join(&name);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder: {e}"))?;
+        real_dir(&dir)?;
+        let folder = Folder { id: new_id(store), name, color: check_color(color)?, rules: vec![], claude: None };
+        store.folders.push(folder.clone());
+        Ok(folder)
+    })
+}
+
+/// Turn the wall on, at the first folder or the first hidden meeting. The caller asked the
+/// user first.
+pub fn start() -> Result<(), String> {
+    // No Ask answer starts between the last one that stops here and the wall.
+    let _gate = crate::moves::gate();
+    if load().started {
+        return Ok(());
+    }
+    // The worker that runs now can still ask Claude who the speakers are, with the sign-in
+    // from before the wall (processing.rs `worker_config`). So the wall waits for it.
+    if minutes_core::jobs::worker_active() {
+        return Err("Margin is still finishing a meeting. Try again when it is done.".into());
+    }
+    crate::chat::stop_everything();
+    edit(|store| {
+        store.started = true;
+        Ok(())
+    })
+}
+
+pub fn set_color(id: &str, color: &str) -> Result<(), String> {
+    edit(|store| {
+        store.folder_mut(id)?.color = check_color(color)?;
+        Ok(())
+    })
+}
+
+pub fn set_rules(id: &str, rules: &[String]) -> Result<(), String> {
+    edit(|store| {
+        let rules = check_rules(store, id, rules)?;
+        store.folder_mut(id)?.rules = rules;
+        Ok(())
+    })
+}
+
+/// The caller stopped every run in the folder (moves.rs `rename_folder`). The directory
+/// moves in one step, or not at all.
+pub fn rename_dir(id: &str, name: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = library::output_dir();
+    edit(|store| {
+        let name = check_name(name)?;
+        check_free(store, id, &name)?;
+        let folder = store.folder_mut(id)?;
+        let (from, to) = (root.join(&folder.name), root.join(&name));
+        if !same_name(&folder.name, &name) && to.exists() {
+            return Err(format!("There is already something named “{name}” in your meetings folder."));
+        }
+        if from.exists() && from != to {
+            real_dir(&from)?;
+            crate::fsutil::rename_patient(&from, &to).map_err(|e| format!("Couldn't rename the folder: {e}. Close programs that use it, then try again."))?;
+        }
+        folder.name = name;
+        // The account choice follows the directory that Margin itself renamed.
+        if let (Some(choice), Ok(dir)) = (folder.claude.as_mut(), to.canonicalize()) {
+            choice.dir = dir.display().to_string();
+        }
+        Ok((from, to))
+    })
+}
+
+/// Take the folder out of the list. Its files are the caller's (moves.rs `delete_folder`).
+pub fn forget(id: &str) -> Result<(), String> {
+    edit(|store| {
+        store.folder(id)?;
+        store.folders.retain(|f| f.id != id);
+        store.hidden_from.retain(|_, from| from != id);
+        Ok(())
+    })
+}
+
+pub fn set_claude(id: &str, choice: Option<ClaudeChoice>) -> Result<(), String> {
+    edit(|store| {
+        store.folder_mut(id)?.claude = choice;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn folder(id: &str, name: &str, rules: &[&str]) -> Folder {
+        Folder { id: id.into(), name: name.into(), color: "clay".into(), rules: rules.iter().map(|r| r.to_string()).collect(), claude: None }
+    }
+
+    fn two() -> Store {
+        Store {
+            started: true,
+            folders: vec![folder("w", "Work", &["@example.com"]), folder("p", "Personal", &["daniel@example.org", "@example.net"])],
+            ..Store::default()
+        }
+    }
+
+    fn emails(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn one_matching_folder_wins_and_two_give_none() {
+        let s = two();
+        assert_eq!(match_rules(&s, &emails(&["maya@example.com", "sam@example.info"])).as_deref(), Some("w"));
+        assert_eq!(match_rules(&s, &emails(&["Daniel@Example.ORG"])).as_deref(), Some("p"), "case does not count");
+        assert_eq!(match_rules(&s, &emails(&["maya@example.com", "daniel@example.org"])), None, "two folders match");
+        assert_eq!(match_rules(&s, &emails(&["sam@example.info"])), None);
+        assert_eq!(match_rules(&s, &[]), None);
+    }
+
+    #[test]
+    fn a_domain_rule_matches_that_domain_only() {
+        let s = two();
+        for near in ["maya@notexample.com", "maya@mail.example.com", "maya@example.com.evil.test", "@example.com@evil.test", "example.com"] {
+            assert_eq!(match_rules(&s, &emails(&[near])), None, "{near}");
+        }
+        // An address rule is that address, not its domain.
+        assert_eq!(match_rules(&s, &emails(&["maya@example.org"])), None);
+    }
+
+    #[test]
+    fn rules_are_cleaned_or_refused() {
+        assert_eq!(check_rule(" Example.com ").unwrap(), "@example.com");
+        assert_eq!(check_rule("@example.com").unwrap(), "@example.com");
+        assert_eq!(check_rule("Maya@Example.com").unwrap(), "maya@example.com");
+        for bad in ["example", "@", "maya@", "a b@example.com", "x@y@example.com", "@.com", "@example.", "@exa mple.com"] {
+            assert!(check_rule(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn two_folders_cannot_have_the_same_rule() {
+        let s = two();
+        assert!(check_rules(&s, "p", &emails(&["example.com"])).unwrap_err().contains("Work"));
+        assert_eq!(check_rules(&s, "w", &emails(&["example.com", "", "@example.com"])).unwrap(), ["@example.com"]);
+    }
+
+    #[test]
+    fn a_name_must_work_on_both_file_systems() {
+        assert_eq!(check_name("  Work & side projects ").unwrap(), "Work & side projects");
+        assert_eq!(check_name("\u{915}\u{93e}\u{92e}").unwrap(), "\u{915}\u{93e}\u{92e}");
+        for bad in ["", "  ", "a/b", "a\\b", "a:b", "what?", ".secret", "Work.", "con", "Aux.old", "COM1", "lpt9", "Hidden", "not sorted", "Memos", "archive", "failed-captures", "a\nb", "com¹x/"] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_name("Company").is_ok() && check_name("Comet").is_ok());
+        assert!(check_name(&"x".repeat(61)).is_err());
+    }
+
+    #[test]
+    fn the_place_comes_from_the_directory() {
+        let s = two();
+        let root = Path::new(if cfg!(windows) { r"C:\m" } else { "/m" });
+        let at = |rel: &str| s.place_of(root, &root.join(rel));
+        assert_eq!(at("a.md"), Place::NotSorted);
+        assert_eq!(at("Work/a.md"), Place::Folder("w".into()));
+        assert_eq!(at("work/a.md"), Place::Folder("w".into()));
+        assert_eq!(at("Hidden/a.md"), Place::Hidden);
+        assert_eq!(at("memos/a.md"), Place::NotSorted, "a folder that Margin does not know");
+        assert_eq!(at("Work/sub/a.md"), Place::NotSorted, "deeper than a folder");
+        assert_eq!(s.place_of(root, &root.join("../other/a.md")), Place::NotSorted);
+        // Before the first folder, nothing is in a folder, and nothing is hidden.
+        assert_eq!(Store::default().place_of(root, &root.join("Hidden/a.md")), Place::NotSorted);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_closes_the_wall() {
+        let dir = std::env::temp_dir().join(format!("margin-folders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("folders.json");
+        assert_eq!(load_from(&file), Store::default(), "no file: the wall is not on yet");
+        for bad in ["", "{", "[]", "{}", r#"{"started": "yes"}"#] {
+            std::fs::write(&file, bad).unwrap();
+            let s = load_from(&file);
+            assert!(s.started && s.folders.is_empty(), "{bad:?}");
+        }
+        std::fs::write(&file, serde_json::to_vec(&two()).unwrap()).unwrap();
+        assert_eq!(load_from(&file), two());
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

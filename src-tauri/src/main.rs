@@ -3,6 +3,7 @@
 mod applespeech;
 mod audio;
 mod calendar_access;
+mod calendar_people;
 mod calendar_watch;
 mod calldetect;
 mod capturenotice;
@@ -14,6 +15,7 @@ mod chip;
 #[cfg(not(target_os = "macos"))]
 #[path = "chip_off.rs"]
 mod chip;
+mod claude_job;
 mod commands;
 mod corecfg;
 #[cfg(test)]
@@ -22,12 +24,14 @@ mod devcli;
 mod devserve;
 mod events;
 mod extras;
+mod folders;
 mod frontmatter;
 mod fsutil;
 mod jobfacts;
 mod library;
 mod logs;
 mod models;
+mod moves;
 #[cfg(target_os = "macos")]
 mod notepad;
 // The notepad view with Tauri's own window calls, in place of AppKit.
@@ -38,6 +42,7 @@ mod notify;
 mod paths;
 mod permissions;
 mod piece_cut;
+mod placement;
 mod power;
 mod prefs;
 mod processing;
@@ -51,6 +56,7 @@ mod summaries;
 mod syncfolder;
 mod tray;
 mod updater;
+mod wall;
 #[cfg(windows)]
 mod win;
 
@@ -77,6 +83,10 @@ fn main() {
     extend_path();
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
     let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    // One summary, as one Claude account (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::child());
+    }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         core = env!("MARGIN_CORE_LABEL"),
@@ -127,6 +137,7 @@ fn main() {
             tray::init(&handle)?;
             notify::init(&handle);
             shortcut::refresh(&handle);
+            moves::recover();
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
             // A model that this version needs and an earlier one did not, such as the live
@@ -226,6 +237,19 @@ fn main() {
             commands::tauri_cmds::chat_send,
             commands::tauri_cmds::chat_stop,
             commands::tauri_cmds::chat_clear,
+            commands::tauri_cmds::folders_state,
+            commands::tauri_cmds::create_folder,
+            commands::tauri_cmds::rename_folder,
+            commands::tauri_cmds::set_folder_color,
+            commands::tauri_cmds::set_folder_rules,
+            commands::tauri_cmds::set_folder_claude,
+            commands::tauri_cmds::delete_folder,
+            commands::tauri_cmds::move_meetings,
+            commands::tauri_cmds::undo_moves,
+            commands::tauri_cmds::folder_matches,
+            commands::tauri_cmds::sort_into_folder,
+            commands::tauri_cmds::claude_accounts,
+            commands::tauri_cmds::add_claude_dir,
             update_status,
             check_updates,
             install_update,
@@ -304,7 +328,7 @@ fn init_logging() {
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
-    let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG);
     // Only the app rotates the log, as it starts. A worker or a dev command that starts
     // later would rotate the file under a running app.
     if !worker && !dev {

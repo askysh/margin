@@ -8,7 +8,13 @@
 //!
 //! One conversation per meeting, plus one across all meetings, is kept as JSON under
 //! `state/chat/`. Reset wipes `state/`, so it clears these too.
+//!
+//! With folders (D107), each question gets a grant from wall.rs: one folder as the working
+//! directory, and the Claude account of that folder. A conversation then is about a meeting
+//! or about a folder. It belongs to one folder and one account (`Thread::scope`). When that
+//! changes, Claude gets nothing from before: no session, and no earlier turn.
 
+use crate::wall::{self, Grant};
 use crate::{corecfg, events, library, paths, summaries};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -53,7 +59,42 @@ pub struct Message {
     pub at: String,
 }
 
-/// One conversation. `meeting` is None for the conversation across all meetings.
+/// What a question is about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum About<'a> {
+    Meeting(&'a str),
+    /// A folder's id.
+    Folder(&'a str),
+    All,
+}
+
+impl<'a> About<'a> {
+    pub fn of(meeting: Option<&'a str>, folder: Option<&'a str>) -> Self {
+        match (meeting, folder) {
+            (Some(path), _) => About::Meeting(path),
+            (None, Some(id)) => About::Folder(id),
+            (None, None) => About::All,
+        }
+    }
+
+    fn meeting(&self) -> Option<&'a str> {
+        match self {
+            About::Meeting(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn grant(&self) -> Result<Grant, wall::Refusal> {
+        match self {
+            About::Meeting(path) => wall::for_meeting(Path::new(path)),
+            About::Folder(id) => wall::for_folder(id),
+            About::All => wall::for_all(),
+        }
+    }
+}
+
+/// One conversation. `meeting` is None for the conversation across all meetings, or across
+/// a folder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Thread {
     pub key: String,
@@ -62,6 +103,14 @@ pub struct Thread {
     pub session_id: Option<String>,
     #[serde(default)]
     pub messages: Vec<Message>,
+    /// The folder and the account that this conversation went to (`Grant::scope`), "" for
+    /// one from before folders.
+    #[serde(default)]
+    pub scope: String,
+    /// The messages before this one went to another folder or account. Claude never sees
+    /// them again. The user does.
+    #[serde(default)]
+    pub fresh_from: usize,
     /// The rest is live state, not saved.
     #[serde(skip_deserializing)]
     pub running: bool,
@@ -76,7 +125,7 @@ pub struct Thread {
 #[derive(Debug, Clone, Serialize)]
 pub struct Readiness {
     pub ready: bool,
-    /// "not-installed" | "not-signed-in" | "too-old"
+    /// "not-installed" | "not-signed-in" | "too-old" | "no-claude" | "account"
     pub problem: Option<&'static str>,
     pub message: Option<String>,
 }
@@ -94,10 +143,12 @@ fn chat_dir() -> PathBuf {
     paths::state_dir().join("chat")
 }
 
-pub fn key_for(meeting: Option<&str>) -> String {
-    match meeting {
-        None => "all".into(),
-        Some(path) => format!("m-{}", &minutes_core::policy_fs::content_sha256_hex(path.as_bytes())[..20]),
+pub fn key_for(about: About) -> String {
+    let hash = |text: &str| minutes_core::policy_fs::content_sha256_hex(text.as_bytes())[..20].to_string();
+    match about {
+        About::All => "all".into(),
+        About::Meeting(path) => format!("m-{}", hash(path)),
+        About::Folder(id) => format!("f-{}", hash(id)),
     }
 }
 
@@ -105,10 +156,12 @@ fn thread_file(key: &str) -> PathBuf {
     chat_dir().join(format!("{key}.json"))
 }
 
-fn empty_thread(meeting: Option<&str>) -> Thread {
+fn empty_thread(about: About) -> Thread {
     Thread {
-        key: key_for(meeting),
-        meeting: meeting.map(String::from),
+        key: key_for(about),
+        meeting: about.meeting().map(String::from),
+        scope: String::new(),
+        fresh_from: 0,
         session_id: None,
         messages: Vec::new(),
         running: false,
@@ -118,13 +171,13 @@ fn empty_thread(meeting: Option<&str>) -> Thread {
     }
 }
 
-fn read_saved(meeting: Option<&str>) -> Thread {
-    let key = key_for(meeting);
+fn read_saved(about: About) -> Thread {
+    let key = key_for(about);
     std::fs::read(thread_file(&key))
         .ok()
         .and_then(|b| serde_json::from_slice::<Thread>(&b).ok())
         .filter(|t| t.key == key)
-        .unwrap_or_else(|| empty_thread(meeting))
+        .unwrap_or_else(|| empty_thread(about))
 }
 
 fn save(thread: &Thread) -> Result<(), String> {
@@ -134,8 +187,8 @@ fn save(thread: &Thread) -> Result<(), String> {
 }
 
 /// The saved conversation, plus the answer in progress when Claude is still writing.
-pub fn load(meeting: Option<&str>) -> Thread {
-    let mut thread = read_saved(meeting);
+pub fn load(about: About) -> Thread {
+    let mut thread = read_saved(about);
     if let Some(run) = running().lock().unwrap().get(&thread.key) {
         thread.running = true;
         thread.partial = run.partial.lock().unwrap().clone();
@@ -149,12 +202,49 @@ pub fn load(meeting: Option<&str>) -> Thread {
 }
 
 /// Stop any answer in progress and forget the conversation.
-pub fn clear(meeting: Option<&str>) -> Result<(), String> {
-    let key = key_for(meeting);
+pub fn clear(about: About) -> Result<(), String> {
+    let key = key_for(about);
     stop_key(&key, true);
     match std::fs::remove_file(thread_file(&key)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't clear the chat: {e}")),
         _ => Ok(()),
+    }
+}
+
+/// Stop the answer that is running, and wait until its process ended and it is saved. A move
+/// calls this: on Windows a folder cannot be renamed while `claude` runs in it.
+pub fn stop_and_wait(about: About) {
+    stop_keys(&[key_for(about)]);
+}
+
+/// The wall starts: an answer that began without it can still read every folder.
+pub fn stop_everything() {
+    let keys: Vec<String> = running().lock().unwrap().keys().cloned().collect();
+    stop_keys(&keys);
+}
+
+fn stop_keys(keys: &[String]) {
+    for key in keys {
+        stop_key(key, false);
+    }
+    let started = Instant::now();
+    let any = || keys.iter().any(|key| running().lock().unwrap().contains_key(key));
+    while any() && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The conversation follows a meeting that moved. The next question compares its scope.
+pub fn moved(from: &str, to: &str) {
+    let mut thread = read_saved(About::Meeting(from));
+    let _ = std::fs::remove_file(thread_file(&thread.key));
+    if thread.messages.is_empty() {
+        return;
+    }
+    thread.key = key_for(About::Meeting(to));
+    thread.meeting = Some(to.to_string());
+    if let Err(error) = save(&thread) {
+        tracing::warn!(%error, "an Ask conversation did not follow its meeting");
     }
 }
 
@@ -194,6 +284,8 @@ struct Features {
     safe_mode: bool,
     no_slash: bool,
     no_chrome: bool,
+    /// `--restricted` also holds the file tools to the working directory.
+    restricted: bool,
 }
 
 fn features(bin: &str) -> Features {
@@ -202,7 +294,7 @@ fn features(bin: &str) -> Features {
     if let Some(f) = cache.lock().unwrap().get(bin) {
         return *f;
     }
-    let help = run_quick(bin, &["--help"]).map(|o| o.stdout).unwrap_or_default();
+    let help = run_quick(bin, &["--help"], |_| {}).unwrap_or_default();
     let f = features_from_help(&help);
     if f.confinable {
         cache.lock().unwrap().insert(bin.to_string(), f);
@@ -216,16 +308,14 @@ fn features_from_help(help: &str) -> Features {
         safe_mode: help.contains("--safe-mode"),
         no_slash: help.contains("--disable-slash-commands"),
         no_chrome: help.contains("--no-chrome"),
+        restricted: help.contains("--restricted"),
     }
 }
 
-struct Quick {
-    stdout: String,
-}
-
 /// Run a short `claude` subcommand with a 5 s limit.
-fn run_quick(bin: &str, args: &[&str]) -> Option<Quick> {
+pub(crate) fn run_quick(bin: &str, args: &[&str], prepare: impl FnOnce(&mut Command)) -> Option<String> {
     let mut command = Command::new(bin);
+    prepare(&mut command);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     crate::win::no_window(&mut command);
@@ -248,13 +338,13 @@ fn run_quick(bin: &str, args: &[&str]) -> Option<Quick> {
             }
         }
     }
-    Some(Quick { stdout: reader.join().unwrap_or_default() })
+    Some(reader.join().unwrap_or_default())
 }
 
 /// Some(true/false) from `claude auth status --json`; None when this version can't say.
 fn signed_in(bin: &str) -> Option<bool> {
-    let out = run_quick(bin, &["auth", "status", "--json"])?;
-    let value: serde_json::Value = serde_json::from_str(&out.stdout).ok()?;
+    let out = run_quick(bin, &["auth", "status", "--json"], |_| {})?;
+    let value: serde_json::Value = serde_json::from_str(&out).ok()?;
     value.get("loggedIn")?.as_bool()
 }
 
@@ -268,16 +358,31 @@ pub const NOT_SIGNED_IN: &str = "Claude isn't signed in. Open Windows Terminal, 
 #[cfg(windows)]
 pub const TOO_OLD: &str = "Your Claude Code is too old for Ask. Run `claude update` in Windows Terminal, then try again.";
 
-pub fn readiness() -> Readiness {
+pub fn readiness(about: About) -> Readiness {
     let problem = |p, m: &str| Readiness { ready: false, problem: Some(p), message: Some(m.into()) };
-    let Some(bin) = claude_bin() else { return problem("not-installed", NOT_INSTALLED) };
+    let grant = match about.grant() {
+        Ok(grant) => grant,
+        Err(wall::Refusal::NoClaude(m)) => return problem("no-claude", &m),
+        Err(wall::Refusal::Problem(m)) => return problem("account", &m),
+    };
+    let Some(bin) = bin_for(&grant) else { return problem("not-installed", NOT_INSTALLED) };
     if !features(&bin).confinable {
         return problem("too-old", TOO_OLD);
+    }
+    if !grant.is_open() {
+        return match grant.check_identity(&bin) {
+            Ok(()) => Readiness { ready: true, problem: None, message: None },
+            Err(m) => problem("account", &m),
+        };
     }
     match signed_in(&bin) {
         Some(false) => problem("not-signed-in", NOT_SIGNED_IN),
         _ => Readiness { ready: true, problem: None, message: None },
     }
+}
+
+fn bin_for(grant: &Grant) -> Option<String> {
+    if grant.is_open() { claude_bin() } else { wall::claude_bin() }
 }
 
 /// The command line for one turn. Only read-only tools exist in the session, and
@@ -289,6 +394,9 @@ fn claude_args(f: Features, resume: Option<&str>) -> Vec<String> {
         .to_vec();
     if f.safe_mode {
         args.push("--safe-mode".into());
+    }
+    if f.restricted {
+        args.push("--restricted".into());
     }
     args.extend(["--setting-sources", "", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#].map(String::from));
     // No --allowedTools: a bare "Read" rule would also approve reads outside the folder.
@@ -328,9 +436,10 @@ When you use a meeting, cite it once as a Markdown link to its file name, for ex
 
 // ---------------------------------------------------------------- prompts
 
-fn relative(path: &str) -> String {
-    let root = library::output_dir();
-    Path::new(path).strip_prefix(&root).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string())
+/// `path` as Claude sees it from its working directory. A file outside of it has no such
+/// name, and only its file name is given.
+fn relative(root: &Path, path: &str) -> String {
+    Path::new(path).strip_prefix(root).map(|p| p.display().to_string()).unwrap_or_else(|_| Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 fn truncate(s: &str, max: usize) -> &str {
@@ -344,11 +453,11 @@ fn truncate(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
-fn meeting_prompt(path: &str, question: &str) -> Result<String, String> {
+fn meeting_prompt(root: &Path, path: &str, question: &str) -> Result<String, String> {
     let content = std::fs::read_to_string(path).map_err(|e| format!("Couldn't open the meeting: {e}"))?;
     let body = truncate(&content, MEETING_CONTEXT_BYTES);
     let more = if body.len() < content.len() { "\n(The file is longer than this. Read it for the rest.)" } else { "" };
-    let file = relative(path);
+    let file = relative(root, path);
     Ok(format!(
         "{name} is looking at one meeting, `{file}`. Its whole file is below, so you don't need to read it. \
 Read other meetings only if the question needs them.\n\n<meeting file=\"{file}\">\n{body}\n</meeting>{more}\n\nQuestion: {question}",
@@ -356,12 +465,15 @@ Read other meetings only if the question needs them.\n\n<meeting file=\"{file}\"
     ))
 }
 
-fn all_prompt(question: &str) -> String {
-    let meetings = library::list();
+/// The list holds only the meetings in the working directory, so a title of another folder
+/// never leaves the computer with it.
+fn folder_prompt(grant: &Grant, question: &str) -> String {
+    let inside = |m: &library::MeetingSummary| grant.is_open() || Path::new(&m.path).parent() == Some(grant.dir.as_path());
+    let meetings: Vec<library::MeetingSummary> = library::list().into_iter().filter(inside).collect();
     let index: Vec<String> = meetings
         .iter()
         .take(INDEX_LIMIT)
-        .map(|m| format!("- {} · {} · {}", m.date.as_deref().map(|d| truncate(d, 10)).unwrap_or("no date"), m.title, relative(&m.path)))
+        .map(|m| format!("- {} · {} · {}", m.date.as_deref().map(|d| truncate(d, 10)).unwrap_or("no date"), m.title, relative(&grant.dir, &m.path)))
         .collect();
     let more = if meetings.len() > INDEX_LIMIT { format!("\n(and {} older meetings)", meetings.len() - INDEX_LIMIT) } else { String::new() };
     format!(
@@ -378,8 +490,7 @@ fn user_name() -> String {
 
 /// Used when the Claude session can't be resumed: start a new one with the recent turns.
 fn replay_prompt(thread: &Thread, first: String) -> String {
-    let recent: Vec<String> = thread
-        .messages
+    let recent: Vec<String> = thread.messages[thread.fresh_from.min(thread.messages.len())..]
         .iter()
         .rev()
         .skip(1)
@@ -525,8 +636,8 @@ fn running() -> &'static Mutex<HashMap<String, Arc<Running>>> {
     R.get_or_init(Default::default)
 }
 
-pub fn stop(meeting: Option<&str>) {
-    stop_key(&key_for(meeting), false);
+pub fn stop(about: About) {
+    stop_key(&key_for(about), false);
 }
 
 fn stop_key(key: &str, discard: bool) {
@@ -565,20 +676,24 @@ fn kill_group(run: &Running) {
 
 /// Ask a question. Returns at once with the question added; the answer streams as
 /// `chat-delta` / `chat-activity` events and ends with `chat-done` (the saved thread).
-pub fn send(meeting: Option<&str>, question: &str) -> Result<Thread, String> {
+pub fn send(about: About, question: &str) -> Result<Thread, String> {
     let question = question.trim();
     if question.is_empty() {
         return Err("Type a question first.".into());
     }
-    if let Some(path) = meeting {
+    if let Some(path) = about.meeting() {
         library::ensure_inside_output(Path::new(path))?;
     }
-    let ready = readiness();
+    let ready = readiness(about);
     if !ready.ready {
         return Err(ready.message.unwrap_or_default());
     }
-    let bin = claude_bin().ok_or(NOT_INSTALLED)?;
-    let mut thread = read_saved(meeting);
+    // From here to the entry in the running list, no meeting moves. So the grant below is for
+    // the folder that the meeting is in when the turn starts, and a later move finds the turn.
+    let gate = crate::moves::gate();
+    let grant = about.grant().map_err(wall::Refusal::message)?;
+    let bin = bin_for(&grant).ok_or(NOT_INSTALLED)?;
+    let mut thread = read_saved(about);
     let run = Arc::new(Running {
         #[cfg(unix)]
         pgid: Mutex::new(None),
@@ -597,20 +712,26 @@ pub fn send(meeting: Option<&str>, question: &str) -> Result<Thread, String> {
         }
         map.insert(thread.key.clone(), run.clone());
     }
+    drop(gate);
+    if thread.scope != grant.scope {
+        thread.scope = grant.scope.clone();
+        thread.session_id = None;
+        thread.fresh_from = thread.messages.len();
+    }
     thread.messages.push(Message { role: Role::User, text: question.into(), sources: vec![], error: None, stopped: false, at: now() });
     if let Err(e) = save(&thread) {
         running().lock().unwrap().remove(&thread.key);
         return Err(e);
     }
-    let first = match meeting {
-        Some(path) => meeting_prompt(path, question),
-        None => Ok(all_prompt(question)),
+    let first = match about.meeting() {
+        Some(path) => meeting_prompt(&grant.dir, path, question),
+        None => Ok(folder_prompt(&grant, question)),
     };
     let reply = thread.clone();
     let question = question.to_string();
     std::thread::spawn(move || {
-        let outcome = first.and_then(|first| answer(&bin, &thread, &question, first, &run));
-        finish(thread, outcome, &run);
+        let outcome = first.and_then(|first| answer(&bin, &grant, &thread, &question, first, &run));
+        finish(thread, outcome, &grant.dir, &run);
     });
     Ok(Thread { running: true, activity: Some("Thinking…".into()), ..reply })
 }
@@ -623,24 +744,28 @@ struct Outcome {
 
 /// Run the turn: resume the session when there is one, and start over with the recent
 /// turns if Claude no longer has it.
-fn answer(bin: &str, thread: &Thread, question: &str, first: String, run: &Running) -> Result<Outcome, String> {
-    let f = features(bin);
+fn answer(bin: &str, grant: &Grant, thread: &Thread, question: &str, first: String, run: &Running) -> Result<Outcome, String> {
+    let mut f = features(bin);
+    // Without folders, the command stays the one it was before them.
+    f.restricted &= !grant.is_open();
     if let Some(id) = &thread.session_id {
-        let out = run_claude(bin, &claude_args(f, Some(id)), question, &thread.key, run)?;
+        let out = run_claude(bin, grant, &claude_args(f, Some(id)), question, &thread.key, run)?;
         if !(out.stream.resume_failed && out.stream.text.is_empty()) || run.cancelled.load(Ordering::SeqCst) {
             return Ok(out);
         }
         tracing::info!("chat: session {id} not found; starting a new one");
     }
     let prompt = if thread.session_id.is_some() { replay_prompt(thread, first) } else { first };
-    run_claude(bin, &claude_args(f, None), &prompt, &thread.key, run)
+    run_claude(bin, grant, &claude_args(f, None), &prompt, &thread.key, run)
 }
 
-fn run_claude(bin: &str, args: &[String], prompt: &str, key: &str, run: &Running) -> Result<Outcome, String> {
+fn run_claude(bin: &str, grant: &Grant, args: &[String], prompt: &str, key: &str, run: &Running) -> Result<Outcome, String> {
+    grant.check_identity(bin)?;
     let mut command = Command::new(bin);
+    grant.apply(&mut command);
     command
         .args(args)
-        .current_dir(library::output_dir())
+        .current_dir(&grant.dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -676,7 +801,7 @@ fn run_claude(bin: &str, args: &[String], prompt: &str, key: &str, run: &Running
     watchdog(*run.pgid.lock().unwrap(), done.clone(), timed_out.clone());
     #[cfg(windows)]
     watchdog(run.job.lock().unwrap().clone(), done.clone(), timed_out.clone());
-    let stream = read_stream(child.stdout.take(), key, run);
+    let stream = read_stream(child.stdout.take(), &grant.dir, key, run);
     done.store(true, Ordering::SeqCst);
     let _ = child.wait();
     let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
@@ -716,10 +841,10 @@ fn watchdog(pgid: Option<i32>, done: Arc<AtomicBool>, timed_out: Arc<AtomicBool>
     });
 }
 
-fn read_stream(stdout: Option<std::process::ChildStdout>, key: &str, run: &Running) -> Stream {
+fn read_stream(stdout: Option<std::process::ChildStdout>, root: &Path, key: &str, run: &Running) -> Stream {
     let mut stream = Stream::default();
     let Some(stdout) = stdout else { return stream };
-    let titles = Titles::default();
+    let titles = Titles(root.to_path_buf(), OnceLock::new());
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         for update in stream.feed(&line) {
             match update {
@@ -750,16 +875,16 @@ fn tool_activity(name: &str, path: Option<&str>, titles: &Titles) -> String {
     }
 }
 
-/// Meeting titles by path, read once per turn when first needed.
-#[derive(Default)]
-struct Titles(OnceLock<HashMap<PathBuf, String>>);
+/// Meeting titles by path, read once per turn when first needed. The first field is the
+/// working directory of the turn.
+struct Titles(PathBuf, OnceLock<HashMap<PathBuf, String>>);
 
 impl Titles {
     fn title(&self, path: &str) -> Option<String> {
-        let map = self.0.get_or_init(|| {
+        let map = self.1.get_or_init(|| {
             library::list().into_iter().map(|m| (canonical(Path::new(&m.path)), m.title)).collect()
         });
-        map.get(&canonical(&resolve(path))).cloned()
+        map.get(&canonical(&resolve(&self.0, path))).cloned()
     }
 }
 
@@ -767,24 +892,24 @@ fn canonical(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn resolve(path: &str) -> PathBuf {
+fn resolve(root: &Path, path: &str) -> PathBuf {
     let p = Path::new(path);
     if p.is_absolute() {
         p.to_path_buf()
     } else {
-        library::output_dir().join(p)
+        root.join(p)
     }
 }
 
 /// Save the answer (or the error) and tell the UI the turn is over.
-fn finish(mut thread: Thread, outcome: Result<Outcome, String>, run: &Running) {
+fn finish(mut thread: Thread, outcome: Result<Outcome, String>, root: &Path, run: &Running) {
     let stopped = run.cancelled.load(Ordering::SeqCst);
     let message = match outcome {
         Ok(out) => {
             if let Some(id) = &out.stream.session_id {
                 thread.session_id = Some(id.clone());
             }
-            reply(out, stopped, thread.meeting.as_deref())
+            reply(out, stopped, root, thread.meeting.as_deref())
         }
         Err(e) => assistant_message(String::new(), vec![], Some(e), false),
     };
@@ -805,13 +930,13 @@ fn finish(mut thread: Thread, outcome: Result<Outcome, String>, run: &Running) {
     events::emit("chat-done", &thread);
 }
 
-fn reply(out: Outcome, stopped: bool, meeting: Option<&str>) -> Message {
+fn reply(out: Outcome, stopped: bool, root: &Path, meeting: Option<&str>) -> Message {
     let Outcome { stream, timed_out, stderr } = out;
     let text = match &stream.result {
         Some(Ok(answer)) => answer.clone(),
         _ => stream.text.clone(),
     };
-    let sources = sources(&stream.read_paths, &text, meeting);
+    let sources = sources(root, &stream.read_paths, &text, meeting);
     if stopped {
         return assistant_message(stream.text, sources, None, true);
     }
@@ -835,10 +960,10 @@ fn last_line(stderr: &str) -> String {
 
 /// The meetings an answer used: files Claude read, files the answer links to, and the
 /// meeting the chat is about. Only real meeting files in the folder count.
-fn sources(read_paths: &[String], answer: &str, meeting: Option<&str>) -> Vec<Source> {
+fn sources(root: &Path, read_paths: &[String], answer: &str, meeting: Option<&str>) -> Vec<Source> {
     let mut wanted: Vec<PathBuf> = meeting.map(PathBuf::from).into_iter().collect();
-    wanted.extend(read_paths.iter().map(|p| resolve(p)));
-    wanted.extend(cited_files(answer).iter().map(|p| resolve(p)));
+    wanted.extend(read_paths.iter().map(|p| resolve(root, p)));
+    wanted.extend(cited_files(answer).iter().map(|p| resolve(root, p)));
     let library: Vec<(PathBuf, library::MeetingSummary)> =
         library::list().into_iter().map(|m| (canonical(Path::new(&m.path)), m)).collect();
     let mut out: Vec<Source> = Vec::new();
@@ -928,9 +1053,33 @@ mod tests {
 
     #[test]
     fn keys_are_stable_and_distinct() {
-        assert_eq!(key_for(None), "all");
-        assert_eq!(key_for(Some("/a.md")), key_for(Some("/a.md")));
-        assert_ne!(key_for(Some("/a.md")), key_for(Some("/b.md")));
-        assert!(key_for(Some("/a.md")).starts_with("m-"));
+        assert_eq!(key_for(About::All), "all");
+        assert_eq!(key_for(About::Meeting("/a.md")), key_for(About::Meeting("/a.md")));
+        assert_ne!(key_for(About::Meeting("/a.md")), key_for(About::Meeting("/b.md")));
+        assert!(key_for(About::Meeting("/a.md")).starts_with("m-"));
+        assert_ne!(key_for(About::Folder("w")), key_for(About::Folder("p")));
+    }
+
+    #[test]
+    fn turns_from_another_folder_are_never_sent_again() {
+        let said = |text: &str| Message { role: Role::User, text: text.into(), sources: vec![], error: None, stopped: false, at: now() };
+        let mut thread = empty_thread(About::Meeting("/a.md"));
+        thread.messages = vec![said("private plan"), said("private answer"), said("new one"), said("new answer"), said("now")];
+        assert!(replay_prompt(&thread, "Q".into()).contains("private plan"));
+        thread.fresh_from = 2;
+        let prompt = replay_prompt(&thread, "Q".into());
+        assert!(!prompt.contains("private") && prompt.contains("new answer"), "{prompt}");
+        thread.fresh_from = 4;
+        assert_eq!(replay_prompt(&thread, "Q".into()), "Q", "the first question in the new folder");
+        // A saved file from before folders has neither field.
+        let old: Thread = serde_json::from_str(r#"{"key":"all","meeting":null,"session_id":"s","messages":[]}"#).unwrap();
+        assert_eq!((old.scope.as_str(), old.fresh_from), ("", 0));
+    }
+
+    #[test]
+    fn a_file_outside_the_folder_is_named_without_its_place() {
+        let root = Path::new("/m/Work");
+        assert_eq!(relative(root, "/m/Work/a.md"), "a.md");
+        assert_eq!(relative(root, "/m/Personal/b.md"), "b.md");
     }
 }
