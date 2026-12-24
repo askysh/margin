@@ -41,6 +41,7 @@ chrono-tz = "0.10"
 # The Keychain and the Credential Manager (calendar/secrets.rs). `keyring` 4 tells an app to
 # use this crate with the store of each system.
 keyring-core = "1"
+getrandom = "0.4"
 hound = "3.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

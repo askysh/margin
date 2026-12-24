@@ -1,7 +1,7 @@
 //! System notifications: "meeting ready", "processing failed", "a call app is active" and
 //! "a calendar event starts". They are shown only when the window isn't in front, since the
-//! window already shows the same news. A click opens the meeting. The call notification
-//! offers Record call, and the calendar notification offers Start notes.
+//! window already shows the same news. A click opens the meeting. The call notification and
+//! the calendar notification offer Record call.
 //! Backend modules send them as `events::NOTIFY`, so the QA bridge can see them without
 //! showing anything.
 
@@ -16,7 +16,8 @@ use tauri_plugin_notification::{Action, ActionPerformed, ActionType, Notificatio
 const CALL_ACTIONS: &str = "margin-call";
 const RECORD: &str = "record";
 const CALENDAR_ACTIONS: &str = "margin-calendar";
-const START_NOTES: &str = "start-notes";
+/// What this computer can record (D61).
+const RECORD_LABEL: &str = if crate::recorder::CAN_RECORD_CALLS { "Record call" } else { "Record" };
 
 static NEXT_ID: AtomicI32 = AtomicI32::new(1);
 static SHOWN: Mutex<Option<HashMap<i32, Notice>>> = Mutex::new(None);
@@ -28,7 +29,7 @@ pub fn init(app: &AppHandle) {
             .actions(vec![Action::builder(RECORD, "Record call").foreground(true).build()])
             .build(),
         ActionType::builder(CALENDAR_ACTIONS)
-            .actions(vec![Action::builder(START_NOTES, "Start notes").foreground(true).build()])
+            .actions(vec![Action::builder(RECORD, RECORD_LABEL).foreground(true).build()])
             .build(),
     ]);
     let handle = app.clone();
@@ -61,7 +62,7 @@ fn clicked(app: &AppHandle, performed: &ActionPerformed) {
         .and_then(|n| SHOWN.lock().unwrap().as_mut()?.remove(&n.id()));
     match notice {
         Some(Notice { call_app: Some(_), .. }) if performed.action_id() == RECORD => tray::start_outside(app, Kind::Call),
-        Some(Notice { calendar: Some(offer), .. }) if performed.action_id() == START_NOTES => {
+        Some(Notice { calendar: Some(offer), .. }) if performed.action_id() == RECORD => {
             tray::start_outside_with(app, move || crate::calendar_watch::start_notes(&offer).map(drop));
         }
         Some(Notice { meeting: Some(path), .. }) => {

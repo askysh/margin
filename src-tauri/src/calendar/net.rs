@@ -242,4 +242,4 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 
 #[cfg(test)]
 #[path = "net_tests.rs"]
-mod tests;
+pub mod tests;

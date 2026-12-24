@@ -5,10 +5,12 @@
 //! before the summary starts (`processing::finish`).
 //!
 //! - The user chose a folder while core still worked: `drafts/<job>.folder` holds it.
-//! - Else the rules decide, from the invited addresses of the meeting's calendar event. The
-//!   job names that event (D105). Its record has names and no addresses, so the addresses
-//!   come from the calendar, for that one event.
+//! - Else the calendar event decides, by its calendar and by the invited addresses
+//!   (calendar/merge.rs, D118). `drafts/<job>.event` holds what the calendars said at Start.
+//! - A meeting with no such file, from an older version or for "Sort them now", gets the rules
+//!   below, with the addresses that the calendars give now.
 
+use crate::calendar::merge::Seen;
 use crate::folders::{self, Place, Store};
 use crate::moves::{self, Report, Target};
 use crate::{events, library, paths, processing};
@@ -31,6 +33,29 @@ pub fn take(job_id: &str) -> Option<Place> {
     Some(Place::from_id(id.trim()))
 }
 
+fn event_file(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.event"))
+}
+
+/// Keep what the calendars said when this recording started, until it has its folder.
+pub fn remember(job_id: &str, seen: &Seen) {
+    if !crate::calendar::sources::load().on {
+        return;
+    }
+    let saved = serde_json::to_vec(seen).map_err(|e| e.to_string()).and_then(|json| crate::fsutil::write_atomic(&event_file(job_id), &json, Some(0o600)).map_err(|e| e.to_string()));
+    if let Err(error) = saved {
+        tracing::warn!(%error, "could not keep the calendar event; the meeting stays in Not sorted");
+    }
+}
+
+/// Read and remove it.
+fn seen(job_id: &str) -> Option<Seen> {
+    let bytes = std::fs::read(event_file(job_id)).ok()?;
+    let _ = std::fs::remove_file(event_file(job_id));
+    // A file that is broken is a doubt, and an empty `Seen` gives no folder.
+    Some(serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
 /// The meetings that wait for their folder, as (meeting file, place).
 pub fn waiting() -> Vec<(PathBuf, Place)> {
     let Ok(entries) = std::fs::read_dir(paths::drafts_dir()) else { return vec![] };
@@ -49,13 +74,18 @@ pub fn waiting() -> Vec<(PathBuf, Place)> {
 /// old job that the watcher only sees again: a rule must not move that meeting.
 pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
     let chosen = take(job_id);
+    let seen = seen(job_id);
     let store = folders::load();
     if !store.started {
         return out.to_path_buf();
     }
     let place = chosen.or_else(|| {
         let unsorted = store.place_of(&library::output_dir(), out) == Place::NotSorted;
-        (fresh && unsorted).then(|| by_rules(&store, out, job_event_start(job_id))).flatten().map(Place::Folder)
+        let by_calendar = || match &seen {
+            Some(seen) => seen.folder(&crate::calendar::sources::load(), &store),
+            None => by_rules(&store, out, job_event_start(job_id)),
+        };
+        (fresh && unsorted).then(by_calendar).flatten().map(Place::Folder)
     });
     let Some(place) = place else { return out.to_path_buf() };
     match moves::move_meetings(&[out.display().to_string()], &Target::To(place)) {
@@ -70,8 +100,8 @@ pub fn place(job_id: &str, out: &Path, fresh: bool) -> PathBuf {
 
 // ---------------------------------------------------------------- rules
 
-/// An event of the calendar near the start of a meeting (calendar_people.rs).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+/// An event of the calendars near the start of a meeting.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub title: String,
     /// Seconds since 1970.
@@ -146,11 +176,19 @@ fn by_rules(store: &Store, path: &Path, event_start: Option<f64>) -> Option<Stri
         return None;
     }
     let invite = Invite { event_start, ..invite_of(&std::fs::read_to_string(path).ok()?) };
-    let events = match (&invite.event, invite.start) {
-        (Some(_), Some(start)) => crate::calendar_people::events_near(start),
+    let sources = crate::calendar::sources::load();
+    let near = match (&invite.event, invite.start) {
+        (Some(_), Some(start)) => crate::calendar::events_near(start as i64),
         _ => vec![],
     };
-    decide(store, &invite, &events)
+    let events: Vec<Event> = near.iter().map(|e| Event { title: e.title.clone(), start: e.start as f64, end: e.end as f64, emails: e.emails() }).collect();
+    let id = decide(store, &invite, &events)?;
+    // A calendar that says something else wins. When a calendar can say something and the event
+    // is not there any more, nobody knows what it would say.
+    let title = invite.event.as_deref().map(str::trim);
+    let mut same = near.iter().filter(|e| Some(e.title.trim()) == title).peekable();
+    let unknown = title.is_some() && same.peek().is_none() && sources.any_choice();
+    (!unknown && same.all(|e| crate::calendar::merge::folder_of(e, &sources, store).as_deref() == Some(id.as_str()))).then_some(id)
 }
 
 /// The meetings in Not sorted that the rules send to this folder. Meetings that are in a

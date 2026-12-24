@@ -1,0 +1,345 @@
+//! Keeps the events of the calendar links up to date (D118).
+//!
+//! One thread asks each provider every 5 minutes, after the computer wakes, and when Settings
+//! opens. After an error it waits longer. While the switch is off it asks nobody.
+//!
+//! The events of the next 7 days are in `state/calendars/<source>.json`, so an offer works with
+//! no network. The file says when the provider answered last, and what is wrong since.
+
+use super::ics::{self, Zone};
+use super::net::{self, Ask, Wire};
+use super::secrets::{self, Secret};
+use super::sources::{self, Kind, Source};
+use super::{CalendarId, Event};
+use crate::events as app_events;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+const DAY: i64 = 24 * 60 * 60;
+/// How often Margin asks a provider.
+const EVERY: i64 = 5 * 60;
+/// The longest wait after errors.
+const LONGEST: i64 = 60 * 60;
+/// How often the thread looks at the clock. A longer gap means that the computer slept.
+const TICK: Duration = Duration::from_secs(30);
+
+/// What is wrong with a source. The words for it are in `text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Problem {
+    /// No network, or the provider does not answer.
+    Offline,
+    /// The provider asks for fewer requests.
+    Busy,
+    /// The provider does not know this link any more.
+    Gone,
+    /// The answer is not a calendar, for example a page that asks to sign in.
+    NotACalendar,
+    Address,
+    TooLarge,
+    /// The Keychain or the Credential Manager does not give the link.
+    Locked,
+}
+
+impl Problem {
+    /// The provider said something final. A new try gives the same answer.
+    fn ended(self) -> bool {
+        matches!(self, Problem::Gone | Problem::NotACalendar | Problem::Address | Problem::TooLarge)
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Problem::Offline | Problem::Busy => "Margin cannot reach this calendar now. It tries again soon.",
+            Problem::Gone | Problem::NotACalendar => "This link no longer works. Copy it again from your calendar.",
+            Problem::Address => "This link leads to an address that Margin does not open. Copy it again from your calendar.",
+            Problem::TooLarge => "This calendar is too large for Margin.",
+            Problem::Locked if cfg!(windows) => "Margin cannot read this link from the Credential Manager. Paste it again.",
+            Problem::Locked => "Margin cannot read this link from the Keychain. Paste it again.",
+        }
+    }
+}
+
+/// What Margin keeps about one source on the disk.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cache {
+    /// The last good answer, in seconds since 1970.
+    pub updated: Option<i64>,
+    pub problem: Option<Problem>,
+    /// Errors since the last good answer.
+    failures: u32,
+    /// The notification about this problem went out.
+    told: bool,
+    /// The first day of `events`. On another day the file is read again.
+    first_day: i64,
+    etag: Option<String>,
+    modified: Option<String>,
+    digest: String,
+    pub events: Vec<Event>,
+}
+
+/// Yesterday, today and the next 7 days. Yesterday, because a meeting that ran past midnight
+/// still needs its event.
+fn days(now: i64) -> Range<i64> {
+    let first = now - now.rem_euclid(DAY) - DAY;
+    first..first + 9 * DAY
+}
+
+// ---------------------------------------------------------------- the files
+
+fn dir() -> PathBuf {
+    crate::paths::state_dir().join("calendars")
+}
+
+fn file(id: &str) -> PathBuf {
+    dir().join(format!("{id}.json"))
+}
+
+/// Held for each change of a file, so that an answer that comes late cannot bring back the
+/// events of a source that the person removed.
+fn files() -> MutexGuard<'static, ()> {
+    static FILES: Mutex<()> = Mutex::new(());
+    FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn cache(id: &str) -> Cache {
+    std::fs::read(file(id)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Save, when the source is still there and the switch is still on.
+fn store(id: &str, cache: &Cache) {
+    let _one = files();
+    let now = sources::load();
+    if now.on && now.get(id).is_some() {
+        write(id, cache);
+    }
+}
+
+fn write(id: &str, cache: &Cache) {
+    let written = std::fs::create_dir_all(dir()).map_err(|e| e.to_string()).and_then(|()| {
+        let json = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic(&file(id), &json, Some(0o600)).map_err(|e| e.to_string())
+    });
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not save the events of a calendar");
+    }
+}
+
+/// Delete the events of a source. Call it after the source is gone from the settings.
+pub fn forget(id: &str) {
+    let _one = files();
+    let _ = std::fs::remove_file(file(id));
+    due().remove(id);
+}
+
+/// Delete the events of all sources: the switch went off, or a Reset.
+pub fn forget_all() {
+    let _one = files();
+    let _ = std::fs::remove_dir_all(dir());
+    due().clear();
+}
+
+/// The events of the sources that Margin asks over the network.
+pub fn stored_events(sources: &sources::Sources) -> Vec<Event> {
+    let asked = sources.sources.iter().filter(|s| s.kind != Kind::System);
+    asked.flat_map(|s| cache(&s.id).events).collect()
+}
+
+// ---------------------------------------------------------------- one question
+
+/// A good answer.
+#[derive(Debug, PartialEq)]
+pub struct Fresh {
+    pub cache: Cache,
+    /// The name of the calendar. None when nothing changed.
+    pub name: Option<String>,
+}
+
+/// Why there is none, and how many seconds the provider asks to wait.
+type Failed = (Problem, Option<u64>);
+
+/// Ask for the file behind a link. `old` is what Margin has from the last time.
+pub fn ask_link(wire: Wire, id: &str, link: &Secret, old: &Cache, now: i64) -> Result<Fresh, Failed> {
+    let days = days(now);
+    let same_day = old.first_day == days.start && old.updated.is_some();
+    // On a new day Margin needs the whole file, because the 7 days moved.
+    let ask = Ask { etag: old.etag.as_deref().filter(|_| same_day), modified: old.modified.as_deref().filter(|_| same_day), ..Ask::default() };
+    let reply = wire.send(link.expose(), &ask, net::FEED).map_err(|t| {
+        let problem = match t {
+            net::Trouble::Offline => Problem::Offline,
+            net::Trouble::Address => Problem::Address,
+            net::Trouble::Redirects => Problem::Gone,
+            net::Trouble::TooLarge => Problem::TooLarge,
+        };
+        (problem, None)
+    })?;
+    match reply.status {
+        200 => {}
+        304 if same_day => return Ok(Fresh { cache: Cache { updated: Some(now), problem: None, failures: 0, told: false, ..old.clone() }, name: None }),
+        429 | 500..=599 => return Err((Problem::Busy, reply.retry_after)),
+        _ => return Err((Problem::Gone, None)),
+    }
+    let digest = minutes_core::policy_fs::content_sha256_hex(&reply.body);
+    let known = Cache {
+        updated: Some(now),
+        first_day: days.start,
+        etag: reply.etag.filter(|t| !shows_link(t, link)),
+        modified: reply.modified,
+        digest: digest.clone(),
+        ..Cache::default()
+    };
+    if same_day && digest == old.digest {
+        return Ok(Fresh { cache: Cache { events: old.events.clone(), ..known }, name: None });
+    }
+    let feed = ics::read(&reply.body, days, owner_of(link).as_deref(), &Zone::System).map_err(|_| (Problem::NotACalendar, None))?;
+    if feed.broken > 0 {
+        tracing::info!(broken = feed.broken, "some events of a calendar could not be read");
+    }
+    let calendar = CalendarId { source: id.into(), calendar: LINK_CALENDAR.into() };
+    let events = feed.events.into_iter().map(|e| without_link(Event { calendars: vec![calendar.clone()], ..e }, link)).collect();
+    let name = Some(feed.name.filter(|n| !shows_link(n, link)).unwrap_or_default());
+    Ok(Fresh { cache: Cache { events, ..known }, name })
+}
+
+/// The id of the one calendar that a link has.
+pub const LINK_CALENDAR: &str = "0";
+
+/// Google puts the address of the owner in the link: `/calendar/ical/maya%40example.com/…`.
+fn owner_of(link: &Secret) -> Option<String> {
+    let url = tauri::Url::parse(link.expose()).ok()?;
+    let part = url.path_segments()?.find(|p| p.contains("%40") || p.contains('@'))?.replace("%40", "@").to_lowercase();
+    (!part.ends_with("calendar.google.com")).then_some(part)
+}
+
+/// True when a text holds the secret part of the link. A feed can name its own address.
+fn shows_link(text: &str, link: &Secret) -> bool {
+    let Ok(url) = tauri::Url::parse(link.expose()) else { return true };
+    let parts = url.path_segments().into_iter().flatten().chain(url.query().into_iter().flat_map(|q| q.split(['&', '='])));
+    parts.filter(|p| p.len() >= 12 && !p.contains("%40")).any(|p| text.contains(p))
+}
+
+fn without_link(mut e: Event, link: &Secret) -> Event {
+    let hide = |text: &mut String| {
+        if shows_link(text, link) {
+            text.clear();
+        }
+    };
+    hide(&mut e.uid);
+    hide(&mut e.title);
+    e.people.iter_mut().for_each(|p| hide(&mut p.name));
+    e.url = e.url.filter(|u| !shows_link(u, link));
+    e
+}
+
+// ---------------------------------------------------------------- the clock
+
+/// When each source is asked next, in seconds since 1970.
+fn due() -> MutexGuard<'static, HashMap<String, i64>> {
+    static DUE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    DUE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 5 minutes after a good answer. After an error 10, 20, 40 and then 60 minutes.
+fn wait_after(failures: u32, asked_to_wait: Option<u64>) -> i64 {
+    let own = if failures == 0 { EVERY } else { (EVERY << failures.min(6)).min(LONGEST) };
+    own.max(asked_to_wait.unwrap_or(0).min(DAY as u64) as i64)
+}
+
+/// The sources to ask now. `all` is after a wake, and when Settings opens.
+fn to_ask<'a>(sources: &'a sources::Sources, due: &HashMap<String, i64>, now: i64, all: bool) -> Vec<&'a Source> {
+    if !sources.on {
+        return vec![];
+    }
+    // A time far ahead comes from a clock that was wrong.
+    let is_due = |id: &str| due.get(id).is_none_or(|at| *at <= now || *at > now + DAY);
+    sources.sources.iter().filter(|s| s.on && s.kind != Kind::System && (all || is_due(&s.id))).collect()
+}
+
+static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Ask every provider now, on the thread of this module.
+pub fn soon() {
+    *WAKE.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    WAKE.1.notify_all();
+}
+
+pub fn spawn() {
+    let run = || {
+        let mut last = now();
+        loop {
+            let asked = {
+                let guard = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+                let (mut guard, _) = WAKE.1.wait_timeout_while(guard, TICK, |asked| !*asked).unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *guard)
+            };
+            let slept = now() - last > 3 * TICK.as_secs() as i64;
+            for source in to_ask(&sources::load(), &due().clone(), now(), asked || slept) {
+                ask(Wire::of_the_app(), source, now());
+            }
+            last = now();
+        }
+    };
+    std::thread::Builder::new().name("margin-calendar-refresh".into()).spawn(run).expect("spawn calendar refresh");
+}
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Ask one source, keep the answer, and say what changed.
+fn ask(wire: Wire, source: &Source, at: i64) {
+    let old = cache(&source.id);
+    let answer = match source.kind {
+        Kind::System => return,
+        Kind::Link => match secrets::load(&source.id) {
+            Ok(link) => ask_link(wire, &source.id, &link, &old, at),
+            Err(_) => Err((Problem::Locked, None)),
+        },
+    };
+    let (new, wait, news) = settle(old.clone(), answer);
+    due().insert(source.id.clone(), at + wait);
+    if let Some(problem) = new.problem {
+        tracing::info!(source = %source.id, ?problem, failures = new.failures, "a calendar did not answer");
+    }
+    store(&source.id, &new);
+    if news {
+        app_events::notify(app_events::Notice {
+            title: "A calendar link stopped working".into(),
+            body: format!("Margin gets no new meetings from “{}”. Look at Calendar in Settings.", source.label),
+            meeting: None,
+            call_app: None,
+            job: None,
+            calendar: None,
+        });
+    }
+    super::changed();
+}
+
+/// What to keep after an answer, how long to wait, and whether to tell the person. The person
+/// hears about a link that ended once, after the second try: one wrong answer is no news.
+fn settle(old: Cache, answer: Result<Fresh, Failed>) -> (Cache, i64, bool) {
+    match answer {
+        Ok(fresh) => (fresh.cache, wait_after(0, None), false),
+        Err((problem, asked)) => {
+            let failures = old.failures + 1;
+            let news = problem.ended() && failures >= 2 && !old.told;
+            // The events stay. They are still right for some days.
+            let cache = Cache { problem: Some(problem), failures, told: old.told || news, ..old };
+            (cache, wait_after(failures, asked), news)
+        }
+    }
+}
+
+/// Keep the first answer of a link that the person just added.
+pub fn keep(id: &str, cache: &Cache) {
+    store(id, cache);
+    due().insert(id.into(), now() + EVERY);
+}
+
+#[cfg(test)]
+#[path = "refresh_tests.rs"]
+mod tests;

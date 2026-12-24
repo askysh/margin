@@ -5,10 +5,16 @@
 //! record, the title and the folder do not know where an event comes from.
 
 pub mod ics;
+pub mod merge;
 pub mod net;
+pub mod refresh;
 pub mod secrets;
+pub mod settings;
+pub mod sources;
+pub mod system;
 
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 /// One meeting in one or more calendars. Times are seconds since 1970.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -38,11 +44,77 @@ pub struct Person {
     pub email: String,
 }
 
+impl Event {
+    /// Every address of the event, for the folder rules.
+    pub fn emails(&self) -> Vec<String> {
+        self.people.iter().map(|p| &p.email).chain(&self.organizer).filter(|e| e.contains('@')).cloned().collect()
+    }
+
+    /// The names of the invited people. A person with no name shows with the address, as in the
+    /// calendar of the Mac.
+    pub fn names(&self) -> Vec<String> {
+        self.people.iter().map(|p| if p.name.is_empty() { p.email.clone() } else { p.name.clone() }).collect()
+    }
+
+    /// Core's form of a time: local, to the minute.
+    pub fn local_start(&self) -> String {
+        chrono::DateTime::from_timestamp(self.start, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+    }
+}
+
 /// One calendar of one source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CalendarId {
     pub source: String,
     pub calendar: String,
+}
+
+/// The meetings that touch these times, in every calendar that is on, each once. It asks no
+/// provider: the links are on the disk, and the helper reads the calendars of the Mac.
+pub fn events(times: Range<i64>) -> Vec<Event> {
+    let sources = sources::load();
+    if !sources.on {
+        return vec![];
+    }
+    let mut all = refresh::stored_events(&sources);
+    if sources.system_on() {
+        // Twice, because a helper that ran longer than its time gives nothing (D105).
+        let answer = system::events(&times).or_else(|t| if t == system::Trouble::Failed { system::events(&times) } else { Err(t) });
+        all.extend(answer.unwrap_or_default());
+    }
+    all.retain(|e| e.end > times.start && e.start < times.end);
+    for e in &mut all {
+        e.calendars.retain(|c| sources.shows(c));
+    }
+    all.retain(|e| !e.calendars.is_empty());
+    merge::merge(all)
+}
+
+/// The meetings within 2 hours of a time, as core looks for them.
+pub fn events_near(at: i64) -> Vec<Event> {
+    events(at - 2 * 60 * 60..at + 2 * 60 * 60)
+}
+
+/// At launch. The first start after D118 takes the old switch over. From then on core reads no
+/// calendar itself: Margin gives each job its event.
+pub fn start() {
+    if let Err(error) = sources::edit(|_| Ok(())).and_then(|()| settings::tell_core(&sources::load())) {
+        tracing::warn!(%error, "could not take over the calendar settings");
+    }
+    refresh::spawn();
+}
+
+/// Tell the window that the calendars changed.
+pub fn changed() {
+    crate::events::emit("calendars", settings::view());
+}
+
+/// A number that nobody can guess.
+pub fn random() -> u64 {
+    getrandom::u64().unwrap_or_else(|_| {
+        use std::hash::{BuildHasher, Hasher};
+        std::collections::hash_map::RandomState::new().build_hasher().finish()
+    })
 }
 
 /// One line of text from outside: no control characters, no double spaces, and not too long.

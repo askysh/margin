@@ -107,6 +107,9 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     // a crash in a Reset opens nothing (D107).
     crate::folders::reset(!opts.delete_meetings);
 
+    // The calendar links in the Keychain, the events and the settings of the calendars (D118).
+    crate::calendar::settings::reset();
+
     // State: everything under state/, except models unless asked.
     let state = paths::state_dir();
     if let Ok(entries) = std::fs::read_dir(&state) {

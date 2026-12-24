@@ -87,7 +87,12 @@ struct Active {
     machine_at_start: crate::jobfacts::Machine,
     /// The problem with the audio now, from the ticker's check of the files.
     capture_alert: Option<String>,
+    /// The calendars as they were at Start (D118).
+    calendar: Arc<crate::calendar_lookup::Lookup>,
 }
+
+/// Windows cannot record the other people on a call yet (D61).
+pub const CAN_RECORD_CALLS: bool = cfg!(target_os = "macos");
 
 #[derive(Default)]
 pub struct Recorder {
@@ -208,7 +213,8 @@ impl Recorder {
         }
     }
 
-    pub fn start(&self, kind: Kind, title: Option<String>) -> Result<RecorderView, String> {
+    /// `offer` is the calendar event whose offer the person clicked.
+    pub fn start(&self, kind: Kind, title: Option<String>, offer: Option<crate::calendar::Event>) -> Result<RecorderView, String> {
         if self.is_recording() {
             return Err("Already recording.".into());
         }
@@ -315,7 +321,12 @@ impl Recorder {
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         let machine_at_start = crate::jobfacts::Machine::now();
         let title = title.filter(|t| !t.trim().is_empty());
-        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone(), started_at);
+        // The calendars are read once, now and beside the recording: a calendar of the Mac can
+        // take some seconds.
+        let calendar = Arc::new(crate::calendar_lookup::Lookup::new(started_at, offer));
+        let reader = calendar.clone();
+        let _ = std::thread::Builder::new().name("margin-calendar-lookup".into()).spawn(move || reader.read().len());
+        let rolling = crate::rolling::start(kind == Kind::Call, &wav, title.clone(), started_at, calendar.clone());
         let apple = apple_locale.and_then(|locale| {
             let sources = match (kind, capture::stem_paths_for(&wav)) {
                 (Kind::Call, Some(stems)) => vec![(stems.voice, Some("you")), (stems.system, Some("them"))],
@@ -338,6 +349,7 @@ impl Recorder {
             apple,
             machine_at_start,
             capture_alert: None,
+            calendar,
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
@@ -395,16 +407,16 @@ impl Recorder {
         // The fixed title counts only when pieces went to the job. A piece that finished
         // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
         let fixed_title = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.hints_title.clone());
-        // The event that the hints of the pieces came from. Without pieces, core looks it up.
+        // The event that the hints of the pieces came from.
         let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start, calendar) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line));
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.calendar.clone())
         };
 
         let result = (|| {
@@ -424,6 +436,10 @@ impl Recorder {
             let JobTitles { queued, typed } = titles;
             // Measured before the queue moves the audio. The facts keep seconds, never paths.
             let audio_secs = crate::jobfacts::audio_secs(&wav, kind == Kind::Call);
+            // With no pieces, the title at Stop chooses the event. The job always gets one, so
+            // core reads no calendar itself (D118).
+            let event = event.unwrap_or_else(|| calendar.job_event(queued.as_deref()));
+            let seen = calendar.seen(&event);
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
                 queued,
@@ -433,7 +449,7 @@ impl Recorder {
                 Some(started_at),
                 Some(finished_at),
                 None,
-                event,
+                Some(event),
                 crate::extras::summary_template_slug(),
                 None,
                 None,
@@ -477,6 +493,7 @@ impl Recorder {
                 model: Some(cfg.transcription.model.clone()),
                 engine: Some(cfg.transcription.engine.clone()),
             }));
+            crate::placement::remember(&job.id, &seen);
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
             let _ = pid::set_processing_status(
