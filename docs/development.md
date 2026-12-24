@@ -142,6 +142,20 @@ node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/model
 - The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
   the options.
 
+### Add a recording
+
+`scripts/e2e/add-recording.mjs` checks the added recordings, the Notes and the phone folder
+(D108), in a sandbox of its own:
+
+```bash
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --seed-models $F/models [--m4a x.m4a]
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --no-processing
+```
+
+`--no-processing` leaves the jobs in the queue. Use it on a Windows PC that has a real
+`.minutes` folder. It does not transcribe, so it does not open `voices.db`.
+`margin --dev audio <file>` says what Margin finds in a file, and adds nothing.
+
 ### README screenshots
 
 `scripts/e2e/screenshots.mjs` makes the images in `docs/images/`. It uses the same sandbox

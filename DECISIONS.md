@@ -1916,3 +1916,94 @@ decision says what differs from the pull request.
   file is not written when nothing changes.
 - Cost: a real first line that starts like a lead-in and names a summary is removed. A last
   line in an open code fence is never removed.
+
+## Recordings from outside Margin
+
+### D108. Add a recording, Notes, and a folder for phone recordings
+- New fact: Margin cannot open an audio file. The owner wants to record on an iPhone or an
+  Android phone and have the recording in Margin, before there is a phone app. minutes-core
+  can process a file, and its `watch.rs` watches a folder.
+
+**Add a recording**
+- Pick: drop files on the window, or choose *Add a recording* on Home, in the menu of the
+  Record button, in the menu bar (the notification area on Windows) and in the File menu
+  (⌘O). `added.rs` copies each file and queues a normal job, so progress, failure, retry and
+  the meeting file are the ones that exist.
+- The original is opened for reading only. Core has `enqueue_preserved_capture_job`, which
+  makes a hard link where it can. A link is the same file: core then sets its mode, and a
+  later change through one name changes both. So Margin makes a real copy.
+- What decodes without ffmpeg, which a clean computer does not have. Measured on 2026-12-24
+  with core's own decoder in the debug build, on a Windows 11 PC with no ffmpeg, from 35 s
+  of made speech:
+
+  | Works | Does not work |
+  |---|---|
+  | m4a with AAC-LC (header at the end, at the start, and in parts), mp3, raw AAC, WAV | Opus (`.opus`, `.ogg`: the voice notes of messaging apps), Apple Lossless in m4a |
+
+  The decoder is Rust code (Symphonia) in core, and it is the same on macOS. That is from the
+  source and not measured on a Mac. The ADPCM and mu-law kinds of WAV do not work, also with
+  ffmpeg, because core reads every WAV itself.
+- `audiofile.rs` reads the header before the copy. A file that cannot work gets a sentence
+  with the reason and a way out, not a failed job some minutes later. Options for Opus were
+  to ship ffmpeg (large, and it has its own license terms), to add an Opus library, and to
+  say it. Pick: say it. It is the first thing to improve, because voice notes are common.
+- The copy is stored as `.m4a`, `.mp3`, `.wav` or `.ogg`, by its content. Core's retention
+  names these types. Raw AAC is stored as `.m4a`, and players read it by its content.
+- The date: the metadata of the file (`mvhd` in m4a, `bext` in WAV), then a date in the file
+  name, then the time of the file. The name comes before the time of the file, because a
+  download or a sync can change that time. With a day and no time in the name, the date is
+  noon of that day.
+- The title: the file name when it has a word that no recorder writes. "New Recording 12"
+  and "PTT-20261224-WA0003" have none, so the content gives the title, as in D59. The
+  words are a list. A recorder in a language that is not in the list gives its name as the
+  title. An iPhone names a memo after a street, which looks like a title too.
+- The same recording again: `state/added/added.json` has the SHA-256 of each copy. Margin
+  says so and opens the first one. When the user deleted that meeting, it is added again.
+  `sha2` is a new direct dependency. It was in the lock already, for minutes-core. The
+  standard library has no hash that is safe to keep in a file.
+- Quit in the middle: the entry in that file comes before the job. At launch, `recover`
+  finishes an add that has its complete copy, and forgets the others.
+- Limits: over 4 hours is refused, because core refuses it. Over 2 hours has no speaker
+  separation, which is core's limit too.
+- *Keep audio*: core deletes WAV and MOV only, and counts from the date of the recording.
+  `keepaudio.rs` adds the other types, and counts from the later of that date and the day
+  that the file came to Margin. Without it, a recording of last month would lose its audio
+  when its transcript is ready.
+
+**Notes**
+- Pick: an added recording under 3 minutes becomes core's memo type, and the app calls it a
+  Note. It has no speaker separation. The page shows the words with no times and no
+  speakers, and the action items. The summary is closed. The list says "Note".
+- Why the length decides and not the number of voices: only speaker separation counts
+  voices. It is the step that finds people who are not there, and a memo is where that
+  hurts. Core's watcher has the same rule, with 2 minutes. Two people in a talk of 2 minutes
+  become a Note by mistake.
+- So *More → Turn into a meeting* runs the same job again as a meeting. Core writes the same
+  file. The title, the notes and the properties that core does not know come back from
+  drafts. The summary and the action items are made again.
+- A recording that Margin makes itself is a meeting, also when it is short. Not changed.
+- The file format is core's. A Note is in the `memos` folder, where core puts a memo.
+
+**Phone recordings**
+- Pick: Settings → *Phone recordings*, off by default. The user chooses a folder. Margin
+  looks at it every 10 seconds while it runs and is not recording. It adds a file when two
+  looks find the same size and time.
+- Options: core's watcher, or a small one in Margin. Core's moves each file to `processed/`
+  or `failed/`, and in a cloud folder it moves on the phone too. It runs the pipeline next
+  to the job queue, with no progress and no retry. It cannot be stopped. It adds the files
+  that were there before. Pick: `inbox.rs`, which only reads. Core did not change.
+- Files from before the switch: nothing turns on until the user answers a question that has
+  their number. The backend asks, so no page can skip it.
+- Once only: by size and time first, which needs no reading, then by content. A meeting that
+  the user deleted does not come back from the folder.
+- A file that is only in the cloud: reading it makes the service download it. Margin reads
+  only the files that it will add. When that fails, it tries again after 5 minutes.
+- A folder inside the meetings folder is refused, because Margin would add its own audio.
+- Setup text: the iPhone steps are from Apple's guide ("Export a Voice Memos recording to
+  Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to
+  Google Drive"), both read on 2026-12-24. No official page shows *Share → Drive* on Android,
+  so the text says only that many recorders can do it.
+- Not tested: a real phone, a real cloud folder with files that are not downloaded, the drop
+  in the real window, and macOS. The processing itself was not run on the PC where this was
+  written, because that PC has real voices (docs/development.md).
+  `scripts/e2e/add-recording.mjs` runs all of it on a computer that has none.
