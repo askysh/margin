@@ -39,6 +39,7 @@ mod notepad;
 #[path = "notepad_plain.rs"]
 mod notepad;
 mod notify;
+mod opusfile;
 mod paths;
 mod permissions;
 mod piece_cut;
