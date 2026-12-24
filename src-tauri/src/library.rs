@@ -795,6 +795,19 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Mark the meeting `sensitivity: restricted`, so that Claude never gets it (D113).
+pub fn set_restricted(path: &Path) -> Result<(), String> {
+    ensure_inside_output(path)?;
+    crate::fsutil::with_file_lock(path, || {
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
+        if is_restricted(&content) {
+            return Ok(());
+        }
+        let updated = crate::frontmatter::edit(&content, |fm| fm.sensitivity = Some(minutes_core::markdown::Sensitivity::Restricted))?;
+        write_if_changed(path, &content, &updated)
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchHit {
     pub path: String,

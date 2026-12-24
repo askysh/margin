@@ -8,7 +8,7 @@
 //! and a second click finds the first job.
 
 use crate::added::{self, First};
-use crate::{library, processing};
+use crate::{folders, library, moves, paths, placement, processing};
 use minutes_core::jobs::{self, JobState};
 use minutes_core::pid::CaptureMode;
 use std::path::{Path, PathBuf};
@@ -38,11 +38,51 @@ pub fn note_of(meeting: &Path) -> Option<First> {
     added::first(job.id.strip_prefix(PREFIX)?).filter(|note| note.path.is_some())
 }
 
+/// The meeting from this Note goes where the Note is, also when the Note moves while the job
+/// waits. The caller holds the gate.
+pub fn note_moved(note_job: &str, to: &Path) {
+    let id = format!("{PREFIX}{note_job}");
+    if placement::is_waiting(&id) {
+        if let Err(error) = placement::wait(&id, &folders::load().real_place(&library::output_dir(), to)) {
+            tracing::warn!(%error, "the meeting from a note goes to the old folder of the note");
+        }
+    }
+}
+
+/// The Note is marked `sensitivity: restricted`, and core cannot give the mark to the meeting
+/// that it makes. This file holds the mark until the meeting has it.
+fn mark_path(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.restricted"))
+}
+
+/// The meetings that wait for their mark. Claude gets none of them (wall.rs).
+pub fn waiting_for_mark() -> Vec<PathBuf> {
+    let drafts = std::fs::read_dir(paths::drafts_dir()).into_iter().flatten().flatten();
+    drafts.filter_map(|e| jobs::load_job(e.file_name().to_str()?.strip_suffix(".restricted")?)?.output_path.map(PathBuf::from)).collect()
+}
+
+/// Put the mark in the meeting of a job that ended, before the meeting goes to a folder. A
+/// job that failed keeps it for the retry, which writes the file again.
+pub fn settle_mark(job_id: &str, state: JobState, meeting: &Path) -> Result<(), String> {
+    let mark = mark_path(job_id);
+    if !mark.exists() {
+        return Ok(());
+    }
+    library::set_restricted(meeting)?;
+    if state != JobState::Failed {
+        std::fs::remove_file(&mark).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Queue a new meeting from the audio of the Note at `path`, or find the one that is there.
 pub fn to_meeting(path: &Path) -> Result<First, String> {
     // Two clicks are one job.
     static CLICK: Mutex<()> = Mutex::new(());
     let _one_at_a_time = CLICK.lock().unwrap_or_else(|e| e.into_inner());
+    // A move of the Note waits, so its folder and its audio stay for the time of this.
+    let gate = moves::gate();
+    let path = &moves::follow(path);
     let note = library::read(path)?;
     if note.summary.kind != KIND {
         return Err("This is a meeting already.".into());
@@ -58,12 +98,26 @@ pub fn to_meeting(path: &Path) -> Result<First, String> {
     let copy = copy_audio(&audio, &id).map_err(failed)?;
     let recorded_at = of_note.recording_started_at.unwrap_or(of_note.created_at);
     let new = added::job(&id, CaptureMode::Meeting, Some(&note.summary.title), &copy, recorded_at).map_err(|e| failed(e.into()))?;
+    // Before the job is in the queue: the folder decides which Claude account reads the
+    // meeting. Without a folder it stays in Not sorted, and no rule moves it.
+    let store = folders::load();
+    if store.started {
+        placement::wait(&id, &store.real_place(&library::output_dir(), path))?;
+    }
+    if crate::fsutil::read_meeting(path).map(|text| library::is_restricted(&text)).map_err(failed)? {
+        crate::fsutil::write_atomic(&mark_path(&id), b"", Some(0o600)).map_err(failed)?;
+    }
     // A record that is there is of a meeting that the user deleted.
     let queued = match jobs::update_job_state(&id, |j| *j = new.clone()) {
         Ok(None) => jobs::write_job(&new),
         other => other.map(drop),
     };
+    if queued.is_err() {
+        placement::take(&id);
+        let _ = std::fs::remove_file(mark_path(&id));
+    }
     queued.map_err(failed)?;
+    drop(gate);
     processing::spawn_worker();
     Ok(First { title: Some(note.summary.title), path: None, job_id: id })
 }

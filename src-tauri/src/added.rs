@@ -409,6 +409,10 @@ fn queue(entry: &Entry) -> std::io::Result<String> {
 /// list does not know.
 pub fn job(id: &str, mode: CaptureMode, title: Option<&str>, audio: &Path, recorded_at: DateTime<Local>) -> serde_json::Result<jobs::ProcessingJob> {
     // No finish time: the views would show it as the moment of Stop.
+    //
+    // An empty event, and never none: with none, core asks the calendar for the time in the
+    // file. That time can be a guess, and with folders the event decides which Claude account
+    // reads the meeting (placement.rs, D107).
     serde_json::from_value(serde_json::json!({
         "id": id,
         "mode": mode,
@@ -419,6 +423,7 @@ pub fn job(id: &str, mode: CaptureMode, title: Option<&str>, audio: &Path, recor
         "stage": JobState::Queued.default_stage(),
         "created_at": Local::now(),
         "recording_started_at": recorded_at,
+        "calendar_event": crate::calendar_lookup::no_event(),
         "template_slug": crate::extras::summary_template_slug(),
     }))
 }
@@ -432,7 +437,7 @@ fn job_with_audio(audio: &Path) -> Option<String> {
 /// The job `job_id` with the meeting that it made. None when the user deleted the meeting.
 pub fn first(job_id: &str) -> Option<First> {
     let job = jobs::load_job(job_id)?;
-    let path = job.output_path.filter(|p| Path::new(p).is_file());
+    let path = job.output_path.map(|p| crate::moves::follow(Path::new(&p))).filter(|p| p.is_file()).map(|p| p.display().to_string());
     let over = matches!(job.state, JobState::Complete | JobState::NeedsReview);
     if over && path.is_none() {
         return None;

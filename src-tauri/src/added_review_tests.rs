@@ -650,7 +650,7 @@ fn planned_id() {
     assert_eq!(queue(&entry).unwrap(), "added-1");
     assert_eq!((entry.id(), job_with_audio(&audio).as_deref()), ("added-1", Some("added-1")));
     let ours = jobs::load_job("added-1").unwrap();
-    let core = jobs::enqueue_capture_job(CaptureMode::QuickThought, entry.title.clone(), audio, None, None, Some(entry.recorded_at), None, None, None, ours.template_slug.clone()).unwrap();
+    let core = jobs::enqueue_capture_job(CaptureMode::QuickThought, entry.title.clone(), audio, None, None, Some(entry.recorded_at), None, None, Some(crate::calendar_lookup::no_event()), ours.template_slug.clone()).unwrap();
     let fields = |job: &jobs::ProcessingJob| {
         let mut json = serde_json::to_value(job).unwrap();
         for own in ["id", "created_at"] {

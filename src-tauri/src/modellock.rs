@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 const MODEL: &str = "model.lock";
 const WANT: &str = "model.want";
+/// Reset leaves these files: another process can hold one of them.
+pub const FILES: [&str; 2] = [MODEL, WANT];
 /// The worker waits at most this long. Core ends a Whisper call with no progress after 20
 /// minutes, so a longer wait means that the app hangs where nothing ends it. Without a limit,
 /// the meeting would then wait until the person quits Margin.

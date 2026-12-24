@@ -111,8 +111,8 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     // so a crash in a Reset opens nothing (D107).
     crate::folders::reset(!opts.delete_meetings);
 
-    // State: everything under state/, except models unless asked. The lock of the added
-    // recordings is held now, and a new file would be another lock.
+    // State: everything under state/, except models unless asked. Lock files stay: a
+    // process can hold one now, and a new file with that name would be another lock.
     let state = paths::state_dir();
     if let Ok(entries) = std::fs::read_dir(&state) {
         for entry in entries.flatten() {
@@ -123,7 +123,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
             if entry.path() == crate::folders::marker_path() {
                 continue;
             }
-            if entry.file_name() == crate::addedlist::LOCK {
+            if crate::addedlist::LOCK == entry.file_name() || crate::modellock::FILES.iter().any(|f| *f == entry.file_name()) {
                 continue;
             }
             let p = entry.path();

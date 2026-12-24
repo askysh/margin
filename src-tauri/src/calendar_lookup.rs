@@ -67,7 +67,7 @@ impl Lookup {
 
 /// What the job gets when the hints come from no event. With `None`, core would look up the
 /// calendar again. An event with no title and no attendees adds nothing to the meeting.
-fn no_event() -> CalendarEvent {
+pub fn no_event() -> CalendarEvent {
     given("", "", 0, Vec::new())
 }
 

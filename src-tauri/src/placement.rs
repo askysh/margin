@@ -24,6 +24,10 @@ pub fn wait(job_id: &str, place: &Place) -> Result<(), String> {
     crate::fsutil::write_atomic(&marker(job_id), place.id().as_bytes(), Some(0o600)).map_err(|e| e.to_string())
 }
 
+pub fn is_waiting(job_id: &str) -> bool {
+    marker(job_id).exists()
+}
+
 /// Read and remove the choice.
 pub fn take(job_id: &str) -> Option<Place> {
     let id = std::fs::read_to_string(marker(job_id)).ok()?;
@@ -98,7 +102,8 @@ fn invite_of(content: &str) -> Invite {
     let text = |key: &str| fm.get(key).and_then(|v| v.as_str()).map(String::from);
     let attendees = fm.get("attendees").and_then(|v| v.as_sequence()).cloned().unwrap_or_default();
     Invite {
-        event: text("calendar_event"),
+        // Core writes the empty title of "no event" too.
+        event: text("calendar_event").filter(|title| !title.trim().is_empty()),
         event_start: None,
         start: text("date").and_then(|d| chrono::DateTime::parse_from_rfc3339(&d).ok()).map(|d| d.timestamp() as f64),
         emails: attendees.iter().filter_map(|a| a.as_str()).filter(|a| a.contains('@') && !a.contains(char::is_whitespace)).map(String::from).collect(),
@@ -291,6 +296,8 @@ mod tests {
     #[test]
     fn an_address_in_the_attendees_counts_without_a_calendar() {
         let file = "---\ntitle: T\ntype: meeting\ndate: 2026-11-10T10:00:00+00:00\nattendees:\n- Maya Chen\n- daniel@example.com\n---\n";
+        let none = invite_of(&file.replace("attendees:", "calendar_event: ''\nattendees:"));
+        assert_eq!(none.event, None, "an added file has the empty event");
         let i = invite_of(file);
         assert_eq!((i.emails.as_slice(), i.event.as_deref(), i.start), (&["daniel@example.com".to_string()][..], None, Some(1_794_304_800.0)));
         assert_eq!(decide(&store(), &i, &[]).as_deref(), Some("w"));

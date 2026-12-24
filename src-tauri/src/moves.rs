@@ -228,19 +228,36 @@ pub fn at_current<T>(path: &Path, edit: impl Fn(&Path) -> Result<T, String>) -> 
 
 // ---------------------------------------------------------------- what knows a path
 
-/// Core's job records by the meeting file that they wrote, read before the files move.
-struct Jobs(Vec<(PathBuf, String)>);
+/// Core's job records by the meeting file that they wrote, read before the files move: the
+/// meeting, the id of the job and its audio.
+struct Jobs(Vec<(PathBuf, String, PathBuf)>);
+
+/// A job whose meeting moves.
+struct Job {
+    id: String,
+    /// The audio that the record names, as the end of its name after the name of the meeting
+    /// (".wav"). "Keep audio" deletes only the file that a record names (keepaudio.rs), so the
+    /// record must follow the file. None when the audio is not beside the meeting.
+    audio: Option<String>,
+}
 
 impl Jobs {
     fn read() -> Self {
         let jobs = minutes_core::jobs::display_jobs(None, true);
-        Jobs(jobs.into_iter().filter_map(|j| Some((canonical(Path::new(j.output_path.as_deref()?)), j.id))).collect())
+        Jobs(jobs.into_iter().filter_map(|j| Some((canonical(Path::new(j.output_path.as_deref()?)), j.id, PathBuf::from(j.audio_path)))).collect())
     }
 
-    fn of(&self, file: &Path) -> Vec<String> {
+    fn of(&self, file: &Path) -> Vec<Job> {
         let file = canonical(file);
-        self.0.iter().filter(|(out, _)| *out == file).map(|(_, id)| id.clone()).collect()
+        let mine = self.0.iter().filter(|(out, ..)| *out == file);
+        mine.map(|(_, id, audio)| Job { id: id.clone(), audio: audio_beside(audio, &file) }).collect()
     }
+}
+
+fn audio_beside(audio: &Path, meeting: &Path) -> Option<String> {
+    let beside = canonical(audio.parent()?) == meeting.parent()?;
+    let rest = audio.file_name()?.to_str()?.strip_prefix(meeting.file_stem()?.to_str()?)?;
+    (beside && rest.starts_with('.')).then(|| rest.to_string())
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -256,21 +273,30 @@ fn confirmations(path: &Path) -> Vec<minutes_core::overlays::SpeakerConfirmation
 /// Everything that is looked up before a move and written after it. The files are the
 /// truth, so a failure here is logged and does not undo the move.
 struct Links {
-    jobs: Vec<String>,
+    jobs: Vec<Job>,
+    missing: PathBuf,
     names: Vec<minutes_core::overlays::SpeakerConfirmation>,
 }
 
 impl Links {
     fn read(jobs: &Jobs, path: &Path) -> Self {
-        Links { jobs: jobs.of(path), names: confirmations(path) }
+        Links { jobs: jobs.of(path), missing: crate::missingaudio::kept_at(path), names: confirmations(path) }
     }
 
     fn write(self, from: &Path, to: &Path) {
-        for id in &self.jobs {
-            if let Err(error) = minutes_core::jobs::update_job_state(id, |job| job.output_path = Some(to.display().to_string())) {
+        let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+        for Job { id, audio } in &self.jobs {
+            let audio = audio.as_ref().map(|rest| to.with_file_name(format!("{stem}{rest}")).display().to_string());
+            let update = |job: &mut minutes_core::jobs::ProcessingJob| {
+                job.output_path = Some(to.display().to_string());
+                job.audio_path = audio.clone().unwrap_or_else(|| job.audio_path.clone());
+            };
+            if let Err(error) = minutes_core::jobs::update_job_state(id, update) {
                 tracing::warn!(%error, id, "a job record keeps the old place of its meeting");
             }
+            crate::voicenote::note_moved(id, to);
         }
+        crate::missingaudio::moved(&self.missing, to);
         for name in &self.names {
             if let Err(error) = minutes_core::overlays::write_speaker_confirmation(to, &name.speaker_label, &name.name, name.reversible_to.as_deref(), name.note.as_deref()) {
                 tracing::warn!(%error, "a speaker confirmation did not follow its meeting");

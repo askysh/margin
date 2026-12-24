@@ -74,7 +74,8 @@ pub fn for_meeting(path: &Path) -> Result<Grant, Refusal> {
 
 /// Claude never gets a meeting with `sensitivity: restricted`, with folders and without (D113).
 pub fn check_restricted(path: &Path) -> Result<(), Refusal> {
-    if header(path)?.is_some_and(|text| library::is_restricted(&text)) {
+    let marked = header(path)?.is_some_and(|text| library::is_restricted(&text));
+    if marked || crate::voicenote::waiting_for_mark().iter().any(|p| crate::processing::same_file(p, path)) {
         return Err(Refusal::NoClaude("This meeting is marked “sensitivity: restricted”, so Margin does not give it to Claude. Ollama on this computer can write its summary. Choose it in Settings → Summaries.".into()));
     }
     Ok(())
@@ -90,11 +91,19 @@ pub fn check_none_restricted(dir: &Path) -> Result<(), Refusal> {
             return Err(Refusal::NoClaude(format!("“{}” is marked “sensitivity: restricted”. In Ask, Claude can read every file beside it. Hide that meeting, move it to a folder with No Claude or delete it, then ask again.", name.trim_end_matches(".md"))));
         }
     }
+    // Core still writes a meeting that gets the mark when it is ready.
+    if crate::voicenote::waiting_for_mark().iter().any(|p| p.is_file() && inside(p, dir)) {
+        return Err(Refusal::NoClaude("Margin still finishes a meeting that is marked “sensitivity: restricted”. In Ask, Claude can read every file beside it. Ask again when it is done.".into()));
+    }
     match blind {
         // Claude runs as the same user, so it cannot read that place either.
         Some(e) if !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound) => Err(Refusal::Problem(format!("Margin could not look for restricted meetings ({e})."))),
         _ => Ok(()),
     }
+}
+
+fn inside(path: &Path, dir: &Path) -> bool {
+    matches!((path.canonicalize(), dir.canonicalize()), (Ok(path), Ok(dir)) if path.starts_with(&dir))
 }
 
 /// `.name.md.pre-resummarize.1.bak` beside `name.md`. The meeting itself says if Claude may have
@@ -724,6 +733,26 @@ mod tests {
         for text in [&b"---\ntitle: x"[..], b"RIFF 1234 WAVE", b"RIFFplanWAVE and more", b"OggS is a type", b"ID3 tags, and", b"    ftyp and more", b"\xff\xfe-\0-\0-\0\n\0t\0", b"\xef\xbb\xbf---\ntitle", b"RIFF", b""] {
             assert!(!starts_as_audio(text), "{text:?}");
         }
+    }
+
+    /// Each type that Margin stores beside a meeting (audiofile.rs). A new type needs a line
+    /// here, or a hard link of core stops every run in that folder.
+    #[test]
+    fn each_type_that_margin_stores_is_known_as_audio() {
+        let root = temp("stored");
+        let wav = root.join("a.wav");
+        crate::audiofile::tests::write_wav(&wav, 1.0, 1);
+        let samples = [
+            ("wav", std::fs::read(&wav).unwrap()),
+            ("m4a", include_bytes!("../testdata/tone.m4a").to_vec()),
+            ("mp3", b"\xff\xfb\x90\x64\0\0\0\0\0\0\0\0".to_vec()),
+            ("ogg", include_bytes!("../testdata/tone16.opus").to_vec()),
+        ];
+        assert_eq!(samples.each_ref().map(|(ext, _)| *ext), crate::audiofile::STORED);
+        for (ext, bytes) in &samples {
+            assert!(starts_as_audio(&bytes[..32.min(bytes.len())]), "{ext}");
+        }
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

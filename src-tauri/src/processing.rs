@@ -380,11 +380,27 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
-/// The job that core may still write `path` for, if any.
+/// The job that core may still write `path` for, if any, or whose audio core still brings.
 pub(crate) fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     jobs::active_jobs()
         .into_iter()
         .find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)))
+        .or_else(|| job_for(path).filter(|j| audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)))
+}
+
+/// Core says that a job is complete, and moves its audio beside the meeting after that. A
+/// meeting that moves to its folder in between leaves its audio behind, where nothing finds
+/// it. Two minutes are enough for a copy to another disk, and an error of core then holds up
+/// nothing for longer.
+fn audio_on_its_way(job: &jobs::ProcessingJob, jobs_dir: &Path, worker: impl Fn() -> bool) -> bool {
+    let just_ended = job.finished_at.is_some_and(|at| (chrono::Local::now() - at).num_seconds() < 120);
+    if job.state != JobState::Complete || !just_ended || !worker() {
+        return false;
+    }
+    let anchor = jobs_dir.join(format!("{}.md", job.id));
+    let mut files = minutes_core::capture::meeting_audio_artifact_paths(&anchor);
+    files.extend(crate::audiofile::STORED.iter().map(|ext| anchor.with_extension(ext)));
+    files.iter().any(|f| f.exists())
 }
 
 /// Edits that rewrite the meeting file (title, speakers, action items, summary, Trash)
@@ -503,6 +519,12 @@ pub fn times_for(path: &Path) -> Option<JobTimes> {
     job_for(path).as_ref().map(JobTimes::of)
 }
 
+/// Margin recorded this itself. An added file and a meeting from a Note have no moment of
+/// Stop (added.rs).
+pub fn made_here(job: &jobs::ProcessingJob) -> bool {
+    job.recording_finished_at.is_some()
+}
+
 /// The newest job that wrote the meeting file at `path`, active or archived.
 pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     let key = path_key(&path.to_string_lossy());
@@ -519,12 +541,6 @@ pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
         *cache = Some((stamp, finished));
     }
     cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
-/// Margin recorded this itself. An added file and a meeting from a Note have no moment of
-/// Stop (added.rs).
-pub fn made_here(job: &jobs::ProcessingJob) -> bool {
-    job.recording_finished_at.is_some()
-}
-
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
@@ -568,6 +584,13 @@ pub fn spawn_watcher() {
                 if last_key.as_ref() != Some(&key) {
                     last_key = Some(key);
                     let views = job_views();
+                    let new_end = |v: &&JobView| v.state == JobState::Complete && last.get(&v.id) != Some(v);
+                    let waits = views.iter().filter(new_end).filter_map(|v| jobs::load_job(&v.id)).any(|j| audio_on_its_way(&j, &jobs::jobs_dir(), jobs::worker_active));
+                    if waits {
+                        last_key = None;
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
                     let mut changed = false;
                     for view in &views {
                         let before = last.get(&view.id);
@@ -636,6 +659,15 @@ fn finish(job: &JobView, announce: bool) {
         return;
     };
     settle_title(&paths::drafts_dir(), &job.id, job.state, Path::new(output), library::set_title);
+    // Without its mark, the meeting goes to no folder and gets no summary. The next launch
+    // tries again.
+    if job.state.is_terminal() && Path::new(output).is_file() {
+        if let Err(error) = crate::voicenote::settle_mark(&job.id, job.state, Path::new(output)) {
+            tracing::error!(%error, job = %job.id, "a meeting from a restricted note has no mark");
+            events::emit("error-toast", "Margin could not mark a new meeting “sensitivity: restricted”, as its note is. No Claude account reads it until the next start of Margin.");
+            return;
+        }
+    }
     // A failed job may be retried, and a retry rewrites the file. Keep the drafts until a
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
@@ -681,14 +713,8 @@ fn restore_notes(job: &JobView, out: &Path) {
     let Ok(notes) = std::fs::read_to_string(&draft) else {
         return;
     };
-    // Core wrote the notes sent with Stop, as cleaned bullets. If the section differs from
-    // that, someone (Obsidian, say, while Margin was closed) edited it since: theirs wins.
     let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
-    if !core_wrote_these_notes(&library::notes_section(out).unwrap_or_default(), queued.as_deref()) {
-        tracing::info!(job = %job.id, "notes changed since processing; keeping them");
-        let _ = std::fs::remove_file(&draft);
-        return;
-    }
+    let notes = with_notes_of_the_file(&library::notes_section(out).unwrap_or_default(), queued.as_deref(), notes);
     match library::replace_notes(out, &notes) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
@@ -698,19 +724,39 @@ fn restore_notes(job: &JobView, out: &Path) {
 }
 
 /// A job that failed after it wrote the meeting file: copy its notes draft into the file,
-/// and keep the draft for a retry. Notes edited in the file since (Obsidian) win, as in
-/// `restore_notes`.
+/// and keep the draft for a retry. Notes edited in the file since (Obsidian) stay, as in
+/// `restore_notes`. The draft gets them too, because the retry writes the file again.
 fn copy_notes_to_failed(job: &JobView, out: &Path) {
     let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(notes) = std::fs::read_to_string(notes_draft_path(&job.id)) else { return };
+    let draft = notes_draft_path(&job.id);
+    let Ok(typed) = std::fs::read_to_string(&draft) else { return };
     let Some(written) = library::notes_section(out) else { return };
     let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
-    if !core_wrote_these_notes(&written, queued.as_deref()) {
-        return;
+    let notes = with_notes_of_the_file(&written, queued.as_deref(), typed.clone());
+    if notes != typed {
+        let _ = crate::fsutil::write_atomic(&draft, notes.as_bytes(), Some(0o600));
     }
     if let Err(error) = library::replace_notes(out, &notes) {
         tracing::warn!(%error, job = %job.id, "could not copy notes into the file of a failed job");
     }
+}
+
+/// The notes for a file whose draft is `typed`. Core wrote the notes sent with Stop, as cleaned
+/// bullets. If the section of the file differs from that, someone (Obsidian, say, while Margin
+/// was closed) edited it since. Then both stay: the file's notes, and at the end the lines of
+/// the draft that they do not have.
+fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) -> String {
+    if core_wrote_these_notes(written, queued) || written.trim() == typed.trim() {
+        return typed;
+    }
+    let plain = |line: &str| line.trim().trim_start_matches(['-', '*', '•', '#']).trim().to_string();
+    let there: std::collections::HashSet<String> = written.lines().map(plain).collect();
+    let new: Vec<&str> = typed.lines().filter(|l| !plain(l).is_empty() && !there.contains(&plain(l))).collect();
+    if new.is_empty() {
+        return written.trim().to_string();
+    }
+    tracing::info!(lines = new.len(), "the notes changed in the file and in Margin; both stay");
+    format!("{}\n{}", written.trim(), new.join("\n"))
 }
 
 /// True when `written` (the file's notes section) is what core renders for the notes it
@@ -747,24 +793,6 @@ mod tests {
     /// Core runs `claude` for speaker names although the engine is "none". The worker's
     /// config must make that start fail, and core must then find no names.
     #[test]
-/// The notes for a file whose draft is `typed`. Core wrote the notes sent with Stop, as cleaned
-/// bullets. If the section of the file differs from that, someone (Obsidian, say, while Margin
-/// was closed) edited it since. Then both stay: the file's notes, and at the end the lines of
-/// the draft that they do not have.
-fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) -> String {
-    if core_wrote_these_notes(written, queued) || written.trim() == typed.trim() {
-        return typed;
-    }
-    let plain = |line: &str| line.trim().trim_start_matches(['-', '*', '•', '#']).trim().to_string();
-    let there: std::collections::HashSet<String> = written.lines().map(plain).collect();
-    let new: Vec<&str> = typed.lines().filter(|l| !plain(l).is_empty() && !there.contains(&plain(l))).collect();
-    if new.is_empty() {
-        return written.trim().to_string();
-    }
-    tracing::info!(lines = new.len(), "the notes changed in the file and in Margin; both stay");
-    format!("{}\n{}", written.trim(), new.join("\n"))
-}
-
     fn the_worker_never_sends_a_transcript_to_claude_behind_the_wall() {
         let mut cfg = minutes_core::config::Config::default();
         cfg.summarization.engine = "agent".into();
@@ -797,8 +825,47 @@ fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) ->
             let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
             let runs = code.lines().filter(|l| l.contains("process_pending_jobs(") && !l.trim_start().starts_with("//")).count();
             let configs = code.matches("worker_config(").count() - code.matches("fn worker_config(").count();
-            assert!(configs >= runs, "{:?} runs the queue with another config", entry.file_name());
+            // One closure can give the config to more than one run.
+            assert!(configs >= runs || (configs > 0 && code.matches("process_pending_jobs(&cfg(),").count() == runs), "{:?} runs the queue with another config", entry.file_name());
         }
+    }
+
+    /// The user typed in Margin while the job ran, and wrote in the file in Obsidian. Both stay.
+    #[test]
+    fn notes_of_the_file_and_of_margin_both_stay() {
+        let merged = |written: &str, typed: &str| with_notes_of_the_file(written, Some("ask about price\ncall Sam"), typed.into());
+        let core = "- ask about price\n- call Sam";
+        assert_eq!(merged(core, "ask about price\n**call Sam** today"), "ask about price\n**call Sam** today", "nobody changed the file");
+        assert_eq!(merged("", "typed"), "typed");
+        let edited = "- ask about price\n- call Sam\n- from Obsidian\n";
+        let both = merged(edited, "ask about price\ncall Sam\n\n- typed in Margin\n");
+        assert_eq!(both, "- ask about price\n- call Sam\n- from Obsidian\n- typed in Margin");
+        assert_eq!(merged(&both, &both), both, "a second time adds nothing");
+        assert_eq!(merged(edited, "call Sam"), edited.trim(), "the draft has nothing new");
+        // A heading that `splice_notes` made smaller is the same line.
+        assert_eq!(merged("### Plan\n- x", "## Plan\ny"), "### Plan\n- x\ny");
+    }
+
+    /// Core writes "complete" first and moves the audio after it. A meeting that goes to its
+    /// folder in between would leave its audio behind.
+    #[test]
+    fn a_meeting_waits_for_its_audio() {
+        let dir = temp_dir("audio-on-its-way");
+        let ended = |state: &str, secs: i64| {
+            job(serde_json::json!({ "id": "j1", "mode": "meeting", "content_type": "meeting", "title": null, "audio_path": dir.join("j1.wav"), "state": state,
+                "created_at": chrono::Local::now(), "finished_at": chrono::Local::now() - chrono::Duration::seconds(secs) }))
+        };
+        assert!(!audio_on_its_way(&ended("complete", 0), &dir, || true), "the audio is there already");
+        // Core changes the record first and moves the two sides of a call last.
+        for file in ["j1.wav", "j1.system.wav", "j1.m4a"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+            assert!(audio_on_its_way(&ended("complete", 0), &dir, || true), "{file}");
+            assert!(!audio_on_its_way(&ended("complete", 0), &dir, || false), "no worker brings it");
+            assert!(!audio_on_its_way(&ended("complete", 300), &dir, || true), "it does not wait for ever");
+            assert!(!audio_on_its_way(&ended("needs-review", 0), &dir, || true), "core leaves this audio where it is");
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
