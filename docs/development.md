@@ -114,7 +114,8 @@ node scripts/e2e/run.mjs --audio $F/meeting.wav --seed-models $F/models \
 Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 `scripts/e2e/fake-claude.py` stand in for Ollama and the `claude` CLI. `$E2E_OUT` is
 `/tmp/margin-e2e/out` by default. `E2E_BRIDGE_PORT`, `E2E_UI_PORT`, `E2E_OLLAMA_PORT` and
-`CARGO_TARGET_DIR` move a run off the default ports and build folder. The comment at the
+`CARGO_TARGET_DIR` move a run off the default ports and build folder. `E2E_TIMEOUT` (ms)
+raises the default wait of each action, for a loaded machine. The comment at the
 top of `run.mjs` lists every option.
 
 ### The calendar and rolling transcription
