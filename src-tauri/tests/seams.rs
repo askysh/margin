@@ -65,9 +65,11 @@ fn draft(s: &Sandbox, name: &str) -> Option<String> {
     std::fs::read_to_string(s.base.join("margin/drafts").join(name)).ok()
 }
 
+/// A move first takes each new name with an empty file, and moves the `.md` last. So a `.md`
+/// with text means that the other files are there.
 fn appears(s: &Sandbox, at: &str) -> String {
     let path = s.root().join(at);
-    wait_for(at, || path.is_file().then_some(()));
+    wait_for(at, || std::fs::metadata(&path).is_ok_and(|m| m.len() > 0).then_some(()));
     path.display().to_string()
 }
 
@@ -294,7 +296,8 @@ fn a_reset_leaves_what_it_must_and_nothing_else() {
         assert!(after.contains_key("mcp-dead/0123456789abcdef0123456789abcdef"));
         assert!(after.contains_key("state/models/ggml-tiny.bin"));
         let stays = |name: &str| ["locks/", "mcp-dead/", "state/models/", "state/logs/", "trash/"].iter().any(|d| name.starts_with(d)) || locks(&after).iter().any(|l| l == name);
-        let rest: Vec<&String> = after.keys().filter(|n| !stays(n)).collect();
+        // Core makes this empty mark again when Margin next looks at the jobs.
+        let rest: Vec<&String> = after.keys().filter(|n| !stays(n) && *n != "state/jobs/.archive-initialized-v1").collect();
         let meetings = files(&s.root());
         if delete_meetings {
             assert_eq!(rest, Vec::<&String>::new());
