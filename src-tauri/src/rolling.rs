@@ -480,7 +480,9 @@ impl Worker {
         }
         if self.claim.is_none() {
             self.claim = (self.env.claim_model)();
-            self.set_waiting(self.claim.is_none());
+            // The app says that the last meeting is being transcribed, so it must be true. The
+            // lock can also fail, or the thread of an earlier recording can still have it.
+            self.set_waiting(self.claim.is_none() && (self.env.model_wanted)());
             if self.claim.is_none() {
                 return Step::Idle;
             }
@@ -2120,6 +2122,16 @@ mod tests {
         assert!(!session.progress().waiting);
         session.finish(Duration::from_secs(20));
         assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_lock_that_fails_does_not_say_that_the_last_meeting_is_transcribed() {
+        let (dir, mut worker, rig) = recording("no-lock", 5, PIECE);
+        std::fs::create_dir(rig.lock_dir.join("model.lock")).unwrap();
+        assert_eq!(worker.step(), Step::Idle);
+        assert!(rig.events.lock().unwrap().is_empty(), "a model without the lock");
+        assert!(!rig.progress().waiting && rig.progress().behind_secs > 0.0);
         std::fs::remove_dir_all(dir).ok();
     }
 
