@@ -288,3 +288,8 @@ fn the_outcomes_have_the_shape_that_the_page_reads() {
 #[cfg(target_os = "macos")]
 #[path = "added_review_tests.rs"]
 mod review;
+
+/// The attacks of the second review.
+#[cfg(target_os = "macos")]
+#[path = "added_review2_tests.rs"]
+mod review2;

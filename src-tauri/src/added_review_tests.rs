@@ -14,9 +14,14 @@ fn afconvert(args: &[&str], from: &Path, to: &Path) {
 
 /// Run the ignored test `name` of this file in its own process, with a sandbox as its home.
 fn in_sandbox(name: &str) {
+    in_sandbox_of("review", name);
+}
+
+/// The same for a test of the test module `module`.
+pub fn in_sandbox_of(module: &str, name: &str) {
     let home = temp_dir(&format!("review-{name}"));
     let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "--nocapture", &format!("added::tests::review::{name}")])
+        .args(["--ignored", "--exact", "--nocapture", &format!("added::tests::{module}::{name}")])
         .env("HOME", &home)
         .env("MARGIN_HOME", home.join("margin"))
         .env("REVIEW_SANDBOX", "1")
@@ -27,12 +32,12 @@ fn in_sandbox(name: &str) {
 }
 
 /// A sandbox with "Keep audio" at 7 days.
-struct Home {
-    meetings: PathBuf,
+pub struct Home {
+    pub meetings: PathBuf,
 }
 
 impl Home {
-    fn new() -> Self {
+    pub fn new() -> Self {
         assert!(std::env::var_os("REVIEW_SANDBOX").is_some(), "run it through its parent test");
         paths::install_env();
         let mut cfg = crate::corecfg::load();
@@ -49,25 +54,25 @@ impl Home {
     }
 
     /// A meeting that was recorded `recorded` days ago and whose audio is `audio` days old.
-    fn meeting(&self, name: &str, recorded: u32, audio: u32) -> (PathBuf, PathBuf) {
+    pub fn meeting(&self, name: &str, recorded: u32, audio: u32) -> (PathBuf, PathBuf) {
         let md = self.meetings.join(format!("{name}.md"));
         let date = (Local::now() - chrono::Duration::days(recorded.into())).to_rfc3339();
         std::fs::write(&md, format!("---\ntitle: T\ntype: memo\ndate: {date}\nduration: 1m\n---\n\n## Transcript\n\n[0:00] x\n")).unwrap();
         (md.clone(), self.file(&md.with_extension("wav"), audio))
     }
 
-    fn file(&self, path: &Path, days: u32) -> PathBuf {
+    pub fn file(&self, path: &Path, days: u32) -> PathBuf {
         std::fs::write(path, b"x").unwrap();
         std::fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - DAY * days - Duration::from_secs(60)).unwrap();
         path.to_path_buf()
     }
 
-    fn job(&self, id: &str, md: &Path, state: &str) {
+    pub fn job(&self, id: &str, md: &Path, state: &str) {
         self.job_that_stopped(id, md, state, None);
     }
 
     /// `stop` is the moment of Stop, which only a recording that Margin made has.
-    fn job_that_stopped(&self, id: &str, md: &Path, state: &str, stop: Option<&str>) {
+    pub fn job_that_stopped(&self, id: &str, md: &Path, state: &str, stop: Option<&str>) {
         let job: jobs::ProcessingJob = serde_json::from_value(serde_json::json!({
             "id": id, "mode": "quick-thought", "content_type": "memo", "title": "T", "audio_path": md.with_extension("wav"), "output_path": md,
             "state": state, "created_at": "2026-12-24T10:00:00Z", "started_at": null, "finished_at": null, "retry_count": 0,
@@ -84,7 +89,7 @@ impl Home {
         desk().save(&Ledger { entries: ids.iter().map(entry).collect() }).unwrap();
     }
 
-    fn clean(&self) -> usize {
+    pub fn clean(&self) -> usize {
         crate::corecfg::audio_cleanup(&crate::corecfg::load())
     }
 }
