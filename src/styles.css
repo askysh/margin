@@ -301,9 +301,10 @@ button { cursor: default; }
 .mq-body > .mq-text { padding-top: 3px; }
 .mq-text strong { font-weight: 600; color: var(--ink); }
 .mq-row .btn { flex: none; }
-.mq-choice { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.mq-title { color: var(--ink); }
-.mq-where { flex: none; font-size: 12px; color: var(--pencil); }
+/* The time and the folder go below a title that needs the room. */
+.mq-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.mq-title { max-width: 100%; color: var(--ink); }
+.mq-where { min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--pencil); }
 .more-lines { display: block; margin: 0 0 14px; font-size: 12.5px; }
 .callout { background: var(--sheet); border: 1px solid var(--hair); border-radius: 10px; padding: 14px 16px; margin: 16px 0; display: grid; gap: 10px; justify-items: start; max-width: 680px; }
 .callout p { margin: 0; }
@@ -321,6 +322,7 @@ button { cursor: default; }
 .home-today { font-size: 26px; margin-bottom: 14px; }
 .home-record { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 30px; }
 .home-section { margin-bottom: 28px; }
+.quiet-note + .home-section { margin-top: 24px; }
 .home-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
 .home-list > li { border-bottom: 1px solid var(--hair); }
 .home-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 7px 4px; text-align: left; font-size: 13.5px; }
@@ -764,16 +766,18 @@ textarea.field { max-width: none; resize: vertical; min-height: 64px; line-heigh
 .os-windows .shell.sidebar-hidden .toolbar { --bar-left: 84px; }
 
 /* ---------------------------------------------------------------- calendars (D118) */
-.cal-source { padding: 12px 16px; display: grid; gap: 8px; }
-.cal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+/* A long name gets "…" or a second line. In a narrow window the controls go below it. */
+.cal-source { padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cal-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 24px; }
+.cal-head .set-row-text { flex: 1 1 140px; overflow-wrap: anywhere; }
 .cal-problem { color: var(--danger); }
-.cal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.cal-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px; font-size: 13px; }
-.cal-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cal-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.cal-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 28px; font-size: 13px; }
+.cal-name { display: flex; flex: 1 1 100px; align-items: center; gap: 8px; min-width: 0; }
 .cal-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-name input { flex: none; margin: 0; accent-color: var(--rule); }
 .cal-quiet { color: var(--ink-2); }
-.cal-folder { width: 170px; flex: none; }
+.cal-folder { flex: 0 1 170px; min-width: 0; }
 .cal-folder:disabled { opacity: 0.5; }
 .cal-caption { justify-self: end; width: 170px; margin-bottom: -4px; font-size: 12px; color: var(--pencil); }
 .cal-form { display: grid; gap: 10px; padding: 2px 16px 16px; }

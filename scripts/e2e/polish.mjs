@@ -259,10 +259,25 @@ try {
   await page.context().close();
 
   // A narrow window at the smallest and the largest size: nothing is cut.
+  const work = (await backend("create_folder", { name: "Work with a long name", color: "blue" }))?.id ?? (await backend("folders_state")).folders[0].id;
+  const calendar = (id, name, on = true) => ({ id, name, on, folder: on ? `folder:${work}` : "invites" });
+  // The answers of the pages that need a calendar. calendar.mjs has real ones.
+  const calendars = {
+    on: true, has_system: true, google: true, google_warns: true,
+    sources: [
+      { id: "s1", kind: "link", provider: "Google", label: "Team calendar of the whole company", on: true, updated: null, problem: "This link no longer works. Copy it again from your calendar.", ended: true, fix: "paste", calendars: [calendar("c", "Team calendar of the whole company")] },
+      { id: "s2", kind: "google", provider: "Google", label: "maya.chen.with.a.long.name@example.com", on: true, updated: Math.round(Date.now() / 1000), problem: null, ended: false, fix: null, calendars: [calendar("a", "maya.chen.with.a.long.name@example.com"), calendar("b", "Sam Patel", false)] },
+    ],
+  };
+  const standIns = {
+    calendar_state: calendars,
+    refresh_calendars: calendars,
+    meeting_question: { meetings: ["Weekly review of the product with the whole team", "Hiring"].map((title, n) => ({ id: `e${n}`, title, start: "2026-01-05 10:00", folder: n ? null : { id: work, name: "Work with a long name" } })) },
+  };
   for (const zoom of [0.9, 1.5]) {
     const name = `narrow-${Math.round(zoom * 100)}`;
     for (const scheme of ["light", "dark"]) {
-      const narrow = await openPage(scheme, zoom);
+      const narrow = await openPage(scheme, zoom, standIns);
       const look = async (view) => {
         await narrow.waitForTimeout(250);
         const bad = await cut(narrow);
@@ -274,6 +289,7 @@ try {
       await narrow.getByRole("button", { name: "Show sidebar" }).click();
       await narrow.locator("[data-meeting]").filter({ hasText: hero.title }).click();
       await narrow.locator(".player").waitFor();
+      await narrow.getByRole("group", { name: "Which meeting is this?" }).waitFor();
       await look("meeting");
       await narrow.getByRole("radio", { name: "Transcript" }).click();
       await narrow.locator(".turn").first().waitFor();
@@ -281,6 +297,18 @@ try {
       await narrow.getByRole("button", { name: "Settings", exact: true }).click();
       await narrow.locator("#set-text-size").waitFor();
       await look("settings");
+      for (const section of ["Recording", "Calendar", "Phone recordings"]) {
+        await narrow.locator(".set-nav").getByRole("button", { name: section, exact: true }).click();
+        await narrow.locator(".page-settings h1").filter({ hasText: section }).waitFor();
+        await look(section.toLowerCase().replace(" ", "-"));
+      }
+      await narrow.keyboard.press("Escape");
+      await narrow.getByRole("button", { name: "Show sidebar" }).click();
+      const folder = narrow.locator(".folder-row").filter({ hasText: "Work with a long name" });
+      await folder.hover();
+      await folder.locator(".folder-edit").click();
+      await narrow.locator(".folder-dialog").waitFor();
+      await look("folder-dialog");
       await narrow.context().close();
     }
   }
@@ -295,7 +323,7 @@ console.log(`\n${passed} passed, ${failures.length} failed. Sandbox: ${base}`);
 process.exit(failures.length ? 1 : 0);
 
 /** A window of the app. With `zoom`, the narrowest window of the app at that text size. */
-async function openPage(scheme, zoom) {
+async function openPage(scheme, zoom, standIns = {}) {
   const viewport = zoom ? { width: Math.round(440 / zoom), height: Math.round(700 / zoom) } : { width: 1180, height: 760 };
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 * (zoom ?? 1), colorScheme: scheme });
   const page = await ctx.newPage();
@@ -303,6 +331,7 @@ async function openPage(scheme, zoom) {
     const { cmd } = JSON.parse(route.request().postData() || "{}");
     // No models are needed, and on Windows core keeps the voices in the real profile.
     if (cmd === "list_voices" || cmd === "models_status") return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*" }, contentType: "application/json", body: '{"ok":true,"value":[]}' });
+    if (cmd in standIns) return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*" }, contentType: "application/json", body: JSON.stringify({ ok: true, value: standIns[cmd] }) });
     return route.continue();
   });
   await page.addInitScript(`window.__E2E_BRIDGE__ = "${bridge}";`);
@@ -332,13 +361,20 @@ function cut(page) {
     const name = (el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${(el.textContent || "").trim().slice(0, 24)}"`;
     if (document.documentElement.scrollWidth > width + 1) bad.push("the page scrolls sideways");
     const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-    for (const el of document.querySelectorAll(".pane button, .pane select, .pane input, .pane textarea, .pane h1, .pane .meta-line, .pane .player, .pane .actions, .pane .set-row")) {
+    for (const el of document.querySelectorAll(".pane button, .pane select, .pane input, .pane textarea, .pane h1, .pane .meta-line, .pane .player, .pane .actions, .pane .set-row, .dialog, .dialog button, .dialog input, .dialog select, .dialog textarea")) {
       if (!shown(el) || el.closest(".sidebar")) continue;
       const r = el.getBoundingClientRect();
       if (r.width && (r.right > width + 1 || r.left < -1)) bad.push(`outside the window: ${name(el)}`);
     }
-    for (const el of document.querySelectorAll(".pane .notes-col, .pane .transcript-col, .pane .page-home, .pane .page-settings, .pane button")) {
+    for (const el of document.querySelectorAll(".pane .notes-col, .pane .transcript-col, .pane .page-home, .pane .page-settings, .pane .meeting-question, .pane button, .dialog, .dialog button")) {
       if (shown(el) && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis") bad.push(`cut inside: ${name(el)}`);
+    }
+    for (const row of [...document.querySelectorAll(".mq-row")].filter(shown)) {
+      const button = row.querySelector("button").getBoundingClientRect();
+      for (const el of row.querySelectorAll(".mq-title, .mq-where, .mq-text")) {
+        const r = el.getBoundingClientRect();
+        if (r.right > button.left || r.width < 20) bad.push(`no room beside the button: ${name(el)}`);
+      }
     }
     return [...new Set(bad)].slice(0, 6);
   });
