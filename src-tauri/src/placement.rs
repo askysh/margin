@@ -215,6 +215,26 @@ mod tests {
         assert_eq!(event_start(""), None);
     }
 
+    /// D107: "When the event is gone, or has another title at the end, no event matches." Many
+    /// events have the title "Sync", so one of another folder is often there.
+    #[test]
+    #[ignore = "open: another event with the same title takes the place of the event that is gone"]
+    fn an_event_that_is_gone_is_not_replaced_by_one_with_its_title() {
+        let other = [event("Sync", 5400.0, &["sam@example.org"])];
+        let i = Invite { event_start: Some(0.0), ..invite("Sync", 60.0) };
+        assert_eq!(decide(&store(), &i, &other), None);
+    }
+
+    /// Core takes the nearest event within 2 hours of the start. PRIVACY.md promises that a rule
+    /// needs a call "at the time of" the event.
+    #[test]
+    #[ignore = "open: an event long after the recording decides its folder"]
+    fn an_event_long_after_the_start_does_not_decide() {
+        let later = [event("Board prep", 6300.0, &["maya@example.com"])];
+        let i = Invite { event_start: Some(6300.0), ..invite("Board prep", 0.0) };
+        assert_eq!(decide(&store(), &i, &later), None);
+    }
+
     #[test]
     fn two_folders_at_the_same_time_give_none() {
         let s = store();
