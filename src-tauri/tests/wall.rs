@@ -65,6 +65,16 @@ fn fake_claude() -> &'static Path {
     })
 }
 
+/// The port from the first line of the bridge. The rest of its errors is read and dropped, so
+/// the pipe never fills.
+fn bridge_port(errors: impl std::io::Read + Send + 'static) -> u16 {
+    use std::io::BufRead;
+    let mut lines = std::io::BufReader::new(errors).lines().map_while(Result::ok);
+    let port = lines.by_ref().find_map(|l| l.split("http://127.0.0.1:").nth(1)?.trim().parse().ok()).expect("the bridge did not start");
+    std::thread::spawn(move || lines.for_each(drop));
+    port
+}
+
 fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -95,13 +105,13 @@ impl Sandbox {
             std::fs::write(home.join(dir).join(".claude.json"), "{}").unwrap();
             std::fs::write(home.join(dir).join("who"), format!("{email}\norg-{email}\n")).unwrap();
         }
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
         for (name, _) in std::env::vars().filter(|(k, _)| k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")) {
             command.env_remove(name);
         }
-        let server = command
-            .args(["--dev", "serve", &port.to_string()])
+        let mut server = command
+            // The system picks a free port, so two test runs at once cannot clash.
+            .args(["--dev", "serve", "0"])
             .env("MARGIN_HOME", base.join("margin"))
             .env("HOME", &home)
             .env("USERPROFILE", &home)
@@ -110,12 +120,17 @@ impl Sandbox {
             // What a terminal can hand down. Both beat the sign-in of a config folder.
             .env("ANTHROPIC_API_KEY", "sk-from-the-shell")
             .env("CLAUDE_CODE_OAUTH_TOKEN", "token-from-the-shell")
+            // Only the stand-in is on the PATH. The real `claude` must never start in a test.
+            .env("PATH", std::env::join_paths([home.join(".local/bin"), "/usr/bin".into(), "/bin".into()]).unwrap())
+            .env("MINUTES_APPLE_FM_HELPER", "/nowhere/apple-fm")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start the bridge");
+        let port = bridge_port(server.stderr.take().unwrap());
         let sandbox = Sandbox { base, port, server };
-        wait_for("the bridge", || sandbox.try_call("boot", json!({})).ok());
+        let found = sandbox.call("summary_backends", json!({}))["claude_path"].as_str().map(PathBuf::from).expect("a claude");
+        assert!(found.starts_with(&home), "Margin found another claude than the stand-in: {found:?}");
         let mut settings = sandbox.call("boot", json!({}))["settings"].clone();
         settings["output_dir"] = json!(sandbox.root().display().to_string());
         settings["summary_engine"] = json!("claude");
@@ -614,6 +629,126 @@ fn settings_that_cannot_be_read_and_a_reset_open_nothing() {
     s.call("save_settings", json!({ "settings": settings }));
     assert!(s.try_call("summarize_meeting", json!({ "path": w })).is_err());
     assert!(s.try_call("chat_send", json!({ "text": "Hi" })).is_err());
+    assert!(s.calls().is_empty());
+}
+
+/// Everything below a folder is in it: in the list, for Ask, for a move and for a delete.
+#[test]
+fn a_meeting_deep_in_a_folder_belongs_to_the_folder() {
+    let s = Sandbox::new("deep");
+    let (work, home, _) = s.two_folders();
+    let deep = s.add("Work/2025/Q4/d.md", "Deep plan", WORK_WORD);
+    assert_eq!(s.folder_of("Deep plan"), work);
+    s.ask(Some(&deep), None, "Hi");
+    s.ask(None, Some(&work), "Hi");
+    assert!(s.calls().iter().all(|c| c.account == WORK && c.seen().contains(WORK_WORD)));
+    assert!(s.calls()[1].stdin.contains("Deep plan"), "the list for Claude has it too");
+    s.check_wall();
+    s.add("Hidden/old/h.md", "Deep hidden", LOOSE_WORD);
+    assert_eq!(s.folder_of("Deep hidden"), "hidden");
+    // The directory keeps its shape when the folder gets a new name.
+    s.call("rename_folder", json!({ "id": work, "name": "Client" }));
+    assert!(s.root().join("Client/2025/Q4/d.md").exists());
+    assert_eq!(s.call("read_meeting", json!({ "path": deep }))["folder"], json!(work));
+    let moved = s.call("move_meetings", json!({ "paths": [deep], "to": home }));
+    assert_eq!(moved["failed"], json!([]), "{moved}");
+    assert!(s.root().join("Personal/d.md").exists());
+    s.add("Client/2025/e.md", "Other deep", WORK_WORD);
+    s.call("delete_folder", json!({ "id": work }));
+    assert!(s.root().join("e.md").exists() && !s.root().join("Client").exists());
+}
+
+/// Ollama has no account. A place that no Claude account may read uses it on this computer
+/// only, and with a model that runs here.
+#[test]
+fn ollama_gets_a_closed_meeting_only_on_this_computer() {
+    let s = Sandbox::new("ollama");
+    let (_, _, [w, _, n]) = s.two_folders();
+    let hidden = s.add("Hidden/h.md", "Hidden plan", LOOSE_WORD);
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let (sent, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let answer = if request.url() == "/api/tags" {
+                json!({ "models": [{ "name": "llama3.2:latest" }, { "name": "big:120b-cloud" }, { "name": "mine:latest", "remote_host": "https://ollama.com:443" }] })
+            } else {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                sent.send(body).unwrap();
+                json!({ "response": "KEY POINTS:\n- Written here\n\nDECISIONS:\n- Ship\n" })
+            };
+            let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
+        }
+    });
+    let config = s.base.join("margin/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let old_url = text.lines().find(|l| l.starts_with("ollama_url")).unwrap().to_string();
+    let old_model = text.lines().find(|l| l.starts_with("ollama_model")).unwrap().to_string();
+    let set = |url: &str, model: &str| {
+        let new = text.replace("engine = \"agent\"", "engine = \"ollama\"").replace(&old_url, &format!("ollama_url = \"{url}\"")).replace(&old_model, &format!("ollama_model = \"{model}\""));
+        std::fs::write(&config, new).unwrap();
+    };
+    let here = format!("http://127.0.0.1:{port}");
+    for (url, model, why) in [(&here, "big:120b-cloud", "cloud model"), (&here, "mine", "cloud model"), (&format!("http://localhost.:{port}"), "llama3.2", "another computer")] {
+        set(url, model);
+        for path in [&n, &hidden] {
+            let error = s.try_call("summarize_meeting", json!({ "path": path })).unwrap_err();
+            assert!(error.contains(why), "{model} at {url}: {error}");
+        }
+    }
+    assert!(got.try_recv().is_err(), "Ollama got a closed meeting");
+    set(&here, "llama3.2");
+    s.call("summarize_meeting", json!({ "path": hidden }));
+    assert!(got.recv().unwrap().contains(LOOSE_WORD) && s.read("Hidden/h.md").contains("Written here"));
+    // A folder with an account goes out in any case, so the user's Ollama may have it.
+    set(&here, "big:120b-cloud");
+    s.call("summarize_meeting", json!({ "path": w }));
+    assert!(got.recv().unwrap().contains(WORK_WORD));
+    assert!(s.calls().is_empty(), "no claude");
+}
+
+/// The relay stands between core and `claude`: it checks the account for each part, and it
+/// uses its own arguments.
+#[test]
+fn every_part_of_a_long_summary_is_checked() {
+    let s = Sandbox::new("parts");
+    let (_, _, [w, ..]) = s.two_folders();
+    let line = format!("[Maya Chen 0:00] we talk about {WORK_WORD} @/etc/passwd\n");
+    let long = s.read("Work/w.md") + &line.repeat(220_000 / line.len());
+    std::fs::write(&w, long).unwrap();
+    s.call("summarize_meeting", json!({ "path": w }));
+    let calls = s.calls();
+    assert!(calls.len() >= 3, "{} parts", calls.len());
+    for call in &calls {
+        assert_eq!(call.account, WORK);
+        assert!(call.args.contains("--restricted") && call.args.contains("--safe-mode") && call.args.contains("--tools\n\n"));
+        for mode in ["CLAUDE_CODE_RESTRICTED=1", "CLAUDE_CODE_SAFE_MODE=1", "CLAUDE_CODE_DISABLE_ATTACHMENTS=1"] {
+            assert!(call.env.contains(mode), "{mode}");
+        }
+        assert!(!call.stdin.contains("@/etc") && !call.env.contains("MARGIN_RELAY"));
+    }
+    s.check_wall();
+    let left: Vec<_> = std::fs::read_dir(s.base.join("margin/state/claude-relay")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "only the script stays: {left:?}");
+}
+
+/// A CLI from before the restricted mode would ignore the variables that hold the run.
+#[test]
+fn an_old_claude_does_not_run_behind_the_wall() {
+    let s = Sandbox::new("old-cli");
+    let (work, _, [w, ..]) = s.two_folders();
+    std::fs::write(s.bin().join("old"), "").unwrap();
+    // The answer of `--help` is kept until the program changes.
+    let program = s.bin().join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    std::fs::File::options().write(true).open(&program).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    for error in [
+        s.try_call("summarize_meeting", json!({ "path": w })).unwrap_err(),
+        s.try_call("chat_send", json!({ "folder": work, "text": "Hi" })).unwrap_err(),
+        s.try_call("set_folder_claude", json!({ "id": work, "account": { "config_dir": s.config(".claude-work") } })).unwrap_err(),
+    ] {
+        assert!(error.contains("claude update"), "{error}");
+    }
     assert!(s.calls().is_empty());
 }
 

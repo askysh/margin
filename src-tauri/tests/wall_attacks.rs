@@ -190,6 +190,8 @@ impl Sandbox {
         settings["output_dir"] = json!(base.join("meetings").display().to_string());
         settings["summary_engine"] = json!("claude");
         margin.call("save_settings", json!({ "settings": settings }));
+        let found = margin.call("summary_backends", json!({}))["claude_path"].as_str().map(PathBuf::from).expect("a claude");
+        assert!(found.starts_with(&base), "Margin found another claude than the stand-in: {found:?}");
         Sandbox { base, margin }
     }
 
@@ -283,16 +285,30 @@ fn core_starts_the_agent_for_speakers_with_the_engine_none() {
 
 // ---------------------------------------------------------------- places
 
-/// Margin does not list this meeting, and `place_of` calls it Not sorted.
+/// What Margin says about a meeting below a folder must be what Ask can read.
+///
+/// The first form of this test asked that no account can read it. That was the finding: Margin
+/// called it closed, did not list it, and Ask about the folder read it. The fix makes it a
+/// meeting of the folder, listed there (D107), so the account of the folder may read it.
+/// This form fails on the old code too, and it fails for either half of a mismatch.
 #[test]
 fn a_meeting_below_a_folder_is_not_open_while_margin_says_that_it_is_closed() {
     let s = Sandbox::new("nested");
-    let (work, _) = s.two_folders();
+    let (work, home) = s.two_folders();
     s.put("Work/w.md", &meeting("Work plan", WORK_WORD, "", false));
+    s.put("Personal/p.md", &meeting("Garden plan", HOME_WORD, "", false));
     let nested = s.put("Work/Old/n.md", &meeting("Nested plan", LOOSE_WORD, "", false));
-    assert!(s.margin.ask(Some(&nested), None).is_err(), "Margin itself says that no account can read it");
-    let _ = s.margin.ask(None, Some(&work));
-    s.never_saw(WORK, LOOSE_WORD);
+    let deep = s.put("Hidden/Old/h.md", &meeting("Deep hidden", LOOSE_WORD, "", false));
+    let list = s.margin.call("list_meetings", json!({}));
+    let folder_of = |title: &str| list.as_array().unwrap().iter().find(|m| m["title"] == title).map(|m| m["folder"].clone());
+    assert_eq!(folder_of("Nested plan"), Some(json!(work)), "listed in the folder that can read it");
+    assert_eq!(folder_of("Deep hidden"), Some(json!("hidden")));
+    s.margin.ask(Some(&nested), None).unwrap();
+    assert!(s.margin.ask(Some(&deep), None).is_err());
+    assert!(s.calls().iter().all(|c| c.account() == WORK));
+    let _ = s.margin.ask(None, Some(&home));
+    s.never_saw(HOME, LOOSE_WORD);
+    s.never_saw(DEFAULT, LOOSE_WORD);
 }
 
 #[test]
@@ -545,7 +561,9 @@ fn no_run_starts_with_the_account_of_a_folder_that_the_meeting_left() {
         let mut path = first.clone();
         for n in 0..40 {
             let (to, left) = if n % 2 == 0 { (&home, WORK) } else { (&work, HOME) };
-            std::thread::sleep(Duration::from_millis(n * 7 % 90));
+            // A start takes longer than the 90 ms that this test waited at first: the account
+            // is checked again on the way to `claude`. The waits now reach every step of it.
+            std::thread::sleep(Duration::from_millis(n * 131 % 900));
             let before = now();
             path = s.margin.move_to(&path, to);
             if let Some(last) = away.last_mut() {
