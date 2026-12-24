@@ -2275,8 +2275,10 @@ decision says what differs from the pull request.
   folder also gives *Not sorted*, because core picks between two events by time alone.
   Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
 - **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
-  - The rule uses that event: the title in the file and the start in the job record. Two
-    events can have one title. The nearest one now is not always the one of the job.
+  - The rule uses that event: the title and the start in the job record. Two events can have
+    one title. So only an event that starts within a minute of the one in the record counts.
+  - Core takes an event up to 2 hours away. For a folder, that is too far. The event must be
+    on when the recording starts, or start in the next 10 minutes.
   - When the event is gone, or has another title at the end, no event matches. The meeting
     goes to *Not sorted*. An invited person who is added during the meeting counts for the
     rule, and is not in the file.
@@ -2322,7 +2324,11 @@ decision says what differs from the pull request.
     through the guard for `@path`.
   - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
     take the config of the worker.
-- Its tests are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+- A third review found an event that took the place of one that was gone, an event long after
+  the recording, and a Reset that deleted the meetings but left some in deep folders and opened
+  the wall. The marker now stays while a subfolder of the meetings folder has a note in it.
+  Its tests are `src-tauri/tests/wall_attacks_3.rs` and in `placement.rs`.
+- The tests of the second review are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
   sets the order of the steps itself, so it does not need luck to meet a race.
 - Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
   records its account, arguments, directory and prompt, and reads all that it could read.
