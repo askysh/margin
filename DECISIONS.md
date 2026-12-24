@@ -2274,6 +2274,24 @@ decision says what differs from the pull request.
   None or two match: *Not sorted*. A second event at the same time that belongs to another
   folder also gives *Not sorted*, because core picks between two events by time alone.
   Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
+- **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
+  - The rule uses that event: the title in the file and the start in the job record. Two
+    events can have one title. The nearest one now is not always the one of the job.
+  - When the event is gone, or has another title at the end, no event matches. The meeting
+    goes to *Not sorted*. An invited person who is added during the meeting counts for the
+    rule, and is not in the file.
+  - The job record keeps the title and the people of the event, also after a move. It is in
+    Margin's own folder, and no run of `claude` can read that. So Margin refuses a folder that
+    holds its own files. Before, a meetings folder above that place made this possible.
+- **The names of the speakers.** Ask gives Claude the list of D106. It comes from the file of
+  the one meeting. It goes through the same guard for `@path` as the text of the meeting. A
+  question about a folder has no list. A rename offers only the people of that meeting.
+- **The search** is for the user, so it looks in every folder but *Hidden*. The correction of
+  a typo uses only the words of those meetings. No part of a search goes to Claude.
+- **The look.** The folder of a meeting is one part of the line with the facts (D109): a small
+  square in the colour of the folder, and its name in the text colour of the line. Options:
+  a chip in a row of its own, or a chip beside the people. A chip looks like a speaker, and
+  coloured text means a speaker (D112). So a folder never has coloured text.
 - **Upgrade.** Options: (a) put every old meeting behind the wall at the update, (b) give
   every folder the old account, (c) change nothing until the user makes a folder.
   - Pick: **(c)**. A user with no folders keeps today's behaviour, byte for byte in the

@@ -204,7 +204,8 @@ The watcher polls the job files once a second. For a job that ended, it does the
 2. `restore_notes` puts `drafts/<job>.md` into the `## Notes` section, unless the section
    changed outside Margin since core wrote it. Then it removes the draft.
 3. `placement::place` moves the meeting to its folder: the one that the user chose while
-   core worked, or the one whose rules match the invite. Until then it is in Not sorted,
+   core worked, or the one whose rules match the invite. The invite is the event of the job
+   (D105). Its addresses come from the calendar at this moment. Until then it is in Not sorted,
    and no Claude account can read it (D107). Then it removes `drafts/<job>.live.json` and
    `drafts/<job>.untitled`.
 4. It emits `meeting-ready`, and a "Meeting ready" notification (`notify.rs`). A click on
