@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type FoldersState, type MeetingSummary, type MovedMeeting, type MoveReport } from "../api";
-import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, stillTrue, type Place } from "../folders";
+import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, progressText, stillTrue, type MoveProgress, type Place } from "../folders";
 import { FolderDialog } from "./FolderDialog";
 import { MoveMenu } from "./MoveMenu";
 
@@ -42,6 +42,12 @@ export function FoldersProvider({ meetings, refresh, notify, children }: {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [undo, setUndo] = useState<{ text: string; moved: MovedMeeting[]; bad: boolean } | null>(null);
+  // A move that takes longer than a second says how far it is.
+  const [progress, setProgress] = useState<MoveProgress | null>(null);
+  useEffect(() => {
+    const sub = on<MoveProgress | null>("move-progress", setProgress);
+    return () => { sub.then((off) => off()); };
+  }, []);
   const folders = useRef(state.folders);
   folders.current = state.folders;
   const list = useRef(meetings);
@@ -122,6 +128,7 @@ export function FoldersProvider({ meetings, refresh, notify, children }: {
         <FolderDialog
           folder={editing ?? null}
           first={!state.started}
+          progress={progress}
           onClose={() => setDialog(null)}
           onChanged={reload}
           onCreated={(id) => {
@@ -132,6 +139,7 @@ export function FoldersProvider({ meetings, refresh, notify, children }: {
           notify={notify}
         />
       )}
+      {progress && !undo && !dialog && <div className="toast" role="status">{progressText(progress)}</div>}
       {undo && (
         <div className={`toast${undo.bad ? " toast-error" : ""}`} role="status">
           {undo.text}

@@ -17,7 +17,7 @@
 use crate::calendar::{sources, suggest};
 use crate::folders::{self, Place, Store};
 use crate::moves::{self, Report, Target};
-use crate::{events, library, paths, processing};
+use crate::{events, library, paths};
 use minutes_core::markdown::split_frontmatter;
 use std::path::{Path, PathBuf};
 
@@ -181,10 +181,10 @@ fn by_rules(store: &Store, path: &Path, near: impl Fn(i64) -> Vec<crate::calenda
 /// folder or hidden stay there: a person put them there.
 fn matches_of(id: &str) -> Vec<String> {
     let store = folders::load();
-    let root = library::output_dir();
+    let (root, jobs) = (library::output_dir(), moves::Jobs::read());
     let unsorted: Vec<_> = library::list()
         .into_iter()
-        .filter(|m| store.place_of(&root, Path::new(&m.path)) == Place::NotSorted && processing::active_job_for(Path::new(&m.path)).is_none())
+        .filter(|m| store.place_of(&root, Path::new(&m.path)) == Place::NotSorted && jobs.in_work(Path::new(&m.path)).is_none())
         .collect();
     // The calendars of the Mac are read in another process, so one question covers all the
     // meetings. macOS answers for 4 years at most.

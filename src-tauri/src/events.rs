@@ -84,3 +84,35 @@ pub fn emit<T: Serialize>(name: &str, payload: T) {
 pub fn refresh_tray() {
     emit(TRAY_REFRESH, ());
 }
+
+/// Says how far a long move of meetings is: `move-progress` with `{ done, total }`, and null at
+/// the end. The first second says nothing, because most moves are done by then.
+pub struct Progress {
+    total: usize,
+    done: usize,
+    next: std::time::Instant,
+    said: bool,
+}
+
+impl Progress {
+    pub fn new(total: usize) -> Self {
+        Progress { total, done: 0, next: std::time::Instant::now() + std::time::Duration::from_secs(1), said: false }
+    }
+
+    pub fn step(&mut self) {
+        self.done += 1;
+        if self.done < self.total && std::time::Instant::now() >= self.next {
+            self.next = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            self.said = true;
+            emit("move-progress", serde_json::json!({ "done": self.done, "total": self.total }));
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if self.said {
+            emit("move-progress", ());
+        }
+    }
+}
