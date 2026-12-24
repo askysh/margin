@@ -2852,3 +2852,62 @@ decision says what differs from the pull request.
   of the Vulkan loader needs its text there again. The script does not check that.
 - The models are not in the app. Their names, licenses and links are in the file. The
   speaker embedding model (WeSpeaker, VoxCeleb) is CC BY 4.0.
+
+## Warnings about lost audio (0.0.13)
+
+### D117. Margin always says when a side is not recorded
+- New fact: in a real call the headset went off, and core could not open the microphone
+  again. For the last 96 of 136 seconds the microphone was dead, and most of the other side
+  too. The level stopped moving and the live transcript stopped. Margin said nothing,
+  during the call or in the finished meeting.
+- Why it was quiet: D68 reads the microphone once, at 30 s. The stall rule of D99 sees no
+  stall, because core now fills a dead side with silence, so the files grow. The line of
+  D104 for a silent call side waits two minutes.
+- The proof for your side is exact zeros. A working microphone in a quiet room is never
+  exact zeros. Options: a low level (it cannot tell a quiet person from a dead device), or
+  exact zeros. Pick: **exact zeros**, for 5 s, in the voice stem (in person, in the
+  recording), for the whole recording. Before the first sound of the microphone it is
+  10 s, as a Bluetooth microphone that connects sends zeros for some seconds. The check
+  reads the last second of the file, which the level check reads already. A gap of more
+  than 5 s (sleep) starts the count again. D68 stays for a very low microphone.
+- The other side is exact zeros when nobody speaks, on Windows and on macOS. So zeros are
+  no proof there. The proof is core's log: on Windows it says that the call output was
+  interrupted, lost or has no device, and that capture follows a device again. Margin reads
+  those lines. It needs no change of core. On macOS core writes no such line, so Margin
+  does not say there that the other side is lost (UPSTREAM-PATCHES.md #29).
+- A newer core (`askysh/minutes` `29d11384`, not pinned yet) also writes
+  `recording_part_lost` with the side, the start and the end of each part. Margin reads the
+  lines of the call side when they are there, during the recording and once more after
+  Stop. A part of less than 5 s is a switch of the output and is left out. In the finished
+  meeting it still counts only where the system stem is exact zeros. An end that is within
+  2 s of an end of the zeros is that end. With the present pin no such line comes, and
+  Margin uses the steps above. For your side, exact zeros stay the proof.
+- Words. The sentence names the side and the time, asks to check the device, and says that
+  Margin keeps trying. It is true for a mute button too. When your side is zeros and the
+  call is silent at the same time, one sentence says both. When a side is back, the live
+  view says from which time, for a minute. It shows in the window and in the recording
+  chip, if the system has one. The chip has no room for the sentence: it says "Audio
+  problem" and has the sentence in its tooltip.
+- Notifications: one for each loss, and not more than one a minute. A loss that starts in
+  that minute gets its notification after it, if it still holds.
+- The level: the rule in the middle is the level of the mixed recording, so it moves while
+  one side is dead. A call now also has a small meter for each side in the line under the
+  title. A meter and the rule show nothing when no audio file grows for 3 s, as core keeps
+  its last level then.
+- The finished meeting. Options: write the missing parts into the meeting file, keep them
+  from the live check, or read them from the audio. Pick: **read them from the audio**
+  (`missingaudio.rs`). The file format does not change, the times are exact, and a meeting
+  that was recorded before this version gets them too. Your side: runs of exact zeros of
+  5 s or more. The other side: only inside a time that the live check saw as lost. The
+  result is kept in `state/missing-audio/`, so it stays when old audio is deleted. The
+  meeting page has one line at the top and one in the transcript at that place.
+- Not picked: core's `recording_health` for this. It has ratios and kinds, and no times.
+  Its notice stays (D99). The notice for gaps with no side is left out when the parts say
+  more.
+- Cost: a microphone with a noise gate can give exact zeros while you are silent. It then
+  gets a warning that is not needed. A meeting from an imported file with digital silence
+  gets the line "Sound is missing", which is true and may not matter. A meeting that was
+  not opened before its audio was deleted has no parts.
+- Not tested on a real device or a real call. The tests use a fake clock, made audio files
+  and a simulated recording.
+

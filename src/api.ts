@@ -70,6 +70,34 @@ export interface RecorderView {
   rolling: RollingProgress | null;
   /** A sentence to show as it is while the call audio has a problem now. Null when all is well. */
   capture_alert: string | null;
+  /** From when a side that was not recorded works again (D117). Shown for a minute. */
+  capture_note: string | null;
+  /** The levels of the two sides of a call. Null in person. */
+  sides: Sides | null;
+  /** No audio comes in, or every side is lost, so the level meter shows nothing. */
+  capture_dead: boolean;
+}
+
+export interface Sides {
+  you: number;
+  them: number;
+  you_lost: boolean;
+  them_lost: boolean;
+}
+
+/** A part of a finished meeting that was not recorded. `sound` is a recording with one track. */
+export interface MissingPart {
+  side: "you" | "them" | "sound";
+  from_secs: number;
+  to_secs: number;
+}
+
+/** The `recorder-tick` event, twice a second while a recording runs. */
+export interface Tick {
+  elapsed_secs: number;
+  level: number;
+  sides: Sides | null;
+  capture_dead: boolean;
 }
 
 /** Transcribing during the meeting, as rolling.rs reports it. */
@@ -235,6 +263,8 @@ export interface MeetingDetail extends MeetingSummary {
   made_from: FirstCopy | null;
   /** The meeting that was made from this Note. Its `path` is null until it has a file. */
   made_into: FirstCopy | null;
+  /** The parts that were not recorded, from the audio of the meeting (D117). */
+  missing: MissingPart[];
 }
 
 /** RFC 3339 times from core's job record. A field is null when the record does not have it. */

@@ -188,7 +188,23 @@ button { cursor: default; }
   box-shadow: 0 0 calc(4px + var(--level) * 14px) color-mix(in srgb, var(--tally) 55%, transparent);
   transition: height 140ms ease-out, opacity 140ms ease-out, box-shadow 140ms ease-out;
 }
+/* No audio comes in: the rule stays, and the meter is a still grey mark. */
+.rule-dead::before { background: var(--hair-strong); }
+.rule-dead .rule-meter { height: 6%; opacity: 0.5; background: var(--pencil); }
+/* The two sides of a call, beside the day. */
+.side-levels { display: inline-flex; gap: 12px; margin-left: 6px; }
+.side-level { display: inline-flex; align-items: center; gap: 5px; }
+.side-bar { display: inline-block; width: 30px; height: 3px; border-radius: 2px; background: var(--hair-strong); overflow: hidden; }
+.side-bar > span { display: block; height: 100%; background: var(--rule); transition: width 140ms ease-out; }
+.side-level.is-lost { color: var(--danger); }
+.side-level.is-lost .side-bar { background: color-mix(in srgb, var(--danger) 35%, transparent); }
+.side-lost { font-weight: 600; }
+.capture-note { margin-top: -8px; }
+/* What a finished meeting did not record (D117): one quiet line, and one at its place. */
+.missing-line { margin: 0 0 16px; }
+.turn-missing { font-size: 12px; font-style: italic; color: var(--pencil); border-block: 1px dashed var(--hair-strong); padding: 5px 0; margin: 12px 0; }
 @media (prefers-reduced-motion: reduce) {
+  .side-bar > span { transition: none; }
   .rule-live .rule-meter { transition: none; height: 40%; opacity: 0.8; box-shadow: none; }
   .rec-dot, .spinner { animation: none; }
 }

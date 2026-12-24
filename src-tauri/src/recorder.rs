@@ -66,9 +66,10 @@ pub struct RecorderView {
     /// Rolling transcription, while it runs: how far it is behind, and why it stopped, if
     /// it did. The UI does not show it yet.
     pub rolling: Option<crate::rolling::Progress>,
-    /// A sentence about a problem with the audio now, for the chip and the live view to
-    /// show as it is, or `None` (capturewatch.rs, D99).
-    pub capture_alert: Option<String>,
+    /// What the check of the audio says now (capturewatch.rs): a sentence about a problem,
+    /// and the levels of the two sides (D99, D117).
+    #[serde(flatten)]
+    pub capture: capturewatch::Shown,
 }
 
 struct Active {
@@ -91,8 +92,14 @@ struct Active {
     apple: Option<crate::applespeech::Session>,
     /// Power source and thermal state at Start, for the job facts (jobfacts.rs, D98).
     machine_at_start: crate::jobfacts::Machine,
-    /// The problem with the audio now, from the ticker's check of the files.
-    capture_alert: Option<String>,
+    /// What the ticker's check of the files says now.
+    capture: capturewatch::Shown,
+    /// When the call output was lost, for the finished meeting (D117).
+    call_lost: Vec<(u64, u64)>,
+    /// The end of core's log at Start, so that only lines of this recording are read.
+    core_log_from: u64,
+    /// The clock time of the first sample of the stems, from their length at a tick.
+    audio_origin: Option<DateTime<Local>>,
     /// How loud each side of a call was in the last minutes (loudness.rs).
     loudness: Loudness,
 }
@@ -169,7 +176,7 @@ impl Recorder {
                 lines: vec![],
                 notes: String::new(),
                 rolling: None,
-                capture_alert: None,
+                capture: Default::default(),
             },
             Some(a) => RecorderView {
                 recording: true,
@@ -179,11 +186,11 @@ impl Recorder {
                 title: a.title.clone(),
                 started_at: Some(a.started_at.to_rfc3339()),
                 elapsed_secs: (Local::now() - a.started_at).num_seconds().max(0) as u64,
-                level: if a.stopping { 0 } else { capture::audio_level() },
+                level: if a.stopping || a.capture.dead { 0 } else { capture::audio_level() },
                 lines: a.lines.clone(),
                 notes: a.notes.clone(),
                 rolling: a.rolling.as_ref().map(|r| r.progress()),
-                capture_alert: a.capture_alert.clone().filter(|_| !a.stopping),
+                capture: if a.stopping { Default::default() } else { a.capture.clone() },
             },
         }
     }
@@ -289,6 +296,7 @@ impl Recorder {
         notes::clear_consent();
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
 
+        let core_log_from = capturewatch::CoreLog::from_end(minutes_core::logging::log_path()).position();
         let stop = Arc::new(AtomicBool::new(false));
         let wav = pid::current_wav_path();
         let sim_lines = apple_locale.is_none();
@@ -348,7 +356,10 @@ impl Recorder {
             rolling,
             apple,
             machine_at_start,
-            capture_alert: None,
+            capture: Default::default(),
+            call_lost: Vec::new(),
+            core_log_from,
+            audio_origin: None,
             loudness: Loudness::default(),
         });
         *self.capture_error.lock().unwrap() = None;
@@ -413,14 +424,17 @@ impl Recorder {
         // The event that the hints of the pieces came from. Without pieces, core looks it up.
         let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut call_lost, core_log_from, audio_origin) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line), &a.loudness);
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone())
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.audio_origin)
         };
+        // Core writes the last lost part when the capture ends, so read its log once more.
+        let origin = audio_origin.unwrap_or(started_at).fixed_offset();
+        call_lost.extend(capturewatch::CoreLog::at(minutes_core::logging::log_path(), core_log_from).call_parts(origin));
 
         let result = (|| {
             let size = std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0);
@@ -496,6 +510,7 @@ impl Recorder {
             }));
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
+            processing::save_call_lost(&job.id, &call_lost);
             let _ = pid::set_processing_status(
                 job.stage.as_deref(),
                 Some(CaptureMode::Meeting),
@@ -698,6 +713,9 @@ fn spawn_ticker(session: u64) {
             let r = recorder();
             let mut since = 0usize;
             let mut watch: Option<capturewatch::Watch> = None;
+            // Core says in its log when it loses the call output (capturewatch.rs, D117).
+            let log_from = r.active.lock().unwrap().as_ref().map_or(0, |a| a.core_log_from);
+            let mut core_log = capturewatch::CoreLog::at(minutes_core::logging::log_path(), log_from);
             let mut last_watch = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -730,7 +748,7 @@ fn spawn_ticker(session: u64) {
                 if last_watch.elapsed() >= capturewatch::EVERY {
                     last_watch = Instant::now();
                     let watch = watch.get_or_insert_with(|| capturewatch::Watch::new(kind == Kind::Call, Instant::now()));
-                    watch_capture(r, session, watch, kind, &wav);
+                    watch_capture(r, session, watch, &mut core_log, kind, &wav);
                 }
                 let new_lines = read_live_lines(kind, &wav, since, &loudness);
                 if let Some(last) = new_lines.last() {
@@ -740,12 +758,13 @@ fn spawn_ticker(session: u64) {
                     }
                     events::emit("live-lines", &new_lines);
                 }
-                let view_level = capture::audio_level();
-                let elapsed = {
+                let (elapsed, dead, sides) = {
                     let guard = r.active.lock().unwrap();
-                    guard.as_ref().map(|a| (Local::now() - a.started_at).num_seconds().max(0)).unwrap_or(0)
+                    guard.as_ref().map_or((0, false, None), |a| ((Local::now() - a.started_at).num_seconds().max(0), a.capture.dead, a.capture.sides))
                 };
-                events::emit("recorder-tick", serde_json::json!({ "elapsed_secs": elapsed, "level": view_level }));
+                // Core keeps the last level when no audio comes in. A dead meter must look dead.
+                let level = if dead { 0 } else { capture::audio_level() };
+                events::emit("recorder-tick", serde_json::json!({ "elapsed_secs": elapsed, "level": level, "sides": sides, "capture_dead": dead }));
             }
         })
         .expect("spawn ticker");
@@ -765,17 +784,21 @@ fn ended_by_itself_notice(saved: bool, reason: Option<&str>, not_saved: Option<&
     ("Margin stopped recording".into(), body)
 }
 
-/// Read the sizes of the audio files, and for a call the level of the last second of each
-/// stem. Then let the watch judge them, and tell the person about a problem.
-fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, kind: Kind, wav: &Path) {
+/// Read the sizes of the audio files, the last second of each track, and core's news about
+/// the call output. Then let the watch judge them, and tell the person about a problem.
+fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, core_log: &mut capturewatch::CoreLog, kind: Kind, wav: &Path) {
     let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
     let mut obs = capturewatch::Observation { sizes: capturewatch::Sizes { mixed: size(wav), ..Default::default() }, ..Default::default() };
     if kind == Kind::Call {
         if let Some(stems) = capture::stem_paths_for(wav) {
             obs.sizes.voice = size(&stems.voice);
             obs.sizes.system = size(&stems.system);
-            let voice = window_rms_from_end(&stems.voice, 0, 1000);
-            let system = window_rms_from_end(&stems.system, 0, 1000);
+            let (voice, mic_tail) = last_second(&stems.voice);
+            let (system, call_tail) = last_second(&stems.system);
+            (obs.mic_tail, obs.call_tail) = (mic_tail, call_tail);
+            let news = core_log.read();
+            obs.call_capture = news.call;
+            obs.call_part = news.part_ago(Local::now().fixed_offset());
             obs.mic_level = voice.map(capturewatch::level_of_rms);
             obs.system_level = system.map(capturewatch::system_level_of_rms);
             // Windows plays exact zeros when nothing plays, and loopback records them so.
@@ -786,7 +809,10 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
                 }
             }
         }
+    } else {
+        obs.mic_tail = last_second(wav).1;
     }
+    let origin = obs.call_tail.map(|t| Local::now() - chrono::Duration::milliseconds(t.end_ms as i64));
     let now = Instant::now();
     // The microphone track: the voice stem on a call, the meeting file in person. Twenty
     // seconds of samples are read only when the watch asks (D68).
@@ -794,7 +820,6 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
         let mic = if kind == Kind::Call { capture::stem_paths_for(wav).map(|s| s.voice) } else { Some(wav.to_path_buf()) };
         obs.mic_peak = mic.and_then(|p| window_peak_from_end(&p, 0, capturewatch::MIC_WINDOW_MS));
     }
-    let before = watch.alert();
     let events = watch.observe(now, obs);
     for event in events {
         use capturewatch::Event;
@@ -823,13 +848,25 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
             Event::MicHeard => tracing::info!("the microphone is heard again"),
             Event::RemoteHeard => tracing::info!("call audio from the other side came back"),
             Event::Flowing => tracing::info!("the audio files grow again"),
+            Event::NotRecorded { title, body } => {
+                tracing::warn!(title, "a side of the recording is not recorded");
+                events::notify(events::Notice { title: title.into(), body, meeting: None, call_app: None, job: None, calendar: None });
+            }
+            Event::RecordedAgain => tracing::info!("a lost side is recorded again"),
         }
     }
-    let after = watch.alert();
-    if before != after {
-        if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
-            a.capture_alert = after;
+    let shown = watch.shown(now);
+    let changed = match r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
+        Some(a) => {
+            let changed = (&a.capture.alert, &a.capture.note) != (&shown.alert, &shown.note);
+            a.capture = shown;
+            a.call_lost = watch.lost_call_parts().to_vec();
+            a.audio_origin = origin.or(a.audio_origin);
+            changed
         }
+        None => false,
+    };
+    if changed {
         events::emit("recorder", r.view());
     }
 }
@@ -882,8 +919,8 @@ fn guess_speaker(wav: &Path, ts: DateTime<Local>, duration_ms: u64, loudness: &L
 /// scale, where `end` is `lag_ms` before the end of the data written so far. The file may
 /// still be growing, so its header sizes are not final: this reads the raw samples after
 /// the `data` chunk id. `duration_ms` is held between 200 ms and 30 s. `None` when less than
-/// 100 ms is there.
-fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<Vec<f32>> {
+/// 100 ms is there. It gives the position of `end` too.
+fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<(Vec<f32>, u64)> {
     let mut file = Growing::open(path).ok()?;
     let data_at = file.read(0, 256).ok()?.windows(4).position(|w| w == b"data")? as u64 + 8;
     let total_ms = file.len().saturating_sub(data_at) / 32;
@@ -894,31 +931,45 @@ fn window_samples_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option
         return None;
     }
     let buf = file.read(data_at + start_ms * 32, bytes).ok()?;
-    Some(buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
+    Some((buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect(), end_ms))
 }
 
 /// RMS of the window that `window_samples_from_end` reads.
 fn window_rms_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
-    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    rms(&window_samples_from_end(path, lag_ms, duration_ms)?.0)
+}
+
+fn rms(samples: &[f32]) -> Option<f32> {
     let (sum, count) = samples.iter().fold((0f64, 0usize), |(s, c), x| (s + (x * x) as f64, c + 1));
     (count > 0).then(|| (sum / count as f64).sqrt() as f32)
+}
+
+/// The level and the sound of the last second of a track (D117). One read serves both.
+fn last_second(path: &Path) -> (Option<f32>, Option<capturewatch::Tail>) {
+    match window_samples_from_end(path, 0, 1000) {
+        Some((samples, end_ms)) => (rms(&samples), Some(capturewatch::Tail::of(&samples, end_ms))),
+        None => (None, None),
+    }
 }
 
 /// The largest absolute sample of the same window, 0 to 1. The check for a dead microphone
 /// uses it, as a quiet room has a low RMS and a working microphone still peaks (D68).
 fn window_peak_from_end(path: &Path, lag_ms: u64, duration_ms: u64) -> Option<f32> {
-    let samples = window_samples_from_end(path, lag_ms, duration_ms)?;
+    let samples = window_samples_from_end(path, lag_ms, duration_ms)?.0;
     (!samples.is_empty()).then(|| samples.iter().fold(0f32, |m, x| m.max(x.abs())))
 }
 
 /// Debug builds only: `MARGIN_SIMULATE_CAPTURE=<wav>` replaces the microphone with a file,
 /// so the whole record → live transcript → stop → process flow can be tested without
-/// permissions (scripts/e2e). Release builds ignore it.
+/// permissions (scripts/e2e). One recording can play another file: the test writes its path
+/// to `$MARGIN_HOME/e2e-capture-source`. Release builds ignore both.
 fn simulated_source() -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    std::env::var_os("MARGIN_SIMULATE_CAPTURE").map(PathBuf::from).filter(|p| p.exists())
+    let usual = std::env::var_os("MARGIN_SIMULATE_CAPTURE").map(PathBuf::from)?;
+    let named = std::fs::read_to_string(paths::app_root().join("e2e-capture-source")).ok().map(|p| PathBuf::from(p.trim()));
+    Some(named.unwrap_or(usual)).filter(|p| p.exists())
 }
 
 /// Plays `source` (16 kHz mono 16-bit) into `dest` in real time, copying its

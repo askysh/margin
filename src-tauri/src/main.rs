@@ -46,6 +46,7 @@ mod library;
 mod locks;
 mod logs;
 mod loudness;
+mod missingaudio;
 mod modellock;
 mod mcp;
 mod mcp_guard;

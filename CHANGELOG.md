@@ -9,6 +9,13 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- Margin says when your side is not recorded, within seconds: in the window, in the
+  recording chip and in one notification. It says since when, and from when it works again.
+  On Windows it says the same when it loses the sound of the call (D117).
+- A finished meeting says which parts were not recorded, at the top and in the transcript,
+  for example "Your side is missing from 0:41 to 2:16." (D117).
+- During a call, a small meter for your side and one for the other side show which of the
+  two has sound (D117).
 - Margin Notes for Windows records a call: your microphone and the other people, with no
   extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
   and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting

@@ -71,6 +71,10 @@ def writer(name):
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
     return w
 gap = b"\0\0" * (RATE // 2)  # 0.5 s between turns
+def room(data):
+    # A working microphone in a quiet room is never exact zeros (D117). The other side of a
+    # call is, when nobody speaks there.
+    return (b"\x01\x00\xff\xff" * (len(data) // 4 + 1))[: len(data)]
 speech = [read(i) for i in range(5)]
 texts = [open(f"{work}/s{i}.txt").read().strip() for i in range(5)]
 
@@ -86,14 +90,18 @@ for n in range(16):
     i, d = n % 4, speech[n % 4]
     quiet = b"\0" * len(d)
     main.writeframes(d + gap)
-    (voice if i % 2 == 0 else system).writeframes(d + gap)
-    (system if i % 2 == 0 else voice).writeframes(quiet + gap)
+    if i % 2 == 0:
+        voice.writeframes(d + room(gap))
+        system.writeframes(quiet + gap)
+    else:
+        voice.writeframes(room(quiet + gap))
+        system.writeframes(d + gap)
     ms = len(d) // 32  # 16-bit mono at 16 kHz: 32 bytes per ms
     live.append({"offset_ms": t, "duration_ms": ms, "text": texts[i]})
     t += ms + 500
 tail = b"\0\0" * RATE * 40
 for w in (main, voice, system):
-    w.writeframes(tail)
+    w.writeframes(tail if w is system else room(tail))
     w.close()
 with open(f"{out}/call.live.jsonl", "w") as f:
     f.write("".join(json.dumps(l) + "\n" for l in live))
