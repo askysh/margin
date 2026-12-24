@@ -2151,14 +2151,30 @@ decision says what differs from the pull request.
   are choices, not measurements.
 - The notepad of a finished meeting shows 3 ruled lines and grows with the text. The notepad of
   a recording keeps its tall box, because notes are the main thing there.
-- Speaker colours. Six colours, then they repeat, in the order of each person's first line, so a
-  rename does not move them. You keep the green. Lines of no certain person are grey. There is
-  no red, because red means live. The name is always there, so the colour is never the only
-  sign. Each colour reaches WCAG AA (4.5:1) on the paper and on a chip, in both themes.
-- Rename offers the people of the meeting who no speaker has yet, above the text box. One
-  click renames. Options: put a guess in the box, or offer choices. Pick: choices, and Margin
-  selects none, because a wrong name on a voice is hard to see later. Your own name is offered
-  for your lines, and when no speaker is you. An address with no name in it is not offered.
-- Cost: a click on a wrong name renames at once. A second rename corrects the meeting, but with
-  *Recognize this voice* on, a voice sample stays under the wrong name until you forget that
-  voice in Settings.
+- Speaker colours. Six colours, then they repeat. You keep the green. Lines of no certain
+  person are grey. There is no red, because red means live. The sixth colour is magenta. A
+  teal was too close to the green and to the blue. The name is always there, so the colour is
+  never the only sign. Each colour reaches WCAG AA (4.5:1) on the paper and on a chip, in
+  both themes.
+- The colour follows the place of the voice among the voices of the file: each `SPEAKER_n` in
+  the transcript and in `speaker_map`. A rename keeps the label in `speaker_map`, so a name
+  moves no colour, also when two voices get one name. Lines with only a side, or `UNKNOWN`,
+  have no voice and take no colour. The other options, the order of the people on the page or
+  of their first lines, move colours after a join.
+- A chip has a thin solid edge in a quiet tint of its colour. Dashed edges made each speaker
+  with no name look like a fault, and seven of them were the busiest thing on the page. Your
+  chip has no edge, because you need no name. A speaker with no name shows the hand pointer,
+  and the tooltip says *Name this speaker*.
+- Rename offers the people of the meeting who no speaker has yet, above the text box. A click
+  fills the box and moves the focus to *Rename everywhere*. Return or one more click confirms.
+  Nothing is written and no voice is saved before that. Options: rename on the first click,
+  put a guess in the box, or fill the box on a click. Pick: the last. A wrong name on a voice
+  is hard to see later, so Margin selects none and renames on no single click. Your own name is
+  offered for your lines, and when no speaker is you. An address with no name in it is not
+  offered.
+- A click on the empty paper below the notes puts the caret at the end of the notes. The short
+  notepad would otherwise lose the large place to click.
+- Cost: a confirm of a wrong name with *Recognize this voice* on saves a voice sample under
+  that name, until you forget that voice in Settings. A very small voice keeps its place when
+  its lines show as *Them*, so a colour can be skipped, and two people six places apart share
+  a colour.
