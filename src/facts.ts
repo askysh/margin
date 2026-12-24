@@ -48,8 +48,8 @@ export function rollingChipHint(p: RollingProgress | null | undefined): string |
   return null;
 }
 
-/** The short words on the chip when the call audio has a problem. */
-export const CHIP_ALERT = "Call audio problem";
+/** The short words on the chip when the audio has a problem. */
+export const CHIP_ALERT = "Audio problem";
 
 // --- While the job works (the processing view) ---
 

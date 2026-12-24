@@ -13,7 +13,7 @@ const WIDE = 260;
 /** Seconds with no sound before the chip says so, and how long the words then show. */
 const SILENT_AFTER = 20;
 const SILENT_SAYS = 8;
-/** How long the words "Call audio problem" show when a call audio alert starts. */
+/** How long the words "Audio problem" show when an audio alert starts. */
 const ALERT_SAYS = 8;
 /** Stop needs a second click within this time. */
 const DISARM_MS = 3000;

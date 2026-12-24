@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
@@ -17,6 +17,7 @@ import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
 import { renameChoices } from "../people";
+import { missingLine, missingRows } from "../missing";
 import { speakerTones } from "../speakerColors";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
@@ -310,6 +311,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           </p>
         )}
 
+        {missingLine(m.missing) && <p className="quiet-note missing-line">{missingLine(m.missing)}</p>}
+
         {m.capture_notice && (
           <div className="callout">
             <p>{m.capture_notice}</p>
@@ -408,6 +411,8 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const turns = meeting.transcript;
+  const missing = useMemo(() => missingRows(meeting.missing, turns), [meeting.missing, turns]);
+  const gapsAt = (i: number) => missing.get(i)?.map((line) => <p key={line} className="turn-missing">{line}</p>);
   const hasSpeakers = meeting.speakers.length > 0;
   // Lines that no person can have for certain are not one more person, so their chip comes last.
   const chips = [...meeting.speakers].sort((a, b) => Number(a.unsure) - Number(b.unsure));
@@ -440,8 +445,9 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
         </div>
       )}
       {turns.map((t, i) => (
+        <Fragment key={i}>
+        {gapsAt(i)}
         <TurnRow
-          key={i}
           turn={t}
           showSpeaker={!!t.speaker && t.speaker !== turns[i - 1]?.speaker}
           display={t.speaker ? names.get(t.speaker) ?? t.speaker : ""}
@@ -450,7 +456,9 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
           active={i === active}
           onSeek={onSeek}
         />
+        </Fragment>
       ))}
+      {gapsAt(turns.length)}
     </aside>
   );
 }

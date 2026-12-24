@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Tick } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
@@ -35,7 +35,7 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>({ type: "home" });
   const [recorder, setRecorder] = useState<RecorderView | null>(null);
   const [lines, setLines] = useState<LiveLine[]>([]);
-  const [tick, setTick] = useState({ elapsed_secs: 0, level: 0 });
+  const [tick, setTick] = useState<Tick>(NO_TICK);
   // Settings is a page over the current view. The selection stays as it was, so Back returns to it.
   const [settings, setSettings] = useState<SectionId | null>(null);
   const lastSection = useRef<SectionId>("general");
@@ -138,7 +138,7 @@ export default function App() {
           return fresh.length ? [...prev, ...fresh] : prev;
         }),
       ),
-      on<{ elapsed_secs: number; level: number }>("recorder-tick", setTick),
+      on<Tick>("recorder-tick", setTick),
       on<Job[]>("jobs", setJobs),
       // A summary changes the list's snippet, and can give an untitled meeting its title (D59).
       on<{ path: string; running: boolean }>("summary-status", (e) => !e.running && refreshMeetings()),
@@ -254,7 +254,7 @@ export default function App() {
       recorderRef.current = v;
       setRecorder(v);
       setLines([]);
-      setTick({ elapsed_secs: 0, level: 0 });
+      setTick(NO_TICK);
       setSelection({ type: "live" });
       blurSettingsField();
       setSettings(null);
@@ -417,7 +417,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
+            <LiveView recorder={recorder} lines={lines} tick={tick} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView
@@ -501,6 +501,7 @@ export default function App() {
   );
 }
 
+const NO_TICK: Tick = { elapsed_secs: 0, level: 0, sides: null, capture_dead: false };
 const SIDEBAR_PREF = "margin.sidebar";
 const narrowNow = () => window.matchMedia(COMPACT_QUERY).matches;
 

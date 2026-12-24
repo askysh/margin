@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, on, type LiveLine, type RecorderView, type RollingProgress } from "../api";
+import { api, on, type LiveLine, type RecorderView, type RollingProgress, type Sides, type Tick } from "../api";
 import { rollingNotice } from "../facts";
 import { clock, useDebounced } from "../util";
 import { isEditable, keyGoesToNotes } from "../notesFocus";
@@ -10,7 +10,7 @@ import { SideSwitch, useOneColumn, type Side } from "./Compact";
 interface Props {
   recorder: RecorderView;
   lines: LiveLine[];
-  level: number;
+  tick: Tick;
   /** False while Settings covers the notes. App keeps this view mounted underneath it. */
   active: boolean;
 }
@@ -22,7 +22,11 @@ export const liveDraft: { session: string | null; notes: string | null; title: s
 /** The notepad during a meeting: your notes on the left and the live transcript on the
  * right. The rule between them is the recording light and level meter. A narrow window
  * shows one of the two, picked with a switch. */
-export function LiveView({ recorder, lines, level, active }: Props) {
+export function LiveView({ recorder, lines, tick, active }: Props) {
+  // The first tick comes after the snapshot, so a new view shows the snapshot until then.
+  const ticked = tick.elapsed_secs > 0;
+  const sides = ticked ? tick.sides : recorder.sides;
+  const dead = ticked ? tick.capture_dead : recorder.capture_dead;
   // Coming back to the live view mid-recording: what you typed lives in liveDraft, which is
   // newer than the recorder snapshot App holds.
   const same = liveDraft.session === recorder.started_at;
@@ -77,12 +81,14 @@ export function LiveView({ recorder, lines, level, active }: Props) {
           <span>{startedLabel}</span>
           <span className="dot-sep" />
           <span>{kindLabel}</span>
+          {sides && <SideLevels sides={sides} />}
         </div>
         {recorder.capture_alert && (
           <div className="callout callout-error" role="alert">
             <p>{recorder.capture_alert}</p>
           </div>
         )}
+        {recorder.capture_note && <p className="quiet-note rolling-note capture-note" role="status">{recorder.capture_note}</p>}
         {notice && <p className="quiet-note rolling-note" role="status">{notice}</p>}
         <NotesEditor
           value={notes}
@@ -91,7 +97,7 @@ export function LiveView({ recorder, lines, level, active }: Props) {
           placeholder={"Type notes as you go.\nThe transcript is taken for you, so write only what matters."}
         />
       </div>
-      {!oneColumn && <Rule level={level} live />}
+      {!oneColumn && <Rule level={tick.level} live dead={dead} />}
       {(!oneColumn || side === "transcript") && <LiveTranscript lines={lines} call={recorder.kind === "call"} />}
     </div>
   );
@@ -129,11 +135,30 @@ function useRolling(recorder: RecorderView): RollingProgress | null {
   return seen && seen.session === recorder.started_at ? seen.p : recorder.rolling ?? null;
 }
 
-export function Rule({ level, live }: { level: number; live: boolean }) {
-  // audio_level is a 0–100 RMS figure; a square root makes quiet speech visible.
-  const v = live ? Math.min(1, Math.sqrt(Math.max(0, level) / 60)) : 0;
+/** audio_level is a 0–100 RMS figure; a square root makes quiet speech visible. */
+const height = (level: number) => Math.min(1, Math.sqrt(Math.max(0, level) / 60));
+
+/** A meter for each side of a call, as the one rule cannot show that one side is dead. */
+function SideLevels({ sides }: { sides: Sides }) {
+  const side = (name: string, level: number, lost: boolean) => (
+    <span className={`side-level${lost ? " is-lost" : ""}`}>
+      {name}
+      <span className="side-bar" aria-hidden><span style={{ width: `${Math.round((lost ? 0 : height(level)) * 100)}%` }} /></span>
+      {lost && <span className="side-lost">not recorded</span>}
+    </span>
+  );
   return (
-    <div className={`rule ${live ? "rule-live" : ""}`} aria-hidden style={{ ["--level" as string]: v.toFixed(3) }}>
+    <span className="side-levels">
+      {side("You", sides.you, sides.you_lost)}
+      {side("Them", sides.them, sides.them_lost)}
+    </span>
+  );
+}
+
+export function Rule({ level, live, dead }: { level: number; live: boolean; dead?: boolean }) {
+  const v = live && !dead ? height(level) : 0;
+  return (
+    <div className={`rule ${live ? (dead ? "rule-dead" : "rule-live") : ""}`} aria-hidden style={{ ["--level" as string]: v.toFixed(3) }}>
       <div className="rule-meter" />
     </div>
   );
