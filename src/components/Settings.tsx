@@ -161,13 +161,21 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   };
 
   // Recording sounds, the global shortcut and updates live in prefs.json, saved on their own.
+  // They go one at a time too. Only the answer to the last change counts, because an earlier
+  // one does not know that change, and the switch would go back for a moment.
+  const prefsQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const prefsChange = useRef(0);
   const changePrefs = async (next: AppPrefs) => {
     const before = prefs;
+    const change = ++prefsChange.current;
     setPrefs(next);
+    const result = prefsQueue.current.then(() => api.saveAppPrefs(next));
+    prefsQueue.current = result.catch(() => {});
     try {
-      setPrefs(await api.saveAppPrefs(next));
+      const saved = await result;
+      if (change === prefsChange.current) setPrefs(saved);
     } catch (e) {
-      setPrefs(before);
+      if (change === prefsChange.current) setPrefs(before);
       notify(`Not saved: ${errorText(e)}`, "error");
     }
   };

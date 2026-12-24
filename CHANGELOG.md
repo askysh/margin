@@ -183,6 +183,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   warning for a dead microphone (D104).
 - On Windows, Margin no longer transcribes many times slower while another program is busy, for
   example a browser or a call (D116).
+- Settings: when you change two switches in quick succession, such as *Sounds* and *Keyboard
+  shortcut in every app*, both changes stay. Before, one switch could go back.
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
   lines were in English, and showed no sign of it (D104).
 - On the Mac, *Stop after silence* ended a call that was still going, when both sides were
