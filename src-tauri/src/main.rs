@@ -2,6 +2,7 @@
 
 mod applespeech;
 mod audio;
+mod calendar;
 mod calendar_access;
 mod calendar_lookup;
 mod calendar_people;
