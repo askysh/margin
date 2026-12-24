@@ -520,12 +520,13 @@ impl Recorder {
             // hand it is an empty one, also when the user picked a meeting since (D118).
             let event = event.unwrap_or_else(|| calendar.job_event(&corecfg::load()));
             let picked = if let Asked::Picked(event) = &asked { Some(event.clone()) } else { calendar.untitled_offer(&event) };
+            let (choices, at) = calendar.choices_at_stop(finished_at.timestamp());
             let pending = crate::calendar::suggest::Pending {
                 seen: calendar.seen(picked.as_ref()),
-                choices: if matches!(asked, Asked::No | Asked::Open(_)) { calendar.choices() } else { vec![] },
+                choices: if matches!(asked, Asked::No | Asked::Open(_)) { choices } else { vec![] },
                 picked,
                 named: queued.is_some() || typed.is_some(),
-                at: started_at.timestamp(),
+                at,
             };
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,

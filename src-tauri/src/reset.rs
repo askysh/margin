@@ -147,6 +147,8 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     crate::events::refresh_tray();
     // With no config, the windows go back to core's default: hidden from screen sharing.
     crate::events::emit(crate::events::SCREEN_SHARE_REFRESH, true);
+    // The text size of the window is a preference too (D126).
+    crate::events::emit("app-prefs", crate::prefs::load().app());
     Ok(report)
 }
 

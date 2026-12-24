@@ -290,7 +290,7 @@ fn with_the_calendar_off_nothing_is_read_and_the_job_says_no_event() {
 fn the_offer_or_the_answer_of_the_user_is_the_event() {
     let at = start();
     let one = |title: &str| Event { title: title.into(), start: at.timestamp(), end: at.timestamp() + 1800, people: vec![calendar::Person { name: "Maya Chen".into(), email: "maya@example.com".into() }], ..Event::default() };
-    let lookup = Lookup { at, offer: Some(one("Hiring")), answer: OnceLock::from((vec![one("Design review"), one("Hiring")], true)) };
+    let lookup = Lookup { at, offer: Some(one("Hiring")), early: None, answer: OnceLock::from((vec![one("Design review"), one("Hiring")], true)) };
     let mut cfg = Config::default();
     cfg.transcription.model = "small".into();
     let job = lookup.job_event(&cfg);
@@ -313,12 +313,35 @@ fn the_offer_or_the_answer_of_the_user_is_the_event() {
     assert_eq!(lookup.job_event(&cfg).title, "", "core gets nothing");
 }
 
+/// *Record call* on the start page, an hour before the meeting (D123). The recording is by hand
+/// until the user says yes, and the question comes only when it ran until the meeting.
+#[test]
+fn a_click_long_before_the_event_gives_the_title_only_and_asks_later() {
+    let at = start();
+    let hour = 3600;
+    let event = Event { title: "Hiring".into(), start: at.timestamp() + hour, end: at.timestamp() + 2 * hour, online: true, ..Event::default() };
+    let early = |complete| Lookup { answer: OnceLock::from((vec![event.clone()], complete)), ..Lookup::new(at, Some(event.clone())) };
+    let lookup = early(true);
+    assert_eq!((lookup.job_event(&Config::default()).title.as_str(), lookup.seen(None).event, lookup.choices().len()), ("", None, 0));
+    assert!(lookup.choices_at_stop(at.timestamp() + hour / 2).0.is_empty(), "it was over before the meeting");
+    for stopped in [at.timestamp() + hour - 60, at.timestamp() + hour + 600, at.timestamp() + 3 * hour] {
+        let (asked, about) = lookup.choices_at_stop(stopped);
+        assert_eq!(asked.len(), 1);
+        assert!(merge::at_time(&asked[0], about));
+    }
+    assert!(early(false).choices_at_stop(at.timestamp() + hour).0.is_empty(), "a calendar gave no answer");
+    // Within 10 minutes of the start the click is of the event, and after its end of nothing.
+    let click = |start: i64| Lookup::new(at, Some(Event { start: at.timestamp() + start, end: at.timestamp() + start + 1800, ..event.clone() }));
+    assert!(click(600).offer.is_some() && click(-600).offer.is_some());
+    assert!(click(-1800).offer.is_none() && click(-1800).early.is_none());
+}
+
 /// "Is this Weekly review?" comes only when the answer can be right.
 #[test]
 fn a_question_needs_a_sure_meeting_at_that_time() {
     let at = start();
     let one = |title: &str, minutes: i64| Event { title: title.into(), start: at.timestamp() + minutes * 60, end: at.timestamp() + minutes * 60 + 1800, online: true, ..Event::default() };
-    let ask = |events: Vec<Event>, complete| Lookup { at, offer: None, answer: OnceLock::from((events, complete)) }.choices().into_iter().map(|e| e.title).collect::<Vec<_>>();
+    let ask = |events: Vec<Event>, complete| Lookup { at, offer: None, early: None, answer: OnceLock::from((events, complete)) }.choices().into_iter().map(|e| e.title).collect::<Vec<_>>();
     assert_eq!(ask(vec![one("Now", 0)], true), ["Now"]);
     assert!(ask(vec![one("Now", 0)], false).is_empty(), "a calendar gave no answer");
     assert_eq!(ask(vec![one("Soon", 10), one("Later", 11), one("Over", -30)], true), ["Soon"]);

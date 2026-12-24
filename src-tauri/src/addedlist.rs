@@ -42,6 +42,24 @@ pub struct Seen {
     pub stamp: Stamp,
 }
 
+impl Seen {
+    pub fn hide_name(&mut self) {
+        if !crate::forget::is_mark(&self.name) {
+            self.name = crate::forget::mark(&self.name);
+        }
+    }
+
+    /// Is it this file? The name can be a mark, when its meeting is in the Trash.
+    pub fn is(&self, name: &str, stamp: Stamp) -> bool {
+        self.stamp == stamp && same_name(&self.name, name)
+    }
+}
+
+/// `kept` is a name in one of Margin's lists, or the mark of one (forget.rs).
+pub fn same_name(kept: &str, name: &str) -> bool {
+    kept == name || kept == crate::forget::mark(name)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub sha256: String,
@@ -68,6 +86,20 @@ impl Entry {
     pub fn id(&self) -> &str {
         self.job_id.as_deref().or_else(|| self.audio.file_stem()?.to_str()).unwrap_or_default()
     }
+
+    /// The meeting is in the Trash (D122). The entry still knows the recording by its content,
+    /// so the phone folder does not add it again. It does not say what the file was called.
+    pub fn forget_name(&mut self) {
+        self.name.clear();
+        self.title = None;
+        for seen in &mut self.stamps {
+            seen.hide_name();
+        }
+    }
+
+    pub fn is_forgotten(&self) -> bool {
+        self.name.is_empty()
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -78,7 +110,7 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn knows(&self, name: &str, stamp: Stamp) -> bool {
-        self.entries.iter().flat_map(|e| &e.stamps).any(|s| s.name == name && s.stamp == stamp)
+        self.entries.iter().flat_map(|e| &e.stamps).any(|s| s.is(name, stamp))
     }
 
     pub fn for_job(&self, job_id: &str) -> Option<&Entry> {

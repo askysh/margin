@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{calendar, chat, claude_job, connect, connections, corecfg, extras, folders, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
+use crate::{calendar, chat, claude_job, connect, connections, corecfg, extras, folders, forget, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -129,6 +129,7 @@ pub mod ops {
         p.no_auto_update = !prefs.auto_update;
         p.no_recording_chip = !prefs.recording_chip;
         p.no_gpu = !prefs.use_gpu;
+        p.text_size = Some(crate::prefs::text_size_or_standard(prefs.text_size));
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
         p.live_transcript = locale.clone();
@@ -221,6 +222,18 @@ pub mod ops {
     pub fn open_privacy_settings(pane: String) -> Res<()> {
         permissions::open_settings(&pane);
         Ok(())
+    }
+
+    /// "Names and words to spell right", for the box that a transcript opens (D128).
+    pub fn vocabulary() -> Res<Vec<String>> {
+        Ok(extras::vocabulary_terms())
+    }
+
+    /// The list alone, so a save from a meeting changes no other setting. The answer is the
+    /// list as it is kept.
+    pub fn save_vocabulary(words: Vec<String>) -> Res<Vec<String>> {
+        extras::set_vocabulary(&words)?;
+        Ok(extras::vocabulary_terms())
     }
 
     pub fn summary_backends() -> Res<summaries::SummaryBackends> {
@@ -323,6 +336,11 @@ pub mod ops {
 
     pub fn set_calendar(source: String, calendar: String, on: bool, folder: calendar::sources::Choice) -> Res<calendar::settings::View> {
         crate::calendar::settings::set_calendar(&source, &calendar, on, folder)
+    }
+
+    /// The meetings of today that are still to come, for the start page.
+    pub fn today_events() -> Res<Vec<crate::events::CalendarOffer>> {
+        Ok(crate::calendar_watch::today())
     }
 
     /// The live view's control: hide the window, so only the chip shows.
@@ -512,15 +530,26 @@ pub mod ops {
         Ok(())
     }
 
-    pub fn search_meetings(query: String) -> Res<library::SearchResults> {
-        Ok(library::search(&query))
+    pub fn search_meetings(query: String, place: Option<String>) -> Res<library::SearchResults> {
+        Ok(library::search(&query, place.as_deref()))
     }
 
     pub fn trash_meeting(path: String) -> Res<()> {
         let p = moves::follow(Path::new(&path));
         processing::ensure_not_processing(&p)?;
+        library::ensure_inside_output(&p)?;
+        processing::settle_notes(&p);
+        // Read what the meeting is called while its file is there (forget.rs, D122).
+        let places = forget::Places::of_margin();
+        let shown = p.display().to_string();
+        let others: Vec<String> = library::list().into_iter().filter(|m| m.path != shown).map(|m| m.title).collect();
+        let meeting = forget::Meeting::read(&places, &p, &others, corecfg::load().identity.name.as_deref());
         library::trash(&p)?;
-        let _ = chat::clear(chat::About::Meeting(&p.display().to_string()));
+        let _ = chat::clear(chat::About::Meeting(&shown));
+        let _gate = moves::gate();
+        for step in forget::forget(&places, &meeting, recorder().is_recording()) {
+            tracing::warn!(step, "a meeting in the Trash is still named in Margin's folder");
+        }
         crate::events::refresh_tray();
         Ok(())
     }
@@ -845,6 +874,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
         "open_privacy_settings" => Ok(serde_json::Value::Null),
         "summary_backends" => out(ops::summary_backends()),
+        "vocabulary" => out(ops::vocabulary()),
+        "save_vocabulary" => out(ops::save_vocabulary(arg(a, "words")?)),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
         "stop_recording" => out(ops::stop_recording(arg(a, "notes")?, arg(a, "title")?)),
         // The bridge never opens a link in a browser.
@@ -866,6 +897,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "google_sign_in" => out(calendar::settings::sign_in(arg::<Option<String>>(a, "again")?.as_deref(), |url| crate::events::emit("open-url", url))),
         "cancel_sign_in" => out(ops::cancel_sign_in()),
         "set_calendar" => out(ops::set_calendar(arg(a, "source")?, arg(a, "calendar")?, arg(a, "on")?, arg(a, "folder")?)),
+        "today_events" => out(ops::today_events()),
         "recorder_view" => out(ops::recorder_view()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
@@ -893,7 +925,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "phone_inbox_on" => out(ops::phone_inbox_on(arg(a, "folder")?, arg(a, "addExisting")?)),
         "phone_inbox_off" => out(ops::phone_inbox_off()),
         "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
-        "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
+        "search_meetings" => out(ops::search_meetings(arg(a, "query")?, arg(a, "place")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
         "reveal_in_finder" | "open_in_obsidian" | "open_third_party_notices" => Ok(serde_json::Value::Null),
@@ -991,8 +1023,11 @@ pub mod tauri_cmds {
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
+    cmd!(vocabulary() -> Vec<String>);
+    cmd!(save_vocabulary(words: Vec<String>) -> Vec<String>);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
+    cmd!(today_events() -> Vec<crate::events::CalendarOffer>);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
     cmd!(shrink_to_chip() -> ());
@@ -1017,7 +1052,7 @@ pub mod tauri_cmds {
     cmd!(phone_inbox_on(folder: String, add_existing: Option<bool>) -> crate::inbox::Answer);
     cmd!(phone_inbox_off() -> crate::inbox::Status);
     cmd!(save_notes(path: String, notes: String) -> ());
-    cmd!(search_meetings(query: String) -> library::SearchResults);
+    cmd!(search_meetings(query: String, place: Option<String>) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());

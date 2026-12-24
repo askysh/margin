@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, on, type LiveLine, type RecorderView, type RollingProgress, type Sides, type Tick } from "../api";
 import { FINISHING, rollingNotice } from "../facts";
+import { topLines } from "../topLines";
 import { clock, useDebounced } from "../util";
 import { isEditable, keyGoesToNotes } from "../notesFocus";
 import { MeetingQuestion } from "./MeetingQuestion";
@@ -73,6 +74,8 @@ export function LiveView({ recorder, lines, tick, active, notify }: Props) {
   const [side, setSide] = useState<Side>("notes");
   const notesHidden = oneColumn && side !== "notes";
 
+  const top = new Set(topLines({ alert: !!recorder.capture_alert, question: !!recorder.question, capture: !!recorder.capture_note, rolling: !!notice }, true).shown);
+
   return (
     <div className={`page page-live${oneColumn ? " page-compact" : ""}`}>
       {oneColumn && <SideSwitch side={side} onSide={setSide} transcriptLabel="Live transcript" />}
@@ -85,7 +88,12 @@ export function LiveView({ recorder, lines, tick, active, notify }: Props) {
           <span>{kindLabel}</span>
           {sides && <SideLevels sides={sides} />}
         </div>
-        {recorder.question && (
+        {top.has("alert") && (
+          <div className="callout callout-error" role="alert">
+            <p>{recorder.capture_alert}</p>
+          </div>
+        )}
+        {top.has("question") && recorder.question && (
           <MeetingQuestion
             meetings={recorder.question.meetings}
             live
@@ -93,13 +101,8 @@ export function LiveView({ recorder, lines, tick, active, notify }: Props) {
             onDismiss={() => { api.dismissLiveQuestion().catch(() => {}); }}
           />
         )}
-        {recorder.capture_alert && (
-          <div className="callout callout-error" role="alert">
-            <p>{recorder.capture_alert}</p>
-          </div>
-        )}
-        {recorder.capture_note && <p className="quiet-note rolling-note capture-note" role="status">{recorder.capture_note}</p>}
-        {notice && <p className="quiet-note rolling-note" role="status">{notice}</p>}
+        {top.has("capture") && <p className="quiet-note rolling-note capture-note" role="status">{recorder.capture_note}</p>}
+        {top.has("rolling") && <p className="quiet-note rolling-note" role="status">{notice}</p>}
         <NotesEditor
           value={notes}
           onChange={setNotes}

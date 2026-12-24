@@ -25,6 +25,7 @@
 //! When Margin cannot tell, it says so in Settings.
 
 use crate::added::{self, Ledger, Outcome, Stamp};
+use crate::addedlist::{same_name, Seen};
 use crate::{audiofile, events, paths, prefs, processing};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -51,7 +52,7 @@ struct Known {
 impl Known {
     /// The same file, and it did not change.
     fn is(&self, file: &Known) -> bool {
-        self.stamp == file.stamp && self.name == file.name
+        self.stamp == file.stamp && same_name(&self.name, &file.name)
     }
 }
 
@@ -143,7 +144,7 @@ impl Saved {
                 return Skipped::Yes;
             }
         }
-        let alike = |k: &&Known| k.print.is_none() && (k.name == file.name || k.stamp == file.stamp);
+        let alike = |k: &&Known| k.print.is_none() && (same_name(&k.name, &file.name) || k.stamp == file.stamp);
         if same_size.iter().any(alike) { Skipped::Unsure } else { Skipped::No }
     }
 
@@ -153,6 +154,26 @@ impl Saved {
         self.refused.retain(|p| files.iter().any(|(_, k)| p.file.is(k)));
         self.refused.len() != before
     }
+}
+
+/// A meeting goes to the Trash, and the user added its file by hand. `added` is the `state/added`
+/// folder. A file that the user did not want before stays unwanted, without its name.
+pub fn forget(added: &Path, names: &[Seen]) -> std::io::Result<()> {
+    let path = added.join("inbox.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut saved: Saved = serde_json::from_slice(&bytes)?;
+    let named = |k: &Known| names.iter().any(|n| n.name == k.name);
+    for known in saved.skipped.iter_mut().filter(|k| named(k)) {
+        known.name = crate::forget::mark(&known.name);
+    }
+    // The list of added files knows this one now.
+    saved.refused.retain(|p| !named(&p.file));
+    let now = serde_json::to_vec_pretty(&saved)?;
+    if now == bytes { Ok(()) } else { crate::fsutil::write_atomic(&path, &now, Some(0o600)) }
 }
 
 /// What the looks remember while Margin runs.

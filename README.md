@@ -106,7 +106,8 @@ meetings in the room too. It has no calendar, no recording chip and no call sugg
   them too, but can change the order of the keys that minutes-core writes. The file name
   does not change, so Obsidian links keep working.
   - **Copy** puts the summary, your notes, the transcript or the whole meeting on the
-    clipboard as Markdown.
+    clipboard as formatted text, for mail, chat and documents. An editor that takes only
+    text gets Markdown.
   - **Action items** show as a checklist with owner and due date.
   - **Summarize again** replaces the summary and keeps your notes.
   - **Play** the recording, or click a time in the transcript to play from there.

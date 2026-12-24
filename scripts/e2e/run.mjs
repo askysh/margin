@@ -256,7 +256,7 @@ await page.addInitScript(() => (window.__E2E__.onNotepad = () => window.__e2eNot
 await page.addInitScript(() => {
   window.__copied = [];
   window.__plays = [];
-  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.__copied.push(t) }, configurable: true });
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.__copied.push(t), write: async ([item]) => void window.__copied.push(await (await item.getType("text/plain")).text()) }, configurable: true });
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     window.__plays.push(this.currentSrc || this.src);

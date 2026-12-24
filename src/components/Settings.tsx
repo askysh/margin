@@ -83,6 +83,8 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const [voices, setVoices] = useState<Voice[]>([]);
   const [options, setOptions] = useState<SettingsOptions | null>(null);
   const [prefs, setPrefs] = useState<AppPrefs>(boot.prefs);
+  // The keys of the text size change the prefs while this page is open (D126).
+  useEffect(() => setPrefs(boot.prefs), [boot.prefs]);
 
   const refreshPerms = () => api.permissions().then(setPerms).catch(() => {});
   useEffect(() => {

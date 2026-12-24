@@ -202,8 +202,11 @@ impl Desk<'_> {
             // An add that did not reach the queue, in this run of Margin. Begin again.
             let cut = known.job_id.is_none() && first.is_none() && known.audio.is_file();
             if !cut && (first.is_some() || self.once_only) {
-                if !known.stamps.contains(&seen) {
+                if !known.stamps.iter().any(|s| s.is(&seen.name, seen.stamp)) {
                     known.stamps.push(seen.clone());
+                    if known.is_forgotten() {
+                        known.forget_name();
+                    }
                 }
                 self.save(&ledger).map_err(failed)?;
                 return Ok(Outcome::Duplicate { name: name.clone(), first });
@@ -390,6 +393,23 @@ fn unique() -> String {
 
 // --- The app's own desk ---
 
+/// The meeting of this job goes to the Trash. The answer has the names that its file had.
+pub fn forget(dir: &Path, job_id: &str) -> std::io::Result<Vec<Seen>> {
+    let list = List { dir };
+    // Most meetings are not from a file. Do not wait for an add that runs.
+    if list.show().for_job(job_id).is_none() {
+        return Ok(vec![]);
+    }
+    let _alone = (hold(), list.lock());
+    let mut ledger = list.read()?;
+    let Some(entry) = ledger.entries.iter_mut().find(|e| e.id() == job_id && !e.is_forgotten()) else { return Ok(vec![]) };
+    let mut names = entry.stamps.clone();
+    names.push(Seen { name: entry.name.clone(), stamp: entry.stamps.first().map_or(Stamp { bytes: 0, modified_ms: 0 }, |s| s.stamp) });
+    entry.forget_name();
+    list.save(&ledger)?;
+    Ok(names)
+}
+
 fn has_ffmpeg() -> bool {
     minutes_core::ffmpeg::resolve_launchable_ffmpeg().is_ok()
 }
@@ -439,7 +459,7 @@ fn job_with_audio(audio: &Path) -> Option<String> {
 /// The job `job_id` with the meeting that it made. None when the user deleted the meeting.
 pub fn first(job_id: &str) -> Option<First> {
     let job = jobs::load_job(job_id)?;
-    let path = job.output_path.map(|p| crate::moves::follow(Path::new(&p))).filter(|p| p.is_file()).map(|p| p.display().to_string());
+    let path = job.output_path.and_then(|p| crate::forget::found(&p).or_else(|| Some(crate::moves::follow(Path::new(&p))))).filter(|p| p.is_file()).map(|p| p.display().to_string());
     let over = matches!(job.state, JobState::Complete | JobState::NeedsReview);
     if over && path.is_none() {
         return None;

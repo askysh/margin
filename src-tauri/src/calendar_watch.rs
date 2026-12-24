@@ -8,6 +8,9 @@
 //! title of the event, and opens the call link when it is an `https://` link. An offer ends with
 //! its meeting.
 //!
+//! The start page shows the meetings of the rest of today (`today`, D123). *Record call* beside
+//! one is a click on that event, like the click on an offer.
+//!
 //! `state/offered.json` remembers what was offered, so a restart does not ask again. It has only
 //! a hash and a time for each.
 
@@ -26,7 +29,12 @@ const LATE: i64 = 5 * 60;
 /// True for an event that starts soon or just started and looks like a meeting: it is a call or
 /// has at least two people. A lone reminder or focus block gets no offer.
 pub fn qualifies(e: &Event, now: i64) -> bool {
-    (now - LATE..=now + LEAD).contains(&e.start) && (e.online || e.people.len() >= 2)
+    (now - LATE..=now + LEAD).contains(&e.start) && meeting_like(e)
+}
+
+/// A call, or at least two people.
+fn meeting_like(e: &Event) -> bool {
+    e.online || e.people.len() >= 2
 }
 
 /// The most meetings that one message offers. A feed can have hundreds at one time.
@@ -83,9 +91,44 @@ fn offered_file() -> std::path::PathBuf {
 /// and the calendars of the event stay here.
 static LAST: Mutex<Vec<(String, Event)>> = Mutex::new(Vec::new());
 
+/// The events of the start page, in the same way. The page reads them each minute, so an event
+/// keeps its id.
+static TODAY: Mutex<Vec<(String, Event)>> = Mutex::new(Vec::new());
+
+/// The meetings of today that have not ended, for the start page, once each and in the order
+/// they start. None when a calendar gave no whole answer: then the next one can be missing.
+pub fn today() -> Vec<CalendarOffer> {
+    use chrono::TimeZone;
+    let now = calendar::refresh::now();
+    let tomorrow = chrono::Local::now().date_naive().succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|t| chrono::Local.from_local_datetime(&t).earliest());
+    let (events, complete) = calendar::read(now..tomorrow.map_or(now + 24 * 60 * 60, |t| t.timestamp()));
+    let shown: Vec<(String, Event)> = if complete { later_today(events, now) } else { vec![] }.into_iter().map(|e| (format!("t{}", calendar::suggest::id_of(&e)), e)).collect();
+    let offers = shown.iter().map(|(id, e)| offer_of(id, e)).collect();
+    let mut last = TODAY.lock().unwrap_or_else(|p| p.into_inner());
+    // A window can still show the list from before.
+    last.retain(|(id, e)| e.end > now && !shown.iter().any(|(new, _)| new == id));
+    last.extend(shown);
+    let extra = last.len().saturating_sub(200);
+    last.drain(..extra);
+    offers
+}
+
+/// The ones that look like a meeting, started today and have not ended. A time that shows as
+/// free is no meeting to join.
+fn later_today(mut events: Vec<Event>, now: i64) -> Vec<Event> {
+    let day = |at: i64| chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).date_naive());
+    events.retain(|e| meeting_like(e) && !e.free && e.end > now && day(e.start) == day(now));
+    events.sort_by_key(|e| (e.start, e.waiting));
+    events
+}
+
+fn offer_of(id: &str, e: &Event) -> CalendarOffer {
+    CalendarOffer { id: id.into(), title: if e.title.is_empty() { "Meeting".into() } else { e.title.clone() }, start: e.local_start(), end: e.end }
+}
+
 fn offer(e: Event) -> CalendarOffer {
     let id = format!("o{:016x}", calendar::random());
-    let offer = CalendarOffer { id: id.clone(), title: if e.title.is_empty() { "Meeting".into() } else { e.title.clone() }, start: e.local_start(), end: e.end };
+    let offer = offer_of(&id, &e);
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     last.push((id, e));
     let extra = last.len().saturating_sub(20);
@@ -156,10 +199,13 @@ pub fn start_notes(offer: &CalendarOffer) -> Result<RecorderView, String> {
 
 /// `open` opens a link in the browser. The QA bridge gives one that does nothing.
 pub fn start_notes_with(offer: &CalendarOffer, open: impl FnOnce(&str)) -> Result<RecorderView, String> {
-    let event = LAST.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(id, _)| *id == offer.id).map(|(_, e)| e.clone());
+    let find = |list: &Mutex<Vec<(String, Event)>>| list.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(id, _)| *id == offer.id).map(|(_, e)| e.clone());
+    let now = calendar::refresh::now();
     // A notification from this morning can still be there. Then this is a start by hand.
-    let event = event.filter(|e| is_on(e, calendar::refresh::now()));
-    let link = event.as_ref().and_then(|e| e.url.clone());
+    let event = find(&LAST).or_else(|| find(&TODAY)).filter(|e| e.end > now);
+    // An hour before the meeting, the call link is of no use. The recording gets only the title
+    // then (`Lookup::new`).
+    let link = event.as_ref().filter(|e| is_on(e, now)).and_then(|e| e.url.clone());
     let title = event.as_ref().map(|_| offer.title.clone()).unwrap_or_default();
     start_with(&title, link.as_deref(), |title| crate::commands::ops::start_recording_of(Kind::Call, title, event), open)
 }
@@ -247,6 +293,26 @@ mod tests {
         // The next day, the old ones are gone from the list, by their time.
         new_offers(&[event("next", REMEMBER + 1, None, 2)], NOW + REMEMBER + 1, &mut offered);
         assert_eq!(offered.len(), 2);
+    }
+
+    #[test]
+    fn the_start_page_shows_the_rest_of_today_with_ids_that_stay() {
+        use chrono::TimeZone;
+        let noon = chrono::Local.with_ymd_and_hms(2026, 1, 5, 12, 0, 0).unwrap().timestamp();
+        let at = |title: &str, hours: i64, people: usize| Event { start: noon + hours * 3600, end: noon + hours * 3600 + 1800, ..event(title, 0, None, people) };
+        let events = vec![
+            at("late", 5, 2),
+            Event { waiting: true, ..at("invited", 2, 2) },
+            at("next", 2, 2),
+            Event { end: noon + 60, ..at("now", -1, 2) },
+            at("over", -2, 2),
+            at("focus", 1, 1),
+            Event { free: true, ..at("holiday", 1, 3) },
+            at("tomorrow", 13, 2),
+        ];
+        let titles: Vec<String> = later_today(events, noon).into_iter().map(|e| e.title).collect();
+        assert_eq!(titles, ["now", "next", "invited", "late"]);
+        assert_eq!(calendar::suggest::id_of(&at("next", 2, 2)), calendar::suggest::id_of(&at("next", 2, 2)));
     }
 
     #[test]

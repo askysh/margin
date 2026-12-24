@@ -79,7 +79,7 @@ fn gather() -> MenuState {
 }
 
 fn recent_label(title: &str, date: Option<&str>) -> String {
-    let title: String = if title.chars().count() > 40 { format!("{}…", title.chars().take(39).collect::<String>()) } else { title.to_string() };
+    let title = crate::titles::within(title, 40);
     match date.and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok()) {
         Some(d) => format!("{title}  ·  {}", d.with_timezone(&chrono::Local).format("%-d %b")),
         None => title,

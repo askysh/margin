@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AddOutcome, FirstCopy } from "./added";
+import type { SearchAt } from "./find";
 import type { SyncService } from "./sync";
 import { searchResponse } from "./util";
 
@@ -174,6 +175,8 @@ export interface AppPrefs {
   live_transcript: string;
   /** Windows: Whisper runs on the graphics card. Off sends it to the CPU (D63). */
   use_gpu: boolean;
+  /** The text size of the main window in percent (D126). */
+  text_size?: number;
 }
 
 /** The updater's state. `ready` is a newer version that is downloaded. */
@@ -517,6 +520,19 @@ export interface JobFacts {
 export interface SearchHit {
   path: string;
   excerpt: string;
+  /** The line of the excerpt, to open the meeting at it (D121). */
+  at?: SearchAt;
+}
+
+/** The days that the search took from the query (D120). */
+export interface SearchDates {
+  /** The first and the last day, as "2026-12-15". */
+  from: string;
+  to: string;
+  /** The word that was searched too, "may" or "march". */
+  word?: string;
+  /** No meeting of these days matched, so the hits are for the words as typed. */
+  none: boolean;
 }
 
 /** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
@@ -525,6 +541,7 @@ export interface SearchHit {
 export interface SearchResponse {
   hits: SearchHit[];
   corrected?: string | null;
+  dates?: SearchDates;
 }
 
 export type ClaudeProgram = "code" | "desktop";
@@ -575,6 +592,10 @@ export const api = {
   requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
+  /** "Names and words to spell right", as Settings has them. */
+  vocabulary: () => invoke<string[]>("vocabulary"),
+  /** The answer is the list as Margin keeps it. */
+  saveVocabulary: (words: string[]) => invoke<string[]>("save_vocabulary", { words }),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
   calendarState: () => invoke<CalendarState>("calendar_state"),
   /** Asks every provider now, and answers with what is known so far. */
@@ -628,7 +649,11 @@ export const api = {
   readMeeting: (path: string) => invoke<MeetingDetail>("read_meeting", { path }),
   saveNotes: (path: string, notes: string) => invoke<void>("save_notes", { path, notes }),
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
-  search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
+  /** `place` is a folder's id, "" for Not sorted, "hidden", or "all" for every meeting that
+   * is not hidden. */
+  search: (query: string, place: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query, place }).then(searchResponse),
+  /** The meetings of today that are still to come, when the calendars are on. */
+  todayEvents: () => invoke<CalendarOffer[]>("today_events"),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openThirdPartyNotices: () => invoke<void>("open_third_party_notices"),

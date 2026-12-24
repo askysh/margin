@@ -277,6 +277,17 @@ fn shown_title(dir: &Path, job_id: &str, job_title: Option<String>) -> Option<St
     saved_title_in(dir, job_id).or(job_title)
 }
 
+/// Write the title of `out` with whole words, when core cut it (titles.rs). The file keeps
+/// its name.
+fn tidy_file_title(out: &Path, set: impl Fn(&Path, &str) -> Result<(), String>) {
+    let Ok(content) = crate::fsutil::read_meeting(out) else { return };
+    let title = library::frontmatter(&content).0.get("title").and_then(|t| t.as_str()).and_then(crate::titles::tidied);
+    let Some(title) = title else { return };
+    if let Err(error) = set(out, &title) {
+        tracing::warn!(%error, "a cut title stays as core wrote it");
+    }
+}
+
 /// Put the saved title into the frontmatter of a meeting that is ready, and drop the
 /// marker. The file name stays, as D59 does, so Obsidian links, the job times (D58) and
 /// Ask's chat key keep working. A failed job keeps the marker, because a retry writes the
@@ -500,7 +511,7 @@ pub fn job_views() -> Vec<JobView> {
             times: JobTimes::of(&j),
             added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
-            title: shown_title(&paths::drafts_dir(), &j.id, j.title),
+            title: shown_title(&paths::drafts_dir(), &j.id, j.title).map(crate::titles::shown),
             id: j.id,
             state: j.state,
             stage: j.stage,
@@ -544,9 +555,10 @@ pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
 }
 
 /// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
-/// processed again.
+/// processed again. A file that came back from the Trash is found by its mark (forget.rs).
 fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
-    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key)).max_by_key(|j| j.created_at)
+    let mark = crate::forget::mark(key);
+    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| p == mark || path_key(p) == key)).max_by_key(|j| j.created_at)
 }
 
 #[cfg(test)]
@@ -555,7 +567,7 @@ fn newest_for(all: &[jobs::ProcessingJob], key: &str) -> Option<JobTimes> {
 }
 
 /// One spelling per file: /tmp and /private/tmp, or a symlinked folder, name the same file.
-fn path_key(path: &str) -> String {
+pub(crate) fn path_key(path: &str) -> String {
     std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string())
 }
 
@@ -677,7 +689,12 @@ fn finish(job: &JobView, announce: bool) {
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
         return;
     }
-    restore_notes(job, Path::new(output));
+    restore_notes(&job.id, Path::new(output));
+    // Core cut a long title in the middle of a word. The file of a new meeting gets the
+    // title with its whole words (D124). This comes before the summary, which can name it.
+    if announce {
+        tidy_file_title(Path::new(output), library::set_title);
+    }
     // The folder comes before the summary: it decides which Claude account may see the
     // meeting (D107).
     let output = &crate::placement::place(&job.id, Path::new(output)).display().to_string();
@@ -703,21 +720,30 @@ fn finish(job: &JobView, announce: bool) {
     }
 }
 
+/// Before a meeting goes to the Trash: notes that still wait in a draft go into its file, so
+/// they are there when the user puts it back. The job of a failed run keeps its draft.
+pub fn settle_notes(path: &Path) {
+    if let Some(job) = job_for(path).filter(|j| matches!(j.state, JobState::Complete | JobState::NeedsReview)) {
+        restore_notes(&job.id, path);
+    }
+    crate::summaries::settle_notes_draft(&path.display().to_string());
+}
+
 /// Put the notes draft (the exact notes, with edits made during processing) into the
 /// finished file, then drop the draft.
-fn restore_notes(job: &JobView, out: &Path) {
+fn restore_notes(job_id: &str, out: &Path) {
     let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let draft = notes_draft_path(&job.id);
+    let draft = notes_draft_path(job_id);
     let Ok(notes) = std::fs::read_to_string(&draft) else {
         return;
     };
-    let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
+    let queued = jobs::load_job(job_id).and_then(|j| j.user_notes);
     let notes = with_notes_of_the_file(&library::notes_section(out).unwrap_or_default(), queued.as_deref(), notes);
     match library::replace_notes(out, &notes) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
         }
-        Err(error) => tracing::warn!(%error, job = %job.id, "could not restore notes"),
+        Err(error) => tracing::warn!(%error, job = %job_id, "could not restore notes"),
     }
 }
 
@@ -881,6 +907,26 @@ mod tests {
             assert!(!crate::modellock::worker_wants(&dir), "{state:?} keeps the model");
             assert!(crate::modellock::try_rolling(&dir).is_some());
         }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_new_meeting_with_a_cut_title_gets_whole_words_in_its_file() {
+        let dir = temp_dir("tidy");
+        let out = dir.join("2026-01-01-we-should-move-the-beta-to-thursday-because-the-import.md");
+        let cut = "We Should Move the Beta to Thursday Because the Import Fi...";
+        std::fs::write(&out, format!("---\ntitle: {cut}\ntype: meeting\n---\n")).unwrap();
+        let set = std::cell::RefCell::new(Vec::new());
+        let record = |path: &Path, title: &str| {
+            set.borrow_mut().push((path.to_path_buf(), title.to_string()));
+            Ok(())
+        };
+        tidy_file_title(&out, record);
+        assert_eq!(*set.borrow(), vec![(out.clone(), "We Should Move the Beta to Thursday Because the Import…".to_string())]);
+        // A title that core did not cut is not written again.
+        std::fs::write(&out, "---\ntitle: Weekly sync\ntype: meeting\n---\n").unwrap();
+        tidy_file_title(&out, record);
+        assert_eq!(set.borrow().len(), 1);
         std::fs::remove_dir_all(dir).ok();
     }
 

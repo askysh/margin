@@ -3155,3 +3155,165 @@ decision says what differs from the pull request.
 - Not tested on a real device or a real call. The tests use a fake clock, made audio files
   and a simulated recording.
 
+## Home, search and the Trash (0.0.13)
+
+### D120. Dates in the search box, and search in the chosen folder
+- New fact: the owner remembers when a meeting was, more often than its words. "pricing last
+  week" found nothing.
+- **Where the words are read.** Options: in the window, or in the backend. Pick: the backend
+  (`datewords.rs`), because it has the dates of the meetings and it is one place to test.
+- **Words.** "today", "yesterday", a weekday, "last" and a weekday, "this week", "last week",
+  "this month", "last month", "dec 15", "15 dec", a month name, a month with a year, "15/12"
+  and "2025-12-15". Numbers are day first.
+- A date is today or in the past, so "dec 30" before 30 December is in the year before.
+- A weekday is the newest one, today included. "last monday" is before today.
+- A short month name alone ("dec", "mar") is not a date. It is too often something else.
+- **What a date does.** The meetings of those days match the other words. A line above the
+  results says which days, as the typo correction does (D93).
+- **Nothing gets lost.** A meeting with the date words in its title is found too. "may" and
+  "march" alone are also words, so a meeting that has the word is found too. When no meeting
+  of those days matches, Margin searches the words as typed and says that the days had none.
+- The other option was to search the words first and read a date only when they find
+  nothing. Transcripts say "yesterday" and "last week" often, so the date would almost never
+  work.
+- The MCP server (D113) reads no dates. Claude can give it words only, as before.
+- **Folder.** A search looks in the folder that the list shows, and one click searches
+  everywhere. Before, it always looked everywhere. Hidden is searched only when Hidden is
+  chosen.
+
+### D121. A search result opens at its line
+- New fact: a result showed the line, and a click opened the top of the meeting.
+- The search gives the section and the line with each hit, and in the transcript the number
+  of the line. The window scrolls there and marks it for about 2 seconds.
+- In your notes, the notepad is one text box. Options: (a) select the line, (b) a band
+  behind it. Pick: (b). A selection moves the caret, and the next key would replace the line.
+- A hit in the title or the people only has no line. The meeting opens at the top, as before.
+- Not done: the line stays where it was when the summary or the notes change in the meantime.
+
+### D122. A meeting in the Trash leaves no name in Margin's folder
+- New fact: a review found that core never deletes its job records, and a record keeps the
+  title and the people of the calendar event.
+- **Records.** Options: (a) delete the record, (b) take the parts that name the meeting out of
+  it. Pick: (b). The record still says when the job ran, so a meeting that you put back has
+  its times and its facts again. The parts are the title, the calendar event, the notes, the
+  other text that went to core, the error and the two paths.
+- In place of the path of the meeting file, the record has a mark that is made from the path
+  and does not show it. A file that comes back at the same place finds its record. A file
+  that comes back at another place opens with no times.
+- A record of a failed job stays as it is. *Try again* needs it. So does its draft.
+- A meeting that another program renamed is matched to its record by the second at which
+  its recording started.
+- **The rest.** Drafts, rolling pieces and the live transcript of that recording go. Ask
+  removes each answer that used the meeting or named it, and each question that named it,
+  and starts a new Claude session for that conversation. The other option was to delete whole
+  conversations.
+- The logs and core's event log get `-` in place of the names. The length of the file stays,
+  so a log that Margin writes at that moment is not harmed.
+- Core keeps speaker corrections in `overlays.db`, with the path and the names. It has no
+  function to remove them. Margin removes the rows with `rusqlite`, which core already
+  brings. `Cargo.lock` gets no new package.
+- Notes that wait in a draft go into the file first, so they are in the Trash with it.
+- **Added recordings (D108).** The entry in the list of added files stays, with the hash of the
+  content, so the phone folder does not add the file again. Its title goes. The name of the file
+  becomes a mark, as the path does. The copy of the list and a list that was damaged lose the
+  name too. The same file added by hand is wanted again, as before.
+- **A Note and its meeting** know each other by the ids of their jobs. Those stay, so the link is
+  there again when the file comes back to the same place.
+- **The calendar (D118).** The open question about the meeting and the event in its draft go. The
+  list of offers has only hashes. The events that Margin keeps for the calendar stay until the day
+  after, because the calendar would bring them back in 5 minutes.
+- **What stays.** The record of a failed job. The audio of a recording with no speech, which
+  core keeps with the job. Voice samples, which are saved under a person's name and not under
+  a meeting. Claude's own history of an Ask session, outside Margin. Meetings that an older
+  Margin put in the Trash, and files that you delete outside Margin.
+
+### D123. The start page shows today
+- New fact: the owner reads the same explanation each day.
+- With no meeting yet, the page is as it was. After that it has the day, the two ways to
+  record, the next events of your calendar, and the meetings of today. A day with none shows
+  one line and the last 4 meetings. A hidden meeting never shows here.
+- **Events.** They come from the calendars of D118, on both systems. Margin reads what it has
+  already, and asks no provider for this. An event that is in two calendars shows once. The page
+  shows the events that look like a meeting, with the rule of the offers, and no time that shows
+  as free. When a calendar gave no whole answer, the page shows no events: the next one could be
+  missing.
+- *Record call* is beside the next event, and beside each one that starts at the same time. The
+  click names the event, so it is the click that D118 asks for: title, people, folder and the call
+  link. That holds from 10 minutes before the start until the end of the event, as for a yes to
+  the question.
+- **A click before that time.** Options: (a) take the event anyway, (b) refuse, (c) record with
+  the title only. Pick: (c). An hour before the meeting, the talk can be a private one, and the
+  folder decides which Claude account reads it. When the recording runs until the time of the
+  event, Margin asks "Is this…?" after *Stop*. When it ended before, it asks nothing.
+
+## Small polish (0.0.13)
+
+### D124. A long title ends at a whole word
+- New fact: core cuts a title after 57 characters and adds "...", often in the middle of a
+  word (issue #37). It does this to the first words of a transcript and to a long calendar
+  title.
+- **Which titles.** Exactly 60 characters that end in "...", which is the shape of core's cut.
+  Another title stays as it is, also when it ends in dots. A test reads core's source, so a
+  change of the cut fails the build.
+- **The cut.** After the last whole word, then one "…". No comma, dash, "and", "the" or their
+  like, in English or Hindi, stays before it. Core does not say where its cut fell, so the
+  last word goes even when it was whole.
+- **Files.** Options: (a) change the title in every old file, (b) show it cut at a word and
+  leave the file, (c) both for new meetings. Pick: (c). The list shows an old meeting with
+  whole words and its file stays. A new meeting gets the title in its file when it is ready.
+  No file gets a new name.
+- The menu bar cuts its recent meetings at a word too. A row of the list and of the start
+  page can take two lines, because a single line was cut inside a word by the style.
+- Not done: the rest of #37, where a summary names a meeting that has a fallback title.
+  Margin does that for a meeting with no title at Stop (D59).
+
+### D125. Copy gives formatted text and Markdown
+- New fact: Markdown pasted into mail and documents shows its marks.
+- Options: a second button or a second menu, or both forms in one copy. Pick: **both forms**.
+  The clipboard gets HTML and the Markdown as plain text, and each program takes what it
+  can use. The menu of *Copy* stays as it was.
+- A checkbox is the character ☐ or ☑, because mail and document programs drop a checkbox
+  input. A link stays only when it goes to the web or to a mail address.
+- Margin makes the HTML from the Markdown that it writes, with no new library.
+
+### D126. The text size is a zoom of the main window
+- New fact: the smallest text was hard to read, and there was no way to make it larger.
+- Options: (a) scale the font sizes in the styles, (b) zoom the window, as a browser does.
+  Pick: **(b)**. The whole page wraps as in a narrow window, so nothing is cut.
+- 90, 100, 110, 125 and 150 percent. Settings → General, and ⌘ or Ctrl with plus, minus and 0.
+  Margin keeps the size in its own prefs.
+- The recording chip is another window and keeps its size. The notepad view counts the size,
+  so a zoomed window that is narrow for the page counts as narrow.
+- The smallest text is now 12 px. It was 10.5 to 11.5 px in 23 places.
+
+### D127. The player has speed, skip and keys
+- Speed 1×, 1.25×, 1.5× and 2× on one button that steps through them. Margin remembers it.
+  Back and forward 10 seconds.
+- **Keys.** Space plays and pauses, and Left and Right go 10 seconds, when no text field, menu
+  or dialog has the focus. A button or link that the keyboard is on keeps Space, because Space
+  presses it. A button that you clicked does not, so Space plays after a click on a time.
+
+### D128. A word of the transcript can go to "Names and words"
+- New fact: the fix for a wrong word was in Settings, far from where you see it.
+- A selection of one to five words in a line shows *Add to names and words*. *More* has the
+  same item for the keyboard. The box shows the whole list of Settings with the word in it
+  and selected, so you type the right spelling. It says that the next meetings get it and
+  this one does not change.
+- Core gives the transcriber at most 8 hints: first the people of the meeting, then words of
+  the list in alphabetical order. So a word at the end of a long list can miss. The box says
+  to keep the list short.
+- Not done: core can also replace a known misspelling in each new transcript. Margin does not
+  record the wrong spelling for that yet.
+
+### D129. At most two lines above a meeting
+- New fact: the question of the calendar (D118), a missing side (D117), "Made from your note"
+  (D108), "No speech was detected" and a job that still runs each put a line above the meeting.
+  Together they push the summary off the page.
+- Options: (a) all of them, (b) one box with a list, (c) two, in a fixed order, and one click for
+  the rest. Pick: **(c)**. The order is what the user must do: a job that runs, no speech, the
+  question, what is missing, where it came from.
+- What is missing and what the transcript holds are one subject, so they are one text.
+- In a recording the order is: a side that is not recorded now, the question, a side that works
+  again, how far the transcription is. There is no click for the rest, because each line goes
+  away or comes back by itself.
+- A summary that failed is a message and not a line. *Summarize* is then the main button.

@@ -185,6 +185,25 @@ The state column uses only what the decisions, the issue texts and the field log
 | D113 | The Microsoft Store build shows no *Connect Claude* button. It needs an app execution alias, which is not tested. | Open. |
 | D113 | An old `minutes` entry is found only in the Claude Code configs and Claude Desktop, by its name or its command. | Known. |
 
+## Home, search and the Trash
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D120 | Not measured: the time of a search with a date on a large library. "may" and "march" read each meeting file one more time. | Open. Not measured. |
+| D122 | A meeting in the Trash that has a failed job keeps its title, its calendar event and its notes in that record. | Known cost. *Try again* needs them. |
+| D122 | A meeting that an older Margin put in the Trash keeps its names in the job record. So does a file that you delete outside Margin. | Known cost. |
+| D122 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
+| D123 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
+
+## Small polish
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D125 | Not tested: a paste into real mail, chat and document programs, on a Mac and on Windows. | Open. |
+| D126 | Not tested: the zoom of the real window on a Mac and on Windows. The pass zooms the page as a browser does. | Open. |
+| D127 | Not tested: the sound at another speed on a real recording. | Open. |
+| D128 | A word at the end of a long list can miss the 8 hints of core. | Known cost. The box says to keep the list short. |
+
 ## The logo
 
 | Decision | Risk or open measurement | State today |

@@ -58,7 +58,7 @@ fn mark_path(job_id: &str) -> PathBuf {
 /// The meetings that wait for their mark. Claude gets none of them (wall.rs).
 pub fn waiting_for_mark() -> Vec<PathBuf> {
     let drafts = std::fs::read_dir(paths::drafts_dir()).into_iter().flatten().flatten();
-    drafts.filter_map(|e| jobs::load_job(e.file_name().to_str()?.strip_suffix(".restricted")?)?.output_path.map(PathBuf::from)).collect()
+    drafts.filter_map(|e| jobs::load_job(e.file_name().to_str()?.strip_suffix(".restricted")?)?.output_path.map(|p| crate::forget::found(&p).unwrap_or_else(|| p.into()))).collect()
 }
 
 /// Put the mark in the meeting of a job that ended, before the meeting goes to a folder. A

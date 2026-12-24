@@ -42,7 +42,7 @@ pub struct ChoiceFolder {
 }
 
 /// The same for the same event, and it says nothing.
-fn id_of(e: &Event) -> String {
+pub fn id_of(e: &Event) -> String {
     minutes_core::policy_fs::content_sha256_hex(format!("{}|{}|{}|{}", e.start, e.end, e.uid, e.title).as_bytes())[..16].to_string()
 }
 
@@ -237,6 +237,20 @@ pub fn forget_source(id: &str) {
     }
     if file().exists() {
         save(all);
+    }
+}
+
+/// A meeting goes to the Trash. `file` is the list of questions.
+pub fn forget_meeting(file: &Path, is_meeting: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
+    let _one = editing();
+    let Ok(bytes) = std::fs::read(file) else { return Ok(()) };
+    let mut all: Vec<Open> = serde_json::from_slice(&bytes)?;
+    let before = all.len();
+    all.retain(|o| !is_meeting(&o.path) && !is_meeting(&moves::follow(Path::new(&o.path)).to_string_lossy()));
+    match all.len() {
+        n if n == before => Ok(()),
+        0 => std::fs::remove_file(file),
+        _ => crate::fsutil::write_atomic(file, &serde_json::to_vec(&all)?, Some(0o600)),
     }
 }
 

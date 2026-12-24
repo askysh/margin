@@ -14,7 +14,11 @@
 //! event. So with Fast the event of the job has the people and no title, and the title goes into
 //! the file when the meeting is ready.
 //!
-//! In both cases core looks up no event, also not in a retry or after a restart.
+//! - The user clicked *Record call* on the start page long before the event (D123): the
+//!   recording has its title, as if the user typed it, and no more. When it runs until the time
+//!   of the event, Margin asks after Stop if it was that meeting.
+//!
+//! In each case core looks up no event, also not in a retry or after a restart.
 //!
 //! Core has no public way to make the hints from an event (UPSTREAM-PATCHES.md, 25). Its public
 //! function looks up the calendar itself, and it can do that only on macOS and only for the
@@ -40,14 +44,22 @@ pub struct Lookup {
     at: DateTime<Local>,
     /// The event of the message that started this recording.
     offer: Option<Event>,
+    /// The event that the user clicked long before its time.
+    early: Option<Event>,
     /// The meetings within 2 hours, the most likely one first, and whether every calendar gave
     /// its whole answer.
     answer: OnceLock<(Vec<Event>, bool)>,
 }
 
 impl Lookup {
-    pub fn new(at: DateTime<Local>, offer: Option<Event>) -> Self {
-        Lookup { at, offer, answer: OnceLock::new() }
+    /// `clicked` is the event of the message or of the start page.
+    pub fn new(at: DateTime<Local>, clicked: Option<Event>) -> Self {
+        let (offer, early) = match clicked {
+            Some(e) if merge::at_time(&e, at.timestamp()) => (Some(e), None),
+            Some(e) if e.start > at.timestamp() => (None, Some(e)),
+            _ => (None, None),
+        };
+        Lookup { at, offer, early, answer: OnceLock::new() }
     }
 
     /// The start of the recording, in seconds since 1970.
@@ -72,7 +84,7 @@ impl Lookup {
     /// answer, and a time that shows as free, are choices beside a meeting, and never the only one.
     pub fn choices(&self) -> Vec<Event> {
         let (events, complete) = self.read();
-        if self.offer.is_some() || !complete {
+        if self.offer.is_some() || self.early.is_some() || !complete {
             return vec![];
         }
         let fits = |e: &&Event| merge::at_time(e, self.at.timestamp()) && !e.title.is_empty() && (e.online || !e.people.is_empty());
@@ -81,6 +93,15 @@ impl Lookup {
             return vec![];
         }
         sure.into_iter().chain(open).take(MAX_CHOICES).cloned().collect()
+    }
+
+    /// What to ask about a recording that stopped at `stopped`, and the time that the question
+    /// is about. An event that the user clicked too early is the question when the recording ran
+    /// until then.
+    pub fn choices_at_stop(&self, stopped: i64) -> (Vec<Event>, i64) {
+        let Some(e) = &self.early else { return (self.choices(), self.started()) };
+        let at = e.start.min(stopped).max(self.started());
+        (if merge::at_time(e, at) && self.read().1 { vec![e.clone()] } else { vec![] }, at)
     }
 
     /// The decode hints for a job with this title, and the event that the job must get.

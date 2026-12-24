@@ -53,6 +53,9 @@ ropus = "0.14"
 # The content of an added recording is its identity (added.rs). Already in the lock for
 # minutes-core.
 sha2 = "0.10"
+# To take the rows of a meeting out of core's speaker corrections (forget.rs, D122). Core
+# already brings it.
+rusqlite = "0.43"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"

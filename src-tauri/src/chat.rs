@@ -291,6 +291,65 @@ pub fn moved(from: &str, to: &str) {
     }
 }
 
+/// What a conversation says in place of a part that was about a meeting in the Trash.
+pub const ANSWER_GONE: &str = "This answer used a meeting that is now in the Trash, so Margin removed it.";
+pub const QUESTION_GONE: &str = "This question named a meeting that is now in the Trash.";
+
+/// Take what a meeting in the Trash put into a conversation (D122): each answer that has it
+/// as a source or names it, and each question that names it. `is_source` says that a source
+/// is the meeting, and `names` that a text names it. True when something went.
+fn redact(thread: &mut Thread, is_source: &dyn Fn(&str) -> bool, names: &dyn Fn(&str) -> bool) -> bool {
+    let mut changed = false;
+    for message in &mut thread.messages {
+        let cites = message.sources.iter().any(|s| is_source(&s.path));
+        if !cites && !names(&message.text) {
+            continue;
+        }
+        let gone = match message.role {
+            Role::User => QUESTION_GONE,
+            Role::Assistant => ANSWER_GONE,
+        };
+        message.text = gone.into();
+        message.sources.clear();
+        changed = true;
+    }
+    if changed {
+        // Claude's own session has the old text: the next question starts a new one.
+        thread.session_id = None;
+        thread.fresh_from = thread.messages.len();
+    }
+    changed
+}
+
+/// Every conversation in `dir`, after a meeting went to the Trash. An answer that runs on a
+/// conversation that changes is stopped first, or its save would bring the old text back.
+pub fn forget_meeting(dir: &Path, is_source: &dyn Fn(&str) -> bool, names: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
+    let read = |file: &Path| std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Thread>(&b).ok());
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for file in entries.flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "json")) {
+        let Some(mut thread) = read(&file) else { continue };
+        if thread.meeting.as_deref().is_some_and(is_source) {
+            std::fs::remove_file(&file)?;
+            continue;
+        }
+        if !redact(&mut thread, is_source, names) {
+            continue;
+        }
+        if stop_keys(std::slice::from_ref(&thread.key)).is_ok() {
+            let Some(mut now) = read(&file) else { continue };
+            redact(&mut now, is_source, names);
+            thread = now;
+        }
+        let bytes = serde_json::to_vec_pretty(&thread)?;
+        crate::fsutil::write_atomic(&file, &bytes, Some(0o600))?;
+    }
+    Ok(())
+}
+
 /// Reset: stop every answer in progress so none is saved after state/ is wiped.
 pub fn forget_all() {
     let keys: Vec<String> = running().lock().unwrap().keys().cloned().collect();
@@ -1094,6 +1153,50 @@ fn cited_files(answer: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meeting_in_the_trash_leaves_no_text_in_a_conversation() {
+        let dir = std::env::temp_dir().join(format!("margin-chat-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let message = |role, text: &str, sources: &[&str]| Message {
+            role,
+            text: text.into(),
+            sources: sources.iter().map(|p| Source { path: (*p).into(), title: if p.contains("zebra") { "Zebra launch review" } else { "Weekly sync" }.into() }).collect(),
+            error: None,
+            stopped: false,
+            at: now(),
+        };
+        let mut thread = empty_thread(About::All);
+        thread.session_id = Some("s1".into());
+        thread.messages = vec![
+            message(Role::User, "What did I promise this week?", &[]),
+            message(Role::Assistant, "You promised the pangolin clause.", &["/m/zebra.md", "/m/b.md"]),
+            message(Role::User, "Say more about the Zebra launch review", &[]),
+            message(Role::Assistant, "In the Zebra launch review there is more.", &[]),
+            message(Role::User, "And the weekly sync?", &[]),
+            message(Role::Assistant, "It was short.", &["/m/b.md"]),
+        ];
+        let file = dir.join("all.json");
+        std::fs::write(&file, serde_json::to_vec(&thread).unwrap()).unwrap();
+        let own = dir.join("m-own.json");
+        let mut about = empty_thread(About::Meeting("/m/zebra.md"));
+        about.messages = vec![message(Role::User, "hi", &[])];
+        std::fs::write(&own, serde_json::to_vec(&about).unwrap()).unwrap();
+
+        forget_meeting(&dir, &|p| p == "/m/zebra.md", &|t| t.to_lowercase().contains("zebra launch review")).unwrap();
+
+        assert!(!own.exists(), "the conversation about the meeting is gone");
+        let saved: Thread = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let texts: Vec<&str> = saved.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["What did I promise this week?", ANSWER_GONE, QUESTION_GONE, ANSWER_GONE, "And the weekly sync?", "It was short."]);
+        assert_eq!((saved.session_id, saved.fresh_from), (None, 6));
+        let written = std::fs::read_to_string(&file).unwrap();
+        for secret in ["Zebra", "zebra", "pangolin"] {
+            assert!(!written.contains(secret), "{secret}: {written}");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn a_question_about_a_meeting_uses_the_names_of_the_view() {

@@ -23,6 +23,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
     onBusy(true);
     try {
       const r = await api.reset({ delete_meetings: deleteMeetings, delete_models: deleteModels, forget_voices: forgetVoices });
+      forgetViewPrefs();
       notify(r.meetings_trashed ? `Margin was reset. ${r.meetings_trashed} meetings moved to the Trash.` : "Margin was reset. Your meetings are untouched.");
       // The reset is done, but the Keychain kept something. This says what to do.
       if (r.calendars_left) notify(r.calendars_left, "error");
@@ -80,12 +81,21 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
   );
 }
 
+/** What the window keeps itself: the speed of the player and the hidden sidebar. */
+function forgetViewPrefs() {
+  try {
+    Object.keys(window.localStorage).filter((key) => key.startsWith("margin.")).forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // A view preference is no private data.
+  }
+}
+
 /** aria-modal promises that focus stays in the dialog: Tab from the last control goes to
  * the first, and Shift-Tab from the first to the last. */
 export function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
   const dialog = e.currentTarget.querySelector<HTMLElement>(".dialog");
   if (!dialog) return;
-  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, [tabindex]:not([tabindex='-1'])")].filter(
+  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter(
     (el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null,
   );
   if (controls.length === 0) return;

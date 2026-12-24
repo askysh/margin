@@ -28,11 +28,13 @@ mod corecfg;
 mod decode;
 #[cfg(test)]
 mod coresrc;
+mod datewords;
 mod devcli;
 mod devserve;
 mod events;
 mod extras;
 mod folders;
+mod forget;
 mod frontmatter;
 mod fsutil;
 mod growing;
@@ -79,6 +81,7 @@ mod shortcut;
 mod speakers;
 mod summaries;
 mod syncfolder;
+mod titles;
 mod tray;
 mod trashcan;
 mod updater;
@@ -166,6 +169,7 @@ fn main() {
             let handle = app.handle().clone();
             let sink = handle.clone();
             events::set_sink(Box::new(move |name, payload| route(&sink, name, payload)));
+            apply_text_size(&handle);
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
@@ -241,6 +245,8 @@ fn main() {
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::vocabulary,
+            commands::tauri_cmds::save_vocabulary,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,
@@ -278,6 +284,7 @@ fn main() {
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::today_events,
             commands::tauri_cmds::dismiss_job,
             commands::tauri_cmds::job_facts,
             commands::tauri_cmds::meeting_facts,
@@ -368,6 +375,16 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || updater::install_and_restart(&app)).await.map_err(|e| e.to_string())?
 }
 
+/// The text size of Settings → General, as a zoom of the main window (D126). The recording
+/// chip is another window and keeps its size.
+fn apply_text_size(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.set_zoom(prefs::load().zoom()) {
+            tracing::warn!(%error, "the text size was not applied");
+        }
+    }
+}
+
 /// Where a backend event goes in the app: host actions (menu bar, shortcut, system
 /// notifications) are handled here; everything else goes to the window.
 fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
@@ -383,6 +400,8 @@ fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
         }
         _ => {
             match name {
+                // A new text size, from Settings or from its keys.
+                "app-prefs" => apply_text_size(app),
                 events::SHRINK_TO_CHIP => chip::shrink(app),
                 events::NOTEPAD_TOGGLE => notepad::toggle(app),
                 events::OPEN_LIVE => tray::show_main(app),
