@@ -429,6 +429,7 @@ impl Recorder {
             let JobTitles { queued, typed } = titles;
             // Measured before the queue moves the audio. The facts keep seconds, never paths.
             let audio_secs = crate::jobfacts::audio_secs(&wav, kind == Kind::Call);
+            let has_event = event.is_some();
             let job = jobs::queue_live_capture_with_transcript_checkpoint(
                 CaptureMode::Meeting,
                 queued,
@@ -454,6 +455,8 @@ impl Recorder {
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
                 format!("Couldn't queue the recording for processing: {e}. The audio is in {saved_in}.")
             })?;
+            let cfg = corecfg::load();
+            crate::hinttitle::settle(&job.id, &cfg, has_event);
             // A title typed after Start wins over the summary's title (D59), so the
             // meeting is untitled only when nobody typed one.
             match &typed {
@@ -467,7 +470,6 @@ impl Recorder {
             }
             // The facts of this job, before the worker starts: the worker writes the same file
             // after this, and the app never writes it again (jobfacts.rs).
-            let cfg = corecfg::load();
             crate::jobfacts::write_at_stop(&crate::jobfacts::JobFacts::at_stop(crate::jobfacts::StopInput {
                 job_id: &job.id,
                 call: kind == Kind::Call,

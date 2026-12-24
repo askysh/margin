@@ -15,6 +15,8 @@
 //! a file, and the `calendar-events` helper that Margin builds prints it
 //! (`calendar/calendar-replay.swift`). So the hints come from core's own code. Any failure
 //! there gives the hints of no event, and then the job gets `no_event`, so the two still agree.
+//!
+//! With the model Fast, the title chooses the event and is not in the hints (`hinttitle.rs`).
 
 use chrono::{DateTime, Duration, Local};
 use minutes_core::calendar::{self, CalendarEvent};
@@ -35,10 +37,13 @@ impl Lookup {
     /// from. The job must get this event. It may run the helper, so call it on the rolling
     /// thread only.
     pub fn hints(&self, title: Option<&str>, recorded_at: DateTime<Local>, cfg: &Config) -> (DecodeHints, CalendarEvent) {
-        let without = checkpoint::decode_hints_for_queued_meeting(title, None, cfg);
+        let hinted = crate::hinttitle::for_hints(title, cfg);
+        let without = checkpoint::decode_hints_for_queued_meeting(hinted, None, cfg);
         if !cfg!(target_os = "macos") || !cfg.calendar.enabled {
             return (without, no_event());
         }
+        // The hints that show that core took no event, for this title.
+        let not_chosen = checkpoint::decode_hints_for_queued_meeting(title, None, cfg);
         let events = self.events.get_or_init(|| look_up(recorded_at));
         // The closest event comes first. Core takes that one for a recording with no title.
         // With a title, core takes the closest event that shares a word with it, and uses no
@@ -46,10 +51,15 @@ impl Lookup {
         let candidates = if title.is_none() { &events[..events.len().min(1)] } else { &events[..] };
         for event in candidates {
             // Twice, because a helper that ran longer than 3 s also gives the hints of no event.
-            let hints = (0..2).map(|_| replay(event, title, recorded_at, cfg)).find(|hints| *hints != without);
-            if let Some(hints) = hints {
+            let hints_for = |title, none: &DecodeHints| (0..2).map(|_| replay(event, title, recorded_at, cfg)).find(|hints| hints != none);
+            let Some(hints) = hints_for(title, &not_chosen) else { continue };
+            if hinted == title {
                 return (hints, event.clone());
             }
+            return match hints_for(hinted, &without) {
+                Some(hints) => (hints, event.clone()),
+                None => (without, no_event()),
+            };
         }
         (without, no_event())
     }
@@ -216,7 +226,11 @@ cat "$dir/answer-$n"
 
         /// The rolling thread: the hints of the pieces, and the event for the job.
         fn pieces(&self, title: Option<&str>) -> (String, CalendarEvent) {
-            let result: serde_json::Value = serde_json::from_str(&self.run("pieces", title)).unwrap();
+            self.pieces_of("pieces", title)
+        }
+
+        fn pieces_of(&self, what: &str, title: Option<&str>) -> (String, CalendarEvent) {
+            let result: serde_json::Value = serde_json::from_str(&self.run(what, title)).unwrap();
             assert!(!self.dir.join("margin/state/calendar-replay").exists(), "the file with the names is still there");
             (result["hints"].as_str().unwrap().to_string(), serde_json::from_value(result["event"].clone()).unwrap())
         }
@@ -251,7 +265,10 @@ cat "$dir/answer-$n"
         let title = title.as_deref();
         let mut cfg = crate::corecfg::load();
         let result = match what.as_str() {
-            "pieces" => {
+            "pieces" | "pieces-fast" => {
+                if what == "pieces-fast" {
+                    cfg.transcription.model = "base".into();
+                }
                 let lookup = Lookup::default();
                 // The hints are made again when the settings change. The event stays.
                 let (first, again) = (lookup.hints(title, at, &cfg), lookup.hints(title, at, &cfg));
@@ -294,6 +311,20 @@ cat "$dir/answer-$n"
             assert!(hints.contains(word), "{hints}");
         }
         assert!(refused_before);
+    }
+
+    /// Fast: the title still chooses the event, and only the event is in the hints. The job
+    /// decodes with no title then, and its hints are the same.
+    #[test]
+    fn with_fast_the_title_chooses_the_event_and_is_not_a_hint() {
+        let events = [event("Standup", 0, &["Sam Patel"]), event("Launch plan", 5, &["Maya Chen"])];
+        let s = Sandbox::new("fast", true, &[&events]);
+        let (hints, chosen) = s.pieces_of("pieces-fast", Some("Launch rehearsal"));
+        assert_eq!(chosen.title, "Launch plan");
+        assert!(hints.contains("Maya Chen") && !hints.contains("rehearsal"), "{hints}");
+        assert_eq!(hints, s.final_pass(None, &chosen));
+        let (hints, chosen) = s.pieces_of("pieces-fast", Some("Budget"));
+        assert_eq!((chosen.title.as_str(), hints), ("", s.final_pass(None, &chosen)));
     }
 
     #[test]

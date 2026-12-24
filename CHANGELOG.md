@@ -63,6 +63,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- With the model Fast, a meeting with a title no longer loses words. Fast could write the title
+  in place of what people said (D105).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
   *Stop* again. Margin threw away the text that it made during the meeting when the calendar
   listed the people in another order, and transcribed the whole call a second time. In 14 of

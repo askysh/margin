@@ -961,6 +961,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let finished = session.map(|s| s.finish(STOP_WAIT));
     let checkpoint = finished.as_ref().and_then(|done| done.checkpoint.clone());
     let event = finished.filter(|done| done.checkpoint.is_some()).and_then(|done| done.event);
+    let has_event = event.is_some();
     let waited = stop.elapsed().as_secs_f64();
     eprintln!("stop waited {waited:.1}s for the piece in progress; before Stop: {progress:?}");
     let job = jobs::queue_live_capture_with_transcript_checkpoint(
@@ -980,6 +981,7 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         checkpoint.as_ref(),
     )
     .map_err(|e| e.to_string())?;
+    crate::hinttitle::settle(&job.id, cfg, has_event);
     let mut worker_cfg = cfg.clone();
     worker_cfg.summarization.engine = "none".into();
     let mut transcript_ready = None;

@@ -1835,6 +1835,21 @@ come after D102, in their own section. The other numbers stay reserved for pull 
   answer when the helper runs longer than 3 s.
 - A recording with no pieces is queued with no event, and core reads the calendar as before.
 - Details already shows how many pieces core refused, and why (D98). Nothing changes there.
+- With the model Fast, the title of the meeting is not in the hints (`hinttitle.rs`).
+  - New fact: core gives Whisper the hints as a sentence, and Fast can write that sentence as
+    speech. On a call of 55 s with a title, the transcript had 31 words of the other side, with
+    "time." in place of the first 27 s. Without the title in the hints it had 98. Balanced has
+    101 with the title. Core v0.35 has a fix (upstream #1430).
+  - The pieces and the final pass must agree here too. The job record of core has a title for
+    decoding, `decode_inputs`, apart from the title that names the meeting. Margin sets the
+    first to none after it queues the job, and makes the pieces with no title. The meeting and
+    its file keep the title, also in a retry.
+  - The title still chooses the calendar event. Only then it leaves the hints.
+  - Not changed: the people and the title of a calendar event, and the words in Settings. Core
+    takes them from the job's event and the vocabulary file, and Margin cannot take them out
+    of the final pass alone. So Fast can still lose words with those.
+  - Not changed: with the calendar on, a recording with no pieces keeps the title in the hints,
+    because core uses it to choose the event.
 - Costs:
   - The meeting takes its title and people from the calendar as it was at the first piece, about
     2 minutes after Start. An event or an attendee that is added after that is not in the

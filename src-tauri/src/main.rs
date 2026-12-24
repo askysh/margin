@@ -26,6 +26,7 @@ mod extras;
 mod frontmatter;
 mod fsutil;
 mod growing;
+mod hinttitle;
 mod jobfacts;
 mod library;
 mod logs;
