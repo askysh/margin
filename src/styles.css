@@ -235,6 +235,8 @@ button { cursor: default; }
 .name-choices { display: flex; flex-wrap: wrap; gap: 4px; max-height: 180px; overflow-y: auto; padding: 1px; }
 .name-choice { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--hair-strong); background: var(--paper); border-radius: 6px; padding: 2px 9px; font-size: 12px; }
 .name-choice:not(:disabled):hover { border-color: var(--rule); background: var(--rule-wash); }
+/* A click on a name moves the focus here. The ring says that Return confirms. */
+.popover-actions .btn-primary:focus { outline: 2px solid var(--rule); outline-offset: 2px; }
 .popover-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--ink-2); }
 .check input { accent-color: var(--rule); margin: 2px 0 0; }

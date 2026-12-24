@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
 import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
@@ -496,6 +497,14 @@ function SpeakerChip(props: {
     if (props.open) setName(props.unnamed ? "" : display);
   }, [props.open, props.unnamed, display]);
 
+  // A click on a person only fills the box. A wrong click must not rename anyone, or save a
+  // voice under the wrong name, so "Rename everywhere" or Return confirms (D112).
+  const confirm = useRef<HTMLButtonElement>(null);
+  const pick = (choice: string) => {
+    flushSync(() => setName(choice));
+    confirm.current?.focus();
+  };
+
   const rename = async (to: string) => {
     if (!to) return;
     setBusy(true);
@@ -522,7 +531,7 @@ function SpeakerChip(props: {
           {props.choices.length > 0 && (
             <div className="name-choices" role="group" aria-label="People in this meeting">
               {props.choices.map((c) => (
-                <button key={c} type="button" className="name-choice" disabled={busy} onClick={() => void rename(c)}>{c}</button>
+                <button key={c} type="button" className="name-choice" disabled={busy} onClick={() => pick(c)}>{c}</button>
               ))}
             </div>
           )}
@@ -533,7 +542,7 @@ function SpeakerChip(props: {
           </label>
           <div className="popover-actions">
             <button type="button" className="btn btn-quiet" onClick={props.onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()} title={name.trim() ? undefined : "Type the person's name first"}>Rename everywhere</button>
+            <button ref={confirm} type="submit" className="btn btn-primary" disabled={busy || !name.trim()} title={name.trim() ? undefined : "Type the person's name first"}>Rename everywhere</button>
           </div>
         </form>
       )}
