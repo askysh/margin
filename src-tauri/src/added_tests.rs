@@ -71,14 +71,16 @@ fn reason(outcome: &Outcome) -> &str {
 #[test]
 fn a_recording_is_copied_and_queued_with_its_own_date_and_title() {
     let room = Room::new("add-new");
-    std::fs::write(room.source("Budget review.m4a"), m4a(CREATED, 600, b"mp4a", 2)).unwrap();
+    // Real audio, two seconds of a tone. A compressed file is decoded to a WAV.
+    std::fs::write(room.source("Budget review.m4a"), include_bytes!("../testdata/tone.m4a")).unwrap();
     let outcome = room.add("Budget review.m4a");
-    assert_eq!(outcome, Outcome::Added { name: "Budget review.m4a".into(), job_id: "job-0".into(), note: false });
+    assert_eq!(outcome, Outcome::Added { name: "Budget review.m4a".into(), job_id: "job-0".into(), note: true });
     let entry = &room.queued.borrow()[0];
     assert_eq!(entry.title.as_deref(), Some("Budget review"));
     assert_eq!(entry.recorded_at.timestamp(), 1_798_106_400, "the date of the recording, not of today");
-    assert_eq!(entry.audio.extension().unwrap(), "m4a");
-    assert_eq!(std::fs::read(&entry.audio).unwrap(), std::fs::read(room.source("Budget review.m4a")).unwrap());
+    assert_eq!(entry.audio.extension().unwrap(), "wav");
+    assert!(hound::WavReader::open(&entry.audio).unwrap().duration() > 0);
+    assert_eq!(std::fs::read(room.source("Budget review.m4a")).unwrap(), include_bytes!("../testdata/tone.m4a"), "the source changed");
 }
 
 #[test]
@@ -187,12 +189,12 @@ fn a_deleted_meeting_comes_back_by_hand_and_not_from_the_phone_folder() {
 #[test]
 fn a_refused_file_leaves_nothing_behind_and_says_why() {
     let room = Room::new("add-refused");
-    std::fs::write(room.source("lossless.m4a"), m4a(CREATED, 5, b"alac", 0)).unwrap();
+    std::fs::write(room.source("amr.m4a"), m4a(CREATED, 5, b"samr", 0)).unwrap();
     // An Opus header with no sound after it.
     std::fs::write(room.source("voice.opus"), ogg_file(b"OpusHead\x01\x01\0\0\0\0\0\0\0\0\0", 48_000)).unwrap();
     std::fs::write(room.source("empty.m4a"), b"").unwrap();
     std::fs::create_dir(room.source("folder.m4a")).unwrap();
-    assert!(reason(&room.add("lossless.m4a")).contains("Install ffmpeg"));
+    assert!(reason(&room.add("amr.m4a")).contains("Install ffmpeg"));
     assert!(reason(&room.add("voice.opus")).contains("damaged"));
     assert!(reason(&room.add("empty.m4a")).contains("is empty"));
     assert!(reason(&room.add("folder.m4a")).contains("folder"));
@@ -208,18 +210,18 @@ fn a_growing_file_is_not_added() {
     let path = room.source("a.wav");
     write_wav(&path, 2.0, 1);
     // `has_ffmpeg` runs between the first look at the file and the copy, only for a type
-    // such as Apple Lossless. So the file here is one, and it grows at that moment.
-    let lossless = room.source("b.m4a");
-    std::fs::write(&lossless, m4a(CREATED, 5, b"alac", 0)).unwrap();
+    // such as AMR. So the file here is one, and it grows at that moment.
+    let amr = room.source("b.m4a");
+    std::fs::write(&amr, m4a(CREATED, 5, b"samr", 0)).unwrap();
     let grow = || {
-        std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&lossless).unwrap(), b"more").unwrap();
+        std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&amr).unwrap(), b"more").unwrap();
         true
     };
-    let outcome = room.with(false, |d| Desk { has_ffmpeg: &grow, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&lossless));
+    let outcome = room.with(false, |d| Desk { has_ffmpeg: &grow, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&amr));
     assert!(matches!(&outcome, Outcome::NotNow { reason, .. } if reason.contains("still being written")), "{outcome:?}");
     assert_eq!((room.queued.borrow().len(), room.leftovers()), (0, 0));
     // When it is complete, the same file is added.
-    let ready = room.with(false, |d| Desk { has_ffmpeg: &|| true, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&lossless));
+    let ready = room.with(false, |d| Desk { has_ffmpeg: &|| true, dir: d.dir.clone(), jobs_dir: d.jobs_dir.clone(), ..*d }.add(&amr));
     assert!(matches!(ready, Outcome::Added { .. }), "{ready:?}");
 }
 

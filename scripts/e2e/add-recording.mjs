@@ -319,7 +319,7 @@ if (processing) {
       const done = async () => (await jobs()).find((j) => j.added?.name === path.basename(m4a));
       await until("the m4a", async () => ["complete", "failed", "needs-review"].includes((await done())?.state), 240_000);
       assert((await done()).state === "complete", `state ${(await done()).state}: ${(await done()).error}`);
-      assert(fs.existsSync((await done()).output_path.replace(/\.md$/, ".m4a")), "the audio is not beside the meeting");
+      assert(fs.existsSync((await done()).output_path.replace(/\.md$/, ".wav")), "the audio is not beside the meeting");
     });
   }
 }

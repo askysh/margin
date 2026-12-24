@@ -156,6 +156,8 @@ node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --seed-models $F/model
 node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --no-processing
 ```
 
+To check that no step needs ffmpeg, give the script a `PATH` that has none.
+
 `--no-processing` leaves the jobs in the queue. Use it on a Windows PC that has a real
 `.minutes` folder. It does not transcribe, so it does not open `voices.db`.
 `margin --dev audio <file>` says what Margin finds in a file, and adds nothing.

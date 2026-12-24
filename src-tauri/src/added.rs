@@ -4,8 +4,8 @@
 //! The rules:
 //!
 //! - The source is opened for reading only. Margin copies it, and works on the copy.
-//! - Ogg Opus becomes a WAV before it is queued (opusfile.rs), because core cannot read it.
-//!   The identity stays the content of the source.
+//! - A compressed file becomes a WAV before it is queued (opusfile.rs, decode.rs), because
+//!   core cannot read it without ffmpeg. The identity stays the content of the source.
 //! - `state/added/added.json` (the ledger) has one entry for each recording, with the
 //!   SHA-256 of its content. It answers "did I add this already", also after a restart, a
 //!   rename or another folder. A name or a date cannot answer that.
@@ -18,7 +18,7 @@
 //!
 //! A recording shorter than 3 minutes becomes a Note: core's memo type, with no speakers.
 
-use crate::{audiofile, opusfile, paths, processing, recordingname};
+use crate::{audiofile, decode, opusfile, paths, processing, recordingname};
 use chrono::{DateTime, Local};
 use minutes_core::jobs::{self, JobState};
 use minutes_core::pid::CaptureMode;
@@ -194,10 +194,12 @@ impl Desk<'_> {
             // The user deleted that meeting and gives the file again, so it is wanted.
             ledger.entries.retain(|e| e.sha256 != sha256);
         }
-        // The file to queue, and its length. Both are of the copy, except for Opus.
+        // The file to queue, and its length. Both are of the copy, except for a format
+        // that becomes a WAV first.
         let wav = part.with_extension("wav.part");
-        let (ready, secs) = if probe.opus {
-            match opusfile::to_wav(part, &wav, audiofile::MAX_SECS) {
+        let (ready, secs) = if probe.opus || probe.decode {
+            let to_wav = if probe.opus { opusfile::to_wav } else { decode::to_wav };
+            match to_wav(part, &wav, audiofile::MAX_SECS) {
                 Ok(secs) => (wav.as_path(), Some(secs)),
                 Err(fault) => {
                     let _ = std::fs::remove_file(&wav);

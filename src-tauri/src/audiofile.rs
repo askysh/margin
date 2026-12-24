@@ -4,7 +4,8 @@
 //! Why: core finds out what a file is when it decodes it, minutes later and in the worker.
 //! A clean PC has no ffmpeg, and core's own decoder has no Opus and no Apple Lossless. So
 //! Margin reads the header first and says at once which file it cannot take, and why. It
-//! also says which file is Ogg Opus, which Margin turns into a WAV itself (opusfile.rs).
+//! also says which file Margin turns into a WAV itself: Ogg Opus (opusfile.rs) and every
+//! other compressed format (decode.rs).
 //!
 //! This module reads headers only. It never decodes audio, and it never writes.
 
@@ -38,6 +39,8 @@ pub struct Probe {
     pub needs_ffmpeg: Option<&'static str>,
     /// Ogg Opus: the copy to store is a WAV that Margin makes from it.
     pub opus: bool,
+    /// Margin makes the copy to store, a WAV, from this compressed file (decode.rs).
+    pub decode: bool,
     /// None when the header does not say.
     pub secs: Option<f64>,
     /// When the recording was made, from the file's own metadata.
@@ -134,6 +137,13 @@ pub fn plausible(at: DateTime<Local>) -> Option<DateTime<Local>> {
     (at > first && at < Local::now() + chrono::Duration::days(1)).then_some(at)
 }
 
+/// A compressed file. Margin decodes it to a WAV (decode.rs). The exception is a codec that
+/// only ffmpeg reads: core gets that file as it is, under the extension `kind`.
+fn compressed(kind: &'static str, needs_ffmpeg: Option<&'static str>, secs: Option<f64>, recorded_at: Option<DateTime<Local>>) -> Probe {
+    let decode = needs_ffmpeg.is_none();
+    Probe { stored_as: if decode { "wav" } else { kind }, needs_ffmpeg, opus: false, decode, secs, recorded_at }
+}
+
 // --- WAV. Core reads it with hound in every case, so hound decides what is possible. ---
 
 fn wav(file: &mut File) -> Checked<Probe> {
@@ -151,7 +161,7 @@ fn wav(file: &mut File) -> Checked<Probe> {
         Err(_) => return Ok(Err(DAMAGED.into())),
     };
     let recorded_at = wav_date(&head);
-    Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: false, secs: Some(secs), recorded_at }))
+    Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: false, decode: false, secs: Some(secs), recorded_at }))
 }
 
 /// The date and time in the `bext` chunk, which field recorders write in local time.
@@ -199,12 +209,14 @@ fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
     if codec == Mp4Codec::Protected {
         return Ok(Err("is protected by its shop or app, so Margin cannot read it.".into()));
     }
+    // macOS reads Apple Lossless by itself.
+    let needs_ffmpeg = needs_ffmpeg.filter(|codec| !(cfg!(target_os = "macos") && *codec == APPLE_LOSSLESS));
     let header = child(&moov, b"mvhd");
     let (created, scale, duration) = header.and_then(mvhd).unwrap_or((0, 0, 0));
     // A recording that was written in parts has its length in the parts, not here.
     let in_parts = child(&moov, b"mvex").is_some();
     let secs = if scale == 0 || (duration == 0 && in_parts) { None } else { Some(duration as f64 / f64::from(scale)) };
-    Ok(Ok(Probe { stored_as: "m4a", needs_ffmpeg, opus: false, secs, recorded_at: since_1904(created) }))
+    Ok(Ok(compressed("m4a", needs_ffmpeg, secs, since_1904(created))))
 }
 
 /// The direct child boxes of a box body.
@@ -238,6 +250,8 @@ fn since_1904(secs: u64) -> Option<DateTime<Local>> {
     plausible(at.with_timezone(&Local))
 }
 
+const APPLE_LOSSLESS: &str = "Apple Lossless";
+
 #[derive(PartialEq)]
 enum Mp4Codec {
     Clear,
@@ -257,7 +271,7 @@ fn mp4_codec(moov: &[u8]) -> Option<(Mp4Codec, Option<&'static str>)> {
         b"mp4a" => return Some((Mp4Codec::Clear, aac_needs(entry))),
         b".mp3" => None,
         b"enca" | b"drms" => return Some((Mp4Codec::Protected, None)),
-        b"alac" => Some("Apple Lossless"),
+        b"alac" => Some(APPLE_LOSSLESS),
         b"Opus" => Some("Opus"),
         b"samr" | b"sawb" => Some("AMR"),
         _ => Some("an unusual kind of"),
@@ -314,7 +328,7 @@ fn adts(file: &mut File, len: u64) -> Checked<Probe> {
     if samples == 0 || rate == 0 {
         return Ok(Err(DAMAGED.into()));
     }
-    Ok(Ok(Probe { stored_as: "m4a", needs_ffmpeg: None, opus: false, secs: Some(samples as f64 / f64::from(rate)), recorded_at: None }))
+    Ok(Ok(compressed("m4a", None, Some(samples as f64 / f64::from(rate)), None)))
 }
 
 // --- Ogg: Opus (voice notes of messaging apps) or Vorbis. ---
@@ -326,7 +340,7 @@ fn ogg(file: &mut File, len: u64) -> Checked<Probe> {
     let packet = head.get(start..).unwrap_or_default();
     // Its length and its position in a chained file come out of the decode.
     if packet.starts_with(b"OpusHead") {
-        return Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: true, secs: None, recorded_at: None }));
+        return Ok(Ok(Probe { stored_as: "wav", needs_ffmpeg: None, opus: true, decode: false, secs: None, recorded_at: None }));
     }
     let (needs_ffmpeg, rate) = if packet.starts_with(b"\x01vorbis") {
         (None, le32(packet, 12).unwrap_or(0))
@@ -339,7 +353,7 @@ fn ogg(file: &mut File, len: u64) -> Checked<Probe> {
     let last = tail.windows(4).rposition(|w| w == b"OggS");
     let samples = last.and_then(|p| Some(u64::from_le_bytes(tail.get(p + 6..p + 14)?.try_into().ok()?)));
     let secs = samples.filter(|n| rate > 0 && *n != u64::MAX).map(|n| n as f64 / f64::from(rate));
-    Ok(Ok(Probe { stored_as: "ogg", needs_ffmpeg, opus: false, secs, recorded_at: None }))
+    Ok(Ok(compressed("ogg", needs_ffmpeg, secs, None)))
 }
 
 // --- MP3 ---
@@ -367,7 +381,7 @@ fn mp3(file: &mut File, len: u64) -> Checked<Probe> {
         // No table of contents: a fixed bit rate, as recorders write.
         None => len.saturating_sub(start + at as u64) as f64 * 8.0 / f64::from(frame.bits),
     };
-    Ok(Ok(Probe { stored_as: "mp3", needs_ffmpeg: None, opus: false, secs: Some(secs), recorded_at: None }))
+    Ok(Ok(compressed("mp3", None, Some(secs), None)))
 }
 
 struct Mp3Frame {

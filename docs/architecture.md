@@ -46,7 +46,7 @@ the meeting. It is longer when one side of a call speaks little. A "meeting file
 | **Phone folder thread** (`inbox.rs`) | The app, at launch. It sleeps while Settings → Phone recordings is off. | Quit. | Every 10 s, while nothing records: the names, sizes and times in the folder that the user chose. It opens a file only to add it (D108). | A copy of each new file, as in "An added recording" (section 4). Nothing in the folder. |
 | **`calendar-events`** (core's helper) | Core, when the watcher, the first rolling piece or the worker asks for events. The helper is a short-lived child process. Core stops it after 3 s. | When it prints the events. | The calendar, through EventKit. When Margin gives it an event, only the file in `state/calendar-replay/` (D105). | JSON lines on stdout. It never asks for access. |
 | **Processing worker** (`processing.rs`) | `processing::spawn_worker`: at Stop, at Retry, at launch when a job is waiting, and when the watcher finds a queued job with no worker for 5 polls. It is the same binary with `--process-queue-worker`, with `state/` as its working directory, in its own process group. | When the queue is empty. It is meant to outlive the app (D55). | `state/jobs/`, the audio, `config.toml`, the models. | The meeting file, job records, `state/job-facts/<job>.json`, `state/logs/margin.log`. `state/logs/margin-worker.log` gets only what the process prints outside of the log (a native crash). |
-| **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. The audio decode role runs on every platform. The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
+| **Core worker roles** | Core, which runs the same binary again. `main()` checks for the role before anything else. Core starts the audio decode role only from a binary that is named `minutes`, so in Margin it never runs, and `decode.rs` makes the WAV (D108). The policy projection role does nothing on macOS. | When the one task ends. | Its input pipe. | Its output pipe. |
 | **`claude` CLI** (`chat.rs`, core) | Ask runs `claude -p` with read-only tools in the meetings folder. Core runs the summary engine `claude` the same way for a summary. | When the answer or the summary ends, or when the user stops Ask. | The meeting files (Ask). | Nothing in the meetings folder. Ask keeps its own thread in `state/chat/`. |
 | **Ollama** | The user. Margin never starts it. | The user stops it. | Core calls `ollama_url` over HTTP for a summary. Margin also asks it for the model list. | Nothing. |
 | **`margin --dev`** (`devcli.rs`, `devserve.rs`) | A developer, or the e2e pass. | The command ends. | As the app, but with `MARGIN_HOME` and `HOME` set to a temporary folder. | The same files, in that folder. |
@@ -185,7 +185,8 @@ There is no Start and no Stop. For each file, one at a time:
 2. Margin copies the file to `state/added/<id>.part` and takes the SHA-256 of what it reads.
    When the size or the time of the source changed during the copy, the copy goes.
 3. The SHA-256 is compared with `state/added/added.json`. A known one ends here.
-4. Margin writes the entry to that file, moves the copy to `state/jobs/added-<id>.<type>`,
+4. A compressed file becomes a mono 16-bit WAV (`opusfile.rs`, `decode.rs`).
+   Margin writes the entry to that file, moves the audio to `state/jobs/added-<id>.<type>`,
    queues the job with core's `enqueue_capture_job`, and writes the job id to the entry. The
    job has the date of the recording and no finish time, so no view speaks of *Stop*.
 5. `processing::spawn_worker` starts the worker if none runs.

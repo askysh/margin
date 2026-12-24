@@ -19,6 +19,7 @@ mod chip;
 mod chip;
 mod commands;
 mod corecfg;
+mod decode;
 #[cfg(test)]
 mod coresrc;
 mod devcli;
@@ -227,6 +228,7 @@ fn main() {
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
             commands::tauri_cmds::reveal_in_finder,
+            commands::tauri_cmds::open_third_party_notices,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,
             commands::tauri_cmds::summarize_meeting,

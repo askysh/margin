@@ -377,3 +377,15 @@ names.
 - **Workaround:** `src-tauri/src/calendar_lookup.rs` looks up the event, gives it to the job, and
   gives it to core's public function through the helper that Margin builds
   (`calendar/calendar-replay.swift`). For "no event" the job gets an event with no title.
+
+## 26. Let a host say that it handles the audio decode worker
+- **Where:** `crates/core/src/audio_decode_worker.rs`, `WORKER_CAPABLE_EXECUTABLES` and
+  `resolve_worker_executable` (~lines 265 and 290 at v0.34.2).
+- **Why:** without ffmpeg, core decodes m4a, mp3, AAC and Vorbis in a child process. It runs
+  the current binary again only when the binary is named `minutes` or `minutes-app`. A host
+  that calls `maybe_run_audio_decode_worker` at the top of `main` can do the work too, but
+  core fails with "no Minutes binary was found next to this process".
+- **Patch:** a public function that the host calls to say that its own binary handles the
+  role, for example `audio_decode_worker::host_handles_worker()`. It is safe: the host says it
+  in its own process, and a test harness does not say it.
+- **Workaround:** `src-tauri/src/decode.rs` makes a WAV before the job is queued (D108).

@@ -58,7 +58,7 @@ const CREATED: u32 = 2_082_844_800 + 1_798_106_400;
 fn an_m4a_gives_its_length_and_its_own_date() {
     let dir = temp_dir("probe-m4a");
     let probe = check(&write(&dir, "a.m4a", &m4a(CREATED, 95, b"mp4a", 2)), NONE).unwrap();
-    assert_eq!((probe.stored_as, probe.needs_ffmpeg, probe.secs), ("m4a", None, Some(95.0)));
+    assert_eq!((probe.stored_as, probe.decode, probe.secs), ("wav", true, Some(95.0)));
     assert_eq!(probe.recorded_at.unwrap().timestamp(), 1_798_106_400);
     // A recorder with no clock writes 0. That is no date.
     assert_eq!(check(&write(&dir, "b.m4a", &m4a(0, 95, b"mp4a", 2)), NONE).unwrap().recorded_at, None);
@@ -68,11 +68,13 @@ fn an_m4a_gives_its_length_and_its_own_date() {
 #[test]
 fn a_format_that_needs_ffmpeg_is_refused_with_its_name_and_a_way_out() {
     let dir = temp_dir("probe-ffmpeg");
-    for (path, codec) in [
-        (write(&dir, "lossless.m4a", &m4a(CREATED, 5, b"alac", 0)), "Apple Lossless"),
+    // macOS reads Apple Lossless by itself (applelossless.rs), so only Windows needs ffmpeg.
+    let lossless = write(&dir, "lossless.m4a", &m4a(CREATED, 5, b"alac", 0));
+    let lossless = (!cfg!(target_os = "macos")).then_some((lossless, "Apple Lossless"));
+    for (path, codec) in lossless.into_iter().chain([
         (write(&dir, "amr.m4a", &m4a(CREATED, 5, b"samr", 0)), "AMR"),
         (write(&dir, "usac.m4a", &m4a(CREATED, 5, b"mp4a", 31)), "newer kind of AAC"),
-    ] {
+    ]) {
         let why = check(&path, NONE).unwrap_err();
         assert!(why.contains(codec) && why.contains("Install ffmpeg") && why.contains("m4a, mp3 or wav"), "{why}");
         assert!(check(&path, &|| true).is_ok(), "ffmpeg reads {codec}");
@@ -131,8 +133,9 @@ fn files_that_margin_cannot_take_say_why() {
 fn the_content_decides_the_type_and_not_the_name() {
     let dir = temp_dir("probe-content");
     write_wav(&dir.join("really-wav.mp3"), 3.0, 1);
-    assert_eq!(check(&dir.join("really-wav.mp3"), NONE).unwrap().stored_as, "wav");
-    assert_eq!(check(&write(&dir, "really-m4a.wav", &m4a(CREATED, 9, b"mp4a", 2)), NONE).unwrap().stored_as, "m4a");
+    let wav = check(&dir.join("really-wav.mp3"), NONE).unwrap();
+    assert_eq!((wav.stored_as, wav.decode), ("wav", false));
+    assert!(check(&write(&dir, "really-m4a.wav", &m4a(CREATED, 9, b"mp4a", 2)), NONE).unwrap().decode);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -142,7 +145,7 @@ fn raw_aac_and_mp3_give_a_length() {
     // 100 ADTS frames of 200 bytes, AAC-LC at 16 kHz: 6.4 s.
     let adts = [&[0xFFu8, 0xF1, 0x60, 0x40, 25, 0x1F, 0xFC][..], &[0; 193]].concat().repeat(100);
     let probe = check(&write(&dir, "a.aac", &adts), NONE).unwrap();
-    assert_eq!((probe.stored_as, probe.secs), ("m4a", Some(6.4)));
+    assert_eq!((probe.stored_as, probe.decode, probe.secs), ("wav", true, Some(6.4)));
     // MPEG-1 layer 3, 128 kbit/s, 44.1 kHz: 417 bytes a frame, after an ID3 tag.
     let frame = [&[0xFFu8, 0xFB, 0x90, 0x00][..], &[0; 413]].concat();
     let id3 = [b"ID3\x03\0\0\0\0\0\x14".as_slice(), &[0xFF; 20]].concat();
