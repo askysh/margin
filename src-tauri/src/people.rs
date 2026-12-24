@@ -5,6 +5,10 @@
 //! is `[SPEAKER_2 1:05] [SYSTEM] text`, and a line that it could not match is
 //! `[SYSTEM 1:09] text`. This module joins such labels when Margin reads the file. It never
 //! writes. The meeting view, the speaker rename, Copy and Ask all use this one rule.
+//!
+//! Two things make it careful. A "call" with almost nothing on the call side is a meeting in
+//! one room, so the microphone is not one person there. A name that is only a guess shows on
+//! the label that it was guessed for, and on no other.
 
 use crate::library::Turn;
 use crate::speakers::parse_ts;
@@ -19,6 +23,10 @@ const TINY_SECONDS: f64 = 20.0;
 /// microphone's words. Below it, it is more likely the owner again, or the other side
 /// coming back through the speakers.
 const SECOND_PERSON_AT_MICROPHONE: f64 = 0.20;
+
+/// With less than this part of all words on the call side, the recording is a meeting in one
+/// room that was made with "Record call".
+const CALL_SIDE_OF_A_ROOM: f64 = 0.01;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Speaker {
@@ -74,6 +82,8 @@ struct Label<'a> {
     origins: Vec<&'a str>,
     /// The label itself after a rename, else a name from `speaker_map`.
     name: Option<&'a str>,
+    /// How sure `speaker_map` is about that name. A name in the file itself is the user's.
+    source: Source,
 }
 
 /// Labels that are one person, as indices into the labels.
@@ -100,7 +110,17 @@ pub fn is_side_or_unknown(label: &str) -> bool {
     matches!(label, "MICROPHONE" | "SYSTEM" | "UNKNOWN")
 }
 
-impl Label<'_> {
+impl<'a> Label<'a> {
+    /// The name, when it is sure enough to go to other labels and to join them.
+    fn sure_name(&self) -> Option<&'a str> {
+        self.name.filter(|_| !self.guessed())
+    }
+
+    /// `source` is settled by `tally`, which knows the side of each label.
+    fn guessed(&self) -> bool {
+        self.name.is_some() && self.source != Source::User
+    }
+
     /// Someone renamed these lines, so the file itself has the name.
     fn renamed(&self) -> bool {
         !is_raw(self.text)
@@ -119,7 +139,7 @@ impl Label<'_> {
     }
 
     fn unknown(&self) -> bool {
-        self.text == "UNKNOWN" && self.name.is_none()
+        self.text == "UNKNOWN" && self.sure_name().is_none()
     }
 
     fn tiny(&self, all_words: usize) -> bool {
@@ -131,10 +151,18 @@ impl Label<'_> {
 /// have for certain come last. `map` is `speaker_map`.
 pub fn speakers(turns: &[Turn], map: &[Named]) -> Vec<Speaker> {
     let labels = tally(turns, map);
-    let mut groups = at_the_microphone(&labels);
-    groups.extend(by_voice(&labels, Some(Side::Call)));
+    let mut groups = if in_one_room(&labels) {
+        let mut heard = by_voice(&labels, Some(Side::Microphone));
+        heard.extend(by_voice(&labels, Some(Side::Call)));
+        mark_stray_lines(&mut heard, &labels);
+        heard
+    } else {
+        let mut heard = at_the_microphone(&labels);
+        heard.extend(by_voice(&labels, Some(Side::Call)));
+        heard
+    };
     groups.extend(by_voice(&labels, None));
-    let mut groups = join_same_name(groups, &labels);
+    let mut groups = keep_guesses_apart(join_same_name(groups, &labels), &labels);
     // `tally` keeps the order of the first line, so the lowest index speaks first.
     groups.sort_by_key(|g| (g.unsure, g.labels.iter().min().copied()));
 
@@ -172,7 +200,12 @@ fn shown(group: &Group, labels: &[Label], number: Option<usize>) -> Speaker {
     let mut members = group.labels.clone();
     // The label with the name stands for the person, then the voice with the most words.
     members.sort_by_key(|&i| (!labels[i].renamed(), !labels[i].voice(), std::cmp::Reverse(labels[i].words)));
-    let name = group_name(group, labels).map(String::from);
+    // A guess is alone in its group (`keep_guesses_apart`), or the group has a sure name.
+    let guess = match group.labels[..] {
+        [only] => labels[only].name,
+        _ => None,
+    };
+    let name = group_name(group, labels).or(guess).map(String::from);
     let on_call = members.iter().any(|&i| labels[i].side == Some(Side::Call));
     let display = match (&name, number) {
         (Some(name), _) => name.clone(),
@@ -232,14 +265,27 @@ fn tally<'a>(turns: &'a [Turn], map: &'a [Named]) -> Vec<Label<'a>> {
             None
         };
     }
+    // Core's name for the microphone voice is as good as the rule that the microphone is the
+    // owner. In a room that rule does not hold.
+    let room = in_one_room(&labels);
+    for label in labels.iter_mut().filter(|l| l.source == Source::OwnVoice) {
+        label.source = if !room && label.side == Some(Side::Microphone) { Source::User } else { Source::Guess };
+    }
     labels
+}
+
+fn in_one_room(labels: &[Label]) -> bool {
+    let call: usize = labels.iter().filter(|l| l.side == Some(Side::Call)).map(|l| l.words).sum();
+    labels.iter().any(|l| l.side == Some(Side::Microphone)) && (call as f64) < all_words(labels) as f64 * CALL_SIDE_OF_A_ROOM
 }
 
 fn new_label<'a>(text: &'a str, map: &'a [Named]) -> Label<'a> {
     let raw = is_raw(text);
     let origins = if raw { vec![text] } else { map.iter().filter(|n| n.name == text).map(|n| n.label.as_str()).collect() };
-    let name = if raw { map.iter().find(|n| n.label == text && n.name != text).map(|n| n.name.as_str()) } else { Some(text) };
-    Label { text, side: None, words: 0, seconds: 0.0, turns: 0, origins, name }
+    let entry = map.iter().find(|n| raw && n.label == text && n.name != text);
+    let name = if raw { entry.map(|n| n.name.as_str()) } else { Some(text) };
+    let source = entry.map_or(Source::User, |n| n.source);
+    Label { text, side: None, words: 0, seconds: 0.0, turns: 0, origins, name, source }
 }
 
 /// The microphone side is one person, "You". A second person is there only when someone
@@ -277,7 +323,7 @@ fn at_the_microphone(labels: &[Label]) -> Vec<Group> {
     others
 }
 
-/// The call side, or a meeting with no sides. Each clear voice is a person. The rest (tiny
+/// The call side, a meeting with no sides, or the microphone of a room. Each clear voice is a person. The rest (tiny
 /// voices, and lines with only a side) goes to the one person there, when there is only
 /// one. With more people, Margin does not know whose lines they are, and says so.
 fn by_voice(labels: &[Label], side: Option<Side>) -> Vec<Group> {
@@ -291,17 +337,22 @@ fn by_voice(labels: &[Label], side: Option<Side>) -> Vec<Group> {
             unknown.push(i);
         } else if label.voice() && !label.tiny(all) {
             voices.push(Group::person(vec![i]));
-        } else if label.name.is_some() {
+        } else if label.sure_name().is_some() {
             sides.push(Group::person(vec![i]));
         } else {
             loose.push(i);
         }
     }
     let mut people = join_same_name(voices, labels);
-    // One voice in the call, and one name that the user gave to the whole other side: the
-    // same person.
-    let one_unnamed = people.len() == 1 && group_name(&people[0], labels).is_none();
-    if side == Some(Side::Call) && one_unnamed && sides.len() == 1 {
+    // One voice on a side, and one name that the user gave to all lines of that side: the
+    // same person. In a room, the user's name also wins over a guess for the voice.
+    let one_unnamed = people.len() == 1
+        && match side {
+            Some(Side::Call) => people[0].labels.iter().all(|&i| labels[i].name.is_none()),
+            Some(Side::Microphone) => group_name(&people[0], labels).is_none(),
+            None => false,
+        };
+    if one_unnamed && sides.len() == 1 {
         people[0].labels.append(&mut sides[0].labels);
     } else {
         people.append(&mut sides);
@@ -321,6 +372,41 @@ fn by_voice(labels: &[Label], side: Option<Side>) -> Vec<Group> {
     people
 }
 
+/// In a room, a few lines on the call side are not one more person, and neither are lines
+/// with no voice. They show as the unsure lines do, unless someone named them.
+fn mark_stray_lines(groups: &mut [Group], labels: &[Label]) {
+    let all = all_words(labels);
+    for group in groups {
+        let person = group.labels.iter().any(|&i| {
+            let l = &labels[i];
+            l.sure_name().is_some() || (l.voice() && (l.side == Some(Side::Microphone) || !l.tiny(all)))
+        });
+        group.unsure |= !person;
+    }
+}
+
+/// A guess shows on the label that it was made for. When the group of that label has no sure
+/// name, the label stands alone, and the other lines of the group stay "You", "Them" or
+/// "Unknown speaker".
+fn keep_guesses_apart(groups: Vec<Group>, labels: &[Label]) -> Vec<Group> {
+    let all = all_words(labels);
+    let mut out = Vec::new();
+    for group in groups {
+        if group_name(&group, labels).is_some() || !group.labels.iter().any(|&i| labels[i].guessed()) {
+            out.push(group);
+            continue;
+        }
+        let (guessed, rest): (Vec<usize>, Vec<usize>) = group.labels.iter().partition(|&&i| labels[i].guessed());
+        // `owner` stays on both, so a confirmed guess never moves the number of another voice.
+        out.extend(guessed.into_iter().map(|i| Group { labels: vec![i], owner: group.owner, unsure: false }));
+        if !rest.is_empty() {
+            let person = group.owner || rest.iter().any(|&i| labels[i].voice() && !labels[i].tiny(all));
+            out.push(Group { labels: rest, owner: group.owner, unsure: group.unsure || !person });
+        }
+    }
+    out
+}
+
 /// Two labels with the same name are the same person, on one side or on both.
 fn join_same_name(groups: Vec<Group>, labels: &[Label]) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
@@ -337,10 +423,10 @@ fn join_same_name(groups: Vec<Group>, labels: &[Label]) -> Vec<Group> {
     out
 }
 
-/// The name of a group: one that is in the file itself wins over one from `speaker_map`.
+/// The sure name of a group: one that is in the file itself wins over one from `speaker_map`.
 fn group_name<'a>(group: &Group, labels: &[Label<'a>]) -> Option<&'a str> {
-    let named = |renamed: bool| group.labels.iter().find(|&&i| labels[i].renamed() == renamed && labels[i].name.is_some());
-    named(true).or_else(|| named(false)).and_then(|&i| labels[i].name)
+    let named = |renamed: bool| group.labels.iter().find(|&&i| labels[i].renamed() == renamed && labels[i].sure_name().is_some());
+    named(true).or_else(|| named(false)).and_then(|&i| labels[i].sure_name())
 }
 
 #[cfg(test)]
@@ -473,7 +559,12 @@ mod tests {
         assert_eq!(who(&one_to_one, &[("SPEAKER_0", "Asha"), ("SYSTEM", "Ravi")]), ["Asha = Asha MICROPHONE", "Ravi = Ravi SPEAKER_2"]);
         // The user's name for the microphone wins over core's guess for its voice.
         let own = call(&[("Asha", 5, LONG), ("SPEAKER_0 MICROPHONE", 9, LONG)]);
-        assert_eq!(who(&own, &[("SPEAKER_0", "Asha K"), ("MICROPHONE", "Asha")]), ["Asha = Asha SPEAKER_0"]);
+        let guessed = [named("SPEAKER_0", "Asha K", Source::Guess), named("MICROPHONE", "Asha", Source::User)];
+        assert_eq!(shown_with(&own, &guessed), ["Asha = Asha SPEAKER_0"]);
+        // With other people on a call, the microphone is one person, whatever its voice is called.
+        let mut on_call = own.clone();
+        on_call.extend(call(&[("SPEAKER_2 SYSTEM", 3, LONG)]));
+        assert_eq!(who(&on_call, &[("SPEAKER_0", "Asha K"), ("MICROPHONE", "Asha")])[0], "Asha = Asha SPEAKER_0");
         // A name in speaker_map only. Two names are never one person, and a tiny voice with
         // a name stays.
         let named = call(&[("SPEAKER_2 SYSTEM", 90, LONG), ("Mina SYSTEM", 1, "yes"), ("SYSTEM", 5, LONG)]);
@@ -507,6 +598,115 @@ mod tests {
         assert!(speakers(&[], &[]).is_empty());
         let bare = Turn { speaker: None, ts: "0:00".into(), text: "hi".into(), source: None };
         assert!(speakers(&[bare], &[]).is_empty());
+    }
+
+    /// "Record call" for a meeting in one room: everyone is at the microphone.
+    fn room(call_lines: usize) -> Vec<Turn> {
+        call(&[
+            ("SPEAKER_0 MICROPHONE", 20, LONG),
+            ("SPEAKER_3 MICROPHONE", 3, LONG),
+            ("SPEAKER_4 MICROPHONE", 3, LONG),
+            ("MICROPHONE", 4, LONG),
+            ("SYSTEM", call_lines, "hm"),
+        ])
+    }
+
+    #[test]
+    fn a_room_recorded_as_a_call_has_no_you() {
+        let people = ["Speaker 1 = SPEAKER_0", "Speaker 2 = SPEAKER_3", "Speaker 3 = SPEAKER_4"];
+        assert_eq!(who(&room(0), &[]), [people[0], people[1], people[2], "Unknown speaker? = MICROPHONE"]);
+        assert_eq!(who(&room(2), &[]), [people[0], people[1], people[2], "Unknown speaker? = MICROPHONE", "Them? = SYSTEM"]);
+        // A name that the user gave still wins, on a voice and on the lines with only a side.
+        let mut named = room(2);
+        named.iter_mut().filter(|t| t.speaker.as_deref() == Some("SPEAKER_3")).for_each(|t| t.speaker = Some("Maya Chen".into()));
+        assert_eq!(who(&named, &[("SPEAKER_3", "Maya Chen")])[1], "Maya Chen = Maya Chen");
+        named.iter_mut().filter(|t| t.speaker.as_deref() == Some("MICROPHONE")).for_each(|t| t.speaker = Some("Daniel Okafor".into()));
+        assert_eq!(who(&named, &[("SPEAKER_3", "Maya Chen"), ("MICROPHONE", "Daniel Okafor")])[3], "Daniel Okafor = Daniel Okafor");
+    }
+
+    #[test]
+    fn a_room_with_one_voice_or_none_does_not_show_you() {
+        let one = call(&[("SPEAKER_0 MICROPHONE", 9, LONG), ("MICROPHONE", 3, LONG)]);
+        assert_eq!(who(&one, &[]), ["Speaker 1 = SPEAKER_0 MICROPHONE"]);
+        assert_eq!(who(&call(&[("MICROPHONE", 3, LONG)]), &[]), ["Unknown speaker? = MICROPHONE"]);
+    }
+
+    #[test]
+    fn the_call_side_must_have_under_one_percent_for_a_room() {
+        const NINE: &str = "a b c d e f g h i";
+        let turns = |here: usize| call(&[("SPEAKER_0 MICROPHONE", here - 1, NINE), ("SPEAKER_3 MICROPHONE", 1, NINE), ("SYSTEM", 1, "yes")]);
+        // 1 word of 91 and of 100: a call, so the microphone side is "You".
+        for here in [10, 11] {
+            assert_eq!(who(&turns(here), &[]), ["You = SPEAKER_0 SPEAKER_3", "Them = SYSTEM"]);
+        }
+        // 1 word of 109.
+        assert_eq!(who(&turns(12), &[]), ["Speaker 1 = SPEAKER_0", "Speaker 2 = SPEAKER_3", "Them? = SYSTEM"]);
+    }
+
+    /// One person on each side, and the other side also has lines with no voice.
+    fn one_to_one() -> Vec<Turn> {
+        call(&[
+            ("SPEAKER_0 MICROPHONE", 20, LONG),
+            ("SPEAKER_2 SYSTEM", 20, LONG),
+            ("MICROPHONE", 5, LONG),
+            ("SYSTEM", 5, LONG),
+            ("SPEAKER_1 SYSTEM", 5, LONG),
+        ])
+    }
+
+    fn shown_with(turns: &[Turn], names: &[Named]) -> Vec<String> {
+        speakers(turns, names).iter().map(|s| format!("{}{} = {}", s.display, if s.unsure { "?" } else { "" }, s.labels.join(" "))).collect()
+    }
+
+    #[test]
+    fn a_guessed_name_stays_on_its_voice() {
+        let guess = [named("SPEAKER_2", "Daniel Okafor", Source::Guess)];
+        assert_eq!(shown_with(&one_to_one(), &guess), ["You = SPEAKER_0 MICROPHONE", "Daniel Okafor = SPEAKER_2", "Them? = SYSTEM SPEAKER_1"]);
+        // The name that the user confirmed goes to every line of the person.
+        let confirmed = [named("SPEAKER_2", "Daniel Okafor", Source::User)];
+        assert_eq!(shown_with(&one_to_one(), &confirmed), ["You = SPEAKER_0 MICROPHONE", "Daniel Okafor = SPEAKER_2 SYSTEM SPEAKER_1"]);
+    }
+
+    #[test]
+    fn a_guessed_name_on_the_microphone_voice_leaves_you_on_the_other_lines() {
+        let guess = [named("SPEAKER_0", "Maya Chen", Source::Guess)];
+        assert_eq!(shown_with(&one_to_one(), &guess), ["Maya Chen = SPEAKER_0", "Speaker 1 = SPEAKER_2 SYSTEM SPEAKER_1", "You = MICROPHONE"]);
+    }
+
+    #[test]
+    fn a_guessed_name_causes_no_merge() {
+        let two = call(&[("SPEAKER_2 SYSTEM", 9, LONG), ("SPEAKER_3 SYSTEM", 9, LONG)]);
+        let guess = |label| named(label, "Daniel Okafor", Source::Guess);
+        let apart = ["Daniel Okafor = SPEAKER_2", "Daniel Okafor = SPEAKER_3"];
+        assert_eq!(shown_with(&two, &[guess("SPEAKER_2"), guess("SPEAKER_3")]), apart);
+        assert_eq!(shown_with(&two, &[named("SPEAKER_2", "Daniel Okafor", Source::User), guess("SPEAKER_3")]), apart);
+        // A tiny voice next to a guessed one does not become a person of its own.
+        let tiny = call(&[("SPEAKER_2 SYSTEM", 90, LONG), ("SPEAKER_3 SYSTEM", 1, "yes")]);
+        assert_eq!(shown_with(&tiny, &[guess("SPEAKER_2")]), ["Daniel Okafor = SPEAKER_2", "Them? = SPEAKER_3"]);
+        // A guess for a side of the call stays on those lines.
+        let side = call(&[("SPEAKER_2 SYSTEM", 9, LONG), ("SYSTEM", 3, LONG)]);
+        assert_eq!(shown_with(&side, &[guess("SYSTEM")]), ["Speaker 1 = SPEAKER_2", "Daniel Okafor = SYSTEM"]);
+    }
+
+    #[test]
+    fn the_owners_own_name_from_core_is_sure_in_a_call_only() {
+        let own = [named("SPEAKER_0", "Maya Chen", Source::OwnVoice)];
+        assert_eq!(shown_with(&one_to_one(), &own), ["Maya Chen = SPEAKER_0 MICROPHONE", "Speaker 1 = SPEAKER_2 SYSTEM SPEAKER_1"]);
+        // In a room, the microphone voice can be anyone, so the name is a guess.
+        let room = call(&[("SPEAKER_0 MICROPHONE", 20, LONG), ("MICROPHONE", 4, LONG)]);
+        assert_eq!(shown_with(&room, &own), ["Maya Chen = SPEAKER_0", "Unknown speaker? = MICROPHONE"]);
+    }
+
+    #[test]
+    fn a_guessed_name_in_a_room_stays_on_its_voice() {
+        let guess = [named("SPEAKER_3", "Daniel Okafor", Source::Guess)];
+        assert_eq!(
+            shown_with(&room(2), &guess),
+            ["Speaker 1 = SPEAKER_0", "Daniel Okafor = SPEAKER_3", "Speaker 3 = SPEAKER_4", "Unknown speaker? = MICROPHONE", "Them? = SYSTEM"]
+        );
+        // Also with one voice, where a confirmed name would take every line.
+        let one = call(&[("SPEAKER_0 MICROPHONE", 9, LONG), ("MICROPHONE", 3, LONG)]);
+        assert_eq!(shown_with(&one, &[named("SPEAKER_0", "Daniel Okafor", Source::Guess)]), ["Daniel Okafor = SPEAKER_0", "Unknown speaker? = MICROPHONE"]);
     }
 
     #[test]

@@ -984,6 +984,28 @@ mod tests {
     }
 
     #[test]
+    fn speaker_map_says_how_sure_each_name_is() {
+        let entry = |label: &str, rest: &str| format!("- speaker_label: {label}\n  name: Maya Chen\n{rest}");
+        let how = |source: &str, confidence: &str| format!("  confidence: {confidence}\n  source: {source}\n");
+        let yaml = [
+            entry("SPEAKER_2", &how("manual", "high")),
+            entry("SPEAKER_2", ""),
+            entry("SPEAKER_0", &how("deterministic", "medium")),
+            entry("SPEAKER_2", &how("deterministic", "medium")),
+            entry("SPEAKER_0", &how("deterministic", "low")),
+            entry("SPEAKER_2", &how("llm", "medium")),
+            entry("SPEAKER_2", &how("llm", "high")),
+            entry("SPEAKER_2", &how("manual", "low")),
+            entry("SPEAKER_2", &how("enrollment", "high")),
+        ]
+        .concat();
+        let map = speaker_map(&serde_yaml::from_str(&format!("speaker_map:\n{yaml}")).unwrap());
+        let sources: Vec<Source> = map.iter().map(|n| n.source).collect();
+        use Source::{Guess, OwnVoice, User};
+        assert_eq!(sources, [User, User, OwnVoice, Guess, Guess, Guess, Guess, Guess, Guess]);
+    }
+
+    #[test]
     fn splice_replaces_notes_only() {
         let out = splice_notes(FILE, "- new\n## Big");
         assert!(out.starts_with("---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- new\n### Big\n\n## Transcript"));
