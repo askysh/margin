@@ -2388,9 +2388,17 @@ decision says what differs from the pull request.
   process ends. The app stays open, so the first worker compiles them again. With
   `large-v3-turbo` and 6 s of speech, the first call took 13 to 17 s with an empty cache, also
   while another process that had compiled them was open. It took 0.7 to 1.4 s after one
-  process had ended. A clip that needed other shaders took 3.4 s for 2.5 s of audio. Margin
-  does not change this: it happens again only when the driver drops its cache, for example
-  after a driver update.
+  process had ended. A clip that needed other shaders took 3.4 s for 2.5 s of audio.
+- A short process that warms up the shaders after a model download was considered, and it is
+  not built. It is not a small change:
+  - The voice detector of core drops silence before Whisper decodes it. So the process must
+    call Whisper on its own, with a copy of core's settings. A copy that differs can compile
+    other shaders.
+  - It needs a record of the driver, the model and the Margin version, to know when to run.
+  - It needs its own order with the model lock (D114), and it must end when a recording starts.
+    An end before the last step writes no cache.
+  - It does not remove the wait for a clip that needs other shaders.
+- The wait comes back only when the driver drops its cache, for example after a driver update.
 - macOS, by reading: the worker has the normal priority there too, with no `nice` and no QoS
   class. Only the rolling thread has the utility class. The same barrier is in the Mac build,
   but Whisper runs on the graphics chip through Metal, and only the voice detector uses it. The
