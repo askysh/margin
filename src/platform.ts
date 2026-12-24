@@ -24,11 +24,6 @@ export const hasCalendar = !isWindows;
 export const CALENDAR_TITLE = "Start notes from my calendar";
 export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
 
-/** macOS looks for open call apps. Zoom and Teams stay open all day on Windows, so Margin
- * looks there at which programs have the microphone open (D119). */
-export const CALL_SUGGEST_HELP = isWindows
-  ? "Shows a banner when Zoom, Teams, a browser or another call app starts to use the microphone."
-  : "Shows a banner when Zoom, Teams or another call app opens.";
 /** Apple Speech is macOS only. */
 export const hasAppleSpeech = !isWindows;
 /** Windows says "sign in" where macOS says "log in". */

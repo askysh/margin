@@ -7,7 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, CALL_SUGGEST_HELP, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
+import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -116,7 +116,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
       <Card title="Starting and stopping">
         <ToggleRow
           title="Suggest recording when a call starts"
-          help={CALL_SUGGEST_HELP}
+          help="Shows a banner when Zoom, Teams, a browser or another call app starts to use the microphone."
           checked={s.call_detection ?? true}
           onChange={(on) => save({ call_detection: on })}
         />
