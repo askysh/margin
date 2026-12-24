@@ -236,7 +236,13 @@ const page = await ctx.newPage();
 if (process.env.E2E_TIMEOUT) page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT));
 const consoleErrors = [];
 page.on("pageerror", (e) => consoleErrors.push(e.message));
-page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+page.on("console", (m) => {
+  if (m.type() !== "error") return;
+  const { url } = m.location();
+  // With no sound device the player never reads its recording, and that load can time out.
+  if (!hasSound && url.includes("/asset?")) return;
+  consoleErrors.push(url && !m.text().includes(url) ? `${m.text()} (${url})` : m.text());
+});
 await page.addInitScript(`window.__E2E_BRIDGE__ = "http://127.0.0.1:${port.bridge}";`);
 await page.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
 // The notepad button asks the app to resize its window. Here the page is resized instead:
