@@ -15,6 +15,7 @@ import { PeopleLine } from "./PeopleLine";
 import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { sameNotes } from "../notes";
+import { speakerTones } from "../speakerColors";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 
@@ -133,6 +134,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   // One display name per label, used by chips and transcript rows alike.
   const names = useMemo(() => speakerNames(m?.speakers ?? []), [m]);
 
+  // The colour of each speaker, from the joined view, so the file labels keep it (D112).
+  const tones = useMemo(() => (read ? speakerTones(read) : new Map<string, string>()), [read]);
   // When this meeting was opened. The ready time does not move while you read or type.
   const openedAt = useMemo(() => Date.now(), [path, read?.times?.ready_at]);
 
@@ -352,6 +355,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <Transcript
             meeting={m}
             names={names}
+            tones={tones}
             locked={processing}
             everyLabel={everyLabel}
             onEveryLabel={read && (everyLabel || hasJoined(read)) ? setEveryLabel : undefined}
@@ -372,9 +376,11 @@ function finishingLabel(state: Job["state"]) {
   return "Finishing: separating speakers…";
 }
 
-function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, tones, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
+  /** The colour class of each label. */
+  tones: Map<string, string>;
   locked: boolean;
   /** Each label of the file stands alone, to check or undo a join. */
   everyLabel: boolean;
@@ -389,7 +395,6 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
   const [renaming, setRenaming] = useState<string | null>(null);
   const turns = meeting.transcript;
   const hasSpeakers = meeting.speakers.length > 0;
-  const unsure = new Set(meeting.speakers.filter((s) => s.unsure).map((s) => s.label));
   // Lines that no person can have for certain are not one more person, so their chip comes last.
   const chips = [...meeting.speakers].sort((a, b) => Number(a.unsure) - Number(b.unsure));
 
@@ -402,6 +407,7 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
             <SpeakerChip
               key={s.label}
               speaker={s}
+              tone={tones.get(s.label) ?? ""}
               unnamed={isRawSpeaker(s.label) && !s.name}
               open={renaming === s.label}
               onOpen={() => setRenaming(renaming === s.label ? null : s.label)}
@@ -424,7 +430,7 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
           turn={t}
           showSpeaker={!!t.speaker && t.speaker !== turns[i - 1]?.speaker}
           display={t.speaker ? names.get(t.speaker) ?? t.speaker : ""}
-          unsure={!!t.speaker && unsure.has(t.speaker)}
+          tone={(t.speaker && tones.get(t.speaker)) || ""}
           onSpeaker={() => !locked && t.speaker && setRenaming(t.speaker)}
           active={i === active}
           onSeek={onSeek}
@@ -434,11 +440,11 @@ function Transcript({ meeting, names, locked, everyLabel, onEveryLabel, onRename
   );
 }
 
-function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek }: {
+function TurnRow({ turn, showSpeaker, display, tone, onSpeaker, active, onSeek }: {
   turn: Turn;
   showSpeaker: boolean;
   display: string;
-  unsure: boolean;
+  tone: string;
   onSpeaker: () => void;
   active: boolean;
   onSeek?: (secs: number) => void;
@@ -450,7 +456,7 @@ function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek
   return (
     <div className={`turn ${active ? "playing" : ""}`} ref={row}>
       {showSpeaker && (
-        <button className={`turn-speaker ${isRawSpeaker(turn.speaker) ? "unnamed" : ""}${unsure ? " unsure" : ""}`} onClick={onSpeaker} title="Rename this speaker">
+        <button className={`turn-speaker ${tone}`} onClick={onSpeaker} title="Rename this speaker">
           {display}
         </button>
       )}
@@ -466,6 +472,7 @@ function TurnRow({ turn, showSpeaker, display, unsure, onSpeaker, active, onSeek
 
 function SpeakerChip(props: {
   speaker: Speaker;
+  tone: string;
   unnamed: boolean;
   open: boolean;
   onOpen: () => void;
@@ -499,7 +506,7 @@ function SpeakerChip(props: {
 
   return (
     <div className="chip-wrap">
-      <button className={`chip ${props.unnamed ? "unnamed" : ""}${unsure ? " unsure" : ""}`} title={labels.length > 1 ? `In the file: ${labels.join(", ")}` : undefined} onClick={props.onOpen} aria-expanded={props.open}>
+      <button className={`chip ${props.tone}${props.unnamed ? " unnamed" : ""}${unsure ? " unsure" : ""}`} title={labels.length > 1 ? `In the file: ${labels.join(", ")}` : undefined} onClick={props.onOpen} aria-expanded={props.open}>
         {display}
       </button>
       {props.open && (

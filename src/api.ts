@@ -146,6 +146,8 @@ export interface Speaker {
   display: string;
   /** Lines that Margin cannot give to one person. They are not one more person. */
   unsure: boolean;
+  /** The microphone's own person, the user. */
+  you: boolean;
   turns: number;
 }
 

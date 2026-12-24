@@ -31,6 +31,15 @@ describe.each([["light", light], ["dark", dark]] as const)("%s theme text colors
     for (const surface of ["paper", "paper-2", "sheet"]) expect(contrast(p.pencil, p[surface])).toBeGreaterThanOrEqual(4.5);
   });
 
+  test("the six speaker colours and the green of you reach AA where a name sits", () => {
+    const colors = [1, 2, 3, 4, 5, 6].map((n) => p[`speaker-${n}`]);
+    expect(new Set(colors).size).toBe(6);
+    for (const color of [...colors, p["rule-ink"]]) {
+      // A name sits on the paper (transcript) or on a sheet (chip).
+      for (const surface of ["paper", "sheet"]) expect(contrast(color, p[surface])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("the unnamed speaker chip's text and dashed border reach AA on the chip", () => {
     expect(contrast(p["rule-ink"], p.sheet)).toBeGreaterThanOrEqual(4.5);
   });

@@ -44,6 +44,9 @@ pub struct Speaker {
     pub display: String,
     /// True for lines that Margin cannot give to one person. They are not one more person.
     pub unsure: bool,
+    /// The microphone's own person. It keeps this when the person gets a name, so the page
+    /// can keep your colour on your lines (D112).
+    pub you: bool,
     pub turns: usize,
 }
 
@@ -223,6 +226,7 @@ fn shown(group: &Group, labels: &[Label], number: Option<usize>) -> Speaker {
         name,
         display,
         unsure: group.unsure,
+        you: group.owner,
         turns: members.iter().map(|&i| labels[i].turns).sum(),
     }
 }
@@ -480,6 +484,17 @@ mod tests {
         ]);
         assert_eq!(who(&turns, &[]), ["You = SPEAKER_0 MICROPHONE", "Speaker 1 = SPEAKER_2 SPEAKER_1 SYSTEM"]);
         assert_eq!(speakers(&turns, &[]).iter().map(|s| s.turns).sum::<usize>(), 75);
+    }
+
+    #[test]
+    fn you_stay_you_after_your_lines_get_a_name() {
+        let you = |turns: &[Turn], names: &[(&str, &str)]| -> Vec<bool> { speakers(turns, &map(names)).iter().map(|s| s.you).collect() };
+        let turns = call(&[("SPEAKER_0 MICROPHONE", 20, LONG), ("SPEAKER_2 SYSTEM", 20, LONG)]);
+        assert_eq!(you(&turns, &[]), [true, false]);
+        let named = call(&[("Maya MICROPHONE", 20, LONG), ("SPEAKER_2 SYSTEM", 20, LONG)]);
+        assert_eq!(you(&named, &[("SPEAKER_0", "Maya")]), [true, false]);
+        // A meeting with no sides has no microphone person.
+        assert_eq!(you(&call(&[("SPEAKER_0", 20, LONG), ("SPEAKER_1", 20, LONG)]), &[]), [false, false]);
     }
 
     #[test]
