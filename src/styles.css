@@ -147,6 +147,8 @@ button { cursor: default; }
 /* The notepad: Recursive Casual on faint steno ruling. */
 .notes {
   display: block; width: 100%; border: none; outline: none; resize: none; padding: 0 0 6px; margin: 0;
+  /* The focus style rounds corners, which would cut the ends of the last rule. */
+  border-radius: 0;
   font-family: var(--f-note); font-variation-settings: "CASL" 0.65, "MONO" 0; font-weight: 390;
   font-size: 15.5px; line-height: var(--line); color: var(--ink); caret-color: var(--rule);
   background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--line) - 1px), var(--hair) calc(var(--line) - 1px), var(--hair) var(--line));
