@@ -1057,7 +1057,7 @@ The full comparison is in `docs/parity/app.md`.
     WASAPI loopback in silverstein/minutes issue 253. Margin offered to contribute it
     there on 2026-11-17.
   - The recording chip. It needs a window above full-screen apps on every desktop.
-    Start does not hide the window on Windows.
+    Start does not hide the window on Windows (**changed by D119:** Windows has the chip).
   - The Apple Speech live transcript (D56). The live transcript is Whisper.
   - The updater (D38) and open at login (D16). The Store updates the app. Open at login
     needs a startup task in the package.
@@ -2401,3 +2401,26 @@ decision says what differs from the pull request.
 - Tried on 2026-12-25 with a test program that opens the microphone and takes no sound. The
   banner came after about 9 s, and Windows kept the notification. In the test of the app,
   the notification went to the notification centre with no banner on screen.
+- **The recording chip.** New fact against D62: a window that is topmost, a tool window and
+  never active shows above a full-screen window on Windows 11, and takes no key from it. So
+  the reason of D62 does not stop a chip.
+  - It is the chip of D53, with the same page, words and default (on). As on macOS, a Start
+    hides the main window, and the chip shows while the window is not visible. Options were
+    to keep the window as before, or to do as macOS does. Pick: **as macOS does**, because
+    the chip is now there to bring the window back.
+  - The window has no frame, is always on top, is not in the taskbar or Alt+Tab, and is
+    never active (`WS_EX_NOACTIVATE`). A click on it leaves the keys with the call.
+  - It sits at the right edge of the work area of the monitor of the main window. The place
+    is a fraction of the height, as on macOS.
+  - *Hide Margin from screen sharing* hides it too.
+  - The rules for when it shows and where it sits moved from `chip.rs` to `chip_rules.rs`,
+    which both systems use.
+  - Cost: a window that is never active takes no keyboard. Tab, the arrow keys and Escape
+    do not reach the chip. Ctrl+Alt+Shift+R still stops the recording.
+  - Checked on 2026-12-25 (a debug build in a sandbox, one monitor at 100 %, a full-screen
+    test window in place of a call): Record call hides the window and shows the chip. The
+    test window keeps the keyboard, also after a click on the chip. Stop asks two times. A
+    drag moves the chip and keeps the place. *Open notes* and Minimize hide and show it. A
+    screen capture does not see it when *Hide Margin from screen sharing* is on.
+  - Not tried: a second monitor, another scale, virtual desktops, a real call program,
+    Narrator, and a program that takes the screen in exclusive mode.

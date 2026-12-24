@@ -41,8 +41,7 @@
 // - The page is the Windows one: its names, its keys and its features. `ON` holds the
 //   differences that the checks look for.
 // - `macOnly` leaves out the checks of what the Windows app does not have: the calendar,
-//   the recording chip, Apple Speech and, in a build folder, Updates. The pass prints them
-//   as skipped.
+//   Apple Speech and, in a build folder, Updates. The pass prints them as skipped.
 // - The call suggestion check opens the real default microphone with a stand-in program
 //   (mic-user.rs), which gets no sound. It is skipped on a PC with no microphone, such as
 //   a CI runner.
@@ -1640,7 +1639,7 @@ const eventSince = async (name, since, timeout = 10000) => {
   }
 };
 
-await macOnly("settings: the recording chip is on by default and is saved", async () => {
+await check("settings: the recording chip is on by default and is saved", async () => {
   await openSettings("Recording");
   const sw = toggle(/Show the recording chip/);
   assert(await sw.isChecked(), "the recording chip is not on by default");
@@ -1653,7 +1652,7 @@ await macOnly("settings: the recording chip is on by default and is saved", asyn
   assert(prefs().no_recording_chip === false, `switch on not saved: ${JSON.stringify(prefs())}`);
   await closeSettings();
 });
-await macOnly("chip: draws the time, the level and silence from the recorder events", async () => {
+await check("chip: draws the time, the level and silence from the recorder events", async () => {
   const c = await openChip();
   assert(await c.locator(".chip.off").count(), "the chip shows with no recording");
   const emit = (event, payload) => c.evaluate(([e, p]) => window.__E2E__.emit(e, p), [event, payload]);
@@ -1734,7 +1733,7 @@ await macOnly("chip: draws the time, the level and silence from the recorder eve
 });
 // The chip follows a real (simulated) recording.
 if (simulate) {
-await macOnly("chip: Start hides the window, and the live view can shrink to the chip", async () => {
+await check("chip: Start hides the window, and the live view can shrink to the chip", async () => {
   const since = await latestSeq();
   await page.keyboard.press(`${ON.mod}+Shift+I`);
   await page.locator(".page-live").waitFor({ timeout: 10000 });
@@ -1744,7 +1743,7 @@ await macOnly("chip: Start hides the window, and the live view can shrink to the
   await eventSince("shrink-to-chip", again);
 });
 let chip = null;
-await macOnly("chip: follows the recording, and Notes brings back the live notes", async () => {
+await check("chip: follows the recording, and Notes brings back the live notes", async () => {
   chip = await openChip();
   await chip.locator(".chip:not(.off)").waitFor({ timeout: 5000 });
   const t0 = await chip.locator(".time").innerText();
@@ -1765,7 +1764,7 @@ await macOnly("chip: follows the recording, and Notes brings back the live notes
   await page.keyboard.type("\nthe last line"); // Return continues the list with "- "
   await page.waitForTimeout(800); // the live view saves the draft after 350 ms
 });
-await macOnly("chip: Stop needs two clicks, says Saving, and keeps the notes", async () => {
+await check("chip: Stop needs two clicks, says Saving, and keeps the notes", async () => {
   const stopBtn = () => chip.getByRole("button", { name: /stop recording/i });
   await audioRecorded();
   await chip.locator(".face").hover();

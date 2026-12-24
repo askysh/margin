@@ -29,8 +29,7 @@ export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin off
 export const CALL_SUGGEST_HELP = isWindows
   ? "Shows a banner when Zoom, Teams, a browser or another call app starts to use the microphone."
   : "Shows a banner when Zoom, Teams or another call app opens.";
-/** The recording chip and Apple Speech are macOS only for now. */
-export const hasRecordingChip = !isWindows;
+/** Apple Speech is macOS only. */
 export const hasAppleSpeech = !isWindows;
 /** Windows says "sign in" where macOS says "log in". */
 export const LOGIN_TITLE = isWindows ? "Open Margin when you sign in" : "Open Margin when you log in";

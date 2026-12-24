@@ -7,7 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, CALL_SUGGEST_HELP, hasGpuSwitch, hasRecordingChip, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
+import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, CALL_SUGGEST_HELP, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -136,7 +136,6 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           onChange={(on) => changePrefs({ ...prefs, sound_cues: on })}
         />
       </Card>
-      {(hasRecordingChip || hasAppleSpeech) && (
       <Card title="During a recording">
         <ToggleRow
           title="Show the recording chip"
@@ -144,16 +143,17 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           checked={prefs.recording_chip}
           onChange={(on) => changePrefs({ ...prefs, recording_chip: on })}
         />
-        <SelectRow
-          id="live-transcript"
-          label="Live transcript"
-          help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
-          value={prefs.live_transcript}
-          choices={LIVE_CHOICES}
-          onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
-        />
+        {hasAppleSpeech && (
+          <SelectRow
+            id="live-transcript"
+            label="Live transcript"
+            help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
+            value={prefs.live_transcript}
+            choices={LIVE_CHOICES}
+            onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
+          />
+        )}
       </Card>
-      )}
     </>
   );
 }

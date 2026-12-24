@@ -155,7 +155,6 @@ impl Recorder {
     }
 
     /// (recording, stopping), without a copy of the live lines.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only the recording chip asks.
     pub fn status(&self) -> (bool, bool) {
         self.active.lock().unwrap().as_ref().map_or((false, false), |a| (true, a.stopping))
     }

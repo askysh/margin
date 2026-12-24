@@ -117,6 +117,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D119 | Not measured: the call suggestion with a real call in Teams, Zoom, another call program or a browser. It was tried with a test program that opens the microphone. | Open. |
 | D119 | A call program that keeps the microphone open with no call asks as if a call started. A program that closes the microphone for 30 s in a call asks again. | Known cost. Open until it is seen with real programs. |
 | D119 | Windows can keep the notification back, for example with *Do not disturb*. With the window hidden, nothing else asks. | Known cost. In the test of 2026-12-25 no banner showed on screen, and the cause was not checked. |
+| D119 | Not tried: the chip on a second monitor, at another scale, with virtual desktops, with Narrator and over a real call program. | Open. A unit test covers the place at 150 %. |
+| D119 | A program that takes the screen in exclusive mode can cover the chip. | Known cost. Not tried. |
+| D119 | The chip takes no keyboard, so Tab, the arrow keys and Escape do not reach it. | Known cost. Ctrl+Alt+Shift+R stops the recording. |
 
 ## The logo
 

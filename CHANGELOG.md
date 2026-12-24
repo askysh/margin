@@ -24,6 +24,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   *Your browser is using the microphone*. It asks one time for each call. While it records a
   call, *Stop after silence* does not stop it as long as a call program or a browser still
   uses the microphone (D119).
+- Margin Notes for Windows has the recording chip. When a recording starts, the window now
+  hides and a small chip shows the time at the right edge of the screen, with *Stop* and
+  *Notes*. It never takes the keyboard from the call. Settings → Recording → *Show the
+  recording chip* turns it off, and then the window stays, as before (D119).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The

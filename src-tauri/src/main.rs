@@ -11,10 +11,11 @@ mod capturewatch;
 mod chat;
 #[cfg(target_os = "macos")]
 mod chip;
-// No recording chip on Windows yet (D61): the same calls, and each one does nothing.
-#[cfg(not(target_os = "macos"))]
-#[path = "chip_off.rs"]
+// The same calls on Windows (D119).
+#[cfg(windows)]
+#[path = "chip_win.rs"]
 mod chip;
+mod chip_rules;
 mod commands;
 mod corecfg;
 #[cfg(test)]

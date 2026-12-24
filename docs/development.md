@@ -192,8 +192,8 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 ## Windows
 
 The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
-transcribes it and writes the meeting file. It has no recording chip, no
-Apple Speech and no notes from the calendar. The
+transcribes it and writes the meeting file. It has no Apple Speech and no notes from the
+calendar. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
 the PC has no usable one ([Whisper on the GPU](#whisper-on-the-gpu)).
@@ -370,6 +370,18 @@ margin --dev calls --measure 1000     # CPU time of one look, in ms
 To play a call program, build `scripts/e2e/mic-user.rs` with `rustc`, under a name that
 `[call_detection] apps` of your sandbox lists. It opens the default microphone and takes no
 sound from it.
+
+### The recording chip
+
+`chip_rules.rs` says when the chip shows, and the page is the same on both systems.
+`chip_win.rs` makes the window on Windows (D119):
+
+- It is a tool window that is never active (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`), above
+  all others, at the right edge of the work area of the monitor of the main window.
+- Margin shows and hides it with `ShowWindow`. Tauri's `show` makes a window active.
+- Every 2 s it goes back on top, and to a screen that is there after a change of screens.
+- The page cannot take the keyboard, so the keys of the chip (Tab, the arrows, Escape) do
+  nothing on Windows. The window, the notification area and the shortcut do the same.
 
 ### Where the files are
 

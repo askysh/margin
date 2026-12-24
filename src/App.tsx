@@ -14,7 +14,7 @@ import { FINISHING } from "./facts";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { hasCalendar, hasModKey, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -384,7 +384,7 @@ export default function App() {
             <div className="rec-control">
               <span className="rec-dot" aria-hidden />
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
-              {hasRecordingChip && boot.prefs.recording_chip && !recorder?.stopping && (
+              {boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
                   className="icon-btn shrink-btn"
                   aria-label="Shrink to the recording chip"
