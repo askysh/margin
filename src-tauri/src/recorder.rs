@@ -400,6 +400,8 @@ impl Recorder {
         // The fixed title counts only when pieces went to the job. A piece that finished
         // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
         let fixed_title = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.hints_title.clone());
+        // The event that the hints of the pieces came from. Without pieces, core looks it up.
+        let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
         let (wav, titles, started_at, draft, lines, kind, machine_at_start) = {
             let mut guard = self.active.lock().unwrap();
@@ -436,7 +438,7 @@ impl Recorder {
                 Some(started_at),
                 Some(finished_at),
                 None,
-                None,
+                event,
                 crate::extras::summary_template_slug(),
                 None,
                 None,

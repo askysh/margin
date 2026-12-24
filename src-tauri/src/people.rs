@@ -6,6 +6,9 @@
 //! `[SYSTEM 1:09] text`. This module joins such labels when Margin reads the file. It never
 //! writes. The meeting view, the speaker rename, Copy and Ask all use this one rule.
 //!
+//! This module is about the speakers of a transcript. `src/people.ts` is about another thing:
+//! it makes a readable name from a calendar attendee's address.
+//!
 //! Two things make it careful. A "call" with almost nothing on the call side is a meeting in
 //! one room, so the microphone is not one person there. A name that is only a guess shows on
 //! the label that it was guessed for, and on no other.
@@ -41,6 +44,12 @@ pub struct Speaker {
     pub display: String,
     /// True for lines that Margin cannot give to one person. They are not one more person.
     pub unsure: bool,
+    /// The microphone's own person. It keeps this when the person gets a name, so the page
+    /// can keep your colour on your lines (D112).
+    pub you: bool,
+    /// The place of this person's voice among the voices of the file, from 0. The page
+    /// takes the colour from it (D112). None for you and for the lines of no certain person.
+    pub place: Option<usize>,
     pub turns: usize,
 }
 
@@ -166,17 +175,20 @@ pub fn speakers(turns: &[Turn], map: &[Named]) -> Vec<Speaker> {
     // `tally` keeps the order of the first line, so the lowest index speaks first.
     groups.sort_by_key(|g| (g.unsure, g.labels.iter().min().copied()));
 
+    let places = places(&groups, &labels, map);
+
     // A person who is named keeps the place of the number, so a rename never gives the
     // number of one voice to another voice. "You" and the unsure lines take no number.
     let mut number = 0;
     groups
         .iter()
-        .map(|g| {
+        .zip(places)
+        .map(|(g, place)| {
             let voice = g.labels.iter().any(|&i| labels[i].voice());
             if voice && !g.owner && !g.unsure {
                 number += 1;
             }
-            shown(g, &labels, voice.then_some(number))
+            shown(g, &labels, voice.then_some(number), place)
         })
         .collect()
 }
@@ -196,7 +208,42 @@ pub fn one_voice<'a>(turns: &[Turn], map: &[Named], picked: &'a [String]) -> Opt
     }
 }
 
-fn shown(group: &Group, labels: &[Label], number: Option<usize>) -> Speaker {
+/// The number in `SPEAKER_n`.
+fn voice_number(label: &str) -> Option<u32> {
+    label.strip_prefix("SPEAKER_")?.parse().ok()
+}
+
+/// Where each person stands among the voices of the file, for the colour. A rename writes
+/// a name over a label and keeps the label in `speaker_map`. So the voices of the file stay
+/// the same when someone gets a name, also when two people get one name. A person with
+/// more than one voice has the place of the first. A person with no voice number comes
+/// after all voices. Lines with only a side, or `UNKNOWN`, have no number and take no place.
+fn places(groups: &[Group], labels: &[Label], map: &[Named]) -> Vec<Option<usize>> {
+    // In a call, `SPEAKER_0` is you and `SPEAKER_1` is call audio with no voice.
+    let call = labels.iter().any(|l| l.side == Some(Side::Call)) && !in_one_room(labels);
+    let counts = |n: &u32| !call || *n > 1;
+    let in_text = labels.iter().filter_map(|l| voice_number(l.text));
+    let voices: std::collections::BTreeSet<u32> = in_text.chain(map.iter().filter_map(|n| voice_number(&n.label))).filter(counts).collect();
+    let mut after = voices.len();
+    groups
+        .iter()
+        .map(|g| {
+            if g.owner || g.unsure {
+                return None;
+            }
+            let first = g.labels.iter().flat_map(|&i| &labels[i].origins).filter_map(|o| voice_number(o)).filter(counts).min();
+            Some(match first {
+                Some(n) => voices.range(..n).count(),
+                None => {
+                    after += 1;
+                    after - 1
+                }
+            })
+        })
+        .collect()
+}
+
+fn shown(group: &Group, labels: &[Label], number: Option<usize>, place: Option<usize>) -> Speaker {
     let mut members = group.labels.clone();
     // The label with the name stands for the person, then the voice with the most words.
     members.sort_by_key(|&i| (!labels[i].renamed(), !labels[i].voice(), std::cmp::Reverse(labels[i].words)));
@@ -220,6 +267,8 @@ fn shown(group: &Group, labels: &[Label], number: Option<usize>) -> Speaker {
         name,
         display,
         unsure: group.unsure,
+        you: group.owner,
+        place,
         turns: members.iter().map(|&i| labels[i].turns).sum(),
     }
 }
@@ -477,6 +526,40 @@ mod tests {
         ]);
         assert_eq!(who(&turns, &[]), ["You = SPEAKER_0 MICROPHONE", "Speaker 1 = SPEAKER_2 SPEAKER_1 SYSTEM"]);
         assert_eq!(speakers(&turns, &[]).iter().map(|s| s.turns).sum::<usize>(), 75);
+    }
+
+    #[test]
+    fn you_stay_you_after_your_lines_get_a_name() {
+        let you = |turns: &[Turn], names: &[(&str, &str)]| -> Vec<bool> { speakers(turns, &map(names)).iter().map(|s| s.you).collect() };
+        let turns = call(&[("SPEAKER_0 MICROPHONE", 20, LONG), ("SPEAKER_2 SYSTEM", 20, LONG)]);
+        assert_eq!(you(&turns, &[]), [true, false]);
+        let named = call(&[("Maya MICROPHONE", 20, LONG), ("SPEAKER_2 SYSTEM", 20, LONG)]);
+        assert_eq!(you(&named, &[("SPEAKER_0", "Maya")]), [true, false]);
+        // A meeting with no sides has no microphone person.
+        assert_eq!(you(&call(&[("SPEAKER_0", 20, LONG), ("SPEAKER_1", 20, LONG)]), &[]), [false, false]);
+    }
+
+    #[test]
+    fn a_name_moves_no_colour_and_unsure_lines_take_none() {
+        let places = |turns: &[Turn], names: &[(&str, &str)]| -> Vec<(String, Option<usize>)> { speakers(turns, &map(names)).into_iter().map(|s| (s.display, s.place)).collect() };
+        let at = |list: &[(&str, Option<usize>)]| -> Vec<(String, Option<usize>)> { list.iter().map(|(n, p)| (n.to_string(), *p)).collect() };
+        let lines = |a: &'static str, b: &'static str, rest: &'static str| call(&[("SPEAKER_0 MICROPHONE", 20, LONG), (rest, 5, LONG), (a, 20, LONG), (b, 20, LONG), ("SPEAKER_4 SYSTEM", 20, LONG)]);
+
+        // The lines with only a side speak first, and still the colours start at the first voice.
+        let raw = lines("SPEAKER_2 SYSTEM", "SPEAKER_3 SYSTEM", "SYSTEM");
+        assert_eq!(places(&raw, &[]), at(&[("You", None), ("Speaker 1", Some(0)), ("Speaker 2", Some(1)), ("Speaker 3", Some(2)), ("Them", None)]));
+
+        let one = lines("Maya SYSTEM", "SPEAKER_3 SYSTEM", "SYSTEM");
+        assert_eq!(places(&one, &[("SPEAKER_2", "Maya")]), at(&[("You", None), ("Maya", Some(0)), ("Speaker 2", Some(1)), ("Speaker 3", Some(2)), ("Them", None)]));
+
+        // Two voices with one name are one person. The third voice keeps its colour, although
+        // its number counts one person less (D106).
+        let joined = lines("Maya SYSTEM", "Maya SYSTEM", "SYSTEM");
+        assert_eq!(places(&joined, &[("SPEAKER_2", "Maya"), ("SPEAKER_3", "Maya")]), at(&[("You", None), ("Maya", Some(0)), ("Speaker 2", Some(2)), ("Them", None)]));
+
+        // The unsure lines get a name. They have no voice, so they come after all voices.
+        let side = lines("SPEAKER_2 SYSTEM", "SPEAKER_3 SYSTEM", "Ravi SYSTEM");
+        assert_eq!(places(&side, &[("SYSTEM", "Ravi")]), at(&[("You", None), ("Ravi", Some(3)), ("Speaker 1", Some(0)), ("Speaker 2", Some(1)), ("Speaker 3", Some(2))]));
     }
 
     #[test]

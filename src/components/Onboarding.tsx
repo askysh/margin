@@ -271,7 +271,7 @@ function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boo
         </li>
         <li>
           <span className="way-demo"><kbd>{keys("⌘", "Ctrl")}</kbd><kbd>{keys("⇧", "Shift")}</kbd><kbd>R</kbd></span>
-          <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">{keys("⌘⇧R", "Ctrl+Shift+R")}</span> records a call, <span className="mono">{keys("⌘⇧I", "Ctrl+Shift+I")}</span> a meeting in the room.</span>
+          <span className="way-text"><strong>In Margin.</strong> <span className="mono">{keys("⌘⇧R", "Ctrl+Shift+R")}</span> records a call, <span className="mono">{keys("⌘⇧I", "Ctrl+Shift+I")}</span> a meeting in the room. Settings has a shortcut for every app.</span>
         </li>
       </ul>
       {hasCalendar && (

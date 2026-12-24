@@ -23,6 +23,7 @@
 // Ask (chat) runs against a stand-in claude (scripts/e2e/fake-claude.py), never the real one.
 // Screenshots and report.json go to $E2E_OUT (default /tmp/margin-e2e/out).
 // E2E_BRIDGE_PORT, E2E_UI_PORT, E2E_OLLAMA_PORT and CARGO_TARGET_DIR move a run off the defaults.
+// E2E_TIMEOUT (ms) raises the default wait of every action, for a loaded machine.
 //
 // On macOS the pass runs a copy of debug/margin, not the build itself. The copy sits in
 // $E2E_DIR/bin/ with margin-speech (if built) and a fake calendar-events. Core looks for
@@ -186,11 +187,25 @@ const readMeeting = (f) => {
   }
 };
 
+// Margin does not save a recording of less than one second. The simulated microphone reads its
+// WAV files before it gives audio, which takes seconds in a debug build on a busy machine. So a
+// check that stops a short recording waits for the audio, not for a fixed time.
+const audioRecorded = async (secs = 2) => {
+  const wav = path.join(marginHome, "state/current.wav");
+  const from = Date.now();
+  while (!fs.existsSync(wav) || fs.statSync(wav).size < 44 + secs * 32000) {
+    assert(Date.now() - from < 60000, `less than ${secs} s of audio after 60 s`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  console.log(`     ${secs} s of audio after waiting ${Date.now() - from} ms`);
+};
+
 const browser = await webkit.launch();
 // src/platform.ts looks for "Windows" in the user agent, as WebView2 has it.
 const agent = windows ? { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
 const ctx = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, colorScheme: flag("--dark") ? "dark" : "light", ...agent });
 const page = await ctx.newPage();
+if (process.env.E2E_TIMEOUT) page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT));
 const consoleErrors = [];
 page.on("pageerror", (e) => consoleErrors.push(e.message));
 page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
@@ -248,11 +263,11 @@ await check("onboarding shows on first run", async () => {
   await page.getByText("Notes in your words.").waitFor({ timeout: 8000 });
 });
 await check("name step saves your name (Return continues)", async () => {
-  await page.getByLabel("Your name, so transcripts can label you").fill("Akash QA");
+  await page.getByLabel("Your name, so transcripts can label you").fill("Maya Chen");
   await page.keyboard.press("Enter");
   await page.getByText("Where should meetings go?").waitFor();
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
-  assert(cfg.includes('name = "Akash QA"'), "identity.name not written");
+  assert(cfg.includes('name = "Maya Chen"'), "identity.name not written");
   assert(/\[summarization\][^[]*engine = "none"/s.test(cfg), "summarization.engine not explicit none");
   assert(/\[calendar\][^[]*enabled = false/s.test(cfg), "calendar not disabled");
   assert(!fs.existsSync(meetingsDir), "default folder created before it was chosen");
@@ -279,7 +294,8 @@ await check("permissions step explains and never prompts", async () => {
     await page.getByText(/records the sound that this PC plays, and Windows does not ask for that/).waitFor();
     assert((await page.getByText("System audio", { exact: true }).count()) === 0, "Windows has no System audio permission");
   } else {
-    await page.getByText("System audio", { exact: true }).waitFor();
+    // A given permission adds an "Allowed" badge to the title, so match its start.
+    await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
     await page.getByText(/Margin never records your screen/).waitFor();
   }
   await page.keyboard.press("Enter");
@@ -631,7 +647,7 @@ await check("rename a speaker everywhere and remember the voice", async () => {
 });
 await check("the saved voice shows in Settings", async () => {
   await openSettings("Voices");
-  await page.getByRole("list", { name: "Voices Margin recognises" }).getByText("Priya", { exact: true }).waitFor();
+  await page.getByRole("list", { name: "Voices Margin recognizes" }).getByText("Priya", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Forget Priya" }).waitFor();
   await closeSettings();
 });
@@ -731,6 +747,102 @@ await check("a speaker labelled UNKNOWN shows as Unknown speaker with the unname
   assert(rows[0] === "Unknown speaker" && rows[1] === "Speaker 1", `row labels: ${rows.join(", ")}`);
   assert(fs.readFileSync(fixture, "utf8") === body, "opening the meeting changed the file");
   assert(fs.readFileSync(fixture, "utf8").includes("[UNKNOWN 0:00]"), "the file lost the UNKNOWN label");
+});
+await check("a calendar meeting: names from addresses, a long title, the length before Play, speaker numbers with no gap (D109, D106)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
+  const long = "QA calendar review of the regional numbers with the partner team, the platform team and everyone from the finance department";
+  const people = ["maya.chen@example.com", "daniel.okafor@example.com", ...["a", "b", "c", "d", "e", "f"].map((x) => `guest.${x}uthor@example.com`)];
+  const body = [
+    "---", `title: ${long}`, "type: meeting", "date: 2026-11-03T10:00:00+05:30", "duration: 72m 4s", "attendees:", ...people.map((p) => `- ${p}`), "---", "",
+    "## Transcript", "", "[SPEAKER_0 0:00] One.", "[UNKNOWN 0:03] Two.", "[SPEAKER_1 0:05] Three.", "",
+  ].join("\n");
+  fs.writeFileSync(fixture, body, { mode: 0o600 });
+  // A WAV whose header says 0 bytes of audio, as a recording that was never finished leaves it.
+  const wav = Buffer.alloc(44 + 32000);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + 32000, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36);
+  fs.writeFileSync(fixture.replace(/\.md$/, ".wav"), wav);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.locator(".row").filter({ hasText: "QA calendar review" }).first().click();
+  await page.waitForFunction((t) => document.querySelector(".title-input")?.value === t, long, { timeout: 5000 });
+  const line = page.locator(".people");
+  await line.waitFor({ timeout: 5000 });
+  const names = async () => (await line.locator(".person").allTextContents()).map((t) => t.replace(/,$/, ""));
+  assert((await names())[0] === "Daniel Okafor" && !(await line.innerText()).includes("@"), `people: ${await line.innerText()}`);
+  assert((await line.locator(".person-btn").first().getAttribute("title")).startsWith("daniel.okafor@example.com"), "the address is not in the tooltip");
+  await line.getByRole("button", { name: "+3 more" }).click();
+  assert((await names()).length === 8 && (await names()).at(-1) === "You", `all people: ${(await names()).join(" | ")}`);
+  const edges = await page.evaluate(() => {
+    const col = document.querySelector(".notes-col").getBoundingClientRect();
+    return [...document.querySelectorAll(".person, .meta-parts > span, .title-shown")].every((e) => e.getBoundingClientRect().right <= col.right);
+  });
+  assert(edges, "the header runs out of its column");
+  assert(/0:00 \/ 1:12:04/.test(await page.locator(".player-time").innerText()), `player: ${await page.locator(".player-time").innerText()}`);
+  // Two lines with "…" at rest, all of the title while you edit it, and one line in the file.
+  const height = () => page.locator(".title-field").evaluate((e) => Math.round(e.getBoundingClientRect().height));
+  const title = page.getByLabel("Meeting title");
+  const rest = await height();
+  await page.locator(".title-field").hover();
+  assert((await page.locator(".title-field").getAttribute("title")).startsWith(long), "a cut title is not in the tooltip");
+  await title.click();
+  assert((await height()) > rest, `title height: ${rest} at rest, ${await height()} while editing`);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") !== "Meeting title");
+  assert((await height()) === rest, "the title did not fold again");
+  const chips = await page.locator(".chip").allInnerTexts();
+  assert(chips.join("|") === "Speaker 1|Speaker 2|Unknown speaker", `chips: ${chips.join(", ")}`);
+  assert(fs.readFileSync(fixture, "utf8") === body, "opening the meeting changed the file");
+  // The filter works on what the file has, and shows the name.
+  await line.locator(".person-btn", { hasText: "Daniel Okafor" }).click();
+  await page.locator(".filter-pill", { hasText: "With Daniel Okafor" }).waitFor();
+  await page.locator(".row").filter({ hasText: "QA calendar review" }).first().waitFor();
+  await page.getByRole("button", { name: "Show all meetings" }).click();
+  await page.locator(".filter-pill").waitFor({ state: "detached" });
+});
+await check("each speaker has a colour, and a rename offers the people of the meeting (D112)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
+  const tones = async () => (await page.locator(".chip").evaluateAll((all) => all.map((c) => c.className.match(/tone-\w+/)?.[0]))).join(", ");
+  // The UNKNOWN lines speak second and take no colour.
+  assert((await tones()) === "tone-1, tone-2, tone-unsure", `chip colours: ${await tones()}`);
+  const edge = (name) => page.locator(".chip", { hasText: name }).evaluate((c) => [getComputedStyle(c).borderTopStyle, getComputedStyle(c).cursor, c.title].join(" / "));
+  assert((await edge("Speaker 1")) === "solid / pointer / Name this speaker", `chip: ${await edge("Speaker 1")}`);
+  await page.locator(".chip", { hasText: "Speaker 1" }).click();
+  const choices = page.getByRole("group", { name: "People in this meeting" });
+  assert((await choices.getByRole("button").first().innerText()) === "Daniel Okafor", `choices: ${await choices.innerText()}`);
+  assert(!(await choices.innerText()).includes("@"), "a choice is an address");
+  assert((await page.locator(".popover input:not([type])").inputValue()) === "", "a name was chosen for the user");
+  // A click on a person fills the box and moves the focus. It renames nothing.
+  const before = fs.readFileSync(fixture, "utf8");
+  const renames = () => page.evaluate(() => window.__E2E__.calls.filter((c) => c === "rename_speaker").length);
+  const calls = await renames();
+  const state = () => page.evaluate(() => `${document.querySelector(".popover input:not([type])")?.value} / ${document.activeElement?.textContent}`);
+  await choices.getByRole("button", { name: "Daniel Okafor" }).click();
+  assert((await state()) === "Daniel Okafor / Rename everywhere", `after a click: ${await state()}`);
+  // The same with the keyboard: Return on a person must not go on to the confirm.
+  await page.locator(".popover input:not([type])").fill("");
+  await choices.getByRole("button", { name: "Daniel Okafor" }).focus();
+  await page.keyboard.press("Enter");
+  assert((await state()) === "Daniel Okafor / Rename everywhere", `after Return: ${await state()}`);
+  await page.waitForTimeout(500);
+  assert((await renames()) === calls && fs.readFileSync(fixture, "utf8") === before, "a choice renamed before the confirm");
+  await page.keyboard.press("Enter");
+  await page.locator(".chip", { hasText: "Daniel Okafor" }).waitFor({ timeout: 8000 });
+  assert((await renames()) === calls + 1 && fs.readFileSync(fixture, "utf8").includes("[Daniel Okafor 0:00] One."), "the confirm did not rename");
+  assert((await tones()) === "tone-1, tone-2, tone-unsure", `the rename moved a colour: ${await tones()}`);
+});
+await check("a click on the empty paper below the notes puts the caret at their end (D112)", async () => {
+  const fixture = path.join(meetingsDir, "2026-11-03-qa-calendar.md");
+  const notes = page.getByLabel("Your notes");
+  await notes.fill("first line");
+  await notes.evaluate((e) => (e.setSelectionRange(0, 0), e.blur()));
+  const box = await notes.boundingBox();
+  const col = await page.locator(".notes-col").boundingBox();
+  // Well below the last ruled line, above the Ask bar.
+  await page.mouse.click(col.x + 120, Math.min(box.y + box.height + 90, col.y + col.height - 90));
+  await page.keyboard.type(", and more");
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  assert(fs.readFileSync(fixture, "utf8").includes("first line, and more"), "the text did not go to the end of the notes");
 });
 await check("rename the meeting from its title", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
@@ -968,16 +1080,16 @@ await check("settings: Back returns to the meeting you had open", async () => {
 });
 await check("settings: Esc leaves, and a name typed just before is saved", async () => {
   await openSettings("General");
-  await page.getByLabel("Name in transcripts").fill("Akash Escape");
+  await page.getByLabel("Name in transcripts").fill("Maya Escape");
   await page.keyboard.press("Escape");
   await settingsPage().waitFor({ state: "detached" });
   await settled();
-  assert(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").includes('name = "Akash Escape"'), "name typed before Esc not saved");
+  assert(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").includes('name = "Maya Escape"'), "name typed before Esc not saved");
   await openSettings("General");
-  await page.getByLabel("Name in transcripts").fill("Akash QA");
+  await page.getByLabel("Name in transcripts").fill("Maya Chen");
   await page.keyboard.press("Enter");
   await settled();
-  assert(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").includes('name = "Akash QA"'), "Return did not save the name");
+  assert(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").includes('name = "Maya Chen"'), "Return did not save the name");
   assert(await settingsPage().isVisible(), "Return left Settings");
   await closeSettings();
 });
@@ -1098,6 +1210,30 @@ await check("settings: hiding from screen sharing is off, and the switch reaches
   assert(inSection("privacy", "hide_from_screen_share = false"), "privacy.hide_from_screen_share not false again");
   const sent = (await asked()).slice(before);
   assert(JSON.stringify(sent) === "[true,false]", `windows not told: ${JSON.stringify(sent)}`);
+});
+await check("settings: a refused text box keeps its text and says why (D111)", async () => {
+  await openSettings("Transcription");
+  // The backend refuses few texts, so the page gets one refusal from here.
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const real = tauri.invoke;
+    tauri.invoke = async (cmd, args) => {
+      if (cmd !== "save_settings") return real.call(tauri, cmd, args);
+      tauri.invoke = real;
+      throw "Couldn't save the word list: no space.";
+    };
+  });
+  const box = page.getByLabel("Names and words to spell right");
+  const before = await box.inputValue();
+  await box.fill("Kubernetes, refused");
+  await box.blur();
+  await page.locator(".set-error", { hasText: "Not saved: Couldn't save the word list" }).waitFor({ timeout: 5000 });
+  assert((await box.inputValue()) === "Kubernetes, refused" && (await box.getAttribute("aria-invalid")) === "true", "the refused text is gone or not marked");
+  const [toast, heading] = [await page.locator(".toast").boundingBox(), await box.boundingBox()];
+  assert(toast.y < 120 && toast.y + toast.height < heading.y, `the toast covers the page at y ${toast.y}`);
+  await box.fill(before);
+  assert((await box.getAttribute("aria-invalid")) === null, "the mark stays after an edit");
+  await box.blur();
 });
 await macOnly("settings: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
   await openSettings("Recording");
@@ -1564,6 +1700,7 @@ await macOnly("chip: follows the recording, and Notes brings back the live notes
 });
 await macOnly("chip: Stop needs two clicks, says Saving, and keeps the notes", async () => {
   const stopBtn = () => chip.getByRole("button", { name: /stop recording/i });
+  await audioRecorded();
   await chip.locator(".face").hover();
   await stopBtn().click();
   await chip.getByRole("button", { name: "Click again to stop recording" }).waitFor();
@@ -1590,7 +1727,7 @@ if (simulate) {
     await page.locator(".page-live").waitFor({ timeout: 10000 });
     await settingsPage().waitFor({ state: "detached" });
     await page.getByLabel("Meeting title").fill("QA from settings");
-    await page.waitForTimeout(3000);
+    await audioRecorded();
     await page.getByRole("button", { name: "Stop" }).click();
     await page.locator(".row").filter({ hasText: "QA from settings" }).first().waitFor({ timeout: 20000 });
     // Wait for the file and the end of the job. The job row can go before the file is

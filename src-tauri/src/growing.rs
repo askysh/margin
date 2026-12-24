@@ -5,7 +5,7 @@
 //! does not ask for one. On Windows it does: a read from any other handle fails with error
 //! 33, also inside the same process. So nothing that reads a file during a recording worked
 //! on Windows. A mapped view is the documented way past such a lock ("byte range locks are
-//! ignored when using memory mapped files"). UPSTREAM-PATCHES.md #27 has the better fix.
+//! ignored when using memory mapped files"). UPSTREAM-PATCHES.md #28 has the better fix.
 
 use std::fs::File;
 use std::io;

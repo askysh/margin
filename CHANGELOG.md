@@ -15,31 +15,78 @@ on) point to [DECISIONS.md](DECISIONS.md).
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
   nothing from the other side while you speak, and when the PC plays no sound at all for two
   minutes (D104).
+- *Show file labels*, above the transcript, shows the labels that Margin joined into one
+  person, and lets you name one label alone (D106).
+- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
+  icon itself does not change.
+- Each speaker has a quiet colour, in the chips and in the transcript. You stay green, and
+  lines of no certain person stay grey. A name does not move the colours of the others
+  (D112).
+- When you name a speaker, the people of the meeting who have no voice yet are there to
+  click. A click fills the name box, and *Rename everywhere* confirms (D112).
 
 ### Changed
 
+- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
+  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
+  the sidebar, the recording chip and Settings → About (D103).
 - Each person in a call has one name. Your side was often split between "You" and
   "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
   labels when it is safe, also in older meetings, and the files stay as they are. A rename
-  names every line of the person. *Show file labels* above the transcript shows what
-  Margin joined, and lets you name one label alone (D106).
-- A meeting in one room that you record with *Record call* no longer shows everyone as "You"
-  (D106).
-- A name that is only a guess stays on the voice that it was guessed for. Lines that Margin
-  matched to no voice keep "You" or "Them" until you give the name yourself (D106).
+  names every line of the person (D106).
 - "You", "Them" and "Unknown speaker" no longer take a speaker number, so the numbers have
-  no holes (D106).
-- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
-  the text of a line.
+  no holes. Lines that Margin cannot give to one person come last (D106).
 - Search finds a meeting when it has all your words, in any order: in the title, the people
   or the text. Before, the words had to stand side by side, and people were not searched.
 - The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
   "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
-- A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
-  that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
-  the sidebar, the recording chip and Settings → About (D103).
-- While Margin records, a small red dot shows in the menu bar, before the elapsed time. The
-  icon itself does not change.
+- The top of a meeting is shorter. The date, the times, the length and *Details* are one
+  line, and wrap only when the window is narrow (D109).
+- When a meeting was ready shows there only for a few minutes, or when it took more than 10
+  minutes after *Stop*. Later it is in *Details* (D112).
+- *Copy*, *Summarize again*, *Hide transcript* and *More* are quiet buttons. They no longer
+  look like the links above them (D112).
+- Names of people are underlined only under the pointer or the keyboard focus (D112).
+- The speaker chips have a thin edge in their colour, not dashes. Your chip has no edge
+  (D112).
+- Short notes have about three ruled lines under them, not eight. The page adds lines as you
+  type. A click below them puts the cursor at the end of your notes (D112).
+- The people of a meeting show as names, also when the calendar gives only an email address.
+  The address is in the tooltip. You show as *You*, and a long list ends in "+7 more" (D109).
+- A meeting of an hour or more shows "1h 12m", not "72m 4s".
+- The calendar banner shows the time in the same style as the other times. Only one banner
+  shows at a time. In a narrow window the banner has its own row.
+- Setup and Settings say where each shortcut works: ⌘⇧R inside Margin, ⌃⌥⌘R from any app.
+- A message in Settings shows at the top, so it does not cover the setting that caused it.
+- In a narrow window, Settings keeps the names of its sections while there is room, and a
+  click on a person opens the list of meetings.
+
+### Fixed
+
+- With *Start notes from my calendar* on, a meeting with several people is ready soon after
+  *Stop* again. Margin threw away the text that it made during the meeting when the calendar
+  listed the people in another order, and transcribed the whole call a second time. In 14 of
+  26 measured meetings it did that, with a median of 31 minutes of work against 4. The
+  meeting now takes its title and people from the calendar as it was about 2 minutes after
+  *Start* (D105).
+- A meeting in one room that you record with *Record call* no longer shows everyone as "You"
+  (D106).
+- A name that is only a guess stays on the voice that it was guessed for. Lines that Margin
+  matched to no voice keep "You" or "Them" until you give the name yourself (D106).
+- The attendees of a calendar meeting ran together and went under the transcript.
+- A long title was cut in the middle of a word. It now takes two lines and then ends in "…".
+  The full title is in the tooltip and shows while you edit it. This is also true during a
+  recording.
+- The meeting list and the search results no longer show `[MICROPHONE]` or `[SYSTEM]` before
+  the text of a line.
+- The list of meetings says so when it is empty.
+- The player showed "0:00 / 0:00" until the audio gave its length. It now shows the length
+  from the meeting file.
+- A text box in Settings keeps a text that Margin refuses, and says why below it (D111).
+- A meeting that failed said that it opens when its transcript is ready.
+- Setup did not fit a narrow window, and its rows and bars had different widths.
+- Long lines in *Details* were cut at the right.
+- Small green labels and grey text in the light theme were too pale to read well.
 
 ### Fixed
 

@@ -59,7 +59,9 @@ export function demoFile(m) {
   if (m.actions) body.push("## Action Items", "", ...m.actions.map((a) => `- [ ] @${a.who}: ${a.task} (due ${a.due})`), "");
   body.push("## Notes", "", ...(m.notes ?? [`- ${m.summary[0]}`]), "");
   const turns = m.transcript ?? [[ME, "0:03", m.summary[0]]];
-  body.push("## Transcript", "", ...turns.map(([who, ts, text]) => `[${who} ${ts}] ${text}`), "");
+  // As a call: your lines come from the microphone, so the app shows them as "You".
+  const line = ([who, ts, text]) => (who === ME ? `[SPEAKER_0 ${ts}] [MICROPHONE] ${text}` : `[${who} ${ts}] [SYSTEM] ${text}`);
+  body.push("## Transcript", "", ...turns.map(line), "");
   return [...fm, ...body].join("\n");
 }
 

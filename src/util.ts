@@ -86,6 +86,11 @@ export function groupLabel(iso: string | null, now = new Date()): string {
   return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
+/** One line of text, for a title: a pasted line break becomes a space. */
+export function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
+}
+
 /** Display name for each label of the file. The backend decides who is who and what each
  * person is called (people.rs, D106). */
 export function speakerNames(speakers: Speaker[]): Map<string, string> {
@@ -112,7 +117,8 @@ export function bySpeaker(m: MeetingDetail, everyLabel: boolean): MeetingDetail 
   }
   const turns = new Map<string, number>();
   for (const t of m.transcript) if (t.speaker) turns.set(t.speaker, (turns.get(t.speaker) ?? 0) + 1);
-  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, turns: n }));
+  const mine = new Set(m.speakers.flatMap((s) => (s.you ? s.labels : [])));
+  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, you: mine.has(label), place: null, turns: n }));
   return { ...m, speakers };
 }
 
