@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { api, type Job, type MeetingSummary } from "../api";
 import type { Selection } from "../App";
-import { clock, groupLabel, shortTime } from "../util";
+import { clock, groupLabel, rowTime } from "../util";
 import { jobSelection } from "../jobs";
 import { Logo } from "./Logo";
 
@@ -77,7 +77,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
       <label className="search">
         <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="5" stroke="currentColor" strokeWidth="1.6" fill="none" /><path d="M11 11l3.5 3.5" stroke="currentColor" strokeWidth="1.6" /></svg>
         <input
-          placeholder="Search meetings"
+          placeholder="Search words or people"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && setQuery("")}
@@ -143,10 +143,10 @@ const MeetingRows = memo(function MeetingRows({ groups, hits, selectedPath, onSe
               className={`row ${selectedPath === m.path ? "selected" : ""}`}
               onClick={() => onSelect({ type: "meeting", path: m.path })}
             >
-              <span className="row-title">{m.title}</span>
+              <span className="row-title" title={m.title}>{m.title}</span>
               <span className="row-meta">
                 {/* One text run: a flex row drops the space at the start of a span. */}
-                <span className="mono">{[shortTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
+                <span className="mono">{[rowTime(m.date), m.duration].filter(Boolean).join(" · ")}</span>
                 {m.kind === "memo" && <span>&nbsp;· memo</span>}
               </span>
               {hits?.get(m.path) && <span className="row-hit">{hits.get(m.path)}</span>}

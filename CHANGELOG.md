@@ -7,6 +7,13 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+### Changed
+
+- Search finds a meeting when it has all your words, in any order: in the title, the people
+  or the text. Before, the words had to stand side by side, and people were not searched.
+- The list of meetings shows the day of each meeting, for example "Tue · 3:39 PM" or
+  "22 Dec · 11:45 AM". Before, it showed only the time under "This week" and the months.
+
 ## [0.0.12] - 2026-11-30
 
 ### Added
