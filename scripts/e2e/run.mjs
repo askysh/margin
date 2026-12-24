@@ -190,6 +190,15 @@ const macOnly = windows
       console.log(`skip    ${name}`);
     }
   : check;
+// WebKit loads no recording on a Windows PC with no sound device, such as a CI runner: the
+// player gets no length and no error.
+const hasSound = !windows || execFileSync("powershell", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_SoundDevice).Count"], { encoding: "utf8" }).trim() !== "0";
+const withSound = hasSound
+  ? check
+  : async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name}: this PC has no sound device`);
+    };
 // The names and keys that src/platform.ts gives the page.
 const ON = windows
   ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/ }
@@ -626,7 +635,7 @@ await check("list continuation: Enter after a bullet starts a new bullet", async
 });
 
 // ---------------------------------------------------------------- playback and copy
-await check("play the recording and jump from a transcript time", async () => {
+await withSound("play the recording and jump from a transcript time", async () => {
   await page.locator(".player").waitFor({ timeout: 5000 });
   await page.waitForFunction(() => (document.querySelector(".player audio")?.duration ?? 0) > 1, null, { timeout: 10000 });
   const turn = page.locator(".turn").nth(2);
@@ -639,7 +648,10 @@ await check("play the recording and jump from a transcript time", async () => {
   await page.locator(".turn.playing").first().waitFor({ timeout: 3000 });
   await page.getByRole("button", { name: "Pause recording" }).click();
   assert(await page.evaluate(() => document.querySelector(".player audio").paused), "pause did nothing");
+});
+await check("the player gets byte ranges of the recording, and nothing outside the folder", async () => {
   // The bridge, like the asset protocol, serves byte ranges and nothing outside the folder.
+  await page.locator(".player audio").waitFor({ state: "attached", timeout: 5000 });
   const wav = await page.evaluate(() => document.querySelector(".player audio").src);
   const r = await fetch(wav, { headers: { Range: "bytes=0-99" } });
   assert(r.status === 206 && (await r.arrayBuffer()).byteLength === 100, `range: ${r.status}`);
@@ -1920,5 +1932,5 @@ await browser.close();
 for (const p of procs) p.kill();
 const failed = results.filter((r) => !r.ok);
 const notRun = results.filter((r) => r.notRun).length;
-console.log(`\n${results.length - failed.length}/${results.length} passed${notRun ? `, ${notRun} not run` : ""}${skipped.length ? `, ${skipped.length} skipped (macOS only)` : ""}. Screenshots in ${out}`);
+console.log(`\n${results.length - failed.length}/${results.length} passed${notRun ? `, ${notRun} not run` : ""}${skipped.length ? `, ${skipped.length} skipped` : ""}. Screenshots in ${out}`);
 process.exit(failed.length ? 1 : 0);
