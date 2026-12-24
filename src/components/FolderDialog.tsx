@@ -4,6 +4,7 @@ import { api, errorText, type ClaudeAccounts, type Folder, type MoveReport } fro
 import { COLORS, colorVar, FIRST_FOLDER_TEXT, freeColor, parseRules } from "../folders";
 import { hasCalendar } from "../platform";
 import { accountLabel, AddAccount } from "./ClaudeAccounts";
+import { ConnectClaude, OldEntries } from "./ConnectClaude";
 import { useFolders } from "./Folders";
 import { keepFocusIn } from "./ResetDialog";
 
@@ -178,6 +179,12 @@ export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onR
               {changed && <p className="folder-help folder-warn" role="alert">This folder was set to {kept.email}. {keptNow.email ? `Claude is now signed in as ${keptNow.email} there` : "That account is not signed in now"}, so Margin does not use it. Choose an account again.</p>}
               {list?.installed && <AddAccount command={list.add} onAgain={loadAccounts} notify={notify} />}
             </div>
+            {folder && (
+              <>
+                <ConnectClaude folder={folder.id} hasAccount={!!folder.claude} unsaved={touched} notify={notify} />
+                <OldEntries notify={notify} inDialog />
+              </>
+            )}
             {hasCalendar && (
               <div className="folder-field">
                 <label className="field-label" htmlFor="folder-rules">Put a meeting here when one of these is invited</label>

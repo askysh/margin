@@ -414,6 +414,35 @@ export interface SearchResponse {
   corrected?: string | null;
 }
 
+export type ClaudeProgram = "code" | "desktop";
+
+export interface ClaudeLink {
+  id: string;
+  /** The account of the folder at the click. */
+  account: string;
+  last_read: string | null;
+  /** False when the entry is gone from the program's settings. */
+  entry: boolean;
+}
+
+export interface ConnectState {
+  code: { installed: boolean; link: ClaudeLink | null };
+  desktop: { installed: boolean; link: ClaudeLink | null };
+  /** The Microsoft Store package: a Claude program cannot start it. */
+  store_build: boolean;
+}
+
+export interface ConnectPlan {
+  steps: string[];
+  /** What Margin cannot check. */
+  warning: string | null;
+}
+
+export interface OldEntry {
+  key: string;
+  label: string;
+}
+
 export const api = {
   boot: () => invoke<Boot>("boot"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
@@ -473,8 +502,6 @@ export const api = {
   resetPreview: () => invoke<ResetPreview>("reset_preview"),
   reset: (options: { delete_meetings: boolean; delete_models: boolean; forget_voices: boolean }) =>
     invoke<{ meetings_trashed: number; models_deleted: boolean; voices_forgotten: number }>("reset_app", { options }),
-  /** Empty with folders and no folder given: no snippet opens every folder. */
-  mcpSnippet: (folder: string | null = null) => invoke<string>("mcp_snippet", { folder }),
   // Ask is about a meeting, or a folder, or (without folders) all meetings.
   chatStatus: (meeting: string | null, folder: string | null) => invoke<ChatReadiness>("chat_status", { meeting, folder }),
   chatThread: (meeting: string | null, folder: string | null) => invoke<ChatThread>("chat_thread", { meeting, folder }),
@@ -495,6 +522,14 @@ export const api = {
   /** How many meetings in Not sorted the rules of this folder would take. */
   folderMatches: (id: string) => invoke<number>("folder_matches", { id }),
   sortIntoFolder: (id: string) => invoke<MoveReport>("sort_into_folder", { id }),
+  connectState: (id: string) => invoke<ConnectState>("connect_state", { id }),
+  /** What a click on Connect will do. */
+  connectPlan: (id: string, program: ClaudeProgram) => invoke<ConnectPlan>("connect_plan", { id, program }),
+  connectClaude: (id: string, program: ClaudeProgram) => invoke<void>("connect_claude", { id, program }),
+  /** The answer is a note when the entry stays behind, where it does nothing. */
+  disconnectClaude: (connection: string) => invoke<string | null>("disconnect_claude", { connection }),
+  oldClaudeEntries: () => invoke<OldEntry[]>("old_claude_entries"),
+  removeOldClaudeEntry: (key: string) => invoke<void>("remove_old_claude_entry", { key }),
   claudeAccounts: () => invoke<ClaudeAccounts>("claude_accounts"),
   addClaudeDir: (path: string) => invoke<void>("add_claude_dir", { path }),
   /** The facts of a job, or null when it has none (an older job). */
