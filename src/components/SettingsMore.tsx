@@ -140,7 +140,7 @@ export function UpdatesSection({ prefs, changePrefs, notify }: SettingsView) {
   );
 }
 
-export function AboutSection({ boot }: SettingsView) {
+export function AboutSection({ boot, notify }: SettingsView) {
   return (
     <>
       <header className="set-about">
@@ -154,6 +154,9 @@ export function AboutSection({ boot }: SettingsView) {
         <Row title="Version"><span className="mono set-value">{boot.version}</span></Row>
         <Row title="Built on minutes-core" help="Local transcription, speaker separation, voice recognition and the Markdown files.">
           <span className="mono set-value">{boot.upstream_tag}</span>
+        </Row>
+        <Row title="Third-party notices" help="The licenses of the other software in Margin, and of the speech models.">
+          <button className="btn btn-quiet" onClick={() => api.openThirdPartyNotices().catch((e) => notify(errorText(e), "error"))}>Open</button>
         </Row>
       </Card>
     </>

@@ -667,7 +667,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
-        "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
+        "reveal_in_finder" | "open_in_obsidian" | "open_third_party_notices" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "labels")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
         "set_action_item" => out(ops::set_action_item(arg(a, "path")?, arg(a, "index")?, arg(a, "done")?, arg(a, "task")?)),
@@ -758,6 +758,21 @@ pub mod tauri_cmds {
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());
+    /// Settings → About. The file is in the app's resources, so this needs the app handle. A
+    /// text editor opens it: a computer can have no program for `.md` files.
+    #[tauri::command]
+    pub async fn open_third_party_notices(app: tauri::AppHandle) -> Res<()> {
+        use tauri::Manager;
+        let file = app.path().resource_dir().map_err(|e| e.to_string())?.join("THIRD-PARTY-NOTICES.md");
+        if !file.is_file() {
+            return Err("This copy of Margin does not have the file of third-party notices.".into());
+        }
+        #[cfg(windows)]
+        let opened = std::process::Command::new("notepad.exe").arg(&file).spawn();
+        #[cfg(not(windows))]
+        let opened = std::process::Command::new("/usr/bin/open").arg("-t").arg(&file).spawn();
+        opened.map(drop).map_err(|e| e.to_string())
+    }
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());

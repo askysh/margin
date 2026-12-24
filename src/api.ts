@@ -437,6 +437,7 @@ export const api = {
   search: (query: string) => invoke<SearchHit[] | SearchResponse>("search_meetings", { query }).then(searchResponse),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
+  openThirdPartyNotices: () => invoke<void>("open_third_party_notices"),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
   renameSpeaker: (path: string, labels: string[], name: string, rememberVoice: boolean) =>
     invoke<{ voice_saved: boolean; note: string | null }>("rename_speaker", { path, labels, name, rememberVoice }),
