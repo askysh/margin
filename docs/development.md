@@ -155,7 +155,8 @@ records what Margin gave it, and it reads all that Claude could read with those 
 - `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
   starts `claude`, moves a meeting file, or changes a prompt.
 - `cargo test --test wall_attacks` and `--test wall_attacks_2` hold the tests of two
-  independent reviews. Each one is a way through the wall. Do not weaken one to make it pass.
+  independent reviews, and `--test mcp_attacks` those of *Connect Claude* (D113). Each one is a
+  way through the wall. Do not weaken one to make it pass.
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
 

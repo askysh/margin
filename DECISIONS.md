@@ -2358,13 +2358,14 @@ decision says what differs from the pull request.
     *Delete folder* and *Disconnect* end the connection, and it does not come back.
   - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
     checks apply.
-  - No entry with the id is in another Claude Code config that Margin knows. A copied config
-    folder, or an import from Claude Desktop, would give the folder to another account.
+  - The id is not in another Claude config that Margin knows. A copied config folder, an
+    import from Claude Desktop, or one settings file that two accounts share would give the
+    folder to another account. Margin looks for the id in the text of the file, so the form
+    of the entry does not matter.
   - For Claude Code: `.claude.json` of the config folder does not name another person. The
-    field is not documented, so it can only refuse.
+    field is not documented, so it can only refuse. A file that cannot be read refuses too.
   - Each meeting is a normal file below the folder with one name. A meeting that waits to move
-    out counts as gone. A meeting with `sensitivity: restricted`, or with a value that Margin
-    does not know, is left out, as core does for agent programs.
+    out counts as gone. A meeting with `sensitivity: restricted` is left out (below).
   - An id from Claude is never made into a path. It is compared with the names of the files
     that passed, letter for letter.
   - A refusal is one sentence that names no folder, file or title.
@@ -2376,6 +2377,28 @@ decision says what differs from the pull request.
   JSON.
   - Margin cannot see which account Claude Desktop uses. The window says so, and the user
     confirms.
+  - Claude Desktop has one sign-in at a time. So Margin refuses a second folder there that has
+    another account. Two folders with one account are fine.
+  - Claude Desktop writes the same file. Margin writes its new file first, looks if the old
+    one is still the same, and then renames. When it changed, Margin starts again. It waits
+    50 ms before the look, so that a save on its way lands first. A short window stays
+    between the look and the rename. The file has no lock that both programs know.
+- **Dead ids.** The list of ids that ended is in `mcp-dead/`, not in `folders.json`. An old
+  `folders.json` from a backup or a sync then gives no id its access back. Options for a
+  Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
+  connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
+  does not know the ids.
+- **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
+  meeting that agent programs must not get. Options: only the server respects it, or every
+  way to Claude does. Pick: every way, with folders and without.
+  - No summary, no title and no answer in Ask from Claude. *Summarize* says why. Ollama on
+    this computer is allowed, and a cloud model or another computer is not.
+  - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
+    restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    The message names the meeting. The other option was a copy of the folder without it.
+    That is a second place with meeting text, which a move must then follow.
+  - A value that nobody knows counts as restricted. So does a header that Margin cannot
+    read and that has the word in it.
 - **The old `minutes` entry** reads every meeting with no checks. Margin names it and removes
   it only on a yes. The snippet in Settings → Integrations is gone.
 - **Windows.** The installer build uses the path of `margin.exe`. A program from outside
@@ -2400,6 +2423,9 @@ decision says what differs from the pull request.
 - **Not done.** claude.ai on the web and on the phone cannot reach a server on this computer.
 - Cost: the folders limit this server, not the computer. A program that runs as the user, such
   as a Claude Code session that may run commands, can still read the meeting files.
+- An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
+  copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
+  `src-tauri/tests/mcp_attacks.rs`.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).

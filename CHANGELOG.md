@@ -23,6 +23,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
   search and read the meetings of that folder, and nothing else. It cannot change them. What
   Claude reads leaves your computer. claude.ai on the web and on the phone cannot connect
   (D113).
+- Before you go back to a Margin version from before this one, choose *Disconnect* for each
+  connected Claude app. An older Margin does not know the connection. When Claude starts it,
+  the app opens, and Claude gets no meetings (D113).
+- A meeting with `sensitivity: restricted` in its properties never goes to Claude: not for a
+  summary, not in Ask and not through *Connect Claude*. Ollama on this computer can still
+  write its summary (D113).
 - Margin names an old `minutes` entry in a Claude config, which reads every meeting, and
   offers to remove it.
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
