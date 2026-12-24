@@ -9,6 +9,8 @@
 //! - It does not end at SIGTERM while the file `stubborn` is beside it. The real CLI has a
 //!   handler for that signal and ends in its own time.
 //! - `auth status` waits for as many milliseconds as the file `slow-auth` says.
+//! - While the file `hold-auth` is there, an `auth status` that Margin's relay asks for waits.
+//!   It makes the file `auth-waits` first. So a test can act between two steps of the relay.
 //!
 //! Its account is the file `who` in the config directory: the email, then the organization.
 //! Each `-p` run writes a folder `calls/<n>`. `got` holds the time at which it had the whole
@@ -50,6 +52,12 @@ fn main() {
     if args.first().map(String::as_str) == Some("auth") {
         if let Ok(ms) = std::fs::read_to_string(here.join("slow-auth")) {
             std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap()));
+        }
+        if std::env::var_os("MARGIN_RELAY_ORDER").is_some() && here.join("hold-auth").exists() {
+            std::fs::write(here.join("auth-waits"), "").unwrap();
+            while here.join("hold-auth").exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         let signed_in = !email.is_empty();
         println!(r#"{{"loggedIn":{signed_in},"authMethod":"claude.ai","email":"{email}","orgId":"{org}"}}"#);

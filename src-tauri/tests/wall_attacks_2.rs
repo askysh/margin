@@ -182,7 +182,7 @@ fn no_way_to_write_a_path_gets_through_the_text() {
     for call in s.calls() {
         let cwd = PathBuf::from(call.get("cwd"));
         assert!(call.get("attached").is_empty() && call.get("env").contains("CLAUDE_CODE_DISABLE_ATTACHMENTS=1"), "the other two guards");
-        for path in mentions(&call.get("stdin"), &cwd) {
+        for _ in mentions(&call.get("stdin"), &cwd) {
             let title = call.get("stdin").split("Plan ").nth(1).map(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>()).unwrap_or_default();
             through.push((title.parse::<usize>().ok().map(|n| ways[n].escape_debug().to_string().chars().take(24).collect::<String>()), call.get("args").contains("stream-json")));
         }
@@ -244,6 +244,70 @@ fn no_part_goes_out_after_margin_was_killed() {
         assert!(!first.finished(), "the first part was stopped");
         assert_eq!(s.calls().len(), 1);
     });
+}
+
+/// One relay on its own, with no Margin that also kills it. So only the stop check of the
+/// relay keeps the text back. `stop` runs while the relay waits for the account.
+fn one_relay(s: &Sandbox, go: &Path, stop: impl FnOnce()) -> bool {
+    let claude = s.base.join("home/.local/bin").join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    let account = json!({ "config_dir": s.base.join("home/.claude-work"), "email": WORK, "org_id": format!("org-{WORK}"), "org_name": null, "dir": "" });
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_margin"));
+    environment(&mut command, &s.base);
+    let mut relay = command
+        .arg("--claude-relay")
+        .env("MARGIN_RELAY_ORDER", json!({ "claude": claude, "account": account, "folder": "Work", "go": go }).to_string())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut relay.stdin.take().unwrap(), WORK_WORD.as_bytes()).unwrap();
+    stop();
+    relay.wait().unwrap().success()
+}
+
+/// The order of the steps is fixed here, so this fails each time when the relay does not look
+/// for a stop. The tests with many moves below meet that moment only by chance.
+#[test]
+fn the_relay_sends_nothing_after_the_stop() {
+    let s = sandbox("stop-check");
+    let go = s.base.join("one.go");
+    assert!(!one_relay(&s, &go, || {}), "stopped before the relay began");
+    assert_eq!(s.calls().len(), 0, "text went out after a stop before the account check");
+
+    std::fs::write(&go, "").unwrap();
+    s.mark("hold-auth", Some(""));
+    let ended = one_relay(&s, &go, || {
+        let waits = s.base.join("home/.local/bin/auth-waits");
+        wait_for("the relay to ask for the account", || waits.exists().then_some(()));
+        std::fs::remove_file(&go).unwrap();
+        s.mark("hold-auth", None);
+    });
+    assert_eq!(s.calls().len(), 0, "text went out after a stop during the account check");
+    assert!(!ended);
+
+    std::fs::write(&go, "").unwrap();
+    assert!(one_relay(&s, &go, || {}), "with no stop, the text goes out");
+    assert_eq!(s.calls().len(), 1);
+}
+
+/// The same moment in the whole app: the meeting moves while the relay asks for the account.
+#[test]
+fn a_move_during_the_account_check_of_the_relay_stops_the_run() {
+    let s = sandbox("stop-move");
+    let (_, home) = s.two_folders();
+    let path = s.put("Work/w.md", &meeting("Garden plan", HOME_WORD, "", false));
+    s.mark("hold-auth", Some(""));
+    std::thread::scope(|t| {
+        let summary = t.spawn(|| s.margin.try_call("summarize_meeting", json!({ "path": path })));
+        let waits = s.base.join("home/.local/bin/auth-waits");
+        wait_for("the relay to ask for the account", || waits.exists().then_some(()));
+        s.margin.move_to(&path, &home).unwrap();
+        s.mark("hold-auth", None);
+        summary.join().unwrap().unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(s.calls().iter().map(Call::account).collect::<Vec<_>>(), [HOME], "only the new folder's account");
 }
 
 /// The timeline of the first round, with the account check made slow and a `claude` that does

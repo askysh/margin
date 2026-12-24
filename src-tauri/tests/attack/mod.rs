@@ -91,6 +91,7 @@ impl Drop for Sandbox {
     fn drop(&mut self) {
         self.mark("hold", None);
         self.mark("hold-title", None);
+        self.mark("hold-auth", None);
         let _ = self.margin.server.kill();
         std::thread::sleep(Duration::from_millis(100));
         let _ = std::fs::remove_dir_all(&self.base);
