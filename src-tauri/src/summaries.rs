@@ -88,6 +88,24 @@ pub fn ollama_models(base_url: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Does this model run where Ollama runs? A cloud model has the tag `cloud` or ends in
+/// `-cloud`, and `/api/tags` names its `remote_host`, also when it was given another name.
+/// `None` when Ollama does not answer or does not have the model.
+pub fn ollama_runs_here(base_url: &str, model: &str) -> Option<bool> {
+    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(1500))).build().new_agent();
+    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    let body: serde_json::Value = agent.get(&url).call().ok()?.body_mut().read_json().ok()?;
+    model_is_local(&body, model)
+}
+
+fn model_is_local(tags: &serde_json::Value, model: &str) -> Option<bool> {
+    let full = |name: &str| if name.contains(':') { name.to_lowercase() } else { format!("{}:latest", name.to_lowercase()) };
+    let row = tags["models"].as_array()?.iter().find(|m| m["name"].as_str().is_some_and(|n| full(n) == full(model)))?;
+    let set = |key: &str| row[key].as_str().is_some_and(|v| !v.is_empty());
+    let name = model.to_lowercase();
+    Some(!(name.ends_with(":cloud") || name.ends_with("-cloud") || set("remote_host") || set("remote_model")))
+}
+
 pub fn detect(ollama_url: &str) -> SummaryBackends {
     let models = ollama_models(ollama_url);
     SummaryBackends {
@@ -102,6 +120,10 @@ static RUNNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new()
 
 pub fn is_running(path: &str) -> bool {
     RUNNING.lock().unwrap().iter().any(|p| p == path)
+}
+
+pub fn any_running() -> bool {
+    !RUNNING.lock().unwrap().is_empty()
 }
 
 /// The same, when the caller can have another spelling of the path.
@@ -119,11 +141,13 @@ pub fn start(path: &str) -> Option<RunningGuard> {
     }
     running.push(path.to_string());
     drop(running);
+    let lock = crate::locks::share(&crate::locks::of_meeting(std::path::Path::new(path)));
     crate::events::emit("summary-status", serde_json::json!({ "path": path, "running": true }));
-    Some(RunningGuard(path.to_string()))
+    Some(RunningGuard(path.to_string(), lock))
 }
 
-pub struct RunningGuard(String);
+/// The second field tells the other Margin processes that this meeting is in use.
+pub struct RunningGuard(String, #[allow(dead_code)] Option<crate::locks::Held>);
 
 impl Drop for RunningGuard {
     /// Every run ends with `running: false`, also a run that failed or was refused, so the
@@ -217,8 +241,8 @@ pub fn summarize_in_background(path: String, untitled: bool) {
     }
     // A folder with no Claude is a choice, not a failure: say nothing (D107).
     let no_claude = |path: &str| {
-        crate::corecfg::load().summarization.engine == "agent"
-            && matches!(crate::wall::for_meeting(&crate::moves::follow(std::path::Path::new(path))), Err(crate::wall::Refusal::NoClaude(_)))
+        let (cfg, path) = (crate::corecfg::load(), crate::moves::follow(std::path::Path::new(path)));
+        cfg.summarization.engine == "agent" && matches!(crate::wall::for_meeting(&path), Err(crate::wall::Refusal::NoClaude(_)))
     };
     if no_claude(&path) {
         tracing::info!("no summary: no Claude account may read this meeting");
@@ -285,15 +309,28 @@ fn title_from_summary(path: &std::path::Path, fallback: &str) {
 
 /// Ask for the title as the account of the meeting's folder at this moment (D107).
 fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
+    use crate::wall::{self, Engine, Refusal};
     let cfg = crate::corecfg::load();
-    if cfg.summarization.engine != "agent" {
-        return ask_title(path, &cfg);
+    let engine = wall::engine(&cfg).map_err(Refusal::message)?;
+    if engine != Engine::Claude {
+        // The meeting counts as in use, so it cannot move to a place with another rule.
+        let gate = crate::moves::gate();
+        let path = crate::moves::follow(path);
+        if engine == Engine::Ollama {
+            wall::check_ollama(&cfg, &path).map_err(Refusal::message)?;
+        }
+        let _running = start(&path.display().to_string()).ok_or("Margin is already writing this meeting's summary.")?;
+        let _open = crate::claude_job::before_wall();
+        drop(gate);
+        return ask_title(&path, &cfg);
     }
     loop {
         let gate = crate::moves::gate();
         let path = crate::moves::follow(path);
         let grant = crate::wall::for_meeting(&path).map_err(crate::wall::Refusal::message)?;
         if grant.is_open() {
+            let _running = start(&path.display().to_string()).ok_or("Margin is already writing this meeting's summary.")?;
+            let _open = crate::claude_job::before_wall();
             drop(gate);
             return ask_title(&path, &cfg);
         }
@@ -449,7 +486,22 @@ fn clean_title(answer: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_title, strip_summary_chatter};
+    use super::{clean_title, model_is_local, strip_summary_chatter};
+
+    #[test]
+    fn a_cloud_model_is_seen_by_its_name_and_by_what_ollama_says() {
+        let tags = serde_json::json!({ "models": [
+            { "name": "llama3.2:latest" }, { "name": "gpt-oss:120b-cloud", "remote_host": "https://ollama.com:443" },
+            { "name": "glm-4.6:cloud" }, { "name": "mine:latest", "remote_model": "gpt-oss:120b", "remote_host": "https://ollama.com:443" },
+        ] });
+        assert_eq!(model_is_local(&tags, "llama3.2"), Some(true));
+        assert_eq!(model_is_local(&tags, "llama3.2:latest"), Some(true));
+        for cloud in ["gpt-oss:120b-cloud", "glm-4.6:cloud", "mine", "mine:latest"] {
+            assert_eq!(model_is_local(&tags, cloud), Some(false), "{cloud}");
+        }
+        assert_eq!(model_is_local(&tags, "gemma3"), None);
+        assert_eq!(model_is_local(&serde_json::json!({}), "llama3.2"), None);
+    }
 
     #[test]
     fn a_title_answer_is_cleaned_or_refused() {

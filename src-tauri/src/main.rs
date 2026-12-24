@@ -29,6 +29,7 @@ mod frontmatter;
 mod fsutil;
 mod jobfacts;
 mod library;
+mod locks;
 mod logs;
 mod models;
 mod moves;
@@ -87,6 +88,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(claude_job::FLAG) {
         minutes_core::exit_without_cxx_teardown(claude_job::child());
     }
+    // One part of a summary, on its way from core to `claude` (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::RELAY_FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::relay());
+    }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         core = env!("MARGIN_CORE_LABEL"),
@@ -106,6 +111,11 @@ fn main() {
     extras::use_state_cwd();
     // Opened by "Open at login": start in the menu bar only.
     let at_login = args.iter().any(|a| a == extras::LOGIN_ARG);
+    // Two apps with one data folder would each know only their own runs and drafts (D107).
+    let Some(_one_app) = locks::one_app(at_login) else {
+        tracing::info!("Margin runs already; asked it to show its window");
+        return;
+    };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -137,6 +147,7 @@ fn main() {
             tray::init(&handle)?;
             notify::init(&handle);
             shortcut::refresh(&handle);
+            locks::watch_show_requests();
             moves::recover();
             summaries::recover_notes_drafts();
             processing::spawn_watcher();
@@ -328,7 +339,7 @@ fn init_logging() {
         .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
-    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG);
+    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG);
     // Only the app rotates the log, as it starts. A worker or a dev command that starts
     // later would rotate the file under a running app.
     if !worker && !dev {

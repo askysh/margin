@@ -112,6 +112,14 @@ fn worker_config(mut cfg: minutes_core::config::Config, folders: bool) -> minute
         cfg.summarization.agent_command = paths::state_dir().join("no-claude-here").join("none").display().to_string();
     }
     cfg.summarization.engine = "none".into();
+    if folders {
+        // Core runs the user's own `post_record` command with the path of each new meeting, and
+        // its knowledge base can run an agent. At that moment the meeting is in no folder.
+        if cfg.hooks.post_record.take().is_some() {
+            tracing::warn!("the post_record hook did not run: with folders, a new meeting goes to no other program (D107)");
+        }
+        cfg.knowledge.enabled = false;
+    }
     cfg
 }
 
@@ -651,7 +659,12 @@ mod tests {
         let mut cfg = minutes_core::config::Config::default();
         cfg.summarization.engine = "agent".into();
         cfg.summarization.agent_command = "/usr/local/bin/claude".into();
+        cfg.hooks.post_record = Some("upload.sh".into());
+        cfg.knowledge.enabled = true;
         let open = worker_config(cfg.clone(), false);
+        assert!(open.hooks.post_record.is_some() && open.knowledge.enabled, "as before folders");
+        let wall = worker_config(cfg.clone(), true);
+        assert!(wall.hooks.post_record.is_none() && !wall.knowledge.enabled);
         assert_eq!((open.summarization.engine.as_str(), open.summarization.agent_command.as_str()), ("none", "/usr/local/bin/claude"), "as before folders");
         let mut off = cfg.clone();
         off.summarization.engine = "none".into();

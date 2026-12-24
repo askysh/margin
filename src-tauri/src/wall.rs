@@ -12,6 +12,12 @@
 //! day the user chose the account. A run also starts without the environment variables that
 //! would beat the sign-in, such as `ANTHROPIC_API_KEY`.
 //!
+//! The text of a meeting can hold `@/path/to/file`, and Claude Code puts the content of such a
+//! file in the prompt. `RESTRICTED` holds it to the working directory, `DISABLE_ATTACHMENTS`
+//! turns it off, and `without_mentions` breaks the text itself. `SAFE_MODE` keeps the hooks,
+//! plugins and CLAUDE.md of the account out of the run. A CLI that does not know these
+//! modes does not run behind the wall.
+//!
 //! Until the first folder exists, the wall is off: a grant then is the whole meetings folder
 //! and the CLI's own sign-in, as in the versions before folders.
 
@@ -58,7 +64,7 @@ pub fn for_meeting(path: &Path) -> Result<Grant, Refusal> {
     if !store.started {
         return Ok(everything(root));
     }
-    match real_place(&store, &root, path) {
+    match store.real_place(&root, path) {
         Place::Folder(id) => for_folder_in(&store, &root, &id),
         Place::Hidden => Err(Refusal::NoClaude("This meeting is hidden, so no Claude account can read it.".into())),
         Place::NotSorted => Err(Refusal::NoClaude("This meeting is in no folder, so no Claude account can read it. Move it to a folder that has one.".into())),
@@ -83,15 +89,6 @@ fn everything(root: PathBuf) -> Grant {
     Grant { dir: root, scope: String::new(), account: None, folder_name: String::new() }
 }
 
-/// The place by the real location of the file, so a link in a folder counts as the place
-/// that it leads to.
-fn real_place(store: &Store, root: &Path, path: &Path) -> Place {
-    match (root.canonicalize(), path.canonicalize()) {
-        (Ok(root), Ok(path)) => store.place_of(&root, &path),
-        _ => Place::NotSorted,
-    }
-}
-
 fn for_folder_in(store: &Store, root: &Path, id: &str) -> Result<Grant, Refusal> {
     let folder = store.folder(id).map_err(Refusal::Problem)?;
     let name = &folder.name;
@@ -105,9 +102,10 @@ fn for_folder_in(store: &Store, root: &Path, id: &str) -> Result<Grant, Refusal>
     if real.display().to_string() != choice.dir {
         return Err(problem(format!("“{name}” is in another place than when you chose its Claude account. Choose the account again in the settings of the folder.")));
     }
-    if let Some(link) = link_out_of(&real) {
-        return Err(problem(format!("“{name}” has a link to a place outside of it ({link}). Claude could read that place, so Margin does not start it. Remove the link.")));
+    if let Some(twin) = store.twin_of(root, id) {
+        return Err(problem(format!("“{name}” and “{}” are the same folder on the disk. Delete one of them in Margin.", twin.name)));
     }
+    check_files(&real).map_err(|why| problem(format!("Margin did not start Claude for “{name}”. {why}")))?;
     Ok(Grant { scope: format!("{id}|{}", fingerprint(choice)), dir, account: Some(choice.clone()), folder_name: name.clone() })
 }
 
@@ -116,23 +114,114 @@ fn fingerprint(choice: &ClaudeChoice) -> String {
     minutes_core::policy_fs::content_sha256_hex(text.as_bytes())[..16].to_string()
 }
 
-/// The first link in `dir` that leads out of it, or that leads nowhere.
-fn link_out_of(dir: &Path) -> Option<String> {
+/// Everything in `dir` is in `dir` only: no link leads out of it or nowhere, and no file has
+/// a second name that can be in another folder. What cannot be checked is refused.
+fn check_files(dir: &Path) -> Result<(), String> {
+    let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let blind = |path: &Path, e: std::io::Error| format!("It could not check “{}” for links ({e}).", name(path));
     let mut stack = vec![dir.to_path_buf()];
     while let Some(next) = stack.pop() {
-        for entry in std::fs::read_dir(&next).ok()?.flatten() {
-            let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        for entry in std::fs::read_dir(&next).map_err(|e| blind(&next, e))? {
+            let path = entry.map_err(|e| blind(&next, e))?.path();
+            let meta = match std::fs::symlink_metadata(&path) {
+                // A file that a save replaced in this moment.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                other => other.map_err(|e| blind(&path, e))?,
+            };
             if fsutil::is_link(&meta) {
                 if !path.canonicalize().is_ok_and(|target| target.starts_with(dir)) {
-                    return Some(entry.file_name().to_string_lossy().into_owned());
+                    return Err(format!("“{}” is a link to a place outside of the folder, and Claude could read that place. Remove the link.", name(&path)));
                 }
             } else if meta.is_dir() {
                 stack.push(path);
+            } else if !is_audio(&path) {
+                match fsutil::names_of_file(&path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(blind(&path, e)),
+                    Ok(n) if n > 1 => return Err(format!("“{}” is a hard link: the same file is also in another place. Replace it with a copy.", name(&path))),
+                    Ok(_) => {}
+                }
             }
         }
     }
-    None
+    Ok(())
+}
+
+/// Core makes a second name for a recording while it saves it. Claude cannot read audio.
+fn is_audio(path: &Path) -> bool {
+    path.extension().is_some_and(|e| ["wav", "mov"].iter().any(|a| e.eq_ignore_ascii_case(a)))
+}
+
+// ---------------------------------------------------------------- the summary engine
+
+/// What writes the summaries. Core knows more engines than Settings offers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Engine {
+    Off,
+    Claude,
+    Ollama,
+    /// Another value in a config that the user edited. Only while the wall is off.
+    Other,
+}
+
+/// The engine of the config. With folders, only the ones that the wall knows run: "auto", and
+/// a config with no engine, let core look for any agent CLI by itself.
+pub fn engine(cfg: &minutes_core::config::Config) -> Result<Engine, Refusal> {
+    match cfg.summarization.engine.as_str() {
+        "none" => Ok(Engine::Off),
+        "agent" => Ok(Engine::Claude),
+        "ollama" => Ok(Engine::Ollama),
+        other if folders::load().started => {
+            Err(Refusal::Problem(format!("Margin can't keep your folders apart with the summary engine “{other}”. Choose Claude or Ollama in Settings → Summaries.")))
+        }
+        _ => Ok(Engine::Other),
+    }
+}
+
+/// May Ollama have the meeting at `path`? A place that no Claude account may read stays on
+/// this computer. So Ollama must run here, with a model that runs here too.
+pub fn check_ollama(cfg: &minutes_core::config::Config, path: &Path) -> Result<(), Refusal> {
+    let Err(Refusal::NoClaude(_)) = for_meeting(path) else { return Ok(()) };
+    let refuse = |why: &str| Err(Refusal::NoClaude(format!("{why} A meeting that no Claude account may read stays on this computer. Move it to a folder that has an account, or change Ollama.")));
+    let (url, model) = (&cfg.summarization.ollama_url, &cfg.summarization.ollama_model);
+    if !is_this_computer(url) {
+        return refuse("Ollama is on another computer.");
+    }
+    if ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].iter().any(|p| [p.to_string(), p.to_lowercase()].iter().any(|n| std::env::var_os(n).is_some_and(|v| !v.is_empty()))) {
+        return refuse("A proxy is set, so the text could leave this computer on its way to Ollama.");
+    }
+    match summaries::ollama_runs_here(url, model) {
+        Some(true) => Ok(()),
+        Some(false) => refuse(&format!("“{model}” is a cloud model.")),
+        None => refuse("Ollama did not say where its model runs."),
+    }
+}
+
+/// A plain loopback address and nothing else. The form is strict on purpose: two programs can
+/// read an unusual address in two ways.
+fn is_this_computer(url: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)^http://(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d{1,5})?/?$").unwrap());
+    re.is_match(url.trim())
+}
+
+// ---------------------------------------------------------------- the prompt
+
+/// The text with each `@path` broken by a space, so that no version of the CLI reads it as a
+/// file to attach. A name such as `@Maya:` and an address such as `maya@example.com` stay.
+pub fn without_mentions(prompt: &str) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut before: Option<char> = None;
+    for (i, c) in prompt.char_indices() {
+        out.push(c);
+        let starts = c == '@' && before.is_none_or(|b| !b.is_alphanumeric());
+        let word = prompt[i + c.len_utf8()..].split(char::is_whitespace).next().unwrap_or_default();
+        if starts && (word.starts_with(['"', '\'', '~', '.']) || word.contains(['/', '\\', '.'])) {
+            out.push(' ');
+        }
+        before = Some(c);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- the process
@@ -145,6 +234,11 @@ fn steers_claude(name: &str) -> bool {
     (name.starts_with("ANTHROPIC") || name.starts_with("CLAUDE")) && name != "CLAUDE_CODE_GIT_BASH_PATH"
 }
 
+/// The modes of the CLI that hold a run to its folder. All three are in "Environment
+/// variables" in the documentation of Claude Code. `check_cli` makes sure that the CLI knows
+/// them.
+const MODES: [&str; 3] = ["CLAUDE_CODE_RESTRICTED", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_ATTACHMENTS"];
+
 fn use_account(command: &mut Command, config_dir: Option<&str>) {
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_none_or(steers_claude) {
@@ -154,6 +248,17 @@ fn use_account(command: &mut Command, config_dir: Option<&str>) {
     if let Some(dir) = config_dir {
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
+    for mode in MODES {
+        command.env(mode, "1");
+    }
+}
+
+/// A CLI from before the restricted mode (2.1.248) ignores the variables above.
+fn check_cli(bin: &str) -> Result<(), String> {
+    if chat::knows_the_safe_modes(bin) {
+        return Ok(());
+    }
+    Err("Your Claude Code is too old to keep folders apart, so Margin did not use it. Run `claude update`, then try again.".into())
 }
 
 impl Grant {
@@ -173,17 +278,36 @@ impl Grant {
     /// stops the run. There is no other account to fall back to.
     pub fn check_identity(&self, bin: &str) -> Result<(), String> {
         let Some(choice) = &self.account else { return Ok(()) };
-        let folder = &self.folder_name;
-        match who(bin, choice.config_dir.as_deref()) {
-            Who::Account(a) if a.email.eq_ignore_ascii_case(&choice.email) && a.org_id == choice.org_id => Ok(()),
-            Who::Account(a) => Err(format!(
-                "“{folder}” uses {}, but Claude is now signed in as {}. Margin sent nothing. Choose the account again in the settings of the folder.",
-                label(&choice.email, choice.org_name.as_deref()),
-                label(&a.email, a.org_name.as_deref())
-            )),
-            Who::SignedOut => Err(format!("Claude is signed out of {}, the account of “{folder}”. {}", choice.email, sign_in_hint(choice.config_dir.as_deref()))),
-            Who::Unclear(why) => Err(format!("{why} So Margin did not use Claude for “{folder}”.")),
-        }
+        check_choice(bin, choice, &self.folder_name)
+    }
+
+    /// The account and the name of the folder, for the process that checks them again.
+    pub fn choice(&self) -> Option<(ClaudeChoice, String)> {
+        self.account.clone().map(|a| (a, self.folder_name.clone()))
+    }
+
+    /// The folder's id. "" while the wall is off.
+    pub fn folder_id(&self) -> &str {
+        self.scope.split('|').next().unwrap_or_default()
+    }
+}
+
+/// Give `command` the account of a choice that `Grant::choice` handed on.
+pub fn apply_choice(command: &mut Command, choice: &ClaudeChoice) {
+    use_account(command, choice.config_dir.as_deref());
+}
+
+pub fn check_choice(bin: &str, choice: &ClaudeChoice, folder: &str) -> Result<(), String> {
+    check_cli(bin)?;
+    match who(bin, choice.config_dir.as_deref()) {
+        Who::Account(a) if a.email.eq_ignore_ascii_case(&choice.email) && a.org_id == choice.org_id => Ok(()),
+        Who::Account(a) => Err(format!(
+            "“{folder}” uses {}, but Claude is now signed in as {}. Margin did not use it. Choose the account again in the settings of the folder.",
+            label(&choice.email, choice.org_name.as_deref()),
+            label(&a.email, a.org_name.as_deref())
+        )),
+        Who::SignedOut => Err(format!("Claude is signed out of {}, the account of “{folder}”. {}", choice.email, sign_in_hint(choice.config_dir.as_deref()))),
+        Who::Unclear(why) => Err(format!("{why} So Margin did not use Claude for “{folder}”.")),
     }
 }
 
@@ -360,6 +484,7 @@ pub struct Pick {
 pub fn choose(folder: &str, pick: Option<Pick>) -> Result<(), String> {
     let Some(pick) = pick else { return moves::set_claude(folder, None) };
     let bin = claude_bin().ok_or(chat::NOT_INSTALLED)?;
+    check_cli(&bin)?;
     let account = match who(&bin, pick.config_dir.as_deref()) {
         Who::Account(a) => a,
         Who::SignedOut => return Err(format!("This account is signed out. {}", sign_in_hint(pick.config_dir.as_deref()))),
@@ -439,7 +564,7 @@ mod tests {
         link(&root.join("Work/sub"), &root.join("Work/inside"));
         assert!(for_folder_in(&s, &root, "w").is_ok(), "a link inside the folder is fine");
         link(&root.join("Personal"), &root.join("Work/sub/deep/out"));
-        assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("out")));
+        assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("“out” is a link")));
         // The folder itself is a link.
         std::fs::remove_dir_all(root.join("Personal")).unwrap();
         link(&root.join("Work"), &root.join("Personal"));
@@ -455,13 +580,62 @@ mod tests {
         std::fs::create_dir_all(root.join("Hidden")).unwrap();
         std::fs::write(root.join("Hidden/h.md"), "x").unwrap();
         std::fs::write(root.join("n.md"), "x").unwrap();
-        let place = |p: &str| real_place(&s, &root, &root.join(p));
+        let place = |p: &str| s.real_place(&root, &root.join(p));
         assert_eq!(place("Personal/a.md"), Place::Folder("p".into()));
         assert_eq!(place("Work/../Personal/a.md"), Place::Folder("p".into()));
         assert_eq!(place("Hidden/h.md"), Place::Hidden);
         assert_eq!(place("n.md"), Place::NotSorted);
         assert_eq!(place("Work/missing.md"), Place::NotSorted, "a file that is not there has no folder");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_file_with_a_second_name_stops_the_run() {
+        let root = temp("hard-links");
+        let s = store(&root);
+        std::fs::write(root.join("Personal/a.md"), "x").unwrap();
+        std::fs::write(root.join("Work/w.wav"), "x").unwrap();
+        std::fs::hard_link(root.join("Work/w.wav"), root.join("w.wav")).unwrap();
+        assert!(for_folder_in(&s, &root, "w").is_ok(), "core does this with audio");
+        std::fs::hard_link(root.join("Personal/a.md"), root.join("Work/a.txt")).unwrap();
+        assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("hard link")));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn two_folders_with_one_directory_give_no_grant() {
+        let root = temp("twins");
+        let mut s = store(&root);
+        s.folders[1].name = "Work/../Work".into();
+        assert!(matches!(for_folder_in(&s, &root, "w"), Err(Refusal::Problem(m)) if m.contains("same folder")));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_path_after_an_at_sign_is_broken_and_a_name_is_not() {
+        for (from, to) in [
+            ("see @/m/Personal/p.md", "see @ /m/Personal/p.md"),
+            ("@../p.md", "@ ../p.md"),
+            ("(@~/x", "(@ ~/x"),
+            ("@C:\\m\\p.md", "@ C:\\m\\p.md"),
+            ("@\"my notes.md\"", "@ \"my notes.md\""),
+            ("@notes.md", "@ notes.md"),
+            ("\u{915}\u{93f}@x", "\u{915}\u{93f}@x"),
+            ("- [ ] @Maya: send it to maya@example.com", "- [ ] @Maya: send it to maya@example.com"),
+            ("@", "@"),
+        ] {
+            assert_eq!(without_mentions(from), to);
+        }
+    }
+
+    #[test]
+    fn only_a_plain_loopback_address_is_this_computer() {
+        for here in ["http://localhost:11434", "http://127.0.0.1:11434/", "http://127.1.2.3", "http://[::1]:11434", "HTTP://LOCALHOST"] {
+            assert!(is_this_computer(here), "{here}");
+        }
+        for not in ["https://ollama.com", "http://192.168.1.5:11434", "http://localhost.example.com", "http://localhost@example.com", "http://example.com#localhost", "http://127.0.0.1.example.com", "http://127.0.0.1:11434@example.com", "http://localhost:11434/v1/../x", "http://0.0.0.0:11434", "localhost:11434", ""] {
+            assert!(!is_this_computer(not), "{not}");
+        }
     }
 
     #[test]
@@ -495,15 +669,16 @@ mod tests {
         for entry in std::fs::read_dir(src).unwrap().flatten().filter(|e| e.path().is_file()) {
             let text = std::fs::read_to_string(entry.path()).unwrap();
             let code = text.split("#[cfg(test)]\nmod tests").next().unwrap().split("pub(crate) mod tests").next().unwrap();
-            for call in ["resummarize_meeting(", "refine_title(", "map_speakers", "run_agent_prompt", "summarize_with_template", "Command::new(bin)"] {
+            for call in ["resummarize_meeting(", "refine_title(", "map_speakers", "run_agent_prompt", "summarize_with_template", "Command::new(bin)", "Command::new(&order.claude)"] {
                 for _ in code.lines().filter(|l| l.contains(call) && !l.trim_start().starts_with("//")) {
                     found.push(format!("{} {call}", entry.file_name().to_string_lossy()));
                 }
             }
         }
         found.sort();
-        // chat.rs: the question, and the short `--help` and `auth status`.
-        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
+        // chat.rs: the question, and the short `--help` and `auth status`. claude_job.rs: the
+        // relay, which stands between core and `claude` with folders.
+        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "claude_job.rs Command::new(&order.claude)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
     }
 
     #[test]

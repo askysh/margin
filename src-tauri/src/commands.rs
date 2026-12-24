@@ -464,10 +464,11 @@ pub mod ops {
         library::ensure_inside_output(&p)?;
         processing::ensure_not_processing(&p)?;
         let cfg = corecfg::load();
-        if cfg.summarization.engine == "none" {
+        let engine = wall::engine(&cfg).map_err(wall::Refusal::message)?;
+        if engine == wall::Engine::Off {
             return Err("Summaries are off. Turn on Claude or Ollama in Settings → Summaries.".into());
         }
-        if cfg.summarization.engine == "ollama" {
+        if engine == wall::Engine::Ollama {
             let model = &cfg.summarization.ollama_model;
             match summaries::ollama_models(&cfg.summarization.ollama_url) {
                 None => return Err("Ollama isn't running. Start the Ollama app, then try again.".into()),
@@ -476,15 +477,17 @@ pub mod ops {
                 }
                 _ => {}
             }
+            wall::check_ollama(&cfg, &p).map_err(wall::Refusal::message)?;
         }
-        let grant = match cfg.summarization.engine.as_str() {
-            "agent" => Some(wall::for_meeting(&p).map_err(wall::Refusal::message)?).filter(|g| !g.is_open()),
+        let grant = match engine {
+            wall::Engine::Claude => Some(wall::for_meeting(&p).map_err(wall::Refusal::message)?).filter(|g| !g.is_open()),
             _ => None,
         };
         let Some(_running) = summaries::start(&p.display().to_string()) else {
             return Err("Margin is already writing this meeting's summary.".into());
         };
         let registered = grant.as_ref().map(|_| claude_job::register(&p));
+        let _before_wall = claude_job::before_wall();
         drop(gate);
         let mut interrupted = false;
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
@@ -575,6 +578,8 @@ pub mod ops {
         let store = folders::load();
         let root = corecfg::load().output_dir;
         let dir = match folder {
+            // The snippet gives the folder to a Claude app, so "No Claude" has none.
+            Some(id) if store.folder(&id)?.claude.is_none() => return Err("Choose a Claude account for this folder first.".into()),
             Some(id) => store.dir(&root, &folders::Place::Folder(id))?,
             None if store.started => return Ok(String::new()),
             None => root,

@@ -82,6 +82,44 @@ pub fn is_link(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// Two paths name one directory. Two names that differ can do that: another case, another
+/// Unicode form, or a short name on Windows. So this asks the file system.
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    }
+    // Windows answers with the name as it is on the disk.
+    #[cfg(not(unix))]
+    {
+        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+    }
+}
+
+/// How many names in the file system lead to the bytes of this file.
+#[cfg(unix)]
+pub fn names_of_file(path: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).map(|m| m.nlink())
+}
+
+/// Opens the file with no right to read it, so OneDrive does not download it for this.
+#[cfg(windows)]
+pub fn names_of_file(path: &Path) -> std::io::Result<u64> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT};
+    let file = std::fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+    // SAFETY: the struct is plain data, and the handle is open while `file` is.
+    unsafe {
+        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+        if GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info.nNumberOfLinks.into())
+    }
+}
+
 /// One lock per meeting file, held for a whole read-modify-write, so the notes autosave,
 /// a title edit, a speaker rename and the processing watcher can't undo each other.
 pub fn with_file_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
