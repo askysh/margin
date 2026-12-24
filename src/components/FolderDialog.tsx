@@ -150,7 +150,7 @@ export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onR
               <input id="folder-name" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example, Work" autoFocus maxLength={60} />
             </div>
             <div className="folder-field">
-              <span className="field-label" id="folder-color">Colour</span>
+              <span className="field-label" id="folder-color">Color</span>
               <div className="folder-colors" role="radiogroup" aria-labelledby="folder-color">
                 {COLORS.map((c) => (
                   <label key={c} title={c}>

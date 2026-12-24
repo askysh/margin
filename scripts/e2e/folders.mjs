@@ -207,6 +207,16 @@ try {
   await moved(`Personal/${file("Pricing workshop")}`);
   check("the keyboard moves a meeting", true);
   await row("Design review").click();
+  // The message names its meeting, because another one is open now. It goes when the meeting
+  // moves again, here with no click in this window.
+  const told = await toast().innerText();
+  check("the message about a move names the meeting", told.startsWith("Moved “Pricing workshop” to Personal."), told);
+  const pricing = (at) => path.join(meetings, at, file("Pricing workshop"));
+  await backend("move_meetings", { paths: [pricing("Personal")], to: "" });
+  await until("the old message is gone", async () => (await page.locator(".toast").count()) === 0);
+  check("the message goes when the meeting moves again", true);
+  await backend("move_meetings", { paths: [pricing("")], to: (await backend("folders_state")).folders.find((f) => f.name === "Personal").id });
+  await until("the count", async () => (await count("Personal")) === "2");
   await page.locator(".folder-chip").click();
   await page.locator(".move-menu").waitFor();
   await shoot(page, "3-meeting-and-menu-light");

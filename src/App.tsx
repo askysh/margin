@@ -321,7 +321,7 @@ export default function App() {
 
   return (
     <OneColumnContext.Provider value={oneColumn}>
-    <FoldersProvider refresh={refreshMeetings} notify={notify}>
+    <FoldersProvider meetings={meetings} refresh={refreshMeetings} notify={notify}>
     <div className={shellClass}>
       {!settings && (
         <button

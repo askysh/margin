@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, type FoldersState, type MovedMeeting, type MoveReport } from "../api";
-import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, type Place } from "../folders";
+import { api, errorText, on, type FoldersState, type MeetingSummary, type MovedMeeting, type MoveReport } from "../api";
+import { ALL, colorVar, FIRST_FOLDER_TEXT, HIDDEN, moveText, NOT_SORTED, placeName, stillTrue, type Place } from "../folders";
 import { FolderDialog } from "./FolderDialog";
 import { MoveMenu } from "./MoveMenu";
 
@@ -30,7 +30,8 @@ type Menu = { paths: string[]; from: string; at: { x: number; y: number } };
 
 /** Holds the folders for the whole window, with the parts that any view can open: the
  * dialog of a folder, the move menu, and the message with Undo (D107). */
-export function FoldersProvider({ refresh, notify, children }: {
+export function FoldersProvider({ meetings, refresh, notify, children }: {
+  meetings: MeetingSummary[];
   /** Read the list of meetings again. */
   refresh: () => Promise<void> | void;
   notify: (t: string, tone?: "info" | "error") => void;
@@ -43,6 +44,8 @@ export function FoldersProvider({ refresh, notify, children }: {
   const [undo, setUndo] = useState<{ text: string; moved: MovedMeeting[]; bad: boolean } | null>(null);
   const folders = useRef(state.folders);
   folders.current = state.folders;
+  const list = useRef(meetings);
+  list.current = meetings;
   const started = useRef(state.started);
   started.current = state.started;
 
@@ -62,10 +65,18 @@ export function FoldersProvider({ refresh, notify, children }: {
     return () => window.clearTimeout(t);
   }, [undo]);
 
+  // The meeting can move again with no message: the rules, a folder with a new name, or
+  // another window.
+  useEffect(() => {
+    const sub = on<{ from: string; to: string }>("meeting-moved", ({ from, to }) => setUndo((u) => (u && !stillTrue(u.moved, from, to) ? null : u)));
+    return () => { sub.then((off) => off()); };
+  }, []);
+
   const say = useCallback((report: MoveReport, name: string) => {
     // A meeting that was in the folder already did not move.
     const moved = report.moved.filter((m) => m.path !== m.from_path);
-    const text = moveText({ ...report, moved }, name);
+    const title = moved.length === 1 ? list.current.find((m) => m.path === moved[0].from_path || m.path === moved[0].path)?.title : undefined;
+    const text = moveText({ ...report, moved }, name, title);
     if (text) setUndo({ text, moved, bad: moved.length === 0 && report.failed.length > 0 });
   }, []);
 
@@ -75,6 +86,7 @@ export function FoldersProvider({ refresh, notify, children }: {
       const sure = await ask(FIRST_FOLDER_TEXT, { title: "Hide this meeting?", kind: "info", okLabel: "Hide", cancelLabel: "Cancel" });
       if (!sure) return;
     }
+    setUndo(null);
     try {
       const report = await api.moveMeetings(paths, to);
       say(report, to === "back" ? "the list" : placeName(folders.current, to));

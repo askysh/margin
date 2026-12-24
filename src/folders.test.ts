@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Folder, MeetingSummary, MoveReport } from "./api";
-import { actOn, ALL, askFolder, COLORS, counts, freeColor, HIDDEN, inPlace, moveText, NO_PICKS, NOT_SORTED, parseRules, placeName, rangePick, togglePick } from "./folders";
+import { actOn, ALL, askFolder, COLORS, counts, freeColor, HIDDEN, inPlace, moveText, NO_PICKS, NOT_SORTED, parseRules, placeName, rangePick, stillTrue, togglePick } from "./folders";
 
 const folder = (id: string, name: string, color = "clay", claude = false): Folder => ({
   id, name, color, rules: [], claude: claude ? { config_dir: null, email: "maya@example.com", org_name: null } : null,
@@ -53,9 +53,20 @@ describe("the message after a move", () => {
 
   test("says what moved, what waits and what stayed", () => {
     expect(moveText(report({ moved: moved(1) }), "Work")).toBe("Moved to Work.");
+    expect(moveText(report({ moved: moved(1) }), "Work", "Design review")).toBe("Moved “Design review” to Work.");
     expect(moveText(report({ moved: moved(3) }), "Work")).toBe("Moved 3 meetings to Work.");
     expect(moveText(report({ waiting: 1 }), "Work")).toBe("1 meeting will move to Work when Margin is done with it.");
     expect(moveText(report({ moved: moved(1), failed: [{ path: "/x", error: "In use." }, { path: "/y", error: "In use." }] }), "Work")).toBe("Moved to Work. 2 meetings stayed. In use.");
+  });
+});
+
+describe("the message about a move", () => {
+  const told = [{ path: "/m/Personal/a.md", from_path: "/m/Work/a.md", from: "w" }];
+
+  test("is over when the meeting moves again, and not for its own event or another meeting", () => {
+    expect(stillTrue(told, "/m/Personal/a.md", "/m/a.md")).toBe(false);
+    expect(stillTrue(told, "/m/Work/a.md", "/m/Personal/a.md")).toBe(true);
+    expect(stillTrue(told, "/m/Work/b.md", "/m/Hidden/b.md")).toBe(true);
   });
 });
 
