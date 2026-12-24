@@ -700,15 +700,15 @@ fn spawn_ticker(session: u64) {
                     // Silence auto-stop, max duration, low disk space, or a capture error.
                     let result = r.stop_session(Some(session), None, None);
                     let reason = r.capture_error.lock().unwrap().clone();
+                    let (title, body) = ended_by_itself_notice(result.is_ok(), reason.as_deref(), result.as_ref().err());
                     match &result {
-                        Ok(_) => events::emit("recording-ended", "The recording stopped on its own and is being processed."),
+                        Ok(_) => events::emit("recording-ended", &body),
                         // A Stop click got there first; that path reports its own result.
                         Err(e) if matches!(e.as_str(), ALREADY_STOPPING | ENDED | "Not recording.") => return,
                         Err(e) => events::emit("error-toast", e),
                     }
                     // The window may be hidden behind the chip, or the chip may be out of
                     // sight (a full-screen call). A person who keeps talking must hear of it.
-                    let (title, body) = ended_by_itself_notice(result.is_ok(), reason.as_deref(), result.as_ref().err());
                     events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
                     events::emit(events::SHOW_MAIN, ());
                     return;
@@ -764,6 +764,8 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
             let system = window_rms_from_end(&stems.system, 0, 1000);
             obs.mic_level = voice.map(capturewatch::level_of_rms);
             obs.system_level = system.map(capturewatch::system_level_of_rms);
+            // Windows plays exact zeros when nothing plays, and loopback records them so.
+            obs.system_zeros = cfg!(windows) && system == Some(0.0);
             if let (Some(voice), Some(system)) = (voice, system) {
                 if let Some(a) = r.active.lock().unwrap().as_mut().filter(|a| a.session == session) {
                     a.loudness.push(voice, system);
@@ -801,6 +803,9 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, ki
                     events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
+            // The live view shows it. No notification: people can also just be silent.
+            Event::NoSound => tracing::warn!("the call side was digital silence for two minutes"),
+            Event::Sound => tracing::info!("the call side has sound again"),
             Event::MicHeard => tracing::info!("the microphone is heard again"),
             Event::RemoteHeard => tracing::info!("call audio from the other side came back"),
             Event::Flowing => tracing::info!("the audio files grow again"),

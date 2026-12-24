@@ -14,6 +14,11 @@
 //!    peak reaches the limit. The recorder reads that audio only when `wants_mic_peak`
 //!    says so, as 20 seconds of samples are too much to read each second.
 //!
+//! 4. The call side is digital silence (Windows, D104). Core's detector needs you to speak.
+//!    A person who only listens gets no warning from it when the call plays on an output that
+//!    Margin does not record. Exact zeros for two minutes mean that nothing at all plays
+//!    there, so the live view says so. A call that is only quiet is never exact zeros.
+//!
 //! The struct takes the time and the file facts as arguments, so a test drives it with a
 //! fake clock. The recorder's ticker reads the files and acts on the events.
 
@@ -62,6 +67,12 @@ pub const MIC_RECHECK: Duration = Duration::from_secs(5);
 /// can still hold a faint sound, and it is the same for a call and in person.
 pub const MIC_TEXT: &str = "Margin hears almost nothing from your microphone. Check that the right microphone is selected and not muted.";
 
+/// The call side can be exact zeros for this long before the live view says so.
+pub const NO_SOUND_AFTER: Duration = Duration::from_secs(2 * 60);
+
+/// It does not say that something is wrong: people can wait, or be muted.
+pub const NO_SOUND_TEXT: &str = "Margin has heard no sound from this PC for 2 minutes. If people are speaking, check that the call app plays on the same speaker or headset as Windows.";
+
 /// The sentence for a recording without a call. It does not name the sound of a call.
 pub const STALL_TEXT_IN_PERSON: &str = "Margin is receiving no audio. Check your microphone. If this does not stop, stop the recording and start again.";
 
@@ -89,6 +100,8 @@ pub struct Observation {
     /// Level of the last second of each stem on core's scale, 0 to 100.
     pub mic_level: Option<u32>,
     pub system_level: Option<u32>,
+    /// The last second of the system stem is exact zeros. Only Windows fills it.
+    pub system_zeros: bool,
     /// Peak of the last `MIC_WINDOW_MS` of the microphone track, 0 to 1. The recorder fills
     /// it only on a tick after `Watch::wants_mic_peak` answered true.
     pub mic_peak: Option<f32>,
@@ -111,6 +124,10 @@ pub enum Event {
     MicSilent { notify: bool },
     /// The microphone is heard again after a warning.
     MicHeard,
+    /// The call side was exact zeros for `NO_SOUND_AFTER`.
+    NoSound,
+    /// The call side has sound after `NoSound`.
+    Sound,
 }
 
 /// Where the microphone check stands.
@@ -137,6 +154,8 @@ pub struct Watch {
     remote_text: Option<String>,
     mic: MicCheck,
     mic_notified: bool,
+    /// How long the call side is exact zeros without a break.
+    zeros_for: Duration,
 }
 
 /// Core's level scale: the native call helper reports `min(100, rms * 2000)`.
@@ -181,6 +200,7 @@ impl Watch {
             remote_text: None,
             mic: MicCheck::Pending,
             mic_notified: false,
+            zeros_for: Duration::ZERO,
         }
     }
 
@@ -196,7 +216,8 @@ impl Watch {
         if matches!(self.mic, MicCheck::Warned { .. }) {
             return Some(MIC_TEXT.to_string());
         }
-        self.remote_text.clone()
+        // Core's detector knows more: you speak, and nobody answers.
+        self.remote_text.clone().or_else(|| (self.zeros_for >= NO_SOUND_AFTER).then(|| NO_SOUND_TEXT.to_string()))
     }
 
     /// True when the next `observe` should get `Observation::mic_peak`. It is false while a
@@ -221,6 +242,7 @@ impl Watch {
         let any_grew = grew(after.mixed, before.mixed) || voice_grew || system_grew;
         self.last_sizes = after;
 
+        let step = self.last_observed.map_or(Duration::ZERO, |prev| now.saturating_duration_since(prev)).min(EVERY);
         let gap = self.last_observed.is_some_and(|prev| now.saturating_duration_since(prev) > GAP);
         self.last_observed = Some(now);
 
@@ -286,6 +308,16 @@ impl Watch {
                 }
                 None => {}
             }
+            // A stem that did not grow says nothing, as above.
+            if system_grew && !gap {
+                let said = self.zeros_for >= NO_SOUND_AFTER;
+                self.zeros_for = if obs.system_zeros { self.zeros_for + step } else { Duration::ZERO };
+                match (said, self.zeros_for >= NO_SOUND_AFTER) {
+                    (false, true) => events.push(Event::NoSound),
+                    (true, false) => events.push(Event::Sound),
+                    _ => {}
+                }
+            }
         }
         events
     }
@@ -335,6 +367,7 @@ mod tests {
                 sizes: Sizes { mixed: Some(self.bytes), voice: Some(self.bytes), system: Some(self.bytes) },
                 mic_level: Some(mic),
                 system_level: Some(system),
+                system_zeros: false,
                 mic_peak: None,
             }
         }
@@ -381,6 +414,31 @@ mod tests {
         let mut watch = Watch::new(true, clock.at(0));
         let events = run(&mut watch, &mut clock, 0, 70, 30, loopback_level(0.0));
         assert!(matches!(&events[..], [(60, Event::RemoteSilent { notify: true, .. })]), "{events:?}");
+    }
+
+    /// Windows, D104: you only listen, and the call plays where Margin does not record.
+    #[test]
+    fn two_minutes_of_digital_silence_show_a_calm_line_with_no_notification() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        let mut ticks = |watch: &mut Watch, from: u64, to: u64, zeros: bool| -> Vec<(u64, Event)> {
+            (from..to)
+                .flat_map(|t| {
+                    let obs = Observation { system_zeros: zeros, ..clock.growing(0, 0) };
+                    watch.observe(clock.at(t), obs).into_iter().map(move |e| (t, e)).collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert!(ticks(&mut watch, 0, 120, true).is_empty());
+        assert_eq!(watch.alert(), None);
+        assert_eq!(ticks(&mut watch, 120, 200, true), vec![(120, Event::NoSound)], "once");
+        assert_eq!(watch.alert().as_deref(), Some(NO_SOUND_TEXT));
+        // Any sound ends it, and the two minutes start again.
+        assert_eq!(ticks(&mut watch, 200, 201, false), vec![(200, Event::Sound)]);
+        assert_eq!(watch.alert(), None);
+        assert!(ticks(&mut watch, 201, 320, true).is_empty());
+        // A quiet call is not digital silence, for however long.
+        assert!(ticks(&mut watch, 320, 900, false).is_empty());
     }
 
     #[test]
