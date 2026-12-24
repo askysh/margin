@@ -102,6 +102,7 @@ fn choice_of(folder_id: &str) -> Result<(String, ClaudeChoice), String> {
 
 pub fn plan(folder_id: &str, program: Program) -> Result<Plan, String> {
     let (name, choice) = choice_of(folder_id)?;
+    connections::check_new(folder_id, program, &choice)?;
     let account = wall::label(&choice.email, choice.org_name.as_deref());
     let reach = format!("Claude can then list, search and read the meetings in “{name}”. It cannot change them, and it cannot read another folder.");
     let leaves = "What Claude reads leaves this computer and goes to Anthropic.".to_string();
@@ -129,6 +130,7 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
     // The wall first: a folder without its account gets no entry (wall.rs).
     let grant = wall::for_folder(folder_id).map_err(wall::Refusal::message)?;
     let (name, choice) = choice_of(folder_id)?;
+    connections::check_new(folder_id, program, &choice)?;
     let exe = server_exe()?;
     let bin = match program {
         Program::Code => {
@@ -152,7 +154,7 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
         config_dir: choice.config_dir,
         email: choice.email,
         org_id: choice.org_id,
-        created: chrono::Utc::now().to_rfc3339(),
+        created: connections::after_reset().to_rfc3339(),
     };
     let args = vec![mcp::FLAG.to_string(), mcp::CONNECTION_FLAG.to_string(), connection.id.clone()];
     // A sandbox (MARGIN_HOME) gives the server the same folder.
@@ -180,6 +182,12 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
     if let Err(error) = added {
         let _ = connections::remove(&connection.id);
         return Err(format!("Margin did not connect Claude. {error}"));
+    }
+    // Two accounts can share one settings file. Then the entry just went to both.
+    if let Some(doubt) = mcp_guard::doubt(&folders::load(), &connection) {
+        let _ = connections::remove(&connection.id);
+        let _ = remove_entry(&connection);
+        return Err(format!("Margin did not connect Claude. {doubt}"));
     }
     Ok(())
 }
@@ -338,35 +346,48 @@ fn desktop_dir() -> PathBuf {
     paths::home().join(".config/Claude")
 }
 
+pub fn desktop_file() -> PathBuf {
+    desktop_dir().join(DESKTOP_FILE)
+}
+
 fn desktop_installed() -> bool {
     let apps = [PathBuf::from("/Applications/Claude.app"), paths::home().join("Applications/Claude.app")];
     desktop_dir().is_dir() || (cfg!(target_os = "macos") && apps.iter().any(|a| a.is_dir()))
 }
 
 fn desktop_servers() -> Result<Map<String, Value>, String> {
-    let path = desktop_dir().join(DESKTOP_FILE);
+    let path = desktop_file();
     jsonedit::servers(&read_text(&path)?.unwrap_or_default()).map_err(|e| format!("{} was not changed. {e}", path.display()))
 }
 
 /// Change the config file of Claude Desktop: one atomic write, with a copy of the old file.
-/// A file that cannot be read or parsed stays as it is.
-fn change_desktop(change: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
-    let path = desktop_dir().join(DESKTOP_FILE);
-    let old = read_text(&path)?;
-    let text = old.as_deref().unwrap_or_default();
-    let new = change(text).map_err(|e| format!("{} was not changed. {e}", path.display()))?;
-    if old.as_deref() == Some(new.as_str()) {
-        return Ok(());
-    }
-    let write = |to: &Path, bytes: &[u8], mode| fsutil::write_atomic(to, bytes, mode).map_err(|e| format!("Couldn't write {}: {e}", to.display()));
+/// A file that cannot be read or parsed stays as it is. When Claude Desktop saved the file
+/// since Margin read it, Margin starts again with the new one. A save in the moment between
+/// the last look and the rename is still lost (D113).
+fn change_desktop(change: impl Fn(&str) -> Result<String, String>) -> Result<(), String> {
+    let path = desktop_file();
+    let failed = |to: &Path, e: std::io::Error| format!("Couldn't write {}: {e}", to.display());
     std::fs::create_dir_all(desktop_dir()).map_err(|e| e.to_string())?;
-    if let Some(old) = &old {
-        // The file can hold keys of other servers, so the copy is private.
-        write(&path.with_file_name(format!("{DESKTOP_FILE}.margin-backup")), old.as_bytes(), Some(0o600))?;
+    for _ in 0..8 {
+        let old = read_text(&path)?;
+        let new = change(old.as_deref().unwrap_or_default()).map_err(|e| format!("{} was not changed. {e}", path.display()))?;
+        if old.as_deref() == Some(new.as_str()) {
+            return Ok(());
+        }
+        if let Some(old) = &old {
+            // The file can hold keys of other servers, so the copy is private.
+            let copy = path.with_file_name(format!("{DESKTOP_FILE}.margin-backup"));
+            fsutil::write_atomic(&copy, old.as_bytes(), Some(0o600)).map_err(|e| failed(&copy, e))?;
+        }
+        // A save of Claude Desktop that is on its way now lands before the last look.
+        std::thread::sleep(Duration::from_millis(50));
+        // A config that is a link, as dotfile tools make it, stays a link.
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if fsutil::write_if_same(&real, old.as_deref().map(str::as_bytes), new.as_bytes()).map_err(|e| failed(&real, e))? {
+            return Ok(());
+        }
     }
-    // A config that is a link, as dotfile tools make it, stays a link.
-    let real = path.canonicalize().unwrap_or(path);
-    write(&real, new.as_bytes(), None)
+    Err("Claude Desktop changes its settings all the time now. Quit it, then try again.".into())
 }
 
 // ---------------------------------------------------------------- the old entry

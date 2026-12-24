@@ -6,10 +6,15 @@
 //! is the permission: without it, or with another account on the folder, an entry that stays
 //! behind gets nothing.
 //!
+//! An id that ended is also in `mcp-dead/`, and stays dead there. So an old `folders.json`
+//! that a backup or a sync brings back does not give it access again. A Reset does not
+//! remove that list, and ends every connection from before it.
+//!
 //! The time of the last read is in a small file of its own. The server is another process
 //! than the app, so it must not write `folders.json`.
 
 use crate::folders::{self, Folder, Store};
+use chrono::{DateTime, Utc};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,19 +66,117 @@ pub fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+// ---------------------------------------------------------------- the dead ids
+
+/// The file in the list that ends every connection made before the time in it.
+const ALL_BEFORE: &str = "all-before";
+
+fn dead_dir() -> PathBuf {
+    paths::app_root().join("mcp-dead")
+}
+
+fn write_dead(name: &str, text: &str) -> Result<(), String> {
+    let write = || {
+        std::fs::create_dir_all(dead_dir())?;
+        crate::fsutil::write_atomic(&dead_dir().join(name), text.as_bytes(), Some(0o600))
+    };
+    write().map_err(|e: std::io::Error| format!("Couldn't end the connection: {e}"))
+}
+
+/// This id never works again.
+pub fn bury(id: &str) -> Result<(), String> {
+    if valid_id(id) { write_dead(id, "") } else { Ok(()) }
+}
+
+/// No connection that exists now works again.
+pub fn bury_all() -> Result<(), String> {
+    write_dead(ALL_BEFORE, &after_reset().to_rfc3339())
+}
+
+fn end_of_all() -> Result<Option<DateTime<Utc>>, String> {
+    match std::fs::read_to_string(dead_dir().join(ALL_BEFORE)) {
+        Ok(text) => DateTime::parse_from_rfc3339(text.trim()).map(|t| Some(t.to_utc())).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Now, or right after the last Reset when the clock was put back since.
+pub fn after_reset() -> DateTime<Utc> {
+    let now = Utc::now();
+    match end_of_all() {
+        Ok(Some(end)) if end >= now => end + chrono::Duration::microseconds(1),
+        _ => now,
+    }
+}
+
+/// What cannot be looked up counts as dead.
+pub fn is_dead(connection: &Connection) -> bool {
+    if !valid_id(&connection.id) || !matches!(dead_dir().join(&connection.id).try_exists(), Ok(false)) {
+        return true;
+    }
+    match end_of_all() {
+        Ok(None) => false,
+        Ok(Some(end)) => DateTime::parse_from_rfc3339(&connection.created).map_or(true, |made| made.to_utc() <= end),
+        Err(_) => true,
+    }
+}
+
+// ---------------------------------------------------------------- the records
+
 pub fn find<'a>(store: &'a Store, id: &str) -> Option<&'a Connection> {
     store.connections.iter().find(|c| c.id == id && valid_id(id))
 }
 
 pub fn add(connection: Connection) -> Result<(), String> {
     folders::edit(|store| {
-        store.folder(&connection.folder)?;
+        let folder = store.folder(&connection.folder)?;
+        if let Some(other) = other_desktop(store, &connection) {
+            return Err(two_accounts(&other.name, &folder.name));
+        }
         store.connections.push(connection);
         Ok(())
     })
 }
 
-/// Kill the id. From this moment its entry gets nothing.
+/// Claude Desktop has one sign-in at a time. The folder that is connected there already with
+/// another account than this connection: one account would read both.
+pub fn other_desktop<'a>(store: &'a Store, connection: &Connection) -> Option<&'a Folder> {
+    if connection.program != Program::Desktop {
+        return None;
+    }
+    let same = |c: &Connection| c.email.eq_ignore_ascii_case(&connection.email) && c.org_id == connection.org_id;
+    let others = store.connections.iter().filter(|c| c.program == Program::Desktop && c.folder != connection.folder && !same(c));
+    others.filter_map(|c| store.folder(&c.folder).ok().filter(|f| c.fits(f))).next()
+}
+
+/// Refuse a second folder in Claude Desktop that has another account, before the click does
+/// anything. `add` looks again, together with the write.
+pub fn check_new(folder_id: &str, program: Program, choice: &folders::ClaudeChoice) -> Result<(), String> {
+    let store = folders::load();
+    let wanted = Connection {
+        id: String::new(),
+        folder: folder_id.to_string(),
+        program,
+        entry: String::new(),
+        config_dir: choice.config_dir.clone(),
+        email: choice.email.clone(),
+        org_id: choice.org_id.clone(),
+        created: String::new(),
+    };
+    match other_desktop(&store, &wanted) {
+        Some(other) => Err(two_accounts(&other.name, &store.folder(folder_id)?.name)),
+        None => Ok(()),
+    }
+}
+
+fn two_accounts(connected: &str, folder: &str) -> String {
+    format!(
+        "Claude Desktop is connected to “{connected}”, and that folder has another Claude account. Claude Desktop has one sign-in at a time, so one account would read both folders. Disconnect Claude Desktop in the settings of “{connected}” first, or connect Claude Code to “{folder}”."
+    )
+}
+
+/// Kill the id. From this moment its entry gets nothing, also when the record comes back.
 pub fn remove(id: &str) -> Result<(), String> {
     folders::edit(|store| {
         store.connections.retain(|c| c.id != id);
@@ -99,7 +202,7 @@ pub fn claude_dirs(store: &Store) -> Vec<Option<String>> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n == ".claude" || n.starts_with(".claude-")) && e.path().join(".claude.json").is_file())
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n == ".claude" || n.starts_with(".claude-")) && e.path().join(".claude.json").symlink_metadata().is_ok())
         .map(|e| e.path().display().to_string())
         .collect();
     dirs.extend(store.folders.iter().filter_map(|f| f.claude.as_ref()?.config_dir.clone()));
@@ -119,20 +222,36 @@ pub fn entries(settings: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     of(None, &settings["mcpServers"]).chain(projects.flat_map(|(project, at)| of(Some(project.as_str()), &at["mcpServers"]))).collect()
 }
 
-/// True when an entry with this connection's id is in a Claude Code config that is not its
-/// own: a copy of a config folder, or an import from Claude Desktop. Another account could
-/// then read the folder.
-pub fn entry_elsewhere(store: &Store, connection: &Connection) -> bool {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let own = (connection.program == Program::Code).then(|| real(&claude_json(connection.config_dir.as_deref())));
-    claude_dirs(store).iter().any(|dir| {
-        let file = claude_json(dir.as_deref());
-        if Some(real(&file)) == own {
-            return false;
+/// Why this connection is not safe because of another Claude config: the id is in one that is
+/// not its own. That is a copy of a config folder, an import from Claude Desktop, or one file
+/// that two accounts share by a link. Another account could then read the folder.
+///
+/// This looks for the id in the text and not for an entry of a known form. The id is 32 random
+/// characters, so it is nowhere by chance. A file that is there and cannot be read is a doubt.
+pub fn elsewhere(store: &Store, connection: &Connection) -> Option<&'static str> {
+    let own = match connection.program {
+        Program::Code => claude_json(connection.config_dir.as_deref()),
+        Program::Desktop => crate::connect::desktop_file(),
+    };
+    // Two spellings of one config folder have one sign-in. Two folders with one file have two.
+    let place = |file: &Path| file.parent().map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    let mut files: Vec<PathBuf> = claude_dirs(store).iter().map(|dir| claude_json(dir.as_deref())).collect();
+    files.push(crate::connect::desktop_file());
+    for file in files.iter().filter(|file| place(file) != place(&own)) {
+        match std::fs::read(file) {
+            Ok(bytes) if has_text(&bytes, &connection.id) => return Some("The entry is also in another Claude config."),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Some("Margin could not read another Claude config, to look for a copy of the entry."),
         }
-        let Some(settings) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return false };
-        entries(&settings).iter().any(|(_, _, entry)| entry["args"].as_array().is_some_and(|a| a.iter().any(|a| a.as_str() == Some(connection.id.as_str()))))
-    })
+    }
+    None
+}
+
+/// The zeros of UTF-16 do not hide a text.
+fn has_text(bytes: &[u8], text: &str) -> bool {
+    let plain: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+    plain.windows(text.len()).any(|w| w.eq_ignore_ascii_case(text.as_bytes()))
 }
 
 pub fn reads_dir() -> PathBuf {
@@ -156,6 +275,17 @@ pub fn last_read(id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_is_found_in_every_form_of_a_file() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let line = format!("margin --mcp --connection {id}");
+        let wide: Vec<u8> = line.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for bytes in [line.clone().into_bytes(), format!("\u{feff}{{\"args\":[\"sh -c '{line}'\"]}}").into_bytes(), wide, id.to_uppercase().into_bytes()] {
+            assert!(has_text(&bytes, id));
+        }
+        assert!(!has_text(&id.as_bytes()[1..], id) && !has_text(b"", id));
+    }
 
     #[test]
     fn an_id_is_new_each_time() {

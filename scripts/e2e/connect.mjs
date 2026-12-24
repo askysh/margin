@@ -149,6 +149,17 @@ try {
   await dark.locator("fieldset.connect").scrollIntoViewIfNeeded();
   await shoot(dark, "connect-4-connected-dark");
 
+  // Claude Desktop has one sign-in, so a folder with another account cannot join it.
+  await backend("set_folder_claude", { id: personal.id, account: { config_dir: null } });
+  const other = await openPage("light");
+  await settingsOf(other, "Personal");
+  const refused = other.locator("fieldset.connect");
+  await refused.getByRole("button", { name: "Connect Claude Desktop…" }).click();
+  await refused.getByText("one account would read both folders").waitFor();
+  check("a second account in Claude Desktop is refused, with the reason", (await refused.innerText()).includes("Disconnect Claude Desktop in the settings of “Work” first") && (await refused.locator(".connect-plan").count()) === 0 && Object.keys(desktopEntries()).length === 1);
+  await refused.scrollIntoViewIfNeeded();
+  await shoot(other, "connect-6-two-accounts-light");
+
   // Disconnect both.
   for (const name of ["Claude Code", "Claude Desktop"]) {
     await connect.locator(".connect-link").filter({ hasText: name }).getByRole("button", { name: "Disconnect" }).click();

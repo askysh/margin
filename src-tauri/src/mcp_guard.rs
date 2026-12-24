@@ -120,18 +120,41 @@ pub fn open(connection_id: &str) -> Result<Shelf, &'static str> {
 /// not documented, so it only closes, when it names another person. The record and the
 /// account of the folder stay the wall.
 pub fn doubt(store: &folders::Store, connection: &Connection) -> Option<&'static str> {
-    if connections::entry_elsewhere(store, connection) {
-        return Some("The entry is also in another Claude config.");
+    if let Some(doubt) = connections::elsewhere(store, connection) {
+        return Some(doubt);
+    }
+    if connections::other_desktop(store, connection).is_some() {
+        return Some("Claude Desktop is also connected to a folder that has another Claude account.");
     }
     if connection.program != Program::Code {
         return None;
     }
-    let file = connections::claude_json(connection.config_dir.as_deref());
-    let json = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())?;
+    let json = match sign_in_file(&connections::claude_json(connection.config_dir.as_deref())) {
+        Ok(json) => json?,
+        Err(()) => return Some("Margin could not read who is signed in to Claude Code."),
+    };
     let account = &json["oauthAccount"];
     let email = account["emailAddress"].as_str().is_some_and(|e| !e.eq_ignore_ascii_case(&connection.email));
     let org = matches!((account["organizationUuid"].as_str(), &connection.org_id), (Some(now), Some(then)) if now != then);
     (email || org).then_some("Claude Code is signed in to another account there.")
+}
+
+/// The settings of Claude Code. `None` when there is no file. Claude Code can write the file at
+/// this moment, so a file that is not whole gets two more looks.
+fn sign_in_file(file: &Path) -> Result<Option<serde_json::Value>, ()> {
+    for wait in [40, 80, 0] {
+        match std::fs::read(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => {}
+            Ok(bytes) => {
+                if let Ok(json) = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)) {
+                    return Ok(Some(json));
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+    }
+    Err(())
 }
 
 /// Claude Code can hand its config folder to the programs it starts. When it does, it must
@@ -187,12 +210,12 @@ impl Shelf {
         let mut bytes = Vec::new();
         self.file(Path::new(path))?.read_to_end(&mut bytes).ok()?;
         let text = String::from_utf8(bytes).ok()?;
-        for_agents(&text).then_some(text)
+        (!library::is_restricted(&text)).then_some(text)
     }
 
     fn listed(&self, path: &Path) -> Option<Listed> {
         let head = head(&mut self.file(path)?)?;
-        if !for_agents(&head) {
+        if library::is_restricted(&head) {
             return None;
         }
         let summary = library::summarize_text(path, &head)?;
@@ -221,13 +244,6 @@ impl Shelf {
     pub fn meeting(&self, id: &str, cache: &mut Cache) -> Option<Listed> {
         self.meetings(cache).into_iter().find(|m| m.id == id)
     }
-}
-
-/// Core's rule for agent programs: a restricted meeting is left out. A value that nobody
-/// knows is restricted too.
-fn for_agents(content: &str) -> bool {
-    let (fm, _) = library::frontmatter(content);
-    fm.get("sensitivity").is_none_or(|v| v.as_str() == Some("normal"))
 }
 
 /// The start of the file: the frontmatter and the first lines of the body.

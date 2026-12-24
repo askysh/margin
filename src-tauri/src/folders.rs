@@ -84,7 +84,10 @@ pub fn marker_path() -> PathBuf {
 }
 
 pub fn load() -> Store {
-    load_from(&store_path(), &marker_path())
+    let mut store = load_from(&store_path(), &marker_path());
+    // An old copy of the file can come back with a connection that ended since.
+    store.connections.retain(|c| !crate::connections::is_dead(c));
+    store
 }
 
 fn load_from(path: &Path, marker: &Path) -> Store {
@@ -146,7 +149,12 @@ fn editing() -> (MutexGuard<'static, ()>, Option<crate::locks::Held>) {
 pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
     let _one = editing();
     let mut store = load();
+    let before: Vec<String> = store.connections.iter().map(|c| c.id.clone()).collect();
     let out = change(&mut store)?;
+    // First the list of dead ids, so that no crash in between leaves an id that can return.
+    for id in before.iter().filter(|id| !store.connections.iter().any(|c| c.id == **id)) {
+        crate::connections::bury(id)?;
+    }
     save(&store)?;
     Ok(out)
 }
@@ -158,6 +166,10 @@ pub fn reset(keep_meetings: bool) {
     let _one = editing();
     let store = load();
     let _ = std::fs::remove_dir_all(crate::connections::reads_dir());
+    // Also the ids that this file does not name: it can be lost, and come back later.
+    if let Err(error) = crate::connections::bury_all() {
+        tracing::error!(%error, "a connection from before the Reset can work again with an old folders.json");
+    }
     if !keep_meetings || !store.started {
         let _ = std::fs::remove_file(store_path());
         let _ = std::fs::remove_file(marker_path());

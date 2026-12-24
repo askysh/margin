@@ -533,10 +533,13 @@ fn another_sign_in_in_the_config_folder_closes_the_connection() {
     assert!(!s.serve_with(WORK_ID, &[("CLAUDE_CONFIG_DIR", &mine)]).tool("list_meetings", json!({})).0);
     assert!(s.serve_with(WORK_ID, &[("CLAUDE_CONFIG_DIR", &other)]).tool("list_meetings", json!({})).0);
     // No word about an account: nothing to compare with.
-    for text in ["{}", "not json", r#"{"oauthAccount": null}"#] {
+    for text in ["{}", r#"{"oauthAccount": null}"#] {
         std::fs::write(&file, text).unwrap();
         work.list();
     }
+    // A file that is there and cannot be read is a doubt, not a pass.
+    std::fs::write(&file, "not json").unwrap();
+    work.refused();
 }
 
 #[test]

@@ -352,12 +352,14 @@ fn the_old_minutes_entry_is_named_and_goes_only_when_asked() {
     let home = s.base.join("home");
     let project = s.base.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    // Claude Code writes a path with no `\\?\`, which Rust puts before it on Windows.
+    let project = project.canonicalize().unwrap().display().to_string().trim_start_matches(r"\\?\").to_string();
     // As `claude mcp add` would have left them.
-    std::fs::write(home.join(".claude-work/servers"), format!("user\tminutes\tnpx\t-y\tminutes-mcp\nuser\tother\tx\nlocal:{}\tnotes\tnpx\tminutes-mcp\n", project.canonicalize().unwrap().display())).unwrap();
+    std::fs::write(home.join(".claude-work/servers"), format!("user\tminutes\tnpx\t-y\tminutes-mcp\nuser\tother\tx\nlocal:{}\tnotes\tnpx\tminutes-mcp\n", project)).unwrap();
     std::fs::write(
         home.join(".claude-work/.claude.json"),
         json!({ "mcpServers": { "minutes": { "command": "npx", "args": ["-y", "minutes-mcp"] }, "other": { "command": "x", "args": [] } },
-                "projects": { project.canonicalize().unwrap().to_str().unwrap(): { "mcpServers": { "notes": { "command": "npx", "args": ["minutes-mcp"] } } } } })
+                "projects": { project.as_str(): { "mcpServers": { "notes": { "command": "npx", "args": ["minutes-mcp"] } } } } })
         .to_string(),
     )
     .unwrap();
@@ -382,4 +384,90 @@ fn the_old_minutes_entry_is_named_and_goes_only_when_asked() {
     let kept = s.entries(&file);
     assert_eq!(kept["other"], json!({ "command": "x" }));
     assert!(kept["margin-work"].is_object() && kept["minutes"].is_null(), "{kept}");
+}
+
+/// Claude Desktop has one sign-in at a time.
+#[test]
+fn claude_desktop_takes_a_second_folder_only_with_the_same_account() {
+    let s = Sandbox::new("one-sign-in");
+    s.connect(&s.work, "desktop");
+    let before = std::fs::read(s.desktop_file()).unwrap();
+    for cmd in ["connect_plan", "connect_claude"] {
+        let error = s.try_call(cmd, json!({ "id": s.personal, "program": "desktop" })).unwrap_err();
+        assert!(error.contains("connected to “Work”") && error.contains("one sign-in") && error.contains("Disconnect"), "{error}");
+    }
+    assert_eq!(std::fs::read(s.desktop_file()).unwrap(), before, "nothing was written");
+    assert_eq!(s.connections().len(), 1);
+    // Claude Code has a sign-in for each config folder, so it can have both.
+    s.connect(&s.personal, "code");
+    let notes = s.folder("Notes", ".claude-work");
+    s.connect(&notes, "desktop");
+    let entries = s.entries(&s.desktop_file());
+    assert!(!s.start(&entries["margin-work"]).0 && !s.start(&entries["margin-notes"]).0, "one account for both");
+
+    // A file from an earlier build, or a hand edit, can still have two accounts. Neither works.
+    let store = s.base.join("margin/folders.json");
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    let personal = file["folders"][1].clone();
+    for c in file["connections"].as_array_mut().unwrap().iter_mut().filter(|c| c["entry"] == "margin-notes") {
+        c["folder"] = personal["id"].clone();
+        for key in ["config_dir", "email", "org_id"] {
+            c[key] = personal["claude"][key].clone();
+        }
+    }
+    std::fs::write(&store, file.to_string()).unwrap();
+    assert!(s.start(&entries["margin-work"]).0 && s.start(&entries["margin-notes"]).0);
+    assert!(s.link(&s.work, "desktop")["problem"].as_str().unwrap().contains("another Claude account"));
+}
+
+/// An id that ended stays dead, whatever `folders.json` comes back.
+#[test]
+fn a_reset_ends_every_id_for_good() {
+    let s = Sandbox::new("dead");
+    let store = s.base.join("margin/folders.json");
+    s.connect(&s.work, "code");
+    let entry = s.work_entries()["margin-work"].clone();
+    let old = std::fs::read(&store).unwrap();
+    assert!(!s.start(&entry).0);
+    // Margin cannot see the id in this Reset: the file is lost.
+    std::fs::remove_file(&store).unwrap();
+    s.call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } }));
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(s.base.join("meetings").display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    std::fs::write(&store, &old).unwrap();
+    assert!(s.start(&entry).0, "the old id reads again after a Reset");
+    // A new click gives a new id that works, and a second Reset ends that one too.
+    s.call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } }));
+    s.call("save_settings", json!({ "settings": settings }));
+    std::fs::write(&store, &old).unwrap();
+    s.connect(&s.work, "code");
+    let names = s.work_entries();
+    let entry = names.as_object().unwrap().values().find(|e| *e != &entry).unwrap().clone();
+    assert!(!s.start(&entry).0);
+}
+
+/// Margin looks who is signed in to Claude Code. When it cannot, that is a doubt.
+#[test]
+fn a_sign_in_file_that_cannot_be_read_closes_the_connection() {
+    let s = Sandbox::new("unread");
+    s.connect(&s.work, "code");
+    let file = s.base.join("home/.claude-work/.claude.json");
+    let entry = s.work_entries()["margin-work"].clone();
+    let good = std::fs::read_to_string(&file).unwrap();
+    assert!(!s.start(&entry).0);
+    for broken in ["", "{ \"oauthAccount\": ", "not json"] {
+        std::fs::write(&file, broken).unwrap();
+        assert!(s.start(&entry).0, "{broken:?}");
+        assert!(s.link(&s.work, "code")["problem"].as_str().unwrap().contains("could not read who is signed in"));
+    }
+    // A mark at the start of the file hides nothing.
+    let other = json!({ "oauthAccount": { "emailAddress": "daniel@example.com" } });
+    std::fs::write(&file, format!("\u{feff}{other}")).unwrap();
+    assert!(s.start(&entry).0);
+    std::fs::write(&file, format!("\u{feff}{good}")).unwrap();
+    assert!(!s.start(&entry).0, "a readable file with nobody else in it");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(s.start(&entry).0, "it is there and cannot be read");
 }
