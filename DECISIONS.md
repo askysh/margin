@@ -2429,3 +2429,78 @@ decision says what differs from the pull request.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
+
+## Home, search and the Trash (0.0.13)
+
+### D116. Dates in the search box, and search in the chosen folder
+- New fact: the owner remembers when a meeting was, more often than its words. "pricing last
+  week" found nothing.
+- **Where the words are read.** Options: in the window, or in the backend. Pick: the backend
+  (`datewords.rs`), because it has the dates of the meetings and it is one place to test.
+- **Words.** "today", "yesterday", a weekday, "last" and a weekday, "this week", "last week",
+  "this month", "last month", "dec 15", "15 dec", a month name, a month with a year, "15/12"
+  and "2025-12-15". Numbers are day first.
+- A date is today or in the past, so "dec 30" before 30 December is in the year before.
+- A weekday is the newest one, today included. "last monday" is before today.
+- A short month name alone ("dec", "mar") is not a date. It is too often something else.
+- **What a date does.** The meetings of those days match the other words. A line above the
+  results says which days, as the typo correction does (D93).
+- **Nothing gets lost.** A meeting with the date words in its title is found too. "may" and
+  "march" alone are also words, so a meeting that has the word is found too. When no meeting
+  of those days matches, Margin searches the words as typed and says that the days had none.
+- The other option was to search the words first and read a date only when they find
+  nothing. Transcripts say "yesterday" and "last week" often, so the date would almost never
+  work.
+- The MCP server (D113) reads no dates. Claude can give it words only, as before.
+- **Folder.** A search looks in the folder that the list shows, and one click searches
+  everywhere. Before, it always looked everywhere. Hidden is searched only when Hidden is
+  chosen.
+
+### D117. A search result opens at its line
+- New fact: a result showed the line, and a click opened the top of the meeting.
+- The search gives the section and the line with each hit, and in the transcript the number
+  of the line. The window scrolls there and marks it for about 2 seconds.
+- In your notes, the notepad is one text box. Options: (a) select the line, (b) a band
+  behind it. Pick: (b). A selection moves the caret, and the next key would replace the line.
+- A hit in the title or the people only has no line. The meeting opens at the top, as before.
+- Not done: the line stays where it was when the summary or the notes change in the meantime.
+
+### D118. A meeting in the Trash leaves no name in Margin's folder
+- New fact: a review found that core never deletes its job records, and a record keeps the
+  title and the people of the calendar event.
+- **Records.** Options: (a) delete the record, (b) take the parts that name the meeting out of
+  it. Pick: (b). The record still says when the job ran, so a meeting that you put back has
+  its times and its facts again. The parts are the title, the calendar event, the notes, the
+  other text that went to core, the error and the two paths.
+- In place of the path of the meeting file, the record has a mark that is made from the path
+  and does not show it. A file that comes back at the same place finds its record. A file
+  that comes back at another place opens with no times.
+- A record of a failed job stays as it is. *Try again* needs it. So does its draft.
+- A meeting that another program renamed is matched to its record by the second at which
+  its recording started.
+- **The rest.** Drafts, rolling pieces and the live transcript of that recording go. Ask
+  removes each answer that used the meeting or named it, and each question that named it,
+  and starts a new Claude session for that conversation. The other option was to delete whole
+  conversations.
+- The logs and core's event log get `-` in place of the names. The length of the file stays,
+  so a log that Margin writes at that moment is not harmed.
+- Core keeps speaker corrections in `overlays.db`, with the path and the names. It has no
+  function to remove them. Margin removes the rows with `rusqlite`, which core already
+  brings. `Cargo.lock` gets no new package.
+- Notes that wait in a draft go into the file first, so they are in the Trash with it.
+- **What stays.** The record of a failed job. The audio of a recording with no speech, which
+  core keeps with the job. Voice samples, which are saved under a person's name and not under
+  a meeting. Claude's own history of an Ask session, outside Margin. Meetings that an older
+  Margin put in the Trash, and files that you delete outside Margin.
+
+### D119. The start page shows today
+- New fact: the owner reads the same explanation each day.
+- With no meeting yet, the page is as it was. After that it has the day, the two ways to
+  record, the next events of your calendar, and the meetings of today. A day with none shows
+  one line and the last 4 meetings. A hidden meeting never shows here.
+- **Events.** Margin asks core with the function that the offers use (D67), for the rest of
+  the day. It asks only when "Start notes from my calendar" is on, and it needs no other
+  permission. It shows the events that look like a meeting, with the same rule as the offers.
+- *Record call* is beside the next one only. It does what *Start notes* of the offer does: it
+  records under the title of the event and opens an `https://` call link.
+- Windows has no calendar in core (D61), so the page has no events there.

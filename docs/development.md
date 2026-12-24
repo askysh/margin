@@ -159,6 +159,8 @@ records what Margin gave it, and it reads all that Claude could read with those 
   way through the wall. Do not weaken one to make it pass.
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
+- `node scripts/e2e/home.mjs [--shots <dir>]` does the same for the start page, the search and
+  the Trash (D116 to D119). It moves one made-up meeting of its sandbox to the Trash.
 
 Three passes check the MCP server and *Connect Claude* (D113). They use a second stand-in,
 `src-tauri/tests/fake/claude_mcp.rs`, and made-up Claude settings in a sandbox.

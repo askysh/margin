@@ -9,6 +9,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
+- The start page shows what you need today: the meetings of today with their state, and,
+  when *Start notes from my calendar* is on, your next events with *Record call* beside the
+  next one (D119).
+- Search understands days: "yesterday", "monday", "last week", "dec 15", "15/12" or
+  "december", alone or with words, such as "pricing last week". A line above the results
+  says which days it used (D116).
+- A click on a search result opens the meeting at the line that matched, and marks it for a
+  moment (D117).
 - Folders. Put meetings in folders with a name and a colour: drag them, right-click them,
   or click the folder on the meeting. Pick several with Shift or ⌘ (Ctrl on Windows). Each
   folder is a real folder on disk, so Obsidian shows it too. Every move has *Undo* (D107).
@@ -51,6 +59,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - With folders, Margin needs Claude Code 2.1.248 or later (D107).
 - With folders, Ask is about a meeting or a folder, not about all meetings.
 - Search says which folder a meeting is in.
+- A search looks in the folder that the list shows. One click searches everywhere. A hidden
+  meeting is found only when *Hidden* is chosen (D116).
 - A new logo, simpler than the old one. The green line is the margin. The stroke is a sound
   that becomes an M. It is in the app icon, the menu bar, the Windows tray, setup, Home,
   the sidebar, the recording chip and Settings → About (D103).
@@ -87,6 +97,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A meeting that you move to the Trash no longer leaves its title, its people or its text in
+  Margin's own folder: not in core's job records, drafts, Ask, the logs or the speaker
+  corrections. A recording that failed to process keeps its record, so that you can try it
+  again (D118).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after
   *Stop* again. Margin threw away the text that it made during the meeting when the calendar
   listed the people in another order, and transcribed the whole call a second time. In 14 of

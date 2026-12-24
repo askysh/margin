@@ -140,7 +140,10 @@ share a recording with anyone.
 - **See your data.** Every meeting is a plain file in your meetings folder. You can open,
   copy and move it with any tool.
 - **Delete a meeting.** Delete it in Margin. Margin asks first, then moves the files to
-  the Trash (the Recycle Bin on Windows).
+  the Trash (the Recycle Bin on Windows). It also takes the title, the people and the text
+  of that meeting out of its own folder. Some things stay: the record of a recording that
+  failed to process, the audio of a recording with no speech, saved voices, and the history
+  that Claude Code keeps of an Ask session.
 - **Delete old audio.** *Keep audio* in Settings deletes the audio of a meeting after 7
   days or 30 days. The transcript and your notes stay.
 - **Delete everything.** *Reset Margin…* in Settings clears Margin's settings. You choose
