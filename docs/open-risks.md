@@ -112,6 +112,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+| D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
+| D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
 
 ## The logo
 

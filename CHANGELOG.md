@@ -15,6 +15,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   in the room. The recording has all the sound that the PC plays. Margin warns when it hears
   nothing from the other side while you speak, and when the PC plays no sound at all for two
   minutes (D104).
+- Margin Notes for Windows has *Open Margin when you sign in* (Settings → General). It
+  starts in the notification area, with no window. It is off until you turn it on. When you
+  turn it off in Task Manager or in Windows Settings, the switch says where to turn it on
+  again (D119).
 - *Show file labels*, above the transcript, shows the labels that Margin joined into one
   person, and lets you name one label alone (D106).
 - While Margin records, a small red dot shows in the menu bar, before the elapsed time. The

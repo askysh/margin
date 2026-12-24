@@ -56,6 +56,10 @@ pub struct AppSettings {
     pub summary_instructions: Option<String>,
     #[serde(default)]
     pub open_at_login: Option<bool>,
+    /// Set when Windows has open at login turned off and only Windows can turn it on:
+    /// "user" or "policy". Margin fills it, and a save ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_at_login_blocked: Option<String>,
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
@@ -197,6 +201,7 @@ pub fn settings(cfg: &Config) -> AppSettings {
         vocabulary: None,
         summary_instructions: None,
         open_at_login: None,
+        open_at_login_blocked: None,
         rolling_transcription: None,
         calendar: Some(cfg.calendar.enabled),
     }

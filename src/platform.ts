@@ -30,10 +30,16 @@ export const hasCallSuggestions = !isWindows;
 /** Core keeps recording through a long silence while a call app is open. It finds no call
  * app on Windows, so there the silence limit counts in a call too. */
 export const keepsSilentCalls = !isWindows;
-/** The recording chip, Open at login and Apple Speech are macOS only for now. */
+/** The recording chip and Apple Speech are macOS only for now. */
 export const hasRecordingChip = !isWindows;
-export const hasOpenAtLogin = !isWindows;
 export const hasAppleSpeech = !isWindows;
+/** Windows says "sign in" where macOS says "log in". */
+export const LOGIN_TITLE = isWindows ? "Open Margin when you sign in" : "Open Margin when you log in";
+/** Why the switch is off and cannot be turned on in Margin: Windows turned it off. */
+export const LOGIN_BLOCKED = {
+  user: "Windows has this turned off. Turn it on in Windows Settings, Apps, Startup.",
+  policy: "Your organization turned this off in Windows.",
+};
 /** On Windows only the copy from the installer updates itself, and the Store updates the
  * Store package. The backend decides at run time (`UpdateStatus.supported`), and Settings
  * shows Updates only when it says yes. The macOS app always shows the section. */

@@ -11,6 +11,7 @@
 //!   margin --dev list              list meetings as JSON
 //!   margin --dev rename <md> <label> <name> [--no-voice]
 //!   margin --dev permissions       print permission state
+//!   margin --dev login [on|off]    open at login: change it, and print what the switch shows
 //!   margin --dev ask [--meeting <md>] <question> [<follow-up> ...]   chat with Claude
 
 use crate::{corecfg, library, models, permissions, speakers};
@@ -192,6 +193,17 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             };
             let p = minutes_core::capture::preflight_recording(minutes_core::pid::CaptureMode::Meeting, Some(intent), false, &cfg)?;
             println!("{}", serde_json::to_string_pretty(&p).unwrap());
+            Ok(())
+        }
+        Some("login") => {
+            // With MARGIN_HOME set, Windows gets a `Run` value of its own (win.rs).
+            match args.get(1).map(String::as_str) {
+                Some("on") => crate::extras::set_open_at_login(true)?,
+                Some("off") => crate::extras::set_open_at_login(false)?,
+                None => {}
+                Some(other) => return Err(format!("usage: login [on|off], not {other}")),
+            }
+            println!("{}", serde_json::to_string_pretty(&crate::extras::login_state()).unwrap());
             Ok(())
         }
         Some("ask") => ask(&args[1..]),

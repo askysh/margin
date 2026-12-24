@@ -7,7 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasCallSuggestions, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, keepsSilentCalls, keys, SHOW_IN_FILES, TRAY } from "../platform";
+import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasCallSuggestions, hasGpuSwitch, hasRecordingChip, keepsSilentCalls, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -52,16 +52,15 @@ export function GeneralSection({ s, save, options }: SettingsView) {
           onChange={(on) => save({ hide_from_screen_share: on })}
         />
       </Card>
-      {hasOpenAtLogin && (
-        <Card title="Startup">
-          <ToggleRow
-            title="Open Margin when you log in"
-            help={`Margin waits in the ${TRAY}, ready for your first meeting.`}
-            checked={s.open_at_login ?? false}
-            onChange={(on) => save({ open_at_login: on })}
-          />
-        </Card>
-      )}
+      <Card title="Startup">
+        <ToggleRow
+          title={LOGIN_TITLE}
+          help={s.open_at_login_blocked ? LOGIN_BLOCKED[s.open_at_login_blocked] : `Margin waits in the ${TRAY}, ready for your first meeting.`}
+          checked={s.open_at_login ?? false}
+          disabled={!!s.open_at_login_blocked}
+          onChange={(on) => save({ open_at_login: on })}
+        />
+      </Card>
     </>
   );
 }

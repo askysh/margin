@@ -78,6 +78,11 @@ pub mod ops {
         Ok(current_settings())
     }
 
+    /// The Startup switch again, after the person looked at Windows Settings.
+    pub fn login_state() -> Res<extras::LoginState> {
+        Ok(extras::login_state())
+    }
+
     pub fn current_settings() -> corecfg::AppSettings {
         extras::fill(corecfg::settings(&corecfg::load()))
     }
@@ -612,6 +617,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         // The bridge has no calendar, and it never opens a link in a browser.
         "start_calendar_notes" => Err("Calendar offers work only in the app.".into()),
         "recorder_view" => out(ops::recorder_view()),
+        "login_state" => out(ops::login_state()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
         "chip_open_notes" => out(ops::chip_open_notes()),
@@ -701,6 +707,7 @@ pub mod tauri_cmds {
     cmd!(start_calendar_notes(offer: crate::events::CalendarOffer) -> RecorderView);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
+    cmd!(login_state() -> extras::LoginState);
     cmd!(shrink_to_chip() -> ());
     cmd!(toggle_notepad() -> ());
     cmd!(chip_open_notes() -> ());

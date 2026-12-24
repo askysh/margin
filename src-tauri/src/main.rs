@@ -184,6 +184,7 @@ fn main() {
             commands::tauri_cmds::boot,
             commands::tauri_cmds::save_settings,
             commands::tauri_cmds::settings_options,
+            commands::tauri_cmds::login_state,
             commands::tauri_cmds::save_app_prefs,
             commands::tauri_cmds::folder_choices,
             commands::tauri_cmds::folder_sync_service,

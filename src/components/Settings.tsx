@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type AppPrefs, type Backends, type Boot, type Permissions, type Settings, type SettingsOptions, type Voice } from "../api";
 import { withoutPatch } from "../util";
+import { isWindows } from "../platform";
 import type { SectionId } from "./SettingsNav";
 import { ResetDialog } from "./ResetDialog";
 import { GeneralSection, RecordingSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
@@ -91,6 +92,20 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
     // Permissions change in System Settings, so look again whenever the window comes back.
     window.addEventListener("focus", refreshPerms);
     return () => window.removeEventListener("focus", refreshPerms);
+  }, []);
+  // Task Manager and Windows Settings can turn open at login off and on again.
+  useEffect(() => {
+    if (!isWindows) return;
+    const refresh = () => api.loginState().then(({ on, blocked }) => {
+      // A save that runs brings its own answer.
+      if (pendingSaves.current) return;
+      const login = { open_at_login: on, open_at_login_blocked: blocked ?? undefined };
+      confirmed.current = { ...confirmed.current, ...login };
+      latest.current = { ...latest.current, ...login };
+      setS(latest.current);
+    }).catch(() => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
 
   // Each change applies on top of the latest settings, and saves go one at a time, so a

@@ -2344,3 +2344,29 @@ decision says what differs from the pull request.
   a piece runs, an idle thread, a dropped session, and a process that dies with the lock.
   The end-to-end pass: 100 of 100, and the meeting with rolling pieces had the same 183
   words as a normal run of the same call.
+
+## Windows gets what the Mac has (0.0.13)
+
+### D119. Open at login, the call suggestion and the recording chip are on Windows too
+- New fact against D62: the owner's rule is that each feature exists on both systems.
+- **Open at login, two builds.** The installer and the Store package need different ways to
+  start at sign-in.
+  - The installer: options were a shortcut in the Startup folder, a scheduled task, or a
+    value of the `Run` key of the user. Pick: **the `Run` key**. It needs no administrator,
+    Task Manager lists it, and the uninstaller of the installer already deletes a value
+    with the name of the product. The path is in quotes.
+  - The Store package: a `Run` value in a package stays in the package. Pick: **the startup
+    task** of the manifest (`windows.startupTask`, with the parameter `--at-login`) and the
+    `StartupTask` API. It is off until the person turns it on. The identity of the package
+    does not change.
+- **The person's own switch wins.** Windows lets the person turn a startup entry off in Task
+  Manager and in Settings. A program cannot turn it on again. Margin shows the switch off
+  there and says where to turn it on. For a `Run` value, Windows keeps that answer under
+  `StartupApproved`, which Microsoft does not document. The package API says it in its
+  state.
+- The main window of the Windows build is now made hidden, and Margin shows it unless
+  Windows started it at sign-in. Before, it would show for a moment at each sign-in.
+- Checked on 2026-12-25. With a test package of another identity, made from the manifest,
+  the switch was off, then on, then off. With the state that Task Manager writes, Margin
+  showed it off and could not turn it on. A start with `--at-login` showed no window. Not
+  tried: a real sign-in, for both builds.

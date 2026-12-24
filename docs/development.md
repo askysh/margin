@@ -192,7 +192,7 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 ## Windows
 
 The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
-transcribes it and writes the meeting file. It has no recording chip, no Open at login, no
+transcribes it and writes the meeting file. It has no recording chip, no
 Apple Speech, no notes from the calendar and no call suggestions. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
@@ -330,6 +330,26 @@ microphone with it. The two stems are beside the meeting, as on macOS. What diff
   `capturewatch.rs` say how the live view handles that.
 - A muted PC gives plain silence and no error. So does a call that plays on an output that
   Windows uses for nothing. Margin warns after a minute in which you speak.
+
+### Open Margin when you sign in
+
+The switch in Settings → General has two forms (D119, `win.rs`):
+
+- The installer and a bare `margin.exe` write a value of the `Run` key of the current user,
+  `"<path>\margin.exe" --at-login`, with the name `Margin Notes`. The uninstaller removes
+  the value with the name of the product. An update keeps it. With `MARGIN_HOME` set, the
+  name is `Margin Notes (test)`, so a test cannot change the entry of your own Margin.
+- The Store package has a startup task in its manifest. It is off until the person turns it
+  on. Margin asks Windows with the `StartupTask` API.
+
+With `--at-login`, Margin starts in the notification area and shows no window. When the
+person turns the entry off in Task Manager or in Windows Settings, the switch is off and
+says where to turn it on. Margin cannot turn it on again. To see what Margin reads:
+
+```bash
+margin --dev login          # {"on":false,"blocked":null}
+margin --dev login on
+```
 
 ### Where the files are
 

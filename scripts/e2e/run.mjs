@@ -41,8 +41,10 @@
 // - The page is the Windows one: its names, its keys and its features. `ON` holds the
 //   differences that the checks look for.
 // - `macOnly` leaves out the checks of what the Windows app does not have: the calendar,
-//   the recording chip, Open at login, call suggestions, Apple Speech and, in a build
-//   folder, Updates. The pass prints them as skipped.
+//   the recording chip, call suggestions, Apple Speech and, in a build folder, Updates.
+//   The pass prints them as skipped.
+// - Open at login writes a value of the real Run key, with the test name
+//   "Margin Notes (test)" (MARGIN_HOME is set). The pass deletes it at the end.
 // - It needs Python 3 on the PATH, and rustc for the stand-in `claude` (fake-claude.rs).
 import { webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
@@ -134,6 +136,23 @@ if (realMinutes) {
   // Ctrl-C and a kill from a script end the process without the exit event.
   for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(130));
 }
+// Windows: Open at login is in the registry, which does not follow the sandbox. With
+// MARGIN_HOME set, Margin uses a value of its own.
+const RUN = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+const RUN_VALUE = "Margin Notes (test)";
+const reg = (...args) => {
+  try {
+    return execFileSync("reg.exe", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+};
+const forgetLoginValue = () => [RUN, APPROVED].forEach((key) => reg("delete", key, "/v", RUN_VALUE, "/f"));
+if (windows) {
+  forgetLoginValue();
+  process.on("exit", forgetLoginValue);
+}
 // Ports can be moved so several runs (one per checkout) don't collide.
 const port = { bridge: process.env.E2E_BRIDGE_PORT || "4545", ui: process.env.E2E_UI_PORT || "4174", ollama: process.env.E2E_OLLAMA_PORT || "11435" };
 
@@ -182,8 +201,8 @@ const macOnly = windows
   : check;
 // The names and keys that src/platform.ts gives the page.
 const ON = windows
-  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/ }
-  : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/ };
+  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/, login: /Open Margin when you sign in/ }
+  : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/, login: /Open Margin when you log in/ };
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -1130,7 +1149,7 @@ await check("settings: new choices start at calm defaults", async () => {
   const value = (label) => page.getByLabel(label, { exact: true }).inputValue();
   await openSettings("General");
   assert((await value("Keep audio")) === "0", "audio is not kept forever");
-  if (!windows) assert(!(await toggle(/Open Margin when you log in/).isChecked()), "open at login on");
+  assert(!(await toggle(ON.login).isChecked()), "open at login on");
   await goSection("Recording");
   assert((await value("Microphone")) === "", "microphone is not the system default");
   assert((await value("Stop after silence")) === "30", "silence limit is not 30 minutes");
@@ -1188,20 +1207,41 @@ await check("settings: names to spell right go to core's vocabulary", async () =
   assert(voc.match(/Priya Raman/gi).length === 1, "duplicate term kept");
   assert(voc.includes('source = "manual"'), "terms not marked as yours");
 });
-await macOnly("settings: open at login adds and removes a login item", async () => {
+const loginItemThere = () => (windows ? reg("query", RUN, "/v", RUN_VALUE) !== "" : fs.existsSync(loginPlist));
+await check("settings: open at login adds and removes a login item", async () => {
   await goSection("General");
-  const sw = toggle(/Open Margin when you log in/);
+  const sw = toggle(ON.login);
   await sw.check();
   await settled();
-  assert(fs.existsSync(loginPlist), "no LaunchAgent written");
-  execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
-  assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  assert(loginItemThere(), "no login item written");
+  if (windows) {
+    const value = reg("query", RUN, "/v", RUN_VALUE);
+    assert(value.toLowerCase().includes(`"${bin.toLowerCase()}" --at-login`), `the Run value is ${value.trim()}`);
+  } else {
+    execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
+    assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  }
   await sw.uncheck();
   await settled();
-  assert(!fs.existsSync(loginPlist), "LaunchAgent not removed");
+  assert(!loginItemThere(), "login item not removed");
   await sw.check(); // left on: Reset must turn it off
   await settled();
 });
+if (windows) {
+  await check("settings: open at login shows that Windows has it turned off", async () => {
+    // What Task Manager writes when the person turns the entry off.
+    reg("add", APPROVED, "/v", RUN_VALUE, "/t", "REG_BINARY", "/d", "030000000000000000000000", "/f");
+    const sw = toggle(ON.login);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ timeout: 5000 });
+    assert(!(await sw.isChecked()), "the switch is on");
+    assert(await sw.isDisabled(), "the switch is not disabled");
+    reg("delete", APPROVED, "/v", RUN_VALUE, "/f");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ state: "detached", timeout: 5000 });
+    assert(await sw.isChecked(), "the switch did not come back");
+  });
+}
 await check("settings: hiding from screen sharing is off, and the switch reaches the windows", async () => {
   // The bridge has no windows. It queues the request that the app sends to its windows.
   const asked = async () => (await bridgeEvents()).filter((e) => e.event === "__screen-share-refresh").map((e) => e.payload);
@@ -1844,7 +1884,7 @@ await check("reset keeps meetings and models, then runs setup again", async () =
   assert(!fs.existsSync(path.join(marginHome, "config.toml")), "config not removed");
   assert(!fs.existsSync(path.join(marginHome, "prefs.json")), "prefs not removed");
   assert(fs.existsSync(path.join(marginHome, "state/models")), "models removed");
-  assert(!fs.existsSync(loginPlist), "open at login not turned off");
+  assert(!loginItemThere(), "open at login not turned off");
   assert(meetingFiles().length === before, `meetings changed: ${before} -> ${meetingFiles().length}`);
 });
 await check("reset also clears Ask history", async () => {

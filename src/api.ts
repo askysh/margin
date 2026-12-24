@@ -25,6 +25,8 @@ export interface Settings {
   vocabulary?: string[];
   summary_instructions?: string;
   open_at_login?: boolean;
+  /** Windows turned it off, and only Windows can turn it on. */
+  open_at_login_blocked?: "user" | "policy";
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
   /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
@@ -376,6 +378,7 @@ export const api = {
   boot: () => invoke<Boot>("boot"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   settingsOptions: () => invoke<SettingsOptions>("settings_options"),
+  loginState: () => invoke<{ on: boolean; blocked: "user" | "policy" | null }>("login_state"),
   saveAppPrefs: (prefs: AppPrefs) => invoke<AppPrefs>("save_app_prefs", { prefs }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkUpdates: () => invoke<UpdateStatus>("check_updates"),
