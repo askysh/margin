@@ -1970,15 +1970,14 @@ decision says what differs from the pull request.
 
   | Works | Does not work |
   |---|---|
-  | m4a with AAC-LC (header at the end, at the start, and in parts), mp3, raw AAC, WAV | Opus (`.opus`, `.ogg`: the voice notes of messaging apps), Apple Lossless in m4a |
+  | m4a with AAC-LC (header at the end, at the start, and in parts), mp3, raw AAC, WAV | Opus (`.opus`, `.ogg`, `.oga`: the voice notes of messaging apps), Apple Lossless in m4a |
 
   The decoder is Rust code (Symphonia) in core, and it is the same on macOS. That is from the
   source and not measured on a Mac. The ADPCM and mu-law kinds of WAV do not work, also with
   ffmpeg, because core reads every WAV itself.
 - `audiofile.rs` reads the header before the copy. A file that cannot work gets a sentence
-  with the reason and a way out, not a failed job some minutes later. Options for Opus were
-  to ship ffmpeg (large, and it has its own license terms), to add an Opus library, and to
-  say it. Pick: say it. It is the first thing to improve, because voice notes are common.
+  with the reason and a way out, not a failed job some minutes later. Opus is the
+  exception: Margin reads it itself (below), because voice notes are common.
 - The copy is stored as `.m4a`, `.mp3`, `.wav` or `.ogg`, by its content. Core's retention
   names these types. Raw AAC is stored as `.m4a`, and players read it by its content.
 - The date: the metadata of the file (`mvhd` in m4a, `bext` in WAV), then a date in the file
@@ -2001,6 +2000,42 @@ decision says what differs from the pull request.
   `keepaudio.rs` adds the other types, and counts from the later of that date and the day
   that the file came to Margin. Without it, a recording of last month would lose its audio
   when its transcript is ready.
+
+**Opus voice notes**
+- Options to read them: ship ffmpeg (large, and it has its own license terms), say that the
+  user must install it, or add an Opus decoder. Pick: a decoder. `opusfile.rs` turns the
+  copy into a 16 kHz mono 16-bit WAV, the form of Margin's own recordings, before the job.
+  The original stays. The identity of the recording stays the content of the original.
+- The decoder, compared on 2026-12-24 on speech of Windows that libopus encoded in six ways
+  (speech, hybrid and music modes, mono and stereo), with 60,000 damaged packets for each:
+
+  | Decoder | For | Against |
+  |---|---|---|
+  | `ropus` 0.14 (Rust port of libopus, BSD-3) | Same sound as libopus. No damaged packet stopped it. Fast. Little `unsafe` code. New release on 2026-12-22. | Young (April 2026), one author. |
+  | `opus-rs` 0.1.42 (Rust, BSD-3) | Fast, many releases. | Much `unsafe` code. Its own issue list has a test vector of the Opus standard that fails. |
+  | `opus-decoder` 0.1.1 (Rust, MIT or Apache 2.0) | No `unsafe` code. | A panic on 2 damaged packets. At least 50 times slower in hybrid and music modes. No release since March. |
+  | `opusic-sys` 0.7.9 with `opus` (libopus in C, BSD-3) | The reference code, well tested. | A second CMake build. Its build failed in a folder with a long path. |
+
+  Pick: `ropus`. It needs no tool but Rust, so it builds the same on Windows and macOS. It
+  adds `ropus`, `wide` and `safe_arch` to the lock. A panic in it loses one packet and not
+  the app. If it stops being kept up, `opusic-sys` is the fall back: the change is small.
+- Margin reads the Ogg pages itself, about 100 lines. The `ogg` crate was not used, because
+  it stops at a chained file that reuses a stream number, and Margin must keep the good part
+  of a damaged file.
+- What it does: it removes the samples that the encoder adds at the start and at the end,
+  applies the output gain of the header, mixes stereo to mono, and reads each stream of a
+  chained file. The decoder gives 16 kHz by itself, so there is no resampling step. A page
+  that is cut or damaged is left out, and up to 60 s of silence keeps the later words at
+  their times. A file with more than two channels is refused.
+- Measured on 2026-12-24 on the Windows PC, in release builds. The program grows by about
+  430 KB. A voice note of 30 minutes takes 3 s and 5 MB of memory. On 19 s of speech the
+  WAV agrees with the decode of libopus (correlation 1.000) and has the length of the
+  source to the sample.
+- Costs: a WAV is about 115 MB for each hour, more than the voice note. *Keep audio*
+  deletes it like other WAV files. BSD-3 asks for its copyright text with the program, and
+  Margin does not yet ship a file with the licenses of its libraries.
+- Ogg Vorbis: core's own decoder reads it, with no ffmpeg. Checked with one file of speech.
+- Apple Lossless still needs ffmpeg. It is another decoder, not part of this one.
 
 **Notes**
 - Pick: an added recording under 3 minutes becomes core's memo type, and the app calls it a

@@ -93,7 +93,8 @@ The state column uses only what the decisions, the issue texts and the field log
 
 | Decision | Risk or open measurement | State today |
 |---|---|---|
-| D108 | Opus voice notes need ffmpeg, which most users do not have. | Open. Margin says so. An Opus decoder is the next step. |
+| D108 | The Opus decoder (`ropus`) is young and has one author. | Open. Its version is in the lock. The tests compare the sound, and damaged packets did not stop it. |
+| D108 | A voice note was not tried from a real messaging app, or on a Mac. | Open. The test files come from libopus. |
 | D108 | Not tested: a real iPhone and Android phone, a cloud folder with files that are not downloaded, and the drop in the real window. | Open. |
 | D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* corrects it. |
 

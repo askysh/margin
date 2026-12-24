@@ -106,7 +106,7 @@ function SetupSteps() {
       </Card>
       <Card title="On an Android phone" note="Many recorder apps can also share a recording to Drive. The names of the steps differ between phones.">
         <ol className="phone-steps">
-          <li>Record with the recorder app. Choose M4A, MP3, AAC or WAV if it asks for a file type.</li>
+          <li>Record with the recorder app. Choose M4A, MP3, AAC, WAV or Opus if it asks for a file type.</li>
           <li>In the Google Drive app, tap New, then Upload, and tap the recording.</li>
           <li>If the file lands in My Drive, move it to your folder.</li>
         </ol>
