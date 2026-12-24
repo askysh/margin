@@ -27,16 +27,42 @@ export interface Settings {
   open_at_login?: boolean;
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
-  /** Start notes from my calendar. Off by default. Turning it on asks macOS for Calendars access. */
-  calendar?: boolean;
 }
 
-/** A calendar event that Margin offers to take notes for. `start` reads "YYYY-MM-DD HH:MM". */
+/** A meeting that Margin offers to record. `start` reads "YYYY-MM-DD HH:MM". */
 export interface CalendarOffer {
+  id: string;
   title: string;
   start: string;
-  url: string | null;
-  attendees: string[];
+}
+
+/** A place with calendars (calendar/sources.rs). It never has the link or a key. */
+export interface CalendarSource {
+  id: string;
+  kind: "system" | "link" | "google";
+  provider: string;
+  label: string;
+  on: boolean;
+  /** Seconds since 1970. */
+  updated: number | null;
+  /** One plain sentence. */
+  problem: string | null;
+  /** The user must do something. Else Margin tries again itself. */
+  ended: boolean;
+  fix: "allow" | "paste" | "sign-in" | null;
+  /** `folder` is "invites", "none" or "folder:<id>". */
+  calendars: { id: string; name: string; on: boolean; folder: string }[];
+}
+
+export interface CalendarState {
+  on: boolean;
+  /** This computer has calendars of its own that Margin can read. */
+  has_system: boolean;
+  /** This build can sign in to Google. */
+  google: boolean;
+  /** Google shows its warning page, because it has not checked the app. */
+  google_warns: boolean;
+  sources: CalendarSource[];
 }
 
 export interface SettingsOptions {
@@ -475,6 +501,19 @@ export const api = {
   openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
   startRecording: (kind: Kind, title?: string) => invoke<RecorderView>("start_recording", { kind, title: title ?? null }),
+  calendarState: () => invoke<CalendarState>("calendar_state"),
+  /** Asks every provider now, and answers with what is known so far. */
+  refreshCalendars: () => invoke<CalendarState>("refresh_calendars"),
+  setCalendarOn: (on: boolean) => invoke<CalendarState>("set_calendar_on", { on }),
+  /** Turning it on asks macOS for Calendars access. */
+  setSystemCalendars: (on: boolean) => invoke<CalendarState>("set_system_calendars", { on }),
+  addCalendarLink: (link: string, name: string) => invoke<CalendarState>("add_calendar_link", { link, name }),
+  replaceCalendarLink: (id: string, link: string) => invoke<CalendarState>("replace_calendar_link", { id, link }),
+  removeCalendarSource: (id: string) => invoke<{ view: CalendarState; note: string | null }>("remove_calendar_source", { id }),
+  setCalendar: (source: string, calendar: string, on: boolean, folder: string) => invoke<CalendarState>("set_calendar", { source, calendar, on, folder }),
+  /** Opens the browser and waits for the user, for 5 minutes at most. */
+  googleSignIn: (again: string | null) => invoke<CalendarState>("google_sign_in", { again }),
+  cancelSignIn: () => invoke<void>("cancel_sign_in"),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
   startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>

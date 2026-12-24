@@ -153,3 +153,30 @@ fn the_link_of_google_names_the_owner() {
     assert_eq!(owner_of(&Secret::new("https://calendar.google.com/calendar/ical/abc%40group.calendar.google.com/private-1/basic.ics")), None);
     assert_eq!(owner_of(&Secret::new("https://outlook.office365.com/owa/calendar/a1/b2/calendar.ics")), None);
 }
+
+#[test]
+fn a_round_asks_each_source_and_then_waits_its_five_minutes() {
+    crate::calendar::sandbox::run("calendar::refresh::tests::a_round_asks_each_source_and_then_waits_its_five_minutes", || {
+        let server = server(|_, r| r.respond(text(200, &feed(""), &[])).unwrap());
+        let (wire, asked) = (server.wire, server.asked.clone());
+        let count = || asked.swap(0, std::sync::atomic::Ordering::SeqCst);
+        crate::calendar::settings::set_on(true).unwrap();
+        for n in 0..2 {
+            crate::calendar::settings::add_link(wire, &format!("https://a.example.com/SECRET{n}.ics"), &format!("{n}")).unwrap();
+        }
+        assert_eq!(count(), 2);
+        let done = std::thread::spawn(move || {
+            round(wire, false);
+            round(wire, true);
+        });
+        let started = std::time::Instant::now();
+        while !done.is_finished() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the round waits for itself");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(count(), 2, "only the round after a wake asked");
+        crate::calendar::settings::set_on(false).unwrap();
+        round(wire, true);
+        assert_eq!(count(), 0);
+    });
+}

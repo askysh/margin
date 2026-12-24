@@ -277,6 +277,16 @@ pub fn soon() {
     WAKE.1.notify_all();
 }
 
+/// Ask the sources whose time has come, one after the other.
+fn round(wire: Wire, all: bool) {
+    let sources = sources::load();
+    // `ask` changes the times, so this must not hold their lock during the loop.
+    let times = due().clone();
+    for source in to_ask(&sources, &times, now(), all) {
+        ask(wire, source, now());
+    }
+}
+
 pub fn spawn() {
     let run = || {
         let mut last = now();
@@ -287,9 +297,7 @@ pub fn spawn() {
                 std::mem::take(&mut *guard)
             };
             let slept = now() - last > 3 * TICK.as_secs() as i64;
-            for source in to_ask(&sources::load(), &due().clone(), now(), asked || slept) {
-                ask(Wire::of_the_app(), source, now());
-            }
+            round(Wire::of_the_app(), asked || slept);
             last = now();
         }
     };

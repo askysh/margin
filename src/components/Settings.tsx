@@ -3,6 +3,7 @@ import { api, errorText, type AppPrefs, type Backends, type Boot, type Permissio
 import { withoutPatch } from "../util";
 import type { SectionId } from "./SettingsNav";
 import { ResetDialog } from "./ResetDialog";
+import { CalendarSection } from "./Calendars";
 import { GeneralSection, RecordingSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
 import { AboutSection, IntegrationsSection, PermissionsSection, ResetSection, UpdatesSection, VoicesSection } from "./SettingsMore";
 
@@ -54,6 +55,7 @@ export function SettingsPage({ boot, section, onBack, onSaved, onReset, onResetB
         <div className="set-inner" key={section}>
           {section === "general" && <GeneralSection {...view} />}
           {section === "recording" && <RecordingSection {...view} />}
+          {section === "calendar" && <CalendarSection {...view} />}
           {section === "transcription" && <TranscriptionSection {...view} />}
           {section === "summaries" && <SummariesSection {...view} />}
           {section === "voices" && <VoicesSection {...view} />}
