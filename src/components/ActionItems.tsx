@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type ActionItem } from "../api";
 import { actionItemsMarkdown } from "../meetingMarkdown";
-import { copyText } from "../util";
+import { copyText, withNames } from "../util";
 
 interface Props {
   path: string;
@@ -33,7 +33,7 @@ export function ActionItems({ path, items, names, locked, notify, onChanged }: P
     }
   };
 
-  const named = shown.map((i) => ({ ...i, assignee: i.assignee ? names.get(i.assignee) ?? i.assignee : null }));
+  const named = shown.map((i) => ({ ...i, task: withNames(i.task, names), assignee: i.assignee ? names.get(i.assignee) ?? i.assignee : null }));
   const copy = async () => notify((await copyText(actionItemsMarkdown(named))) ? "Action items copied." : "Couldn't copy to the clipboard.");
 
   return (

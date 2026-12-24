@@ -185,6 +185,7 @@ button { cursor: default; }
 .turn-speaker { border: none; background: none; padding: 0; text-align: left; }
 .turn-speaker:hover { text-decoration: underline; text-underline-offset: 3px; }
 .turn-speaker.unnamed { color: var(--rule-ink); }
+.turn-speaker.unsure { font-weight: 400; }
 @keyframes fadein { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .live-line { animation: none; } }
 
@@ -193,6 +194,8 @@ button { cursor: default; }
 .chip { border: 1px solid var(--hair-strong); background: var(--sheet); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 500; }
 .chip:hover { border-color: var(--rule); }
 .chip.unnamed { border-style: dashed; border-color: var(--rule-ink); color: var(--rule-ink); }
+/* Lines of no certain person: quieter than a person, and last (D106). */
+.chip.unsure { border-color: transparent; background: none; font-weight: 400; }
 .popover { position: absolute; top: calc(100% + 6px); left: 0; max-width: 100%; z-index: 10; width: 268px; background: var(--sheet); border: 1px solid var(--hair); border-radius: 10px; box-shadow: var(--shadow); padding: 12px; display: grid; gap: 8px; }
 .popover input[type="text"], .popover input:not([type]) { border: 1px solid var(--hair-strong); border-radius: 6px; padding: 5px 8px; background: var(--paper); outline: none; }
 .popover input:not([type]):focus { border-color: var(--rule); }

@@ -1,6 +1,8 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { isRawSpeaker, learnHome, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
+import type { MeetingDetail, Speaker } from "./api";
+import { meetingMarkdown, transcriptMarkdown } from "./meetingMarkdown";
+import { bySpeaker, hasJoined, isRawSpeaker, learnHome, searchResponse, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -16,11 +18,40 @@ describe("withoutPatch", () => {
   });
 });
 
-describe("speakerNames", () => {
-  test("shows UNKNOWN as Unknown speaker and keeps the other numbers", () => {
-    const names = speakerNames(["SPEAKER_0", "UNKNOWN", "SPEAKER_2"]);
-    expect([...names.values()]).toEqual(["Speaker 1", "Unknown speaker", "Speaker 3"]);
+describe("speakers", () => {
+  const person = (display: string, labels: string[], name: string | null = null, unsure = false): Speaker => ({ label: labels[0], labels, name, display, unsure, turns: labels.length });
+  const line = (speaker: string | null, ts: string) => ({ speaker, ts, text: "hello", source: null });
+  const meeting = {
+    title: "T", date: null, duration: null, attendees: [], action_items: [],
+    sections: [{ heading: "Summary", body: "SPEAKER_2 sends the deck. SPEAKER_20 waits. The SYSTEM is down." }],
+    transcript: [line("SPEAKER_0", "0:00"), line("MICROPHONE", "0:05"), line("SPEAKER_2", "0:09"), line("SYSTEM", "0:12"), line(null, "0:15")],
+    speakers: [person("You", ["SPEAKER_0", "MICROPHONE"]), person("Speaker 1", ["SPEAKER_2", "SYSTEM"])],
+  } as unknown as MeetingDetail;
+
+  test("every label of a person has the person's name", () => {
+    expect([...speakerNames(meeting.speakers)]).toEqual([["SPEAKER_0", "You"], ["MICROPHONE", "You"], ["SPEAKER_2", "Speaker 1"], ["SYSTEM", "Speaker 1"]]);
     expect(isRawSpeaker("UNKNOWN")).toBe(true);
+  });
+
+  test("the lines of a person have one label, so the name shows once", () => {
+    const m = bySpeaker(meeting, false);
+    expect(m.transcript.map((t) => t.speaker)).toEqual(["SPEAKER_0", "SPEAKER_0", "SPEAKER_2", "SPEAKER_2", null]);
+    expect(meeting.transcript[1].speaker).toBe("MICROPHONE");
+  });
+
+  test("Copy uses the names that the view shows", () => {
+    const m = bySpeaker(meeting, false);
+    const names = speakerNames(m.speakers);
+    expect(transcriptMarkdown(m, names)).toBe("[You 0:00] hello\n[You 0:05] hello\n[Speaker 1 0:09] hello\n[Speaker 1 0:12] hello\n[0:15] hello");
+    expect(meetingMarkdown(m, names, "")).toContain("## Summary\n\nSpeaker 1 sends the deck. SPEAKER_20 waits. The SYSTEM is down.");
+  });
+
+  test("the user can look at each label of the file", () => {
+    expect(hasJoined(meeting)).toBe(true);
+    const m = bySpeaker(meeting, true);
+    expect(m.speakers.map((s) => [s.display, s.labels, s.turns])).toEqual(["SPEAKER_0", "MICROPHONE", "SPEAKER_2", "SYSTEM"].map((l) => [l, [l], 1]));
+    expect(m.transcript).toEqual(meeting.transcript);
+    expect(hasJoined(m)).toBe(false);
   });
 });
 

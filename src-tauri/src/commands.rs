@@ -437,10 +437,10 @@ pub mod ops {
         Ok(())
     }
 
-    pub fn rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> Res<speakers::RenameResult> {
+    pub fn rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> Res<speakers::RenameResult> {
         let p = PathBuf::from(path);
         processing::ensure_not_processing(&p)?;
-        speakers::rename(&p, &label, &name, remember_voice)
+        speakers::rename(&p, &labels, &name, remember_voice)
     }
 
     pub fn summarize_meeting(path: String) -> Res<()> {
@@ -637,7 +637,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
         "reveal_in_finder" | "open_in_obsidian" => Ok(serde_json::Value::Null),
-        "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "label")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
+        "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "labels")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
         "set_action_item" => out(ops::set_action_item(arg(a, "path")?, arg(a, "index")?, arg(a, "done")?, arg(a, "task")?)),
         // The app adds the file to the asset scope; the bridge serves it at /asset.
@@ -723,7 +723,7 @@ pub mod tauri_cmds {
     cmd!(trash_meeting(path: String) -> ());
     cmd!(reveal_in_finder(path: String) -> ());
     cmd!(open_in_obsidian(path: String) -> ());
-    cmd!(rename_speaker(path: String, label: String, name: String, remember_voice: bool) -> speakers::RenameResult);
+    cmd!(rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());
     cmd!(set_action_item(path: String, index: usize, done: bool, task: Option<String>) -> ());
     cmd!(list_voices() -> Vec<speakers::VoiceProfileView>);

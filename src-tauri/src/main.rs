@@ -36,6 +36,7 @@ mod notepad;
 mod notepad;
 mod notify;
 mod paths;
+mod people;
 mod permissions;
 mod piece_cut;
 mod power;

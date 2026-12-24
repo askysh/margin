@@ -3,6 +3,7 @@
 //! frontmatter bytes and every other section are kept exactly (docs/research.md §1.5).
 
 use crate::corecfg;
+use crate::people::{self, Speaker};
 use minutes_core::markdown::split_frontmatter;
 use regex::Regex;
 use serde::Serialize;
@@ -42,14 +43,6 @@ pub struct Turn {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Speaker {
-    pub label: String,
-    /// Name from `speaker_map`, when the label is still a raw `SPEAKER_n`.
-    pub name: Option<String>,
-    pub turns: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct MeetingDetail {
     #[serde(flatten)]
     pub summary: MeetingSummary,
@@ -57,6 +50,7 @@ pub struct MeetingDetail {
     pub sections: Vec<Section>,
     pub notes: String,
     pub transcript: Vec<Turn>,
+    /// The people of the transcript: a person can have more than one label (people.rs).
     pub speakers: Vec<Speaker>,
     pub in_obsidian_vault: bool,
     pub has_audio: bool,
@@ -242,7 +236,7 @@ fn plain_snippet(md: &str) -> String {
         .map(|l| {
             let l = l.trim();
             match re.captures(l) {
-                Some(c) => c.get(3).map_or("", |m| m.as_str()).to_string(),
+                Some(c) => c.get(3).map_or("", |m| split_source(m.as_str()).1).to_string(),
                 None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
             }
         })
@@ -356,9 +350,19 @@ pub fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Core writes `[m:ss]` with no limit on the minutes, so a long meeting has `[100:00]`.
-fn turn_re() -> &'static Regex {
+pub fn turn_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^\[(?:(.+?) )?(\d+:\d{2}(?::\d{2})?)\]\s?(.*)$").unwrap())
+}
+
+/// The capture source that core puts before the text of a call line, and the text.
+fn split_source(text: &str) -> (Option<&'static str>, &str) {
+    for (tag, source) in [("[MICROPHONE] ", "MICROPHONE"), ("[SYSTEM] ", "SYSTEM")] {
+        if let Some(rest) = text.strip_prefix(tag) {
+            return (Some(source), rest);
+        }
+    }
+    (None, text)
 }
 
 fn parse_transcript(body: &str) -> Vec<Turn> {
@@ -367,13 +371,7 @@ fn parse_transcript(body: &str) -> Vec<Turn> {
     for line in body.lines() {
         if let Some(c) = re.captures(line.trim()) {
             // Call recordings: `[SPEAKER_0 0:22] [MICROPHONE] text` carries the source too.
-            let (source, text) = match c[3].strip_prefix("[MICROPHONE] ") {
-                Some(t) => (Some("MICROPHONE"), t),
-                None => match c[3].strip_prefix("[SYSTEM] ") {
-                    Some(t) => (Some("SYSTEM"), t),
-                    None => (None, &c[3]),
-                },
-            };
+            let (source, text) = split_source(&c[3]);
             turns.push(Turn {
                 speaker: c.get(1).map(|m| m.as_str().to_string()),
                 ts: c[2].to_string(),
@@ -388,6 +386,14 @@ fn parse_transcript(body: &str) -> Vec<Turn> {
         }
     }
     turns
+}
+
+/// The transcript and `speaker_map` of a whole meeting file, for `people`.
+pub fn transcript_of(content: &str) -> (Vec<Turn>, Vec<(String, String)>) {
+    let (fm, body) = frontmatter(content);
+    let spans = section_spans(body);
+    let transcript = spans.iter().find(|s| s.heading == "Transcript");
+    (transcript.map(|s| parse_transcript(&body[s.content_start..s.end])).unwrap_or_default(), speaker_map(&fm))
 }
 
 pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
@@ -419,18 +425,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         .map(|s| parse_transcript(&s.body))
         .unwrap_or_default();
     let map = speaker_map(&fm);
-    let mut speakers: Vec<Speaker> = Vec::new();
-    for turn in &transcript {
-        let Some(label) = &turn.speaker else { continue };
-        match speakers.iter_mut().find(|s| &s.label == label) {
-            Some(s) => s.turns += 1,
-            None => speakers.push(Speaker {
-                label: label.clone(),
-                name: map.iter().find(|(l, n)| l == label && n != label).map(|(_, n)| n.clone()),
-                turns: 1,
-            }),
-        }
-    }
+    let speakers = people::speakers(&transcript, &map);
     let attendees = string_list(&fm, "attendees");
     let action_items = action_items(&fm, body);
     Ok(MeetingDetail {
@@ -885,7 +880,7 @@ fn find_line<'a>(body: &'a str, q: &str) -> Option<&'a str> {
 fn plain_line(line: &str) -> String {
     let l = line.trim();
     let text = match turn_re().captures(l) {
-        Some(c) => c[3].to_string(),
+        Some(c) => split_source(&c[3]).1.to_string(),
         None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
     };
     match text.char_indices().nth(140) {
@@ -938,6 +933,12 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
+
+    #[test]
+    fn an_excerpt_has_no_source_tag() {
+        assert_eq!(plain_snippet("[SPEAKER_0 0:00] [MICROPHONE] hi\n[SYSTEM 0:05] yes"), "hi yes");
+        assert_eq!(plain_line("[SPEAKER_2 0:05] [SYSTEM] the plan"), "the plan");
+    }
 
     #[test]
     fn splice_replaces_notes_only() {

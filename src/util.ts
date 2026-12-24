@@ -1,4 +1,4 @@
-import type { Job, SearchHit, SearchResponse } from "./api";
+import type { Job, MeetingDetail, SearchHit, SearchResponse, Speaker } from "./api";
 import { useEffect, useRef } from "react";
 
 export function clock(secs: number): string {
@@ -73,22 +73,35 @@ export function groupLabel(iso: string | null, now = new Date()): string {
   return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
-/** Display names for a meeting's labels. Raw `SPEAKER_n` become "Speaker k", where k is
- * the speaker's order of first appearance among all speakers, named or not. Renaming one
- * speaker never renumbers the others. Names pass through. */
-export function speakerNames(order: string[]): Map<string, string> {
-  const out = new Map<string, string>();
-  let n = 0;
-  for (const label of order) {
-    if (out.has(label)) continue;
-    n++;
-    out.set(label, label === "MICROPHONE" ? "You" : label === "SYSTEM" ? "Them" : label === UNKNOWN_SPEAKER ? "Unknown speaker" : isRawSpeaker(label) ? `Speaker ${n}` : label);
-  }
-  return out;
+/** Display name for each label of the file. The backend decides who is who and what each
+ * person is called (people.rs, D106). */
+export function speakerNames(speakers: Speaker[]): Map<string, string> {
+  return new Map(speakers.flatMap((s) => s.labels.map((label) => [label, s.display] as const)));
 }
 
-/** The label core writes for a stretch that matched no speaker. The file keeps it. */
-const UNKNOWN_SPEAKER = "UNKNOWN";
+/** The summary's `SPEAKER_2` as the name that the transcript shows for it. */
+export function withNames(text: string, names: Map<string, string>): string {
+  return text.replace(/\bSPEAKER_\d+\b/g, (label) => names.get(label) ?? label);
+}
+
+/** True when Margin shows two or more labels of the file as one person. */
+export function hasJoined(m: MeetingDetail): boolean {
+  return m.speakers.some((s) => s.labels.length > 1);
+}
+
+/** The meeting with one label for each person, so a line, its chip and its name agree. With
+ * `everyLabel`, each label of the file stands alone under its own text: the user checks a
+ * join there, and names one label to take it out of the join. */
+export function bySpeaker(m: MeetingDetail, everyLabel: boolean): MeetingDetail {
+  if (!everyLabel) {
+    const person = new Map(m.speakers.flatMap((s) => s.labels.map((label) => [label, s.label] as const)));
+    return { ...m, transcript: m.transcript.map((t) => ({ ...t, speaker: t.speaker && (person.get(t.speaker) ?? t.speaker) })) };
+  }
+  const turns = new Map<string, number>();
+  for (const t of m.transcript) if (t.speaker) turns.set(t.speaker, (turns.get(t.speaker) ?? 0) + 1);
+  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, turns: n }));
+  return { ...m, speakers };
+}
 
 /** Labels core writes before anyone is named: diarized `SPEAKER_n`, `UNKNOWN`, or the capture
  * source (`MICROPHONE` = your mic, `SYSTEM` = the call) on call recordings. */
