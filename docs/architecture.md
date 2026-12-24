@@ -136,6 +136,11 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    other side was heard and then fell silent. A second notification for a stall waits
    5 minutes. The alert clears when the audio comes back.
    The check shows a problem and does not repair it.
+   It also reads the last second of each stem (in person, of the recording) for exact
+   zeros, and on Windows the new lines of core's log for a lost call output (D117). A side
+   that is not recorded sets `capture_alert`, a side that is back sets `capture_note`, and
+   a call has a level for each side in `sides`. After Stop, `missingaudio.rs` finds the
+   missing parts in the audio beside the meeting and keeps them in `state/missing-audio/`.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
    priority. A piece ends at a cut of core's decode plan (`piece_cut.rs`, D102). Each source
    keeps a window of at most 600 s in memory. One `SpanTranscriber` serves both sources and

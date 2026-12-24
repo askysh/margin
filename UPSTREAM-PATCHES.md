@@ -411,3 +411,21 @@ names.
   offset). It still tells a second recorder that the file is in use, and reads work.
 - **Workaround:** `src-tauri/src/growing.rs` reads through a mapped view, which such a lock
   does not stop.
+
+## 29. Tell the host when a capture source is lost and when it is back
+- **Where:** `crates/core/src/capture.rs` `record_to_wav_dual_source` and
+  `record_to_wav_with_lifecycle`, and `events.rs`.
+- **Why:** a host must tell the person during the meeting that a side is not recorded. On
+  Windows core writes log lines that name the steps (`wasapi_loopback/notices.rs`). On macOS
+  it writes nothing when the Core Audio tap is lost, and a silent tap is the same exact
+  zeros as a call where nobody speaks. A dead source is filled with silence, so the file
+  does not show it either.
+- **Patch:** an event for each source (voice, call) that is lost and that is back, on every
+  platform, with the position in the recording in samples. A callback or a public channel is
+  better than a line of a log.
+- **Status:** for Windows in `askysh/minutes` `29d11384` (`recording_part_lost`), not
+  pinned yet. For macOS in work on the branch `mac-recovery`.
+- **Workaround:** `capturewatch.rs` takes exact zeros as the proof for the microphone, and
+  reads the steps of `minutes.log` for the call side on Windows. It reads
+  `recording_part_lost` when core writes it (D117).
+

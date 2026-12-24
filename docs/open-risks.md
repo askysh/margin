@@ -104,6 +104,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
 | D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without the two changes takes them away. | Open until upstream has both. Check each bump. |
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
+| D117 | Not run on a real device: the warning for a side that is not recorded, the lines of core's log for a lost call output, and the missing parts of a real recording. | Open. |
+| D117 | On macOS Margin cannot say that the other side is lost: core gives no sign (UPSTREAM-PATCHES.md #29). | Open. |
+| D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Open. Not measured. |
 | D104 | Windows does not suggest recording when a call starts. | Open. The audio sessions of the microphone are the way to look at next. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
