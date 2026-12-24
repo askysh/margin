@@ -160,26 +160,53 @@ pub fn edit<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T
 }
 
 /// Reset. Call it while the marker is still there: when `folders.json` is gone, only the
-/// marker says that the wall is on. With the meetings kept, their subfolders stay on disk, so the folders stay too, but
-/// with no Claude account and no rule. A reset must not open a folder to an account.
+/// marker says that the wall is on. With the meetings kept, their subfolders stay on disk, so
+/// the folders stay too, but with no Claude account and no rule. A reset must not open a folder
+/// to an account.
+///
+/// A Reset that deletes the meetings can leave some: Margin lists only one level of a
+/// subfolder that it does not know. So the wall stays on while a subfolder has a note in it,
+/// and the folders with nothing left go.
 pub fn reset(keep_meetings: bool) {
     let _one = editing();
     let store = load();
     let _ = std::fs::remove_dir_all(crate::connections::reads_dir());
     // Also the ids that this file does not name: it can be lost, and come back later.
-    if let Err(error) = crate::connections::bury_all() {
+    // And each id that it names, because the clock can have changed since the click.
+    let files = [store_path(), store_path().with_extension("json.unreadable")];
+    let named = files.iter().filter_map(|f| std::fs::read(f).ok()).try_for_each(|text| crate::connections::bury_named_in(&text));
+    if let Err(error) = crate::connections::bury_all().and(named) {
         tracing::error!(%error, "a connection from before the Reset can work again with an old folders.json");
     }
-    if !keep_meetings || !store.started {
+    let root = library::output_dir();
+    if !store.started || !(keep_meetings || notes_left(&root)) {
         let _ = std::fs::remove_file(store_path());
         let _ = std::fs::remove_file(marker_path());
         return;
     }
-    let folders = store.folders.into_iter().map(|f| Folder { rules: vec![], claude: None, ..f }).collect();
+    let stays = |f: &Folder| keep_meetings || has_notes(&root.join(&f.name));
+    let folders = store.folders.into_iter().filter(stays).map(|f| Folder { rules: vec![], claude: None, ..f }).collect();
     let kept = Store { started: true, folders, hidden_from: store.hidden_from, claude_dirs: vec![], connections: vec![] };
     if let Err(error) = save(&kept) {
         tracing::error!(%error, "could not write folders.json at Reset");
     }
+}
+
+/// True when a subfolder of the meetings folder has a note in it, at any depth. What cannot be
+/// read counts as one.
+fn notes_left(root: &Path) -> bool {
+    match std::fs::read_dir(root) {
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Ok(entries) => entries.into_iter().any(|entry| match entry.and_then(|e| Ok((e.file_type()?, e.path()))) {
+            Ok((kind, path)) => kind.is_dir() && has_notes(&path),
+            Err(_) => true,
+        }),
+    }
+}
+
+fn has_notes(dir: &Path) -> bool {
+    let (notes, blind) = notes_below(dir);
+    !notes.is_empty() || blind.is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
 }
 
 // ---------------------------------------------------------------- places
@@ -294,6 +321,34 @@ pub fn files_below(dir: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+/// Every file below a folder that can hold the text of a meeting, for the question "is anything
+/// there that Claude could read". `files_below` lists what the app shows. This also enters
+/// hidden directories, such as the `.trash` of Obsidian, and has the hidden copies that core
+/// and Margin make (`.name.md.pre-resummarize.1.bak`, `.minutes-artifact-1.tmp`). The second
+/// part is the first error, when a part of the folder could not be read.
+pub fn notes_below(dir: &Path) -> (Vec<PathBuf>, Option<std::io::Error>) {
+    let (mut out, mut stack, mut blind) = (Vec::new(), vec![dir.to_path_buf()], None);
+    while let Some(next) = stack.pop() {
+        let mut look = || -> std::io::Result<()> {
+            for entry in std::fs::read_dir(&next)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if entry.file_type()?.is_dir() {
+                    stack.push(entry.path());
+                } else if name.ends_with(".md") || name.contains(".md.") || name.starts_with(".minutes-artifact-") {
+                    out.push(entry.path());
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = look() {
+            blind.get_or_insert(e);
+        }
+    }
+    out.sort();
+    (out, blind)
 }
 
 fn same_name(a: &str, b: &str) -> bool {
@@ -665,6 +720,22 @@ pub(crate) mod tests {
         assert_eq!(s.place_of(root, &root.join("../other/a.md")), Place::NotSorted);
         // Before the first folder, nothing is in a folder, and nothing is hidden.
         assert_eq!(Store::default().place_of(root, &root.join("Hidden/a.md")), Place::NotSorted);
+    }
+
+    #[test]
+    fn a_look_for_notes_goes_into_hidden_places() {
+        let dir = std::env::temp_dir().join(format!("margin-notes-below-{}", std::process::id()));
+        for at in ["a.md", "deep/er/b.MD", ".trash/c.md", ".d.md", ".a.md.pre-resummarize.17.bak", ".a.md.margin-tmp-1-2", ".minutes-artifact-0f.tmp", "a.wav", "note.txt"] {
+            std::fs::create_dir_all(dir.join(at).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(at), "x").unwrap();
+        }
+        assert_eq!(notes_below(&dir).0.len(), 7, "{:?}", notes_below(&dir));
+        assert!(notes_left(&dir), "in deep and in .trash");
+        std::fs::remove_dir_all(dir.join("deep")).unwrap();
+        std::fs::remove_dir_all(dir.join(".trash")).unwrap();
+        assert!(!notes_left(&dir), "a note in the meetings folder itself does not count");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!notes_left(&dir) && !has_notes(&dir));
     }
 
     #[test]

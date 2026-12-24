@@ -2279,8 +2279,10 @@ decision says what differs from the pull request.
   folder also gives *Not sorted*, because core picks between two events by time alone.
   Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
 - **The calendar event in the job.** Since D105, Margin gives each recorded job its event.
-  - The rule uses that event: the title in the file and the start in the job record. Two
-    events can have one title. The nearest one now is not always the one of the job.
+  - The rule uses that event: the title and the start in the job record. Two events can have
+    one title. So only an event that starts within a minute of the one in the record counts.
+  - Core takes an event up to 2 hours away. For a folder, that is too far. The event must be
+    on when the recording starts, or start in the next 10 minutes.
   - When the event is gone, or has another title at the end, no event matches. The meeting
     goes to *Not sorted*. An invited person who is added during the meeting counts for the
     rule, and is not in the file.
@@ -2327,7 +2329,11 @@ decision says what differs from the pull request.
     through the guard for `@path`.
   - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
     take the config of the worker.
-- Its tests are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+- A third review found an event that took the place of one that was gone, an event long after
+  the recording, and a Reset that deleted the meetings but left some in deep folders and opened
+  the wall. The marker now stays while a subfolder of the meetings folder has a note in it.
+  Its tests are `src-tauri/tests/wall_attacks_3.rs` and in `placement.rs`.
+- The tests of the second review are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
   sets the order of the steps itself, so it does not need luck to meet a race.
 - Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
   records its account, arguments, directory and prompt, and reads all that it could read.
@@ -2362,10 +2368,11 @@ decision says what differs from the pull request.
     *Delete folder* and *Disconnect* end the connection, and it does not come back.
   - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
     checks apply.
-  - The id is not in another Claude config that Margin knows. A copied config folder, an
-    import from Claude Desktop, or one settings file that two accounts share would give the
-    folder to another account. Margin looks for the id in the text of the file, so the form
-    of the entry does not matter.
+  - The id is not in another Claude config that Margin knows. These are the config folders in
+    the list of accounts, and each place where Claude Desktop can keep its settings. A copied
+    config folder, an import from Claude Desktop, or one settings file that two accounts share
+    would give the folder to another account. Margin looks for the id in the text of the file,
+    so the form of the entry does not matter.
   - For Claude Code: `.claude.json` of the config folder does not name another person. The
     field is not documented, so it can only refuse. A file that cannot be read refuses too.
   - Each meeting is a normal file below the folder with one name. A meeting that waits to move
@@ -2391,7 +2398,9 @@ decision says what differs from the pull request.
   `folders.json` from a backup or a sync then gives no id its access back. Options for a
   Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
   connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
-  does not know the ids.
+  does not know the ids. The Reset also adds each id that it finds in the text of the file,
+  because the time alone is not sure when the clock changed. *Disconnect* adds the id before it
+  looks for the record.
 - **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
   meeting that agent programs must not get. Options: only the server respects it, or every
   way to Claude does. Pick: every way, with folders and without.
@@ -2399,6 +2408,9 @@ decision says what differs from the pull request.
     this computer is allowed, and a cloud model or another computer is not.
   - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
     restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    Claude can also read hidden files, such as the `.trash` of Obsidian, so Margin looks there
+    too. A rule for the CLI that denies hidden directories was not used, because no test with
+    the stand-in can show that the real CLI keeps to it.
     The message names the meeting. The other option was a copy of the folder without it.
     That is a second place with meeting text, which a move must then follow.
   - A value that nobody knows counts as restricted. So does a header that Margin cannot
@@ -2429,7 +2441,9 @@ decision says what differs from the pull request.
   as a Claude Code session that may run commands, can still read the meeting files.
 - An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
   copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
-  `src-tauri/tests/mcp_attacks.rs`.
+  `src-tauri/tests/mcp_attacks.rs`. A third review found a config folder that only one of two
+  lists had, and ids that a Reset and *Disconnect* did not end. Its tests are
+  `src-tauri/tests/mcp_attacks_3.rs`.
 - Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
   (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
   tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).

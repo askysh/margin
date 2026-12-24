@@ -922,6 +922,15 @@ fn a_restricted_meeting_never_reaches_claude() {
     assert!(s.calls().iter().all(|c| !c.seen().contains(WORK_WORD)));
     // With no mark, everything is as before.
     std::fs::write(&w, meeting("Work plan", WORK_WORD, &[])).unwrap();
+    // An old copy with the mark does not count while its meeting is there. Alone, it does.
+    let marked = meeting("Work plan", WORK_WORD, &[]).replacen("type: meeting", "type: meeting\nsensitivity: restricted", 1);
+    std::fs::write(s.root().join("Work/.w.md.pre-resummarize.1784000001.bak"), &marked).unwrap();
     s.ask(None, Some(&work), "What is open?");
     assert_eq!(s.calls().last().unwrap().account, WORK);
+    let alone = s.root().join("Work/.gone.md.pre-resummarize.1784000001.bak");
+    std::fs::write(&alone, &marked).unwrap();
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+    std::fs::remove_file(alone).unwrap();
+    std::fs::write(s.root().join("Work/UPPER.MD"), &marked).unwrap();
+    refused("chat_send", json!({ "folder": work, "text": "Hi" }));
 }

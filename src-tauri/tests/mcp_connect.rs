@@ -66,19 +66,23 @@ impl Sandbox {
             std::fs::write(home.join(dir).join(".claude.json"), "{}").unwrap();
             std::fs::write(home.join(dir).join("who"), format!("{email}\norg-{email}\n")).unwrap();
         }
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
         sandbox_env(&mut command, &base);
-        let server = command
-            .args(["--dev", "serve", &port.to_string()])
+        let mut server = command
+            // The system picks a free port, so two tests at once cannot get one server.
+            .args(["--dev", "serve", "0"])
             .env("MARGIN_HOME", base.join("margin"))
             // What a terminal can hand down. Neither must reach claude.
             .env("ANTHROPIC_API_KEY", "sk-from-the-shell")
             .env("CLAUDE_CODE_OAUTH_TOKEN", "token-from-the-shell")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start the bridge");
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(server.stderr.take().unwrap())).map_while(Result::ok);
+        let port = lines.by_ref().find_map(|l| l.split("http://127.0.0.1:").nth(1)?.trim().parse().ok()).expect("the bridge");
+        // Read the rest, so that the pipe never fills.
+        std::thread::spawn(move || lines.for_each(drop));
         let mut s = Sandbox { base, port, server, work: String::new(), personal: String::new() };
         let start = Instant::now();
         while s.try_call("boot", json!({})).is_err() {
@@ -470,4 +474,48 @@ fn a_sign_in_file_that_cannot_be_read_closes_the_connection() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(s.start(&entry).0, "it is there and cannot be read");
+}
+
+/// `folders.json` is damaged at the Reset, and the clock was ahead at the click. The Reset
+/// still finds the id in the text.
+#[test]
+fn a_reset_ends_an_id_in_a_damaged_file() {
+    let s = Sandbox::new("damaged");
+    let store = s.base.join("margin/folders.json");
+    s.connect(&s.work, "code");
+    let entry = s.work_entries()["margin-work"].clone();
+    let mut later: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    later["connections"][0]["created"] = json!((chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339());
+    std::fs::write(&store, later.to_string()).unwrap();
+    assert!(!s.start(&entry).0);
+    std::fs::write(&store, format!("{later}, cut")).unwrap();
+    s.call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } }));
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(s.base.join("meetings").display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    std::fs::write(&store, later.to_string()).unwrap();
+    assert!(s.start(&entry).0);
+}
+
+#[test]
+fn an_old_entry_is_found_in_a_file_with_a_mark_at_its_start() {
+    let s = Sandbox::new("old-bom");
+    let text = json!({ "mcpServers": { "minutes": { "command": "npx", "args": ["minutes-mcp"] } } });
+    std::fs::write(s.base.join("home/.claude-home/.claude.json"), format!("\u{feff}{text}")).unwrap();
+    assert_eq!(s.call("old_claude_entries", json!({})).as_array().unwrap().len(), 1);
+}
+
+/// Windows has two versions of Claude Desktop, and each has its own settings file.
+#[cfg(windows)]
+#[test]
+fn a_copy_in_the_other_claude_desktop_closes_the_connection() {
+    let s = Sandbox::new("two-desktops");
+    std::fs::create_dir_all(s.base.join("home/AppData/Local/Packages/Claude_pzs8sxrjxfjjc")).unwrap();
+    s.connect(&s.work, "desktop");
+    let packaged = s.base.join("home/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json");
+    let entry = s.entries(&packaged)["margin-work"].clone();
+    assert!(!s.start(&entry).0);
+    std::fs::create_dir_all(s.desktop_file().parent().unwrap()).unwrap();
+    std::fs::write(s.desktop_file(), json!({ "mcpServers": { "x": entry } }).to_string()).unwrap();
+    assert!(s.start(&entry).0);
 }
