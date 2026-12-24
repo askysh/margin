@@ -6,7 +6,7 @@ import { Logo } from "./Logo";
 import { DownloadProgress, MODEL_CHOICES } from "./Models";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { SummaryChoice } from "./SummaryChoice";
-import { APP_NAME, CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, ENTER_KEY, hasCalendar, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";
+import { APP_NAME, CALENDAR_HELP, CALENDAR_TITLE, DEVICE, ENTER_KEY, hasCalendar, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";
 import { SyncNote } from "./SyncNote";
 
 const STEPS = ["You", "Setup", "Permissions", "Summaries", "Ready"] as const;
@@ -208,7 +208,7 @@ function StepPermissions({ onNext }: { onNext: () => void }) {
       <h1 className="ob-title">Let Margin hear the meeting.</h1>
       <p className="ob-body">
         {isWindows
-          ? "Windows has a switch for the microphone in Settings, Privacy & security. Margin listens only while you record, and the audio stays on this PC."
+          ? "Windows has a switch for the microphone in Settings, Privacy & security. For the other people on a call, Margin records the sound that this PC plays, and Windows does not ask for that. Margin listens only while you record, and the audio stays on this PC."
           : "macOS asks once for each. Margin listens only while you record, and the audio stays on this Mac."}
       </p>
       <div className="perms">
@@ -262,8 +262,8 @@ function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boo
       </p>
       <ul className="ways" aria-label="Ways to start a recording">
         <li>
-          <span className="way-demo"><span className="btn btn-primary demo-btn">{canRecordCalls ? "Record call" : "Record"}</span></span>
-          <span className="way-text"><strong>In the window.</strong> {canRecordCalls ? "Top right. Its arrow also offers In person." : "Top right. It records a meeting in the room."}</span>
+          <span className="way-demo"><span className="btn btn-primary demo-btn">Record call</span></span>
+          <span className="way-text"><strong>In the window.</strong> Top right. Its arrow also offers In person.</span>
         </li>
         <li>
           <span className="way-demo"><span className="demo-menubar" aria-hidden><span className="demo-glyph" /></span></span>
@@ -271,11 +271,7 @@ function StepReady({ s, saving, onChange, onFinish }: { s: Settings; saving: boo
         </li>
         <li>
           <span className="way-demo"><kbd>{keys("⌘", "Ctrl")}</kbd><kbd>{keys("⇧", "Shift")}</kbd><kbd>R</kbd></span>
-          {canRecordCalls ? (
-            <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">⌘⇧R</span> records a call, <span className="mono">⌘⇧I</span> a meeting in the room.</span>
-          ) : (
-            <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">Ctrl+Shift+R</span> records a meeting in the room.</span>
-          )}
+          <span className="way-text"><strong>From the keyboard.</strong> <span className="mono">{keys("⌘⇧R", "Ctrl+Shift+R")}</span> records a call, <span className="mono">{keys("⌘⇧I", "Ctrl+Shift+I")}</span> a meeting in the room.</span>
         </li>
       </ul>
       {hasCalendar && (

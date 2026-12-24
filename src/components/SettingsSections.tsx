@@ -7,7 +7,7 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, SHOW_IN_FILES, TRAY } from "../platform";
+import { CALENDAR_HELP, CALENDAR_TITLE, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasCallSuggestions, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, keepsSilentCalls, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = (patch: Partial<Settings>) => void;
 
@@ -108,14 +108,14 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         <SelectRow
           id="set-silence"
           label="Stop after silence"
-          help="Stops and saves a recording after this long with no sound. A call that is still going keeps recording."
+          help={`Stops and saves a recording after this long with no sound${keepsSilentCalls ? ". A call that is still going keeps recording." : ", also in a call."}`}
           value={s.silence_stop_minutes ?? 30}
           choices={silence}
           onChange={(m) => save({ silence_stop_minutes: m })}
         />
       </Card>
       <Card title="Starting and stopping">
-        {canRecordCalls && (
+        {hasCallSuggestions && (
           <ToggleRow
             title="Suggest recording when a call starts"
             help="Shows a banner when Zoom, Teams or another call app opens."

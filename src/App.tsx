@@ -13,7 +13,7 @@ import { clock, learnHome, meetingFileReady } from "./util";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import { hasCalendar, hasCallSuggestions, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -359,7 +359,7 @@ export default function App() {
               <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
             </div>
           )}
-          {callApp && !recording && canRecordCalls && (
+          {callApp && !recording && hasCallSuggestions && (
             <div className="call-banner" role="status">
               <span>{callApp} looks active.</span>
               <button className="link-btn" onClick={() => start("call")}>Record this call</button>
@@ -514,17 +514,9 @@ function writePref(key: string, value: string | null) {
 
 function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => void }) {
   const [open, setOpen] = useMenu();
-  // Windows cannot record a call yet (D61). One button, for a meeting in the room.
-  if (!canRecordCalls) {
-    return (
-      <button className="btn btn-primary" disabled={busy} onClick={() => onStart("in-person")} title="Records the microphone, for a meeting in the room (Ctrl+Shift+R)">
-        Record
-      </button>
-    );
-  }
   return (
     <div className="split">
-      <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title="Records your mic and the other people on the call (⌘⇧R)">
+      <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title={`Records your mic and the other people on the call (${keys("⌘⇧R", "Ctrl+Shift+R")})`}>
         Record call
       </button>
       <button
@@ -553,9 +545,8 @@ function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => 
 }
 
 /** In-window shortcuts: ⌘, settings, ⌘F search, ⌘J Ask, ⌘\ sidebar, ⌘⇧R record a call,
- * ⌘⇧I record in person. On Windows the modifier is Ctrl, Ctrl+Shift+R records in person
- * (Windows cannot record a call yet), and Ctrl+Shift+N switches the notepad view. On
- * macOS the app menu has ⌘⇧N. */
+ * ⌘⇧I record in person. On Windows the modifier is Ctrl, and Ctrl+Shift+N switches the
+ * notepad view. On macOS the app menu has ⌘⇧N. */
 function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -577,7 +568,7 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
         onSidebar();
       } else if (e.shiftKey && (key === "r" || key === "i") && canStart) {
         e.preventDefault();
-        onStart(key === "r" && canRecordCalls ? "call" : "in-person");
+        onStart(key === "r" ? "call" : "in-person");
       } else if (isWindows && e.shiftKey && key === "n") {
         e.preventDefault();
         api.toggleNotepad().catch(() => {});

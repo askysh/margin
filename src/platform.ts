@@ -24,8 +24,12 @@ export const hasCalendar = !isWindows;
 export const CALENDAR_TITLE = "Start notes from my calendar";
 export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
 
-/** Windows cannot record the other people on a call yet. */
-export const canRecordCalls = !isWindows;
+/** Suggest recording when a call starts looks for open call apps. Zoom and Teams stay open
+ * all day on Windows, so a list of open apps does not say that a call started (D104). */
+export const hasCallSuggestions = !isWindows;
+/** Core keeps recording through a long silence while a call app is open. It finds no call
+ * app on Windows, so there the silence limit counts in a call too. */
+export const keepsSilentCalls = !isWindows;
 /** The recording chip, Open at login and Apple Speech are macOS only for now. */
 export const hasRecordingChip = !isWindows;
 export const hasOpenAtLogin = !isWindows;

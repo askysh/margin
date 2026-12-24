@@ -311,7 +311,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         {m.status === "no-speech" && (
           <div className="callout">
             <p><strong>No speech was detected in this recording.</strong> Check that the right microphone is selected in
-              {isWindows ? "Windows Settings → System → Sound." : "System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</p>
+              {isWindows ? "Windows Settings → System → Sound, and for calls, that the PC was not muted." : "System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</p>
           </div>
         )}
 
