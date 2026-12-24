@@ -156,9 +156,19 @@ await new Promise((r) => setTimeout(r, 2500));
 
 const results = [];
 let step = 0;
+// Why the next checks cannot run, or null. A check that needs a meeting which an earlier check
+// did not get says so, and does not wait for it. It does not count as passed.
+const nothing = () => null;
+let missing = nothing;
 async function check(name, fn) {
   step++;
   const id = String(step).padStart(2, "0");
+  const reason = missing();
+  if (reason) {
+    results.push({ id, name, ok: false, notRun: reason });
+    console.log(`---- ${id} ${name}: not run, ${reason}`);
+    return;
+  }
   try {
     await fn();
     results.push({ id, name, ok: true });
@@ -387,6 +397,7 @@ if (simulate) {
     assert((await pieces()) >= 2, `pieces before Stop: ${await pieces()}`);
   });
   await check("typing right up to Stop keeps every word", async () => {
+    assert(await page.locator(".page-live").isVisible(), "the call ended by itself before Stop: its pieces took longer than its audio");
     fs.writeFileSync(hold, "");
     await page.keyboard.press("Enter");
     await page.keyboard.type("last words before stop");
@@ -394,6 +405,7 @@ if (simulate) {
     stoppedAt = Date.now();
     await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
   });
+  missing = () => (stoppedAt ? null : "the test did not stop the call");
   await check("right after Stop, the live transcript shows as a draft", async () => {
     await page.locator(".draft-transcript .live-line").nth(3).waitFor({ timeout: 3000 });
     const waited = Date.now() - stoppedAt;
@@ -438,6 +450,7 @@ if (simulate) {
       window.__e2eScroll = i >= 0 && { i, text: rows[i].querySelector(".turn-text").textContent, at: rows[i].getBoundingClientRect().top - top };
     });
   });
+  missing = () => (liveFile ? null : "the call has no meeting file");
   await check("notes typed while it finishes go to the draft, not the file", async () => {
     const before = fs.readFileSync(liveFile, "utf8");
     await page.getByLabel("Your notes").click();
@@ -474,6 +487,7 @@ if (simulate) {
     assert(notes === "## Notes\n\n- risk: download size\n- last words before stop\n- typed while finishing (just typed)\n\n", "notes not exact:\n" + notes);
     assert(draftFiles().every((f) => f === "current.md"), `drafts left: ${draftFiles().join(", ")}`);
   });
+  missing = () => (liveMd ? null : "the meeting of the call did not get ready");
   await check("the meeting shows its Start and Stop times and when it was ready", async () => {
     // The test call is under a minute, so its start and Stop show as one time (D58).
     const when = await page.locator(".meta-parts").first().innerText();
@@ -548,6 +562,7 @@ if (simulate) {
   });
 }
 
+missing = nothing;
 // ---------------------------------------------------------------- a meeting arrives
 const notesFile = path.join(base, "notes.md");
 fs.writeFileSync(notesFile, "- download size is the #1 risk\n- offer Fast model, upgrade later\n## Follow-ups\n- [ ] ask legal about pricing\n");
@@ -573,6 +588,9 @@ await check("meeting file has the exact notes and a transcript", async () => {
   assert(md.includes("## Transcript"), "no transcript");
   assert(/\[SPEAKER_\d+ \d+:\d\d\]/.test(md), "no speaker labels");
 });
+const noLaunchSync = () => (mdPath ? null : "there is no meeting QA launch sync");
+const noFollowUp = () => noLaunchSync() ?? (meetingFiles().some((f) => f.includes("qa-follow-up")) ? null : "there is no meeting QA follow-up");
+missing = noLaunchSync;
 await check("open the meeting from the sidebar", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
   await page.locator(".turn").first().waitFor();
@@ -1088,6 +1106,7 @@ await check("settings: Back returns to the meeting you had open", async () => {
   await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
   await closeSettings();
 });
+missing = nothing;
 await check("settings: Esc leaves, and a name typed just before is saved", async () => {
   await openSettings("General");
   await page.getByLabel("Name in transcripts").fill("Maya Escape");
@@ -1289,6 +1308,7 @@ await macOnly("settings: call suggestions follow the switch", async () => {
   await page.locator(".call-banner").getByRole("button", { name: "Dismiss" }).click();
 });
 if (summaries === "fake-ollama") {
+  missing = noFollowUp;
   await check("settings: summary language and instructions reach the summarizer", async () => {
     await openSettings("Summaries");
     await page.getByLabel("Summary language").selectOption("French");
@@ -1312,6 +1332,7 @@ if (summaries === "fake-ollama") {
     assert(/^template: meeting$/m.test(md), "meeting not tagged with the template");
   });
 }
+missing = nothing;
 await check("settings: with speaker separation off, a meeting has no speaker labels", async () => {
   await openSettings("Transcription");
   await toggle(/Tell speakers apart/).uncheck();
@@ -1331,6 +1352,7 @@ await check("settings: with speaker separation off, a meeting has no speaker lab
   assert(inSection("diarization", 'engine = "auto"'), "diarization not back on");
   await closeSettings();
 });
+missing = noLaunchSync;
 await check("settings: keep audio for 7 days deletes only older audio", async () => {
   const recent = meetingFiles().find((x) => x.includes("qa-launch-sync"));
   const recentWav = path.join(meetingsDir, recent.replace(/\.md$/, ".wav"));
@@ -1369,6 +1391,7 @@ const useFakeClaude = () => {
 };
 const answered = () => page.locator(".ask-a:not(.ask-pending)").last();
 
+missing = noFollowUp;
 await check("ask: not signed in says how to fix it", async () => {
   fs.rmSync(claudeDir, { recursive: true, force: true });
   fs.mkdirSync(claudeDir, { recursive: true });
@@ -1497,6 +1520,7 @@ await check("a narrow window shows one column and the sidebar as a drawer", asyn
   await page.locator(".sidebar").first().waitFor();
 });
 
+missing = nothing;
 await check("the notepad button narrows the window and brings it back (D57)", async () => {
   const toggle = page.getByRole("button", { name: "Notepad view" });
   assert((await toggle.getAttribute("aria-pressed")) === "false", "pressed in a wide window");
@@ -1828,6 +1852,8 @@ await check("a long meeting's transcript and notes scroll", async () => {
 });
 
 await check("reset keeps meetings and models, then runs setup again", async () => {
+  // Reset removes the logs. Keep them with the report.
+  fs.cpSync(path.join(marginHome, "state/logs"), path.join(out, "logs"), { recursive: true });
   const before = meetingFiles().length;
   await openSettings("Start over");
   await button("Reset Margin…").click();
@@ -1850,6 +1876,7 @@ await check("reset keeps meetings and models, then runs setup again", async () =
 await check("reset also clears Ask history", async () => {
   assert(!fs.existsSync(path.join(marginHome, "state/chat")), "state/chat survived reset");
 });
+missing = noLaunchSync;
 await check("after re-onboarding the kept meetings are back", async () => {
   // Keyboard only: Return takes each step with its default.
   for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "You're ready."]) {
@@ -1859,6 +1886,7 @@ await check("after re-onboarding the kept meetings are back", async () => {
   await page.keyboard.press("Enter");
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().waitFor({ timeout: 10000 });
 });
+missing = nothing;
 await check("deleting meetings requires typing delete", async () => {
   await openSettings("Start over");
   await button("Reset Margin…").click();
@@ -1889,5 +1917,6 @@ fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ results, skippe
 await browser.close();
 for (const p of procs) p.kill();
 const failed = results.filter((r) => !r.ok);
-console.log(`\n${results.length - failed.length}/${results.length} passed${skipped.length ? `, ${skipped.length} skipped (macOS only)` : ""}. Screenshots in ${out}`);
+const notRun = results.filter((r) => r.notRun).length;
+console.log(`\n${results.length - failed.length}/${results.length} passed${notRun ? `, ${notRun} not run` : ""}${skipped.length ? `, ${skipped.length} skipped (macOS only)` : ""}. Screenshots in ${out}`);
 process.exit(failed.length ? 1 : 0);
