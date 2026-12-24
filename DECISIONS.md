@@ -2344,3 +2344,51 @@ decision says what differs from the pull request.
   a piece runs, an idle thread, a dropped session, and a process that dies with the lock.
   The end-to-end pass: 100 of 100, and the meeting with rolling pieces had the same 183
   words as a normal run of the same call.
+
+### D116. Whisper on Windows waits for its threads with OpenMP
+- New fact: on a GitHub Windows runner (four cores, no graphics card), a Whisper call in the
+  processing worker took about 15 times longer than one in the app. The worker has no
+  handicap of its own: `processing.rs` and `win.rs` set no priority, no power mode and no
+  limit on threads for it.
+- The cause: whisper.cpp splits each step over 8 threads, or one for each core on a smaller
+  PC. The threads wait for each other after each step. `whisper-rs-sys` builds whisper.cpp
+  without OpenMP, and then a thread that waits spins and never gives up its core
+  (`ggml_barrier`). When every core has a Whisper thread, one other busy program takes the
+  core of one thread, and all the others spin until it comes back.
+- The voice detector (Silero) runs on the CPU with the same threads, also when Whisper uses
+  the graphics card.
+- Options:
+  - (a) A higher priority for the worker. It takes the time from the call or the browser that
+    the person uses.
+  - (b) Fewer threads. The number is in core. The voice detector has its own number, so it
+    keeps the fault on a PC with four cores.
+  - (c) The OpenMP feature of `whisper-rs`. A thread that waits sleeps after a short time.
+- Pick: **(c)**, on Windows only. `Cargo.toml` turns on the feature. The app ships Microsoft's
+  OpenMP runtime, `vcomp140.dll`, beside `margin.exe`.
+- Measured on 2026-12-25 on the owner's laptop, on 8 of its 16 logical cores, with the model
+  `base`, no graphics card and 6 s of speech. One run each. Whisper seconds:
+
+  | Other busy threads | Before, 8 threads | (b), 4 threads | (c), 8 threads |
+  |---|---|---|---|
+  | 0 | 1.95 | 2.32 | 2.05 |
+  | 1 | over 17 | 2.9 | 2.3 |
+  | 2 | over 17 | 2.8 | 2.7 |
+  | 4 | not measured | not measured | 3.5 |
+
+  "Over 17" is a run that a limit of 20 s ended. An earlier run of the same case took 17.2 s
+  with one busy thread.
+- What stays: with a busy thread on every core, Whisper is still many times slower. A run of
+  the same 6 s did not end in 25 s.
+- The first call on the graphics card is a different fault. An NVIDIA driver compiles the
+  Whisper shaders at the first call, on the CPU, and writes them to its cache only when the
+  process ends. The app stays open, so the first worker compiles them again. With
+  `large-v3-turbo` and 6 s of speech, the first call took 13 to 17 s with an empty cache, also
+  while another process that had compiled them was open. It took 0.7 to 1.4 s after one
+  process had ended. A clip that needed other shaders took 3.4 s for 2.5 s of audio. Margin
+  does not change this: it happens again only when the driver drops its cache, for example
+  after a driver update.
+- macOS, by reading: the worker has the normal priority there too, with no `nice` and no QoS
+  class. Only the rolling thread has the utility class. The same barrier is in the Mac build,
+  but Whisper runs on the graphics chip through Metal, and only the voice detector uses it. The
+  Mac build does not change. Not measured on a Mac with every core busy.
+

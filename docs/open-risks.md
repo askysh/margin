@@ -122,3 +122,6 @@ The state column uses only what the decisions, the issue texts and the field log
 | D109 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |
 | D112 | A confirm of a wrong name in a rename saves a voice sample under that name when *Recognize this voice* is on. A second rename does not remove it. | Known cost. Settings can forget the voice. |
 | D112 | A very small voice keeps its place in the colour order when its lines show as *Them*. A colour can be skipped, and two people six places apart share a colour. | Known cost. The name is always there. |
+| D116 | On Windows, with a busy thread on every core, Whisper on the CPU is still many times slower. | Known limit. |
+| D116 | On Windows with an NVIDIA card, the first transcript after an install or a driver update waits 13 to 17 s for the driver to compile shaders. | Known cost, once for each driver cache. |
+| D116 | Not measured: the voice detector on a Mac with every core busy. | Open. |

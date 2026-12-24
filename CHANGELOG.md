@@ -68,6 +68,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- On Windows, Margin no longer transcribes many times slower while another program is busy, for
+  example a browser or a call (D116).
 - With the model Fast, a meeting with a title no longer loses words. Fast could write the title
   in place of what people said (D105).
 - With *Start notes from my calendar* on, a meeting with several people is ready soon after

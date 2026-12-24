@@ -275,6 +275,7 @@ folder, and now it is `target/<profile>/build`. Two things follow:
 |---|---|---|
 | `DirectML.dll` | the ONNX Runtime download of `ort-sys` | ONNX Runtime is linked into `margin.exe` and imports it. |
 | `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Visual Studio, `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` | whisper.cpp and ONNX Runtime use the Visual C++ runtime. A PC without it gives error 0xC0000135 and no window. |
+| `vcomp140.dll` | Visual Studio, the `Microsoft.VC*.OpenMP` folder beside the one above | whisper.cpp uses OpenMP for its threads (D116). A PC without it does not start the app. |
 
 ONNX Runtime and the WebView2 loader are linked into `margin.exe`. They need no DLL.
 

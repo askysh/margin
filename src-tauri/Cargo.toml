@@ -66,6 +66,10 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 # (win.rs). Tauri uses the same releases.
 webview2-com = "0.39"
 windows-core = "0.62"
+# Margin does not use this crate itself. The feature reaches the whisper.cpp of minutes-core.
+# With it, a Whisper thread that waits for the others sleeps. Without it, the thread spins,
+# and one busy program makes Whisper many times slower (DECISIONS.md D116).
+whisper-rs = { version = "0.16", default-features = false, features = ["openmp"] }
 # The microphone question for the Store package (win.rs). Tauri uses the same release.
 windows = { version = "0.62", features = ["Foundation", "Security_Authorization_AppCapabilityAccess"] }
 

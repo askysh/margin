@@ -62,7 +62,7 @@ $version = '{0}.{1}.{2}.0' -f ([int]$Matches[1] + 1), [int]$Matches[2], [int]$Ma
 
 # build-windows.sh puts these beside margin.exe. A package without one of them starts on
 # the build PC and fails on a clean PC.
-$files = @('margin.exe', 'DirectML.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+$files = @('margin.exe', 'DirectML.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll')
 # The Store build imports vulkan-1.dll, the Vulkan loader. A PC has it only when a
 # graphics driver installed it, so the package has its own copy, with its license.
 if (-not $Cpu) { $files += 'vulkan-1.dll', 'VulkanRT-License.txt' }
