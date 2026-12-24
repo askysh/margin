@@ -81,7 +81,7 @@ const vite = path.join(root, "node_modules/vite/bin/vite.js");
 const log = fs.openSync(path.join(out, "bridge.log"), "w");
 let bridge = null;
 const answers = async (url) => {
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 240; i++) {
     if (await fetch(url).then((r) => r.ok, () => false)) return;
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -97,10 +97,12 @@ await Promise.all([startBridge(), answers(`http://localhost:${port.ui}`)]);
 const browser = await webkit.launch();
 
 const pageErrors = [];
+const lostRequests = [];
 const openPage = async (options = {}) => {
   const context = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, ...options });
   const page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
+  page.on("requestfailed", (r) => lostRequests.push(`${(r.postData() ?? r.url()).slice(0, 80)}: ${r.failure()?.errorText}`));
   await page.addInitScript(`window.__E2E_BRIDGE__ = "http://127.0.0.1:${port.bridge}";`);
   await page.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
   if (!processing) {
@@ -128,6 +130,9 @@ async function check(name, fn) {
     results.push({ name, ok: false, error });
     console.log(`FAIL ${name}: ${error}`);
     await shot(`FAIL-${results.length}`).catch(() => {});
+    // What the calls of the page answered. A list that did not load looks like an empty one.
+    const failed = await page.evaluate(() => ({ errors: window.__E2E__.errors, calls: window.__E2E__.calls })).catch(() => null);
+    console.log(`     ${JSON.stringify({ ...failed, lostRequests })}`);
   }
 }
 const assert = (cond, msg) => {
