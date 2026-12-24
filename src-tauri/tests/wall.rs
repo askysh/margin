@@ -763,3 +763,111 @@ fn the_accounts_are_listed_by_their_email() {
     assert!(list["add"].as_str().unwrap().contains(".claude-2"));
     assert!(s.calls().is_empty());
 }
+
+/// A call as core writes it, with a name in `speaker_map` that the transcript does not have.
+fn call_file(title: &str, word: &str, person: &str) -> String {
+    format!(
+        "---\ntitle: {title}\ntype: meeting\ndate: 2026-11-10T10:00:00+00:00\nduration: 5m\nattendees:\n- Maya Chen\n- '{person}'\nspeaker_map:\n- speaker_label: SPEAKER_2\n  name: '{person}'\n  confidence: high\n  source: manual\n---\n\n## Transcript\n\n[SPEAKER_0 0:00] [MICROPHONE] we talk about {word}\n[SPEAKER_2 0:05] [SYSTEM] and we ship on Friday\n[SYSTEM 0:09] that is right\n"
+    )
+}
+
+/// Ask gives Claude the names that the page shows (D106). They come from the file of the one
+/// meeting, also when a meeting of the other folder has the same labels.
+#[test]
+fn the_names_that_ask_sends_are_of_the_one_meeting() {
+    let s = Sandbox::new("names");
+    let (_, home, [w, p, n]) = s.two_folders();
+    std::fs::write(&w, call_file("Work plan", WORK_WORD, "Daniel Okafor")).unwrap();
+    // A name can hold a path. It goes through the same guard as the text of the meeting.
+    std::fs::write(&p, call_file("Garden plan", HOME_WORD, &format!("@/etc/{HOME_WORD}"))).unwrap();
+    std::fs::write(&n, call_file("Loose plan", LOOSE_WORD, &format!("Sam {LOOSE_WORD}"))).unwrap();
+    s.ask(Some(&w), None, "Who said what?");
+    s.ask(Some(&p), None, "Who said what?");
+    s.ask(None, Some(&home), "Who said what?");
+    let calls = s.calls();
+    assert!(calls[0].stdin.contains("- You = SPEAKER_0\n- Daniel Okafor = SPEAKER_2, SYSTEM\n"), "{}", calls[0].stdin);
+    assert!(calls[1].stdin.contains(&format!("- @ /etc/{HOME_WORD} = SPEAKER_2, SYSTEM\n")), "{}", calls[1].stdin);
+    assert!(!calls[1].stdin.contains("@/etc") && !calls[1].stdin.contains("Daniel Okafor"));
+    assert!(!calls[2].stdin.contains("The app shows these names"), "a question about a folder has no names");
+    s.check_wall();
+}
+
+/// The search is for the user, so it looks in every folder but Hidden. A correction of a typo
+/// must not show a word that only a hidden meeting has. Nothing of it goes to Claude.
+#[test]
+fn a_search_and_its_correction_leave_hidden_meetings_out() {
+    let s = Sandbox::new("search");
+    s.two_folders();
+    std::fs::write(s.root().join("Personal/p.md"), meeting("Garden plan", HOME_WORD, &["Daniel Okafor"])).unwrap();
+    s.add("Hidden/h.md", "Quokkaplan", "wombatword");
+    std::fs::write(s.root().join("Hidden/h.md"), meeting("Quokkaplan", "wombatword", &["Numbatname"])).unwrap();
+    let search = |q: &str| {
+        let r = s.call("search_meetings", json!({ "query": q }));
+        let found: Vec<String> = r["hits"].as_array().unwrap().iter().map(|h| Path::new(h["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        (found, r["corrected"].as_str().map(String::from))
+    };
+    assert_eq!(search("friday").0.len(), 3, "every folder, and Not sorted");
+    assert_eq!(search("okafor garden"), (vec!["p.md".into()], None), "the words of a title and of a person");
+    assert_eq!(search("zebrawrok"), (vec!["w.md".into()], Some(WORK_WORD.into())), "a correction in a folder");
+    for hidden in ["wombatword", "wombatwrod", "quokkaplan", "quokkapaln", "numbatname", "numbatnmae"] {
+        assert_eq!(search(hidden), (vec![], None), "{hidden}");
+    }
+    assert!(s.calls().is_empty());
+}
+
+/// Core's job record keeps the calendar event of a recording (D105). It is in Margin's own
+/// folder, which no run can read, and a folder cannot be that place.
+#[test]
+fn the_event_in_a_job_record_never_reaches_claude() {
+    let s = Sandbox::new("event");
+    let (work, home, _) = s.two_folders();
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+    let file = s.root().join("invited.md");
+    std::fs::write(&file, meeting("Garden walk", HOME_WORD, &["daniel@example.com"])).unwrap();
+    let file = file.display().to_string();
+    s.start_job("300", &file, false);
+    // The rule was wrong, and the user says so before any run.
+    s.call("move_meetings", json!({ "paths": [file], "to": home }));
+    s.end_job("300", &file);
+    wait_for("the summary", || s.read("Personal/invited.md").contains(&format!("Written by {HOME}")).then_some(()));
+    let record = s.base.join("margin/state/jobs/archive/300.json");
+    let mut job: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    job["calendar_event"] = json!({ "title": format!("Garden {HOME_WORD}"), "start": "2026-11-10 10:00", "minutes_until": 0, "attendees": [format!("{HOME_WORD}@example.com")] });
+    std::fs::write(&record, job.to_string()).unwrap();
+    s.ask(None, Some(&work), "Who was invited?");
+    s.call("summarize_meeting", json!({ "path": s.root().join("Work/w.md") }));
+    assert_eq!(s.calls().iter().filter(|c| c.account == WORK).count(), 2);
+    s.check_wall();
+
+    // The meetings folder is above Margin's own folder. That one cannot become a folder.
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(s.base.display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    let error = s.try_call("create_folder", json!({ "name": "margin", "color": "blue" })).unwrap_err();
+    assert!(error.contains("its own files"), "{error}");
+}
+
+/// A Note is core's memo type, in `memos` (D108). The place is not a folder of the user, and
+/// a Note goes in and out of a folder as a meeting does.
+#[test]
+fn a_note_is_not_sorted_until_it_is_in_a_folder() {
+    let s = Sandbox::new("memo");
+    let (work, ..) = s.two_folders();
+    let note = s.add("memos/idea.md", "Idea", WORK_WORD);
+    std::fs::write(&note, meeting("Idea", WORK_WORD, &[]).replace("type: meeting", "type: memo")).unwrap();
+    assert_eq!(s.folder_of("Idea"), "");
+    assert!(s.try_call("chat_send", json!({ "meeting": note, "text": "Hi" })).unwrap_err().contains("in no folder"));
+    assert!(s.try_call("create_folder", json!({ "name": "Memos", "color": "blue" })).is_err());
+    assert_eq!(s.call("folders_state", json!({}))["folders"].as_array().unwrap().len(), 2);
+    // A job with no invite ends: no rule places it, so no account gets it.
+    s.call("set_folder_rules", json!({ "id": work, "rules": ["@example.com"] }));
+    s.start_job("400", &note, false);
+    s.end_job("400", &note);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(Path::new(&note).exists() && s.calls().is_empty());
+    let moved = s.call("move_meetings", json!({ "paths": [note], "to": work }))["moved"][0]["path"].as_str().unwrap().to_string();
+    assert_eq!(s.folder_of("Idea"), work);
+    s.ask(Some(&moved), None, "Hi");
+    assert_eq!(s.calls()[0].account, WORK);
+    s.check_wall();
+}

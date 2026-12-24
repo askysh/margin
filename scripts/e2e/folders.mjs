@@ -106,6 +106,13 @@ try {
   check("without folders the sidebar has one quiet line", (await page.locator(".folder-row").count()) === 0 && (await page.locator(".folder-new").count()) === 1);
   check("without folders the meeting has no folder chip", (await page.locator(".folder-chip").count()) === 0);
   await shoot(page, "1-no-folders-light");
+  if (shots) {
+    const dark = await openPage("dark");
+    await dark.locator("[data-meeting]").filter({ hasText: "Weekly product sync" }).click();
+    await dark.locator(".turn").first().waitFor();
+    await shoot(dark, "1-no-folders-dark");
+    await dark.context().close();
+  }
 
   // The first folder says what changes.
   await page.locator(".folder-new").click();
@@ -159,6 +166,10 @@ try {
   check("the open meeting stays open after its move", (await page.locator(".title-input").inputValue()) === "Weekly product sync");
   await page.locator(".folder-chip").getByText("Work").waitFor();
   check("a drag shows the folder on the meeting", true);
+  // The folder is a part of the line with the facts, and only its square has a colour (D107).
+  const color = (sel) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).color);
+  check("the folder is in the line with the date", (await page.locator(".meta-parts > .folder-part").count()) === 1);
+  check("the name of a folder has the colour of the line", (await color(".folder-chip-name")) === (await color(".meta-parts")));
   await row("Design review").click({ modifiers: ["Meta"] });
   await row("Hiring sync").click({ modifiers: ["Shift"] });
   const picked = await page.locator(".picked-bar span").innerText();
@@ -172,6 +183,16 @@ try {
   await page.keyboard.press("Escape");
   await page.mouse.up();
   check("Escape ends a drag", files().includes(file("Quarterly planning")) && (await page.locator(".drag-ghost").count()) === 0);
+
+  // A rename offers the people of this meeting only, never those of another one (D107, D112).
+  await row("Pricing workshop").click();
+  await page.locator(".turn").first().waitFor();
+  await page.locator(".speakers .chip").first().click();
+  await page.locator(".popover").waitFor();
+  const own = MEETINGS.find((m) => m.title.startsWith("Pricing workshop")).people;
+  const offered = await page.locator(".name-choice").allInnerTexts();
+  check("a rename offers the people of this meeting only", offered.includes("Sam") && offered.every((n) => n === "Sam" || own.includes(n)), offered.join("|"));
+  await page.keyboard.press("Escape");
 
   // The menu, by the pointer and by the keyboard.
   await row("Quarterly planning").click({ button: "right" });
@@ -290,6 +311,14 @@ try {
     await dark.locator(".folder-row").filter({ hasText: "Work" }).locator(".folder-edit").click();
     await until("the accounts", () => dark.locator("#folder-account").isEnabled());
     await shoot(dark, "9-folder-settings-dark");
+    await dark.keyboard.press("Escape");
+    await dark.locator(".ask-bar").click();
+    await dark.getByRole("radio", { name: "This meeting" }).click();
+    await until("Ask is ready", () => dark.locator(".ask-compose textarea").isEnabled());
+    await dark.locator(".ask-compose textarea").fill("What did we decide?");
+    await dark.keyboard.press("Enter");
+    await dark.getByText("Answer from maya@example.com.").waitFor();
+    await shoot(dark, "10-ask-dark");
   }
 } catch (e) {
   failures.push(String(e));
