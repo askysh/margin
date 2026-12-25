@@ -76,6 +76,11 @@ pub fn install_panic_hook() {
 
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
+    // When this worker is killed, what core started for it ends too (D136).
+    #[cfg(windows)]
+    if let Err(error) = crate::win::take_children_along() {
+        tracing::warn!(%error, "the worker does not hold its children");
+    }
     let cfg = worker_config(corecfg::load());
     // The first folder and the first Hide do not wait for this worker (D133).
     let _safe = crate::claude_job::safe_worker(&cfg);
@@ -113,6 +118,11 @@ pub fn run_worker_mode() -> i32 {
     }
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
+    // A hook of the user can start a program that goes on.
+    #[cfg(windows)]
+    if let Err(error) = crate::win::let_children_go() {
+        tracing::warn!(%error, "a program that a hook started ends with the worker");
+    }
     // The one line that says the worker ended on its own. A worker that has no such line
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
@@ -213,20 +223,21 @@ pub fn spawn_worker() {
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
     crate::claude_job::order_for_worker(&mut cmd);
-    if let Ok(log) = log {
-        if let Ok(clone) = log.try_clone() {
-            cmd.stdout(clone);
-        }
-        cmd.stderr(log);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     #[cfg(windows)]
-    crate::win::detach(&mut cmd);
-    match minutes_core::spawn_reaped(&mut cmd) {
+    let started = crate::win::start_worker(&cmd, log.ok());
+    #[cfg(unix)]
+    let started = {
+        use std::os::unix::process::CommandExt;
+        if let Ok(log) = log {
+            if let Ok(clone) = log.try_clone() {
+                cmd.stdout(clone);
+            }
+            cmd.stderr(log);
+        }
+        cmd.process_group(0);
+        minutes_core::spawn_reaped(&mut cmd)
+    };
+    match started {
         Ok(_) => tracing::info!("processing worker started"),
         Err(error) => tracing::error!(%error, "could not start processing worker"),
     }

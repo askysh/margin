@@ -286,9 +286,7 @@ fn run_claude(bin: &str, args: &[String], dir: Option<&Path>, prepare: impl FnOn
     prepare(&mut command);
     // Not a project folder, unless the entry belongs to one.
     command.args(args).current_dir(dir.map_or_else(paths::app_root, Path::to_path_buf)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    crate::win::no_window(&mut command);
-    let mut child = command.spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
+    let mut child = crate::chat::start_quietly(&mut command).map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut text = String::new();

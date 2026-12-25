@@ -172,6 +172,8 @@ records what Margin gave it, and it reads all that Claude could read with those 
 - `cargo test --test seams` runs the real binary where folders, added recordings, lost audio
   and Reset meet. It also checks that `--mcp`, `--claude-job`, `--claude-relay`, the worker
   and `--dev` start beside a running app.
+- `cargo test --test killed` kills Margin on Windows at random moments and looks for processes that
+  stay (D136). `MARGIN_KILL_ROUNDS=50` makes 50 kills of each kind.
 - `cargo test --test wall_attacks`, `wall_attacks_2` and `wall_attacks_3` hold the tests of
   three independent reviews, and `mcp_attacks` and `mcp_attacks_3` those of *Connect Claude*
   (D113). Each one is a way through the wall. Do not weaken one to make it pass.

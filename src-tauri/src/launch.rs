@@ -18,7 +18,7 @@ pub enum Launch {
 
 /// The modes that read the arguments after them on their own, when the mode comes first. So a
 /// `-h` there is theirs. The last three are the modes of Connect Claude.
-const MODES: &[&str] = &["--dev", processing::WORKER_FLAG, "--mcp", "--claude-job", "--claude-relay", crate::calendar::secrets::FORGET_FLAG];
+const MODES: &[&str] = &["--dev", processing::WORKER_FLAG, "--mcp", "--claude-job", "--claude-relay", crate::claude_job::HOLD_FLAG, crate::calendar::secrets::FORGET_FLAG];
 
 /// `args` are the arguments after the program name.
 pub fn launch(args: &[String]) -> Launch {
@@ -90,6 +90,7 @@ mod tests {
             &["--mcp", "-h"],
             &["--claude-job"],
             &["--claude-relay", "--version"],
+            &["--claude-hold", "claude", "--version"],
             // macOS adds these: a process serial number, and user defaults of the system,
             // the debugger and Xcode.
             &["-psn_0_12345"],
