@@ -157,11 +157,11 @@ The state column uses only what the decisions, the issue texts and the field log
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
-| D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without the two changes takes them away. | Open until upstream has both. Check each bump. |
+| D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without its changes takes them away. | Open until upstream has them all. Check each bump. |
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
-| D117 | Not run on a real device: the warning for a side that is not recorded, the lines of core's log for a lost call output, and the missing parts of a real recording. | Open. |
-| D117 | On macOS Margin cannot say that the other side is lost: core gives no sign (UPSTREAM-PATCHES.md #29). | Open. |
-| D117 | Not run: core's line `recording_part_lost` with `stand_in`, and the times of lost parts after a real sleep. The present pin of core does not write that line. | Open. Tested with made-up lines and a fake clock. |
+| D117 | Not run on a real device: the warning for a side that is not recorded, and the missing parts of a real recording. | Open. Tested with recordings that the pinned core made with fake devices. |
+| D117 | On macOS Margin cannot say that the other side is lost: core gives no sign (UPSTREAM-PATCHES.md #29). | Settled by the pin of 2026-12-25 (D104): core writes the lines on macOS too. Not run on a Mac. |
+| D117 | Not run: the times of lost parts after a real sleep. | Open. Tested with a fake clock. |
 | D117 | A meeting with no job record, such as one from before a Reset, gets no line about a missing side. | Known cost. No record says that Margin made the recording. |
 | D107 | Core can need more than 2 minutes to move the audio beside the meeting, for example to a slow network drive. The meeting then goes to its folder without its audio. | Known. The audio stays where core puts it. |
 | D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |

@@ -1,0 +1,18 @@
+{
+ "began": "2026-12-25T08:42:38.729349200+05:30",
+ "call": true,
+ "ms": 28000,
+ "mine": [],
+ "theirs": [
+  [
+   8020,
+   20520
+  ]
+ ],
+ "log": [
+  "{\"level\":\"warn\",\"message\":\"System audio capture was interrupted (default output changed). Reconnecting. The recording continues.\",\"step\":\"system_audio_interrupted\",\"ts\":\"2026-12-25T08:42:46.749787400+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"Windows has no audio output device. The call side of the recording is silent until one is connected.\",\"step\":\"system_audio_no_output_device\",\"ts\":\"2026-12-25T08:42:46.752115300+05:30\"}",
+  "{\"from\":\"2026-12-25T08:42:46.749636700+05:30\",\"level\":\"warn\",\"message\":\"The call side of the recording is silent for 12.5 seconds.\",\"seconds\":12.5,\"side\":\"call\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:42:59.249761200+05:30\",\"ts\":\"2026-12-25T08:42:59.249812500+05:30\"}",
+  "{\"level\":\"info\",\"message\":\"System audio capture now follows \\\"Speakers\\\".\",\"step\":\"system_audio_route_changed\",\"ts\":\"2026-12-25T08:42:59.250701700+05:30\"}"
+ ]
+}

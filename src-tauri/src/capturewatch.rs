@@ -23,9 +23,8 @@
 //!    file) is read for the whole recording. A working microphone in a quiet room is never
 //!    exact zeros, so 5 s of exact zeros mean that your side is not recorded. The other side
 //!    is exact zeros when nobody speaks, so it counts as lost only when core's log says that
-//!    it lost the call output. The live view says since when, and from when it works again. A
-//!    newer core also writes `recording_part_lost` with the start and the end of each part.
-//!    Margin reads it when it is there.
+//!    it lost the call output. The live view says since when, and from when it works again.
+//!    Core also writes `recording_part_lost` with the start and the end of each part.
 //!
 //! The struct takes the time and the file facts as arguments, so a test drives it with a
 //! fake clock. The recorder's ticker reads the files and acts on the events.
@@ -102,16 +101,14 @@ const AGAIN_FOR: Duration = Duration::from_secs(60);
 const STALE_AFTER: Duration = Duration::from_secs(3);
 
 /// The steps of core's log that say the call output is not recorded, and that it is again
-/// (`wasapi_loopback/notices.rs`). Core writes them on Windows only. On macOS it gives no
-/// sign that the Core Audio tap was lost.
+/// (`wasapi_loopback/notices.rs`). On macOS core writes the first one and the last one
+/// (`microphone_recovery.rs`).
 pub const CALL_LOST_STEPS: [&str; 3] = ["system_audio_interrupted", "system_audio_lost", "system_audio_no_output_device"];
 pub const CALL_BACK_STEP: &str = "system_audio_route_changed";
 /// Core records another output, because the default one does not work. The call can play on
-/// the default one, so its sound can still be missing. The core that Margin pins now does not
-/// write this step, and a later one does.
+/// the default one, so its sound can still be missing. Windows only.
 const STAND_IN_STEP: &str = "system_audio_stand_in";
-/// The step of a finished lost part, with its side, start and end. The core that Margin
-/// pins now does not write it, and a later one does.
+/// The step of a finished lost part, with its side, start and end.
 const PART_STEP: &str = "recording_part_lost";
 
 /// What core's log said last about the call output.
@@ -895,6 +892,10 @@ fn remote_text(alert: &RemoteSilenceAlert) -> String {
 }
 
 #[cfg(test)]
+#[path = "corelines_tests.rs"]
+mod core_lines;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1622,7 +1623,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// A made-up line in the shape of a newer core's (`microphone_recovery.rs`).
+    /// A made-up line in the shape of core's. `corelines_tests.rs` has real ones.
     fn part_line(side: &str, from: &str, to: &str) -> String {
         format!(r#"{{"ts":"{to}","level":"warn","step":"recording_part_lost","side":"{side}","from":"{from}","to":"{to}","seconds":30.0,"message":"m"}}"#)
     }
