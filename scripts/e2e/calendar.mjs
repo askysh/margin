@@ -226,7 +226,7 @@ await check("setup: a link that is wrong says why, and nothing is saved", async 
   await button("Add a calendar link").click();
   const link = page.getByRole("textbox", { name: "Calendar link" });
   for (const [text, says] of [
-    ["http://calendar.example.com/a.ics", "This is not a calendar link that Margin can use. It starts with https:// or webcal://."],
+    ["http://calendar.example.com/a.ics", `This is not a calendar link that ${appName} can use. It starts with https:// or webcal://.`],
     ["https://calendar.example.com/sign-in-page", "This link leads to a web page and not to a calendar. Copy the private link, which often ends in .ics."],
   ]) {
     await link.fill(text);
@@ -516,7 +516,8 @@ await check("Remove forgets a source here, and Google hears nothing", async () =
 await check("the switch off asks nobody and deletes the events", async () => {
   await settings.getByRole("switch", { name: /Start notes from my calendar/ }).click();
   await until("off", async () => !(await backend("calendar_state")).on);
-  assert(!fs.existsSync(path.join(margin, "state/calendars")), "the events stay");
+  // The switch is saved first, and the events go a moment later.
+  await until("the events are gone", () => !fs.existsSync(path.join(margin, "state/calendars")), 25);
   const before = world.requests.length;
   await backend("refresh_calendars");
   await page.waitForTimeout(1500);

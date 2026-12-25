@@ -301,6 +301,7 @@ try {
   // Delete: the meetings go to Not sorted.
   await page.getByRole("button", { name: "Delete folder…" }).click();
   await until("the folder is gone", async () => !fs.existsSync(path.join(meetings, "Work")) && (await place("Work").count()) === 0);
+  await until("the list is read again", async () => (await count("Not sorted")) === "5"); // the folder goes first
   check("a deleted folder leaves its meetings in Not sorted", files().length === 7 && (await count("Not sorted")) === "5", files().join(", "));
   const known = page.__errors.filter((e) => !/no Claude account can read it/.test(e));
   check("no command failed on the way", known.length === 0, known.join(" | "));
