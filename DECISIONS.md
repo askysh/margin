@@ -1259,6 +1259,9 @@ The full comparison is in `docs/parity/app.md`.
     macOS when nothing plays.
   - The recording loop does not look for a call app on each pass. It started a process 10 to
     20 times per second (UPSTREAM-PATCHES.md #38).
+  - Cost: *Stop after silence* does not count while a microphone or the call side is away and
+    no other device stands in. Core keeps the recording then, as that silence does not say
+    that the person forgot it. Its limit of 8 hours still ends the recording.
   - The pin goes back to `silverstein/minutes` when upstream has all of them.
 - How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
   and no permission. It follows the default output of Windows, and the output for calls
