@@ -147,7 +147,10 @@ try {
   await page.getByRole("button", { name: "Create folder" }).focus();
   await page.keyboard.press("Enter");
   await place("Personal").waitFor();
-  check("a new folder opens", (await place("Personal").getAttribute("class")).includes("selected"));
+  // It opens when the list of meetings is read again.
+  const opened = async () => (await place("Personal").getAttribute("class")).includes("selected");
+  await until("the new folder opens", opened).catch(() => {});
+  check("a new folder opens", await opened());
   await page.locator(".folder-open").first().click();
 
   // Drag one meeting, then several.
