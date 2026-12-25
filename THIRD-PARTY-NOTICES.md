@@ -6922,7 +6922,7 @@ Margin uses them as they are published, also the ones under MPL-2.0. The source 
 | cidre | 0.22.1 | MIT | https://github.com/yury/cidre.git |
 | cipher | 0.4.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | constant_time_eq | 0.6.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://codeberg.org/cesarb/constant_time_eq |
-| cookie | 0.18.1 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs |
+| cookie | 0.18.3 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs |
 | cookie_store | 0.22.1 | MIT OR Apache-2.0 | https://github.com/pfernie/cookie_store |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
@@ -10780,7 +10780,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~
 
-Used by: cookie 0.18.1
+Used by: cookie 0.18.3
 
 ~~~text
                               Apache License
@@ -10987,7 +10987,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~
 
-Used by: cookie 0.18.1
+Used by: cookie 0.18.3
 
 ~~~text
 Copyright (c) 2017 Sergio Benitez
