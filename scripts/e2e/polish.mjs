@@ -215,14 +215,18 @@ try {
   await both("add-word", async (p) => {
     await p.locator("[data-meeting]").filter({ hasText: hero.title }).click();
     await p.locator(".turn").first().waitFor();
-    await p.evaluate(() => {
-      const el = [...document.querySelectorAll(".turn-text")].find((t) => t.textContent.includes("funnel"));
-      const range = document.createRange();
-      range.setStart(el.firstChild, el.textContent.indexOf("funnel"));
-      range.setEnd(el.firstChild, el.textContent.indexOf("funnel") + 6);
-      getSelection().addRange(range);
+    // The text shows a moment before the page listens for a selection. So select until it does.
+    await until("the button at the selection", async () => {
+      await p.evaluate(() => {
+        const el = [...document.querySelectorAll(".turn-text")].find((t) => t.textContent.includes("funnel"));
+        const range = document.createRange();
+        range.setStart(el.firstChild, el.textContent.indexOf("funnel"));
+        range.setEnd(el.firstChild, el.textContent.indexOf("funnel") + 6);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      return p.getByRole("button", { name: "Add to names and words" }).waitFor({ timeout: 1000 }).then(() => true);
     });
-    await p.getByRole("button", { name: "Add to names and words" }).waitFor();
   });
   await both("add-word-box", async (p) => {
     await p.locator("[data-meeting]").filter({ hasText: hero.title }).click();
