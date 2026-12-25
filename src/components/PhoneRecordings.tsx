@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on, type PhoneInbox } from "../api";
 import { existingQuestion } from "../added";
 import { tildify } from "../util";
-import { DEVICE, isWindows } from "../platform";
+import { APP_NAME, DEVICE, isWindows } from "../platform";
 import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 
@@ -46,11 +46,11 @@ export function PhoneSection({ notify }: SettingsView) {
   const question = asking && existingQuestion(asking.count);
   return (
     <>
-      <SectionHead title="Phone recordings" about="Record on your phone, save to a cloud folder, and find it in Margin." />
+      <SectionHead title="Phone recordings" about={`Record on your phone, save to a cloud folder, and find it in ${APP_NAME}.`} />
       <Card note={cloudNote(box)}>
         <ToggleRow
           title="Add recordings from a folder"
-          help="While Margin runs, each new recording in the folder is added once. The file stays in the folder. Margin does not look into the folders inside it."
+          help={`While ${APP_NAME} runs, each new recording in the folder is added once. The file stays in the folder. ${APP_NAME} does not look into the folders inside it.`}
           checked={box.on}
           onChange={toggle}
         />
@@ -70,7 +70,7 @@ export function PhoneSection({ notify }: SettingsView) {
           </div>
         )}
         {box.paused && <Row title="Not working now" help={box.paused} />}
-        {box.waiting > 0 && <Row title={box.waiting === 1 ? "1 recording is on its way" : `${box.waiting} recordings are on their way`} help="Margin adds a file when it is complete." />}
+        {box.waiting > 0 && <Row title={box.waiting === 1 ? "1 recording is on its way" : `${box.waiting} recordings are on their way`} help={`${APP_NAME} adds a file when it is complete.`} />}
       </Card>
       {box.problems.length > 0 && (
         <Card title="Not added">
@@ -84,7 +84,7 @@ export function PhoneSection({ notify }: SettingsView) {
 
 function cloudNote(box: PhoneInbox): string {
   const service = box.cloud ?? "the cloud service that you choose";
-  return `Your recordings pass through ${service}, under your account and its terms. Margin transcribes them on this ${DEVICE}.`;
+  return `Your recordings pass through ${service}, under your account and its terms. ${APP_NAME} transcribes them on this ${DEVICE}.`;
 }
 
 /** The steps on the phone. Each one is from the help pages of Apple and Google (D108). */

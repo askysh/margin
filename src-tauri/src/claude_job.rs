@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 
 pub const FLAG: &str = "--claude-job";
 pub const RELAY_FLAG: &str = "--claude-relay";
+pub const HOLD_FLAG: &str = "--claude-hold";
 /// The lock of the runs that started before the wall and have no folder (locks.rs).
 const BEFORE_WALL: &str = "before-wall";
 /// The lock of a worker that sends nothing to another program once the wall is on.
@@ -111,6 +112,9 @@ struct Handle {
     #[cfg(windows)]
     job: Arc<crate::win::Job>,
     /// Open while the run may go on. The child stops `claude` and itself when it closes.
+    #[cfg(windows)]
+    _input: std::io::PipeWriter,
+    #[cfg(unix)]
     _input: std::process::ChildStdin,
 }
 
@@ -270,7 +274,7 @@ fn start(run: &Run, grant: Option<&Grant>, path: &Path, kind: Kind) -> Result<An
         None => None,
     };
     #[cfg(windows)]
-    let (mut child, job) = crate::win::spawn_in_job(&mut command).map_err(|e| format!("Couldn't start the summary: {e}"))?;
+    let (mut child, job) = crate::win::start_in_job(&command, false).map_err(|e| format!("Couldn't start the summary: {e}"))?;
     #[cfg(unix)]
     let mut child = command.spawn().map_err(|e| format!("Couldn't start the summary: {e}"))?;
     let mut input = child.stdin.take().ok_or("The summary process has no input.")?;
@@ -457,6 +461,44 @@ fn stop_children() {
     }
 }
 
+// ---------------------------------------------------------------- the holder, on Windows
+
+/// A command that starts Margin with `--claude-hold`, which starts `claude` as `command` says
+/// (D136). The holder is an `.exe` that is in the job from its first moment, and `claude` is in
+/// the job because its parent is. `claude` is a `.cmd` file for many people, and only the
+/// standard library has the rules to write the arguments for one.
+#[cfg(windows)]
+pub fn held(command: &Command) -> std::io::Result<Command> {
+    let mut holder = Command::new(std::env::current_exe()?);
+    holder.arg(HOLD_FLAG).arg(command.get_program()).args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => holder.env(name, value),
+            None => holder.env_remove(name),
+        };
+    }
+    if let Some(dir) = command.get_current_dir() {
+        holder.current_dir(dir);
+    }
+    Ok(holder)
+}
+
+/// `margin --claude-hold <program> <arguments>`: the input, the output and the exit code of
+/// `claude` are those of this process.
+#[cfg(windows)]
+pub fn hold() -> i32 {
+    let mut args = std::env::args_os().skip(2);
+    let Some(claude) = args.next() else { return 2 };
+    let started = chat::start_quietly(Command::new(&claude).args(args)).and_then(|mut child| child.wait());
+    match started {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("Couldn't start Claude: {error}");
+            1
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the relay
 
 /// What `claude` gets for a summary or a title behind the wall: no tools, no MCP servers, none
@@ -493,9 +535,10 @@ fn relay_once() -> Result<i32, String> {
         None => drop(command.args(std::env::args_os().skip(2))),
     }
     command.env_remove(RELAY_ORDER).env_remove(RELAY_EXE).stdin(Stdio::piped());
+    // The worker can be killed, and nothing else ends what it started.
     #[cfg(windows)]
-    crate::win::no_window(&mut command);
-    let mut child = command.spawn().map_err(|e| format!("Couldn't start Claude: {e}"))?;
+    crate::win::take_children_along().map_err(|e| format!("Couldn't start Claude: {e}"))?;
+    let mut child = chat::start_quietly(&mut command).map_err(|e| format!("Couldn't start Claude: {e}"))?;
     let mut input = child.stdin.take().ok_or("Claude has no input.")?;
     // The last look before the text goes out.
     if let Err(stopped) = order.go_on() {

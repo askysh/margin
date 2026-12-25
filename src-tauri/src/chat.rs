@@ -425,14 +425,20 @@ fn features_from_help(help: &str) -> Features {
     }
 }
 
+/// Start a program with a console. On Windows no console window opens.
+pub(crate) fn start_quietly(command: &mut Command) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    return crate::win::start_quietly(command);
+    #[cfg(unix)]
+    command.spawn()
+}
+
 /// Run a short `claude` subcommand with a 5 s limit.
 pub(crate) fn run_quick(bin: &str, args: &[&str], prepare: impl FnOnce(&mut Command)) -> Option<String> {
     let mut command = Command::new(bin);
     prepare(&mut command);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    crate::win::no_window(&mut command);
-    let mut child = command.spawn().ok()?;
+    let mut child = start_quietly(&mut command).ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
@@ -941,7 +947,7 @@ fn run_claude(bin: &str, grant: &Grant, args: &[String], prompt: &str, key: &str
     };
     #[cfg(windows)]
     let mut child = {
-        let (child, job) = crate::win::spawn_in_job(&mut command).map_err(|e| format!("Couldn't start Claude: {e}"))?;
+        let (child, job) = crate::claude_job::held(&command).and_then(|command| crate::win::start_in_job(&command, true)).map_err(|e| format!("Couldn't start Claude: {e}"))?;
         *run.job.lock().unwrap() = Some(job);
         child
     };
@@ -1006,7 +1012,7 @@ fn watchdog(pgid: Option<i32>, done: Arc<AtomicBool>, timed_out: Arc<AtomicBool>
     });
 }
 
-fn read_stream(stdout: Option<std::process::ChildStdout>, root: &Path, key: &str, run: &Running) -> Stream {
+fn read_stream(stdout: Option<impl Read>, root: &Path, key: &str, run: &Running) -> Stream {
     let mut stream = Stream::default();
     let Some(stdout) = stdout else { return stream };
     let titles = Titles(root.to_path_buf(), OnceLock::new());

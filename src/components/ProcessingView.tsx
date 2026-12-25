@@ -4,7 +4,7 @@ import { awakeLine, waitLines } from "../facts";
 import { LiveTranscript, Rule } from "./LiveView";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { readyText, stoppedText } from "../times";
-import { DEVICE, TRAY } from "../platform";
+import { APP_NAME, DEVICE, TRAY } from "../platform";
 import { jobTitle } from "../added";
 import { settingsOf } from "../jobs";
 import type { SectionId } from "./SettingsNav";
@@ -82,7 +82,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, o
         {working && (
           <p className="quiet-note">
             Everything runs on this {DEVICE}. The {job?.added?.note ? "note" : "meeting"} opens here when its transcript is ready. You can close the window.
-            Margin keeps working from the {TRAY}.
+            {APP_NAME} keeps working from the {TRAY}.
           </p>
         )}
         {notes.trim() && (

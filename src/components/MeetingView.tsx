@@ -326,8 +326,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     ),
     "no-speech": (
       <div className="callout">
-        <p><strong>No speech was detected in this recording.</strong> {m.added_from ? `Margin found no words in “${m.added_from}”.` : <>Check that the right microphone is selected in
-          {isWindows ? " Windows Settings → System → Sound, and for calls, that the PC was not muted." : " System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</>}</p>
+        <p><strong>No speech was detected in this recording.</strong> {m.added_from ? `${APP_NAME} found no words in “${m.added_from}”.` : <>Check that the right microphone is selected in
+          {isWindows ? " Windows Settings → System → Sound, and for calls, that the PC was not muted." : ` System Settings → Sound, and for calls, that ${APP_NAME} is allowed to record system audio.`}</>}</p>
       </div>
     ),
     question: question && (
@@ -354,7 +354,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         )}
         {m.made_into && (
           <p className="quiet-note made-from">
-            {m.made_into.path ? "Margin made a meeting from this note: " : "The meeting from this note is not ready: "}
+            {m.made_into.path ? `${APP_NAME} made a meeting from this note: ` : "The meeting from this note is not ready: "}
             <button className="link-btn" onClick={() => onOpenCopy(m.made_into!)}>{m.made_into.title ?? "Open it"}</button>
           </p>
         )}
@@ -555,7 +555,7 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
             />
           ))}
           {onEveryLabel && (
-            <button className="link-btn" title="Margin shows two or more labels of the file as one person. Check them, or name one alone." onClick={() => { setRenaming(null); onEveryLabel(!everyLabel); }}>
+            <button className="link-btn" title={`${APP_NAME} shows two or more labels of the file as one person. Check them, or name one alone.`} onClick={() => { setRenaming(null); onEveryLabel(!everyLabel); }}>
               {everyLabel ? "Show people" : "Show file labels"}
             </button>
           )}
@@ -666,7 +666,7 @@ function SpeakerChip(props: {
       {props.open && (
         <form className="popover" onSubmit={(e) => { e.preventDefault(); void rename(name.trim()); }} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
           <label className="field-label" htmlFor={`rn-${label}`}>
-            {unsure ? "Who said the lines that Margin could not match?" : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
+            {unsure ? `Who said the lines that ${APP_NAME} could not match?` : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
           </label>
           {props.choices.length > 0 && (
             <div className="name-choices" role="group" aria-label="People in this meeting">

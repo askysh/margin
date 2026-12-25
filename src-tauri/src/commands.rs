@@ -1094,7 +1094,7 @@ pub mod tauri_cmds {
             return Err(concat!("This copy of ", app_name!(), " does not have the file of third-party notices.").into());
         }
         #[cfg(windows)]
-        let opened = std::process::Command::new("notepad.exe").arg(&file).spawn();
+        let opened = crate::win::start(std::process::Command::new("notepad.exe").arg(&file));
         #[cfg(not(windows))]
         let opened = std::process::Command::new("/usr/bin/open").arg("-t").arg(&file).spawn();
         opened.map(drop).map_err(|e| e.to_string())

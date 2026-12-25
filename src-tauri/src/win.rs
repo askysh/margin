@@ -19,23 +19,25 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
+use std::io::{PipeReader, PipeWriter};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use crate::extras::LoginItem;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
+use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_ANY, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentThread, OpenThread, ResumeThread, SetThreadPriority, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    THREAD_PRIORITY_BELOW_NORMAL, THREAD_SUSPEND_RESUME,
+    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, InitializeProcThreadAttributeList, SetThreadPriority,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, THREAD_PRIORITY_BELOW_NORMAL,
 };
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -60,17 +62,27 @@ impl Job {
             return Err(std::io::Error::last_os_error());
         }
         let job = Job(handle);
+        job.limit(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+        Ok(job)
+    }
+
+    fn limit(&self, flags: JOB_OBJECT_LIMIT) -> std::io::Result<()> {
         // SAFETY: the struct is plain data, and zero is a valid value for each field.
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        info.BasicLimitInformation.LimitFlags = flags;
         // SAFETY: `info` lives for the call, and the size is the size of its type.
         let ok = unsafe {
-            SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of_val(&info) as u32)
+            SetInformationJobObject(self.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of_val(&info) as u32)
         };
         if ok == 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(job)
+        Ok(())
+    }
+
+    /// The processes in the job go on when it closes.
+    fn let_go(&self) -> std::io::Result<()> {
+        self.limit(0)
     }
 
     /// Stop every process in the job, now. Windows has no SIGTERM for a process tree.
@@ -87,62 +99,267 @@ impl Drop for Job {
     }
 }
 
-/// Start `command` inside a new Job Object, with no console window.
+/// A program of Margin that runs in a job, and the ends of its pipes.
 ///
-/// The child starts suspended and joins the job before it runs any code. So a process that
-/// it starts at once, as `cmd.exe` does for a `.cmd` file, is in the job too.
-pub fn spawn_in_job(command: &mut Command) -> std::io::Result<(Child, Arc<Job>)> {
-    let job = Job::new()?;
-    let mut child = command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn()?;
-    // SAFETY: the process handle is live while `child` is.
-    let assigned = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) } != 0;
-    let error = std::io::Error::last_os_error();
-    if !assigned || !resume(child.id()) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(if assigned { std::io::Error::other("could not start the suspended process") } else { error });
-    }
-    Ok((child, Arc::new(job)))
+/// The pipes are not the ones of `std::process::Child`: the standard library wants its own
+/// kind there, and these are plain ones.
+pub struct Helper {
+    process: OwnedHandle,
+    pub stdin: Option<PipeWriter>,
+    pub stdout: Option<PipeReader>,
+    pub stderr: Option<PipeReader>,
 }
 
-/// Resume the threads of a process that started suspended. A new suspended process has
-/// one thread. The standard library does not give its handle, so find it by process ID.
-fn resume(pid: u32) -> bool {
-    // SAFETY: the snapshot handle is checked and closed. `entry` has its size set, as
-    // Thread32First requires. Each thread handle is checked and closed.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let mut entry: THREADENTRY32 = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-        let mut resumed = false;
-        let mut more = Thread32First(snapshot, &mut entry) != 0;
-        while more {
-            if entry.th32OwnerProcessID == pid {
-                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                if !thread.is_null() {
-                    resumed |= ResumeThread(thread) != u32::MAX;
-                    CloseHandle(thread);
-                }
+impl Helper {
+    /// Wait for the end, and give the exit code.
+    pub fn wait(&mut self) -> std::io::Result<u32> {
+        let mut code = 0;
+        // SAFETY: the handle is a live process for as long as `self` is.
+        unsafe {
+            if WaitForSingleObject(self.process.as_raw_handle(), INFINITE) != WAIT_OBJECT_0 || GetExitCodeProcess(self.process.as_raw_handle(), &mut code) == 0 {
+                return Err(std::io::Error::last_os_error());
             }
-            more = Thread32Next(snapshot, &mut entry) != 0;
         }
-        CloseHandle(snapshot);
-        resumed
+        Ok(code)
     }
 }
 
-/// For a child that must outlive Margin and take no Ctrl-C meant for it: the processing
-/// worker. The same purpose as a new process group on macOS. No console window opens.
-pub fn detach(command: &mut Command) {
-    command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+/// Start `command` inside a new Job Object, with no console window (D136). With `errors`, the
+/// caller reads what the program writes to stderr.
+///
+/// The process is in the job from its first moment. Before, it started asleep, and Margin put
+/// it in the job and woke it. A Margin that was killed in between left a process that never
+/// woke up, and that held `margin.exe` until the next start of Windows.
+pub fn start_in_job(command: &Command, errors: bool) -> std::io::Result<(Helper, Arc<Job>)> {
+    let (their_in, our_in) = std::io::pipe()?;
+    let (our_out, their_out) = std::io::pipe()?;
+    let (our_err, their_err) = if errors { std::io::pipe().map(|(r, w)| (Some(r), OwnedHandle::from(w)))? } else { (None, nothing()?) };
+    let (process, job) = born_in_job(command, [their_in.into(), their_out.into(), their_err], 0)?;
+    Ok((Helper { process, stdin: Some(our_in), stdout: Some(our_out), stderr: our_err }, Arc::new(job)))
 }
 
-/// For a short helper that has a console, such as `claude --help`: no console window opens.
-pub fn no_window(command: &mut Command) {
+/// Start the processing worker. It outlives Margin, and it takes no Ctrl-C meant for Margin:
+/// the same purpose as a new process group on macOS. What it prints goes to `log`.
+///
+/// Windows makes each process asleep and wakes it a moment later, also in a plain start. So
+/// the worker is born in a job too. A Margin that is killed in this moment takes it along, and
+/// the next Margin starts another one. Then the job lets it go.
+pub fn start_worker(command: &Command, log: Option<std::fs::File>) -> std::io::Result<()> {
+    let (out, err) = match log {
+        Some(log) => (log.try_clone()?.into(), log.into()),
+        None => (nothing()?, nothing()?),
+    };
+    let (_process, job) = born_in_job(command, [nothing()?, out, err], CREATE_NEW_PROCESS_GROUP)?;
+    job.let_go()
+}
+
+/// The job of `take_children_along`. This process is in it, so it closes only with the process.
+static OWN: Mutex<Option<Job>> = Mutex::new(None);
+
+/// Every process that this one starts from now on ends with it, however it ends. For the
+/// worker and the relay, which start `claude` through core or on their own.
+pub fn take_children_along() -> std::io::Result<()> {
+    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    let job = own.insert(Job::new()?);
+    // SAFETY: the job is live, and GetCurrentProcess gives a handle that is always valid.
+    if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// What still runs goes on after this process.
+pub fn let_children_go() -> std::io::Result<()> {
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Ok(()), Job::let_go)
+}
+
+fn nothing() -> std::io::Result<OwnedHandle> {
+    Ok(std::fs::OpenOptions::new().read(true).write(true).open("NUL")?.into())
+}
+
+/// One start at a time. For a moment the ends of the pipes are open to every new process, and
+/// a program that got one would keep the pipe open for as long as it runs.
+static STARTS: Mutex<()> = Mutex::new(());
+
+/// Start a program with a console, such as `claude --help`: no console window opens.
+pub fn start_quietly(command: &mut Command) -> std::io::Result<Child> {
     command.creation_flags(CREATE_NO_WINDOW);
+    start(command)
+}
+
+/// Every plain start of the app comes through here (`STARTS`).
+pub fn start(command: &mut Command) -> std::io::Result<Child> {
+    let _one = STARTS.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn()
+}
+
+/// `CreateProcessW` with the job in the attributes. When Windows refuses the job, nothing
+/// starts: the wall between two accounts needs a run that Margin can stop (D107).
+///
+/// The program is a full path to an `.exe`, in practice always `margin.exe` itself. The rules
+/// for a `.cmd` file are not here, and the standard library has them (`claude_job::hold`).
+/// Of `command`, this uses the program, the arguments, the directory and the changes to the
+/// environment.
+fn born_in_job(command: &Command, streams: [OwnedHandle; 3], flags: PROCESS_CREATION_FLAGS) -> std::io::Result<(OwnedHandle, Job)> {
+    let program = std::path::Path::new(command.get_program());
+    if !program.is_absolute() || !program.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "only a full path to an .exe can start in a job"));
+    }
+    let job = Job::new()?;
+    let mut line = command_line(command)?;
+    let environment = environment(command)?;
+    let (name, dir) = (whole(program.as_os_str())?, command.get_current_dir().map(|d| whole(d.as_os_str())).transpose()?);
+    let _one = STARTS.lock().unwrap_or_else(|e| e.into_inner());
+    let streams = streams.into_iter().map(for_the_child).collect::<std::io::Result<Vec<_>>>()?;
+    let handles: Vec<HANDLE> = streams.iter().map(|s| s.as_raw_handle()).collect();
+    let jobs = [job.0];
+    let mut attributes = Attributes::new(2)?;
+    // SAFETY: `jobs` and `handles` live until after CreateProcessW, and the sizes are theirs.
+    unsafe {
+        attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+    }
+    // SAFETY: both structs are plain data, and zero is a valid value for each field. Each
+    // string ends with a zero and lives for the call. The two handles are new and owned here.
+    unsafe {
+        let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        (startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError) = (handles[0], handles[1], handles[2]);
+        startup.lpAttributeList = attributes.list();
+        let mut made: PROCESS_INFORMATION = std::mem::zeroed();
+        let flags = flags | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+        let dir = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+        if CreateProcessW(name.as_ptr(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 1, flags, environment.as_ptr().cast(), dir, &startup.StartupInfo, &mut made) == 0 {
+            return Err(refused("start it"));
+        }
+        CloseHandle(made.hThread);
+        Ok((OwnedHandle::from_raw_handle(made.hProcess), job))
+    }
+}
+
+/// What the person reads after "Couldn't start the summary: ".
+fn refused(what: &str) -> std::io::Error {
+    let error = std::io::Error::last_os_error();
+    std::io::Error::new(error.kind(), format!("Windows did not {what} under the control of {}, so nothing runs. {error}", crate::appname::APP_NAME))
+}
+
+/// A copy that a child process can have. The first one closes here.
+fn for_the_child(handle: OwnedHandle) -> std::io::Result<OwnedHandle> {
+    let mut copy: HANDLE = std::ptr::null_mut();
+    // SAFETY: `handle` is live, and the copy is new and owned by the result.
+    unsafe {
+        if DuplicateHandle(GetCurrentProcess(), handle.as_raw_handle(), GetCurrentProcess(), &mut copy, 0, 1, DUPLICATE_SAME_ACCESS) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(copy))
+    }
+}
+
+/// The list of attributes of a new process.
+struct Attributes(Vec<usize>);
+
+impl Attributes {
+    fn new(count: u32) -> std::io::Result<Attributes> {
+        let mut size = 0;
+        // SAFETY: the first call only gives the size. The second one gets a buffer of that size.
+        unsafe {
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut size);
+            let mut room = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+            if size == 0 || InitializeProcThreadAttributeList(room.as_mut_ptr().cast(), count, 0, &mut size) == 0 {
+                return Err(refused("prepare the start"));
+            }
+            Ok(Attributes(room))
+        }
+    }
+
+    fn list(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        self.0.as_mut_ptr().cast()
+    }
+
+    /// # Safety
+    /// `value` must live until the list is gone.
+    unsafe fn set(&mut self, attribute: u32, value: &[HANDLE]) -> std::io::Result<()> {
+        if UpdateProcThreadAttribute(self.list(), 0, attribute as usize, value.as_ptr().cast(), std::mem::size_of_val(value), std::ptr::null_mut(), std::ptr::null()) == 0 {
+            return Err(refused("put it"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: the list was made in `new` and goes away only here.
+        unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}
+
+/// With the zero at the end. A zero inside would cut the text, so it is an error.
+fn whole(text: &OsStr) -> std::io::Result<Vec<u16>> {
+    let wide = wide(text);
+    if wide[..wide.len() - 1].contains(&0) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a zero in the text"));
+    }
+    Ok(wide)
+}
+
+/// The program and the arguments in one line, as an `.exe` takes it apart again
+/// (`CommandLineToArgvW`).
+fn command_line(command: &Command) -> std::io::Result<Vec<u16>> {
+    const QUOTE: u16 = b'"' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    let mut line = vec![QUOTE];
+    line.extend(whole(command.get_program())?.iter().take_while(|c| **c != 0));
+    line.push(QUOTE);
+    for arg in command.get_args() {
+        let arg = whole(arg)?;
+        let arg = &arg[..arg.len() - 1];
+        line.push(b' ' as u16);
+        // `cmd.exe` knows its `/c` only without quotes.
+        let quoted = arg.is_empty() || arg.iter().any(|c| [b' ' as u16, b'\t' as u16, b'\n' as u16, 0x0b, QUOTE].contains(c));
+        if quoted {
+            line.push(QUOTE);
+        }
+        let mut backslashes = 0;
+        for &c in arg {
+            // Before a quote, each backslash counts double, and one more keeps the quote.
+            if c == QUOTE {
+                line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+            }
+            backslashes = if c == BACKSLASH { backslashes + 1 } else { 0 };
+            line.push(c);
+        }
+        if quoted {
+            line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
+            line.push(QUOTE);
+        }
+    }
+    line.push(0);
+    Ok(line)
+}
+
+/// The environment of this process with the changes of `command`. Windows sees no difference
+/// between `Path` and `PATH`.
+fn environment(command: &Command) -> std::io::Result<Vec<u16>> {
+    let mut all: std::collections::BTreeMap<_, _> = std::env::vars_os().map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect();
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => all.insert(name.to_ascii_uppercase(), (name.to_owned(), value.to_owned())),
+            None => all.remove(&name.to_ascii_uppercase()),
+        };
+    }
+    let mut block = Vec::new();
+    for (name, value) in all.values() {
+        block.extend(whole(name)?.iter().take_while(|c| **c != 0));
+        block.push(b'=' as u16);
+        block.extend(whole(value)?);
+    }
+    // An empty block has two zeros.
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    Ok(block)
 }
 
 /// Below-normal priority for the calling thread. Windows does not pass a thread's priority
@@ -176,7 +393,7 @@ pub fn reveal(path: &std::path::Path) {
     let mut arg = std::ffi::OsString::from("/select,");
     arg.push(path);
     // Explorer gives exit code 1 also when it worked, so the result says nothing.
-    let _ = Command::new("explorer.exe").arg(arg).spawn();
+    let _ = start(Command::new("explorer.exe").arg(arg));
 }
 
 // ---------------------------------------------------------------- the graphics card
@@ -784,23 +1001,99 @@ mod tests {
         assert_eq!(mic_consent_from(Some("Prompt"), None, None), MicConsent::Unknown);
     }
 
+    fn cmd() -> Command {
+        Command::new(std::path::Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe"))
+    }
+
     /// A job stops the whole tree: `cmd.exe` and the `ping` that it starts.
     #[test]
     fn a_job_stops_the_child_and_its_children() {
-        let mut command = Command::new("cmd.exe");
+        let mut command = cmd();
         // The full path of ping: under `cargo test` the PATH has every build folder of
         // whisper.cpp in it, and cmd.exe does not search a PATH that long.
-        command.args(["/c", r"%SystemRoot%\System32\ping.exe -n 30 127.0.0.1 >nul"]).stdin(std::process::Stdio::null());
-        let (mut child, job) = spawn_in_job(&mut command).expect("spawn in a job");
+        command.args(["/c", r"%SystemRoot%\System32\ping.exe -n 30 127.0.0.1 >nul"]);
+        let (mut child, job) = start_in_job(&command, false).expect("start in a job");
         // Give cmd.exe time to start ping.
         std::thread::sleep(std::time::Duration::from_millis(700));
-        assert!(child.try_wait().unwrap().is_none(), "the child runs after the resume");
+        assert!(processes_in(&job) >= 2, "cmd and ping are in the job");
         let started = std::time::Instant::now();
         job.terminate();
-        let status = child.wait().unwrap();
-        assert!(!status.success());
+        assert_ne!(child.wait().unwrap(), 0);
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "ping ran for 30 s without the job");
         assert_eq!(processes_in(&job), 0, "no process of the tree is left");
+    }
+
+    /// The pipes, the arguments, the directory and the environment arrive.
+    #[test]
+    fn a_helper_gets_what_the_command_says() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = std::path::PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+        std::env::set_var("MARGIN_TEST_GOES", "x");
+        let mut command = cmd();
+        command.args(["/v:on", "/c", "set /p line=& echo !line!& cd& set margin_test_& echo bad 1>&2& exit 7"]).current_dir(&dir);
+        command.env("Margin_Test_Comes", "a b=c").env_remove("margin_test_goes");
+        let (mut child, _job) = start_in_job(&command, true).unwrap();
+        child.stdin.take().unwrap().write_all(b"hello\r\n").unwrap();
+        let (mut out, mut err) = (String::new(), String::new());
+        child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert_eq!(child.wait().unwrap(), 7);
+        let lines: Vec<&str> = out.lines().map(str::trim).collect();
+        assert_eq!(lines, ["hello", dir.to_str().unwrap(), "Margin_Test_Comes=a b=c"]);
+        assert_eq!(err.trim(), "bad");
+    }
+
+    /// Windows takes the line apart into the same arguments.
+    #[test]
+    fn each_argument_arrives_as_it_is() {
+        use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+        let args = ["", "a b", r#"say "hi""#, r"C:\dir with space\", r#"\\"x\\"#, "%PATH%", "line\nline", "हिन्दी", "--x=^&|<>", r#"{"mcpServers":{}}"#];
+        let mut command = Command::new(r"C:\Program Files\x.exe");
+        command.args(args);
+        let line = command_line(&command).unwrap();
+        let mut count = 0;
+        // SAFETY: the line ends with a zero. The result has `count` texts, and is freed once.
+        let back: Vec<String> = unsafe {
+            let list = CommandLineToArgvW(line.as_ptr(), &mut count);
+            assert!(!list.is_null());
+            let texts = (0..count as usize).map(|n| {
+                let text = *list.add(n);
+                String::from_utf16_lossy(std::slice::from_raw_parts(text, (0..).take_while(|i| *text.add(*i) != 0).count()))
+            });
+            let texts = texts.collect();
+            LocalFree(list.cast());
+            texts
+        };
+        assert_eq!(back[0], r"C:\Program Files\x.exe");
+        assert_eq!(back[1..], args);
+        assert!(command_line(Command::new("x").arg("a\0b")).is_err());
+    }
+
+    /// Windows refuses the job, so the program does not run at all.
+    #[test]
+    fn with_no_job_nothing_starts() {
+        let file = std::env::temp_dir().join(format!("margin-no-job-{}", std::process::id()));
+        let handles: [HANDLE; 1] = [0x7fff_fff0 as HANDLE];
+        let mut attributes = Attributes::new(1).unwrap();
+        // SAFETY: as in `born_in_job`. The handle names no object, and Windows checks it.
+        let made = unsafe {
+            let set = attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &handles);
+            let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+            startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            startup.lpAttributeList = attributes.list();
+            let mut made: PROCESS_INFORMATION = std::mem::zeroed();
+            let mut command = cmd();
+            command.arg("/c").arg(format!("echo x>{}", file.display()));
+            let (name, mut line) = (whole(command.get_program()).unwrap(), command_line(&command).unwrap());
+            set.is_ok() && CreateProcessW(name.as_ptr(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, std::ptr::null(), std::ptr::null(), &startup.StartupInfo, &mut made) != 0
+        };
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!made && !file.exists());
+        // A program that this cannot hold is no reason for a plain start.
+        for program in ["cmd.exe", r"C:\tools\claude.cmd"] {
+            assert!(start_in_job(&Command::new(program), false).is_err());
+        }
     }
 
     fn processes_in(job: &Job) -> u32 {

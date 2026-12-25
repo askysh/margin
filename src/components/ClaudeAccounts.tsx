@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type ClaudeAccount, type ClaudeAccounts as Accounts } from "../api";
 import { copyText, tildify } from "../util";
-import { isWindows, keys } from "../platform";
+import { APP_NAME, isWindows, keys } from "../platform";
 import { useFolders } from "./Folders";
 import { Card, Row } from "./SettingsRows";
 
@@ -22,7 +22,7 @@ export function AddAccount({ command, onAgain, notify }: { command: string; onAg
   if (!shown) return <button type="button" className="link-btn folder-add" onClick={() => setShown(true)}>Add another account…</button>;
   return (
     <div className="folder-add">
-      <p className="folder-help">Run this in {isWindows ? "PowerShell" : "Terminal"} and sign in with the other account. Claude Code keeps the sign-in. Margin never sees it.</p>
+      <p className="folder-help">Run this in {isWindows ? "PowerShell" : "Terminal"} and sign in with the other account. Claude Code keeps the sign-in. {APP_NAME} never sees it.</p>
       <pre className="code">{command}</pre>
       <div className="row-actions">
         <button type="button" className="btn btn-quiet" onClick={async () => notify((await copyText(command)) ? "Copied." : `Couldn't copy. Select the text and press ${keys("⌘C", "Ctrl+C")}.`)}>Copy</button>
@@ -56,7 +56,7 @@ export function ClaudeAccountsCard({ notify }: { notify: Notify }) {
   return (
     <Card
       title="Claude accounts"
-      note={started ? "Each folder has its own Claude setting. Right-click a folder to change it." : "Margin uses the default account for all meetings. With folders, each folder has its own."}
+      note={started ? "Each folder has its own Claude setting. Right-click a folder to change it." : `${APP_NAME} uses the default account for all meetings. With folders, each folder has its own.`}
     >
       {!list && <Row title="Checking your Claude accounts…" />}
       {list?.accounts.map((a) => {

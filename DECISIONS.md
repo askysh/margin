@@ -3589,3 +3589,22 @@ Whoever has such a link can read the calendar.
   asks for it again.
 - The Store package runs no code of Margin at an uninstall, and neither does a Mac. PRIVACY.md
   says what to do there.
+
+### D136. A helper on Windows is in its job from its first moment
+New fact: a helper for Claude started asleep, and Margin then put it in its Job Object and woke it.
+A Margin that was killed in between left a process that never woke up. It locks `margin.exe` until
+the next start of Windows, so an update fails. 7 of 50 kills around a question left one.
+- Options: a shorter moment, a cleanup at the next start, or `CreateProcessW` with the job in the
+  attributes (`PROC_THREAD_ATTRIBUTE_JOB_LIST`). Pick: **the attributes**. There is no such moment
+  then. When Windows refuses, nothing starts and the message says so, because the wall between two
+  accounts (D107) needs a run that Margin can stop.
+- The standard library cannot do this in stable Rust, and it has the safe rules for the arguments of
+  a `claude.cmd`. So only `margin.exe` starts this way. For a question, `margin.exe --claude-hold`
+  starts `claude` with the standard library, and `claude` is in the same job.
+- The processing worker lives on after Margin by design. Windows makes each process asleep, also in
+  a plain start. So the worker is born in such a job too, and the job lets it go when it runs. What
+  core starts for the worker ends with the worker.
+- Not in a job: `claude --help`, `claude auth status` and `claude mcp add`. They are short and get no
+  text of a meeting, and `mcp add` must finish its write.
+- `src-tauri/tests/killed.rs` kills Margin at random moments. After the change, 300 kills left
+  nothing, and each worker that had started finished its job.

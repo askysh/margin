@@ -3,6 +3,7 @@ import { api, chipApi, errorText, on, type RecorderView, type RollingProgress } 
 import { CHIP_ALERT, FINISHING, rollingChipHint } from "../facts";
 import { clock } from "../util";
 import { Logo } from "../components/Logo";
+import { APP_NAME } from "../platform";
 
 /** Room left of the pill for its shadow, in points. The same as PAD_LEFT in chip.rs. */
 const PAD = 20;
@@ -142,7 +143,7 @@ export function Chip() {
     if (armed) setSaid("Click Stop again to stop the recording.");
   }, [armed]);
   useEffect(() => {
-    if (silent) setSaid("Margin hears no sound. It is still recording.");
+    if (silent) setSaid(`${APP_NAME} hears no sound. It is still recording.`);
   }, [silent]);
   useEffect(() => {
     if (alert) setSaid(alert);
@@ -287,7 +288,7 @@ export function Chip() {
   const lv = saving || silent ? 0 : Math.min(1, Math.sqrt(Math.max(0, tick.level) / 60));
   const faceLabel = saving
     ? (rec.finishing ? FINISHING : "Saving the recording")
-    : `Margin is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
+    : `${APP_NAME} is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
   // The chip has no room for a sentence, so the tooltip says it.
   const faceTitle = saving ? msg : [alert, behind].filter(Boolean).join(" ") || "Open notes";
 
@@ -298,7 +299,7 @@ export function Chip() {
         ref={pill}
         className={classes}
         role="group"
-        aria-label="Margin recording"
+        aria-label={`${APP_NAME} recording`}
         style={{ ["--lv" as string]: lv.toFixed(2) }}
         onPointerEnter={() => setHoverDom(true)}
         onPointerLeave={() => setHoverDom(false)}

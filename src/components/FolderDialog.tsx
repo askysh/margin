@@ -6,6 +6,7 @@ import { accountLabel, AddAccount } from "./ClaudeAccounts";
 import { ConnectClaude, OldEntries } from "./ConnectClaude";
 import { useFolders } from "./Folders";
 import { keepFocusIn } from "./ResetDialog";
+import { APP_NAME } from "../platform";
 
 const NO_CLAUDE = "none";
 /** An option's value: the config folder, with a mark, because the default account has none. */
@@ -178,7 +179,7 @@ export function FolderDialog({ folder, first, progress, onClose, onChanged, onCr
                   : account === NO_CLAUDE ? "Claude writes no summaries here, and Ask cannot read this folder."
                   : "Only this account can read the folder. It writes the summaries and answers in Ask."}
               </p>
-              {changed && <p className="folder-help folder-warn" role="alert">This folder was set to {kept.email}. {keptNow.email ? `Claude is now signed in as ${keptNow.email} there` : "That account is not signed in now"}, so Margin does not use it. Choose an account again.</p>}
+              {changed && <p className="folder-help folder-warn" role="alert">This folder was set to {kept.email}. {keptNow.email ? `Claude is now signed in as ${keptNow.email} there` : "That account is not signed in now"}, so {APP_NAME} does not use it. Choose an account again.</p>}
               {list?.installed && <AddAccount command={list.add} onAgain={loadAccounts} notify={notify} />}
             </div>
             {folder && (
@@ -190,7 +191,7 @@ export function FolderDialog({ folder, first, progress, onClose, onChanged, onCr
             <div className="folder-field">
               <label className="field-label" htmlFor="folder-rules">Put a meeting here when one of these is invited</label>
               <input id="folder-rules" className="field" value={rules} onChange={(e) => setRules(e.target.value)} placeholder="@example.com, maya@example.com" spellCheck={false} aria-describedby="folder-rules-help" />
-              <p className="folder-help" id="folder-rules-help">This works for meetings that you start from Margin’s message, and when you say yes to “Is this…?”. A recording that you start yourself stays in Not sorted. If two folders match, the meeting stays in Not sorted. Settings → Calendar can also choose a folder for a whole calendar.</p>
+              <p className="folder-help" id="folder-rules-help">This works for meetings that you start from the message of {APP_NAME}, and when you say yes to “Is this…?”. A recording that you start yourself stays in Not sorted. If two folders match, the meeting stays in Not sorted. Settings → Calendar can also choose a folder for a whole calendar.</p>
             </div>
             {error && <p className="folder-help folder-warn" role="alert">{error}</p>}
             <div className="dialog-actions">

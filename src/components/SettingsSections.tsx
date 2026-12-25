@@ -9,7 +9,7 @@ import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
 import { TEXT_SIZES } from "../textSize";
 import { ClaudeAccountsCard } from "./ClaudeAccounts";
-import { DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
+import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -30,7 +30,7 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
   };
   return (
     <>
-      <SectionHead title="General" about="Your name, where meetings are saved, privacy, and how Margin starts." />
+      <SectionHead title="General" about={`Your name, where meetings are saved, privacy, and how ${APP_NAME} starts.`} />
       <Card>
         <NameRow s={s} save={save} />
         <SelectRow
@@ -58,8 +58,8 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
       </Card>
       <Card title="Privacy">
         <ToggleRow
-          title="Hide Margin from screen sharing"
-          help="People on a call do not see Margin when you share your screen. Screenshots leave Margin out too."
+          title={`Hide ${APP_NAME} from screen sharing`}
+          help={`People on a call do not see ${APP_NAME} when you share your screen. Screenshots leave ${APP_NAME} out too.`}
           checked={s.hide_from_screen_share ?? false}
           onChange={(on) => save({ hide_from_screen_share: on })}
         />
@@ -67,7 +67,7 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
       <Card title="Startup">
         <ToggleRow
           title={LOGIN_TITLE}
-          help={s.open_at_login_blocked ? LOGIN_BLOCKED[s.open_at_login_blocked] : `Margin waits in the ${TRAY}, ready for your first meeting.`}
+          help={s.open_at_login_blocked ? LOGIN_BLOCKED[s.open_at_login_blocked] : `${APP_NAME} waits in the ${TRAY}, ready for your first meeting.`}
           checked={s.open_at_login ?? false}
           disabled={!!s.open_at_login_blocked}
           onChange={(on) => save({ open_at_login: on })}
@@ -111,7 +111,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         <SelectRow
           id="set-mic"
           label="Microphone"
-          help="Used for calls and in-person meetings. If it isn't connected, Margin uses the system default."
+          help={`Used for calls and in-person meetings. If it isn't connected, ${APP_NAME} uses the system default.`}
           value={device}
           choices={mics}
           onChange={(d) => save({ input_device: d })}
@@ -134,7 +134,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         />
         <ToggleRow
           title="Keyboard shortcut in every app"
-          help={<>Start and stop recording from any app with <kbd className="kbd">{GLOBAL_SHORTCUT}</kbd>. Inside Margin, {keys("⌘⇧R and ⌘⇧I work", "Ctrl+Shift+R works")} without this.</>}
+          help={<>Start and stop recording from any app with <kbd className="kbd">{GLOBAL_SHORTCUT}</kbd>. Inside {APP_NAME}, {keys("⌘⇧R and ⌘⇧I work", "Ctrl+Shift+R works")} without this.</>}
           checked={prefs.record_shortcut}
           onChange={(on) => changePrefs({ ...prefs, record_shortcut: on })}
         />
@@ -148,7 +148,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
       <Card title="During a recording">
         <ToggleRow
           title="Show the recording chip"
-          help="When a recording starts, the Margin window hides and a small chip shows the time at the right edge of the screen. Click the chip to open your notes. Drag it up or down to move it."
+          help={`When a recording starts, the ${APP_NAME} window hides and a small chip shows the time at the right edge of the screen. Click the chip to open your notes. Drag it up or down to move it.`}
           checked={prefs.recording_chip}
           onChange={(on) => changePrefs({ ...prefs, recording_chip: on })}
         />
@@ -156,7 +156,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           <SelectRow
             id="live-transcript"
             label="Live transcript"
-            help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
+            help={`Apple Speech runs on the Neural Engine, so it does not slow down a meeting that ${APP_NAME} is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription.`}
             value={prefs.live_transcript}
             choices={LIVE_CHOICES}
             onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
@@ -187,7 +187,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
         {hasGpuSwitch && (
           <ToggleRow
             title="Use the graphics card"
-            help="Makes the transcript much faster on a PC with a graphics card. Turn it off if Margin stops while it transcribes, or if the transcript is wrong. A change applies when you start Margin Notes again."
+            help={`Makes the transcript much faster on a PC with a graphics card. Turn it off if ${APP_NAME} stops while it transcribes, or if the transcript is wrong. A change applies when you start ${APP_NAME} again.`}
             checked={prefs.use_gpu}
             onChange={(on) => changePrefs({ ...prefs, use_gpu: on })}
           />
@@ -226,7 +226,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help="Margin transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording."
+      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording.`}
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />

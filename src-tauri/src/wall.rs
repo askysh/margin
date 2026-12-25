@@ -827,7 +827,7 @@ mod tests {
             // A checkout on Windows can have CRLF.
             let text = std::fs::read_to_string(entry.path()).unwrap().replace("\r\n", "\n");
             let code = text.split("#[cfg(test)]\nmod tests").next().unwrap().split("pub(crate) mod tests").next().unwrap();
-            for call in ["resummarize_meeting(", "refine_title(", "map_speakers", "run_agent_prompt", "summarize_with_template", "Command::new(bin)", "Command::new(&order.claude)"] {
+            for call in ["resummarize_meeting(", "refine_title(", "map_speakers", "run_agent_prompt", "summarize_with_template", "Command::new(bin)", "Command::new(&order.claude)", "Command::new(&claude)"] {
                 for _ in code.lines().filter(|l| l.contains(call) && !l.trim_start().starts_with("//")) {
                     found.push(format!("{} {call}", entry.file_name().to_string_lossy()));
                 }
@@ -835,9 +835,10 @@ mod tests {
         }
         found.sort();
         // chat.rs: the question, and the short `--help` and `auth status`. claude_job.rs: the
-        // relay, which stands between core and `claude` with folders. connect.rs: only
+        // relay, which stands between core and `claude` with folders, and the holder, which starts
+        // the question of chat.rs on Windows. connect.rs: only
         // `claude mcp add` and `claude mcp remove`, which send nothing to a model.
-        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "claude_job.rs Command::new(&order.claude)", "connect.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
+        assert_eq!(found, ["chat.rs Command::new(bin)", "chat.rs Command::new(bin)", "claude_job.rs Command::new(&claude)", "claude_job.rs Command::new(&order.claude)", "connect.rs Command::new(bin)", "summaries.rs refine_title(", "summaries.rs resummarize_meeting("]);
     }
 
     #[test]

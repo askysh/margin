@@ -229,7 +229,7 @@ const withSound = hasSound
     };
 // The names and keys that src/platform.ts gives the page.
 const ON = windows
-  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/, login: /Open Margin when you sign in/ }
+  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/, login: /Open Margin Notes when you sign in/ }
   : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/, login: /Open Margin when you log in/ };
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
@@ -341,7 +341,7 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
   assert(!fs.existsSync(meetingsDir), "default folder created before Continue");
   if (fast) await page.getByRole("radio", { name: /Fast/ }).click();
   await button("Continue").click();
-  await page.getByText("Let Margin hear the meeting.").waitFor();
+  await page.getByText(`Let ${ON.app} hear the meeting.`).waitFor();
   assert(fs.existsSync(meetingsDir), "meetings folder not created");
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   // TOML writes a path with backslashes in single quotes.
@@ -358,7 +358,7 @@ await check("permissions step explains and never prompts", async () => {
   } else {
     // A given permission adds an "Allowed" badge to the title, so match its start.
     await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
-    await page.getByText(/Margin never records your screen/).waitFor();
+    await page.getByText(`${ON.app} never records your screen`).waitFor();
   }
   await page.keyboard.press("Enter");
   await page.getByText("Want summaries too?").waitFor();
@@ -740,7 +740,7 @@ await check("rename a speaker everywhere and remember the voice", async () => {
 });
 await check("the saved voice shows in Settings", async () => {
   await openSettings("Voices");
-  await page.getByRole("list", { name: "Voices Margin recognizes" }).getByText("Priya", { exact: true }).waitFor();
+  await page.getByRole("list", { name: `Voices ${ON.app} recognizes` }).getByText("Priya", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Forget Priya" }).waitFor();
   await closeSettings();
 });
@@ -1372,7 +1372,7 @@ await check("settings: hiding from screen sharing is off, and the switch reaches
   // The bridge has no windows. It queues the request that the app sends to its windows.
   const asked = async () => (await bridgeEvents()).filter((e) => e.event === "__screen-share-refresh").map((e) => e.payload);
   await goSection("General");
-  const sw = toggle(/Hide Margin from screen sharing/);
+  const sw = toggle(new RegExp(`Hide ${ON.app} from screen sharing`));
   assert(!(await sw.isChecked()), "switch is on by default");
   assert(inSection("privacy", "hide_from_screen_share = false"), "privacy.hide_from_screen_share not false by default");
   const before = (await asked()).length;
@@ -1381,8 +1381,8 @@ await check("settings: hiding from screen sharing is off, and the switch reaches
   assert(inSection("privacy", "hide_from_screen_share = true"), "privacy.hide_from_screen_share not true");
   await closeSettings();
   await openSettings("General");
-  assert(await toggle(/Hide Margin from screen sharing/).isChecked(), "switch on not kept");
-  await toggle(/Hide Margin from screen sharing/).uncheck();
+  assert(await toggle(new RegExp(`Hide ${ON.app} from screen sharing`)).isChecked(), "switch on not kept");
+  await toggle(new RegExp(`Hide ${ON.app} from screen sharing`)).uncheck();
   await settled();
   assert(inSection("privacy", "hide_from_screen_share = false"), "privacy.hide_from_screen_share not false again");
   const sent = (await asked()).slice(before);
@@ -1828,7 +1828,7 @@ await check("chip: draws the time, the level and silence from the recorder event
   await emit("recorder-tick", { elapsed_secs: 754, level: 30 });
   await c.locator(".chip:not(.off)").waitFor();
   assert((await c.locator(".time").innerText()) === "12:34", `time: ${await c.locator(".time").innerText()}`);
-  await c.getByRole("button", { name: /^Margin is recording, 12 minutes\. Open notes$/ }).waitFor();
+  await c.getByRole("button", { name: `${ON.app} is recording, 12 minutes. Open notes`, exact: true }).waitFor();
   const face = c.locator(".face");
   assert(Number(await c.locator(".chip").evaluate((el) => el.style.getPropertyValue("--lv"))) > 0.5, "no level halo");
   await c.waitForTimeout(500);
@@ -1846,7 +1846,7 @@ await check("chip: draws the time, the level and silence from the recorder event
   await emit("recorder-tick", { elapsed_secs: 791, level: 12 });
   await c.locator(".chip:not(.silent)").waitFor();
   // VoiceOver hears the time once a minute, not each second.
-  await c.getByRole("button", { name: /^Margin is recording, 13 minutes\. Open notes$/ }).waitFor();
+  await c.getByRole("button", { name: `${ON.app} is recording, 13 minutes. Open notes`, exact: true }).waitFor();
   // Hover: Stop and Notes slide out. The window grows first.
   await face.hover();
   await c.locator(".chip.open").waitFor();
@@ -2058,16 +2058,16 @@ await check("reset keeps meetings and models, then runs setup again", async () =
   fs.cpSync(path.join(marginHome, "state/logs"), path.join(out, "logs"), { recursive: true });
   const before = meetingFiles().length;
   await openSettings("Start over");
-  await button("Reset Margin…").click();
+  await button(`Reset ${ON.app}…`).click();
   // Esc closes the dialog and keeps Settings open; focus goes back to the button.
   await page.keyboard.press("Escape");
   await page.getByRole("alertdialog").waitFor({ state: "detached" });
   assert(await settingsPage().isVisible(), "Esc in the Reset dialog left Settings");
-  assert((await focusedText()) === "Reset Margin…", `focus on ${await focusedText()}, not Reset Margin…`);
-  await button("Reset Margin…").click();
-  await page.getByText("Reset Margin?").waitFor();
+  assert((await focusedText()) === `Reset ${ON.app}…`, `focus on ${await focusedText()}, not Reset ${ON.app}…`);
+  await button(`Reset ${ON.app}…`).click();
+  await page.getByText(`Reset ${ON.app}?`).waitFor();
   await page.getByText(/Keep my meetings \(\d+ in/).waitFor();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Reset Margin" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: `Reset ${ON.app}` }).click();
   await page.getByText("Notes in your words.").waitFor({ timeout: 10000 });
   assert(!fs.existsSync(path.join(marginHome, "config.toml")), "config not removed");
   assert(!fs.existsSync(path.join(marginHome, "prefs.json")), "prefs not removed");
@@ -2081,7 +2081,7 @@ await check("reset also clears Ask history", async () => {
 missing = noLaunchSync;
 await check("after re-onboarding the kept meetings are back", async () => {
   // Keyboard only: Return takes each step with its default.
-  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "Add your calendar?", "You're ready."]) {
+  for (const heading of ["Where should meetings go?", `Let ${ON.app} hear the meeting.`, "Want summaries too?", "Add your calendar?", "You're ready."]) {
     await page.keyboard.press("Enter");
     await page.getByText(heading).waitFor({ timeout: 5000 });
   }
@@ -2091,9 +2091,9 @@ await check("after re-onboarding the kept meetings are back", async () => {
 missing = nothing;
 await check("deleting meetings requires typing delete", async () => {
   await openSettings("Start over");
-  await button("Reset Margin…").click();
+  await button(`Reset ${ON.app}…`).click();
   await page.getByText("Keep my meetings").click();
-  const go = page.getByRole("alertdialog").getByRole("button", { name: "Reset Margin" });
+  const go = page.getByRole("alertdialog").getByRole("button", { name: `Reset ${ON.app}` });
   assert(await go.isDisabled(), "reset enabled without typing delete");
   await page.getByPlaceholder("delete").fill("delete");
   assert(!(await go.isDisabled()), "reset still disabled after typing delete");

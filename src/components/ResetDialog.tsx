@@ -43,7 +43,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
       onCancel();
     }}>
       <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-title">
-        <h1 id="reset-title">Reset Margin?</h1>
+        <h1 id="reset-title">Reset {APP_NAME}?</h1>
         <p>Your settings are cleared and setup runs again.{isWindows ? "" : " macOS keeps the permissions you already gave."}</p>
         <ul className="reset-list">
           <li className="reset-always">Settings, the processing queue and logs are cleared.</li>
@@ -78,7 +78,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
         )}
         <div className="dialog-actions">
           <button className="btn btn-quiet" onClick={onCancel} disabled={busy} autoFocus={!needsTyping}>Cancel</button>
-          <button className="btn btn-danger" onClick={run} disabled={!canReset}>{busy ? "Resetting…" : "Reset Margin"}</button>
+          <button className="btn btn-danger" onClick={run} disabled={!canReset}>{busy ? "Resetting…" : `Reset ${APP_NAME}`}</button>
         </div>
       </div>
     </div>

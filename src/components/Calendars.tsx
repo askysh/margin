@@ -42,9 +42,9 @@ export function CalendarSection({ notify }: SettingsView) {
   };
   return (
     <>
-      <SectionHead title="Calendar" about="Margin offers to record when a meeting starts, with the title filled in." />
+      <SectionHead title="Calendar" about={`${APP_NAME} offers to record when a meeting starts, with the title filled in.`} />
       <Card>
-        <ToggleRow title="Start notes from my calendar" help="A small message names the meeting and offers to record. Margin never records by itself." checked={state.on} onChange={setOn} />
+        <ToggleRow title="Start notes from my calendar" help={`A small message names the meeting and offers to record. ${APP_NAME} never records by itself.`} checked={state.on} onChange={setOn} />
       </Card>
       {error && <p className="set-error" role="alert">{error}</p>}
       {state.on && (
@@ -53,7 +53,7 @@ export function CalendarSection({ notify }: SettingsView) {
           <AddCalendar state={state} setState={setState} />
           <p className="set-note">
             {folders.length > 0 && <>“Put meetings in” decides which Claude account can read a meeting. When there is a doubt, the meeting stays in Not sorted. </>}
-            Margin asks your calendar directly and keeps the next 7 days on this {DEVICE}.
+            {APP_NAME} asks your calendar directly and keeps the next 7 days on this {DEVICE}.
           </p>
         </>
       )}
@@ -208,7 +208,7 @@ export function AddCalendar({ state, setState, before }: { state: CalendarState;
         <div className="set-row">
           <span className="set-row-text">
             <span className="set-row-title">Calendars on this Mac</span>
-            <span className="set-help">macOS asks if Margin may read them.</span>
+            <span className="set-help">macOS asks if {APP_NAME} may read them.</span>
             {error && <span className="set-help cal-problem" role="alert">{error}</span>}
           </span>
           <span className="set-row-control"><button className="btn btn-quiet" onClick={() => setSystem(true)}>Add from this Mac</button></span>

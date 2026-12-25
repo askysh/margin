@@ -113,7 +113,7 @@ function StepYou({ s, onNext, saving }: { s: Settings; onNext: (name: string) =>
       <div className="ob-logo"><Logo size={72} /></div>
       <h1 className="ob-title">Notes in your words.<br />Transcripts on the side.</h1>
       <p className="ob-body">
-        Margin records your meetings and transcribes them on this {DEVICE}. Each one is a Markdown file you own.
+        {APP_NAME} records your meetings and transcribes them on this {DEVICE}. Each one is a Markdown file you own.
         No account, no cloud, no bot in your calls.
       </p>
       <label className="field-label" htmlFor="ob-name">Your name, so transcripts can label you</label>
@@ -194,11 +194,11 @@ function StepPermissions({ onNext }: { onNext: () => void }) {
 
   return (
     <>
-      <h1 className="ob-title">Let Margin hear the meeting.</h1>
+      <h1 className="ob-title">Let {APP_NAME} hear the meeting.</h1>
       <p className="ob-body">
         {isWindows
-          ? "Windows has a switch for the microphone in Settings, Privacy & security. For the other people on a call, Margin records the sound that this PC plays, and Windows does not ask for that. Margin listens only while you record, and the audio stays on this PC."
-          : "macOS asks once for each. Margin listens only while you record, and the audio stays on this Mac."}
+          ? `Windows has a switch for the microphone in Settings, Privacy & security. For the other people on a call, ${APP_NAME} records the sound that this PC plays, and Windows does not ask for that. ${APP_NAME} listens only while you record, and the audio stays on this PC.`
+          : `macOS asks once for each. ${APP_NAME} listens only while you record, and the audio stays on this Mac.`}
       </p>
       <div className="perms">
         <PermissionRow
@@ -213,7 +213,7 @@ function StepPermissions({ onNext }: { onNext: () => void }) {
           <PermissionRow
             icon={<SpeakerIcon />}
             title="System audio"
-            body="The other people on a call, straight from Zoom, Meet or Teams. macOS lists this as Screen & System Audio Recording, but Margin never records your screen."
+            body={`The other people on a call, straight from Zoom, Meet or Teams. macOS lists this as Screen & System Audio Recording, but ${APP_NAME} never records your screen.`}
             state={p?.system_audio}
             onRequest={() => ask("system-audio")}
             onSettings={() => api.openPrivacySettings("system-audio")}
@@ -234,7 +234,7 @@ function StepSummaries({ s, onNext, saving }: { s: Settings; onNext: (patch: Par
   return (
     <>
       <h1 className="ob-title">Want summaries too?</h1>
-      <p className="ob-body">Optional. Margin can ask an AI you already use to summarize each meeting. You always get the transcript and your notes.</p>
+      <p className="ob-body">Optional. {APP_NAME} can ask an AI you already use to summarize each meeting. You always get the transcript and your notes.</p>
       <SummaryChoice backends={backends} value={choice} onChange={setChoice} />
       <Continue disabled={saving} onClick={() => onNext(choice)} />
     </>
@@ -257,7 +257,7 @@ function StepReady({ s, saving, onFinish }: { s: Settings; saving: boolean; onFi
     <>
       <h1 className="ob-title">You're ready.</h1>
       <p className="ob-body">
-        When a meeting starts, start a recording and type notes in your own words. Margin writes the transcript and saves
+        When a meeting starts, start a recording and type notes in your own words. {APP_NAME} writes the transcript and saves
         it to <span className="path">{tildify(s.output_dir)}</span>.
       </p>
       <ul className="ways" aria-label="Ways to start a recording">
@@ -267,11 +267,11 @@ function StepReady({ s, saving, onFinish }: { s: Settings; saving: boolean; onFi
         </li>
         <li>
           <span className="way-demo"><span className="demo-menubar" aria-hidden><span className="demo-glyph" /></span></span>
-          <span className="way-text"><strong>From the {TRAY}.</strong> Margin stays there when you close the window.</span>
+          <span className="way-text"><strong>From the {TRAY}.</strong> {APP_NAME} stays there when you close the window.</span>
         </li>
         <li>
           <span className="way-demo"><kbd>{keys("⌘", "Ctrl")}</kbd><kbd>{keys("⇧", "Shift")}</kbd><kbd>R</kbd></span>
-          <span className="way-text"><strong>In Margin.</strong> <span className="mono">{keys("⌘⇧R", "Ctrl+Shift+R")}</span> records a call, <span className="mono">{keys("⌘⇧I", "Ctrl+Shift+I")}</span> a meeting in the room. Settings has a shortcut for every app.</span>
+          <span className="way-text"><strong>In {APP_NAME}.</strong> <span className="mono">{keys("⌘⇧R", "Ctrl+Shift+R")}</span> records a call, <span className="mono">{keys("⌘⇧I", "Ctrl+Shift+I")}</span> a meeting in the room. Settings has a shortcut for every app.</span>
         </li>
       </ul>
       <DownloadProgress pendingNote="Recording works once this finishes. You can look around meanwhile." />

@@ -1,5 +1,5 @@
 import type { Backends, Settings } from "../api";
-import { DEVICE } from "../platform";
+import { APP_NAME, DEVICE } from "../platform";
 import { useFolders } from "./Folders";
 
 /** Ollama's own cloud models have the tag "cloud" or end in "-cloud" (wall.rs asks Ollama too). */
@@ -60,7 +60,7 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
       </button>
       {started && engine === "ollama" && (
         <p className="set-note">
-          Meetings in Not sorted, in Hidden and in a folder with No Claude stay on this {DEVICE}. Margin gives them to Ollama only
+          Meetings in Not sorted, in Hidden and in a folder with No Claude stay on this {DEVICE}. {APP_NAME} gives them to Ollama only
           when it runs here and the model is not a cloud model.
         </p>
       )}
