@@ -35,7 +35,7 @@ if (windows && processing && fs.existsSync(realMinutes)) throw new Error(`${real
 
 const base = process.env.E2E_DIR || path.join(os.tmpdir(), "margin-add");
 const out = process.env.E2E_OUT || path.join(base, "out");
-const appName = process.platform === "win32" ? "Margin Notes" : "Margin"; // APP_NAME in src/platform.ts
+const appName = process.platform === "win32" ? "Margin Notes" : "Margin"; // the name in the messages of the backend
 const [home, marginHome, phone, downloads] = ["home", "margin", "Google Drive/Margin", "downloads"].map((d) => path.join(base, d));
 const meetings = path.join(home, "Documents", "Meetings");
 fs.rmSync(base, { recursive: true, force: true });
@@ -342,7 +342,8 @@ if (processing) {
     assert(path.basename(file, ".md") === day && kept[0] === `${day} (kept 1).wav`, `${path.basename(file)}, ${kept}`);
     // The links, and a second click.
     await page.locator(".made-from").getByRole("button", { name: "Garden plan" }).click();
-    await page.getByText(`${appName} made a meeting from this note`).waitFor();
+    // This page is the one of Windows on each system.
+    await page.getByText("Margin Notes made a meeting from this note").waitFor();
     await shot("note-with-meeting");
     await button("More").click();
     await page.getByRole("menuitem", { name: "Turn into a meeting…" }).click();
