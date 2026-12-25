@@ -256,6 +256,27 @@ try {
   await page.keyboard.press("Meta+0");
   await until("100", async () => (await size()) === 100 && (await page.locator("#set-text-size").inputValue()) === "100");
   check("minus and 0 work", true);
+
+  // Two switches in quick succession. Both saves are slow, and between them the
+  // page hears about the first one. That news does not know the second switch.
+  await heard();
+  let saves = 0;
+  await page.route(`${bridge}/invoke`, async (route) => {
+    const { cmd } = JSON.parse(route.request().postData() || "{}");
+    if (cmd === "save_app_prefs") await new Promise((r) => setTimeout(r, ++saves === 1 ? 800 : 2000));
+    return route.fallback();
+  });
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Recording", exact: true }).click();
+  const pair = [page.getByLabel(/from any app/), page.getByLabel(/Play a sound/)];
+  const were = await Promise.all(pair.map((s) => s.isChecked()));
+  for (const s of pair) await s.click();
+  let back = false;
+  for (let i = 0; i < 40; i++) {
+    back ||= (await pair[1].isChecked()) === were[1];
+    await page.waitForTimeout(100);
+  }
+  const { record_shortcut, sound_cues } = (await backend("boot")).prefs;
+  check("two quick switches both stay", saves === 2 && !back && record_shortcut !== were[0] && sound_cues !== were[1], JSON.stringify({ saves, back, were, record_shortcut, sound_cues }));
   await both("text-size-setting", async (p) => {
     await p.getByRole("button", { name: "Settings", exact: true }).click();
     await p.locator("#set-text-size").waitFor();
@@ -351,7 +372,10 @@ async function openPage(scheme, zoom, standIns = {}) {
       },
     });
   });
-  page.on("pageerror", (e) => failures.push(`page error: ${e.message}`));
+  page.on("pageerror", (e) => {
+    failures.push(`page error: ${e.message}`);
+    console.log(`FAIL page error: ${e.stack || e.message}`);
+  });
   await page.goto(`http://localhost:${port.ui}`);
   await page.locator(".pane").waitFor();
   return page;
