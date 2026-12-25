@@ -1,19 +1,26 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView } from "./api";
+import type { FirstCopy } from "./added";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Settings, type Tick } from "./api";
+import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
+import { FoldersProvider } from "./components/Folders";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
 import { ProcessingView } from "./components/ProcessingView";
 import { Home } from "./components/Home";
 import { AskPanel, type AskScope } from "./components/AskPanel";
+import { AddingNote, AddReportDialog, DropHint, useAddRecordings } from "./components/AddRecordings";
 import { COMPACT_QUERY, OneColumnContext, oneColumnQuery, useMediaQuery } from "./components/Compact";
 import { UpdateBanner } from "./components/Updates";
 import { eventTime } from "./times";
 import { clock, learnHome, meetingFileReady } from "./util";
+import { FINISHING } from "./facts";
 import { isActiveJob, jobSelection, listedJobs } from "./jobs";
 import { useCues } from "./cues";
 import { useMenu } from "./menu";
-import { canRecordCalls, hasCalendar, hasModKey, hasRecordingChip, isWindows, keys } from "./platform";
+import type { Find } from "./find";
+import { sizeForKey } from "./textSize";
+import { APP_NAME, hasModKey, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -25,7 +32,9 @@ export type Selection =
   | { type: "home" }
   | { type: "live" }
   | { type: "processing"; jobId: string; notes: string; title: string | null }
-  | { type: "meeting"; path: string; jobId?: string };
+  /** `view` keeps the open view, with notes that are being typed, when the file moves. `find`
+   * is the line of a search result, to show it (D121). */
+  | { type: "meeting"; path: string; jobId?: string; view?: string; find?: Find };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -35,7 +44,7 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>({ type: "home" });
   const [recorder, setRecorder] = useState<RecorderView | null>(null);
   const [lines, setLines] = useState<LiveLine[]>([]);
-  const [tick, setTick] = useState({ elapsed_secs: 0, level: 0 });
+  const [tick, setTick] = useState<Tick>(NO_TICK);
   // Settings is a page over the current view. The selection stays as it was, so Back returns to it.
   const [settings, setSettings] = useState<SectionId | null>(null);
   const lastSection = useRef<SectionId>("general");
@@ -49,12 +58,27 @@ export default function App() {
   onboardedRef.current = !!boot?.onboarded;
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [callApp, setCallApp] = useState<string | null>(null);
-  // A calendar event that Margin offers to take notes for (calendar_watch.rs).
-  const [calendarOffer, setCalendarOffer] = useState<CalendarOffer | null>(null);
+  // A call that Margin offers to record. `app` is null when only a browser has the
+  // microphone: Margin does not know that it is a call (D119).
+  const [call, setCall] = useState<{ app: string | null } | null>(null);
+  // The meetings that start now (calendar_watch.rs). Two can start at the same time.
+  const [offers, setOffers] = useState<CalendarOffer[]>([]);
   // A recording that started another way (the menu bar, the notification) ends the offer.
   const isRecording = !!recorder?.recording;
-  useEffect(() => { if (isRecording) setCalendarOffer(null); }, [isRecording]);
+  useEffect(() => {
+    if (!isRecording) return;
+    setOffers([]);
+    setCall(null);
+  }, [isRecording]);
+  // An offer ends with its meeting. A click some hours later must not record as that meeting.
+  useEffect(() => {
+    if (offers.length === 0) return;
+    const timer = window.setInterval(() => setOffers((was) => {
+      const open = openOffers(was, Date.now() / 1000);
+      return open.length === was.length ? was : open;
+    }), 15_000);
+    return () => window.clearInterval(timer);
+  }, [offers]);
   const [person, setPerson] = useState<string | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askScope, setAskScope] = useState<AskScope>("meeting");
@@ -115,12 +139,14 @@ export default function App() {
     reboot();
     refreshMeetings();
     api.listJobs().then(setJobs).catch(() => {});
+    let moved = 0;
     const subs = [
       on<RecorderView>("recorder", (v) => {
         // A new recording (or one started from the menu bar) takes over the window. Later
         // updates, such as a title change, must not pull you back from another meeting.
         if (v.recording && !recorderRef.current?.recording) {
           setLines(v.lines);
+          setTick(NO_TICK);
           setSelection({ type: "live" });
           if (!resettingRef.current) {
             blurSettingsField();
@@ -138,7 +164,7 @@ export default function App() {
           return fresh.length ? [...prev, ...fresh] : prev;
         }),
       ),
-      on<{ elapsed_secs: number; level: number }>("recorder-tick", setTick),
+      on<Tick>("recorder-tick", setTick),
       on<Job[]>("jobs", setJobs),
       // A summary changes the list's snippet, and can give an untitled meeting its title (D59).
       on<{ path: string; running: boolean }>("summary-status", (e) => !e.running && refreshMeetings()),
@@ -148,10 +174,21 @@ export default function App() {
         const following = (sel.type === "processing" || sel.type === "meeting") && sel.jobId === job_id;
         if (following && !(sel.type === "meeting" && sel.path === path)) setSelection({ type: "meeting", path, jobId: job_id });
       }),
+      on<{ from: string; to: string }>("meeting-moved", ({ from, to }) => {
+        setSelection((s) => (s.type === "meeting" && s.path === from ? { ...s, path: to, view: s.view ?? s.path } : s));
+        // Many meetings can move at once. The list is read when they are done.
+        window.clearTimeout(moved);
+        moved = window.setTimeout(refreshMeetings, 150);
+      }),
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
-      on<string | null>("call-detected", (a) => setCallApp(a)),
-      on<CalendarOffer>("calendar-upcoming", (o) => setCalendarOffer(o)),
+      on<string | null>("call-detected", (app) => setCall(app ? { app } : null)),
+      on("browser-mic", () => setCall({ app: null })),
+      on<CalendarOffer[]>("calendar-upcoming", (now) => {
+        // One question for one meeting. The offer of the calendar has the title and the folder.
+        setCall(null);
+        setOffers((was) => [...openOffers(was, Date.now() / 1000), ...now].slice(-3));
+      }),
       // The menu bar's recent meetings and a click on a "meeting ready" notification.
       on<string>("open-meeting", (path) => {
         if (resettingRef.current) return;
@@ -200,6 +237,7 @@ export default function App() {
     return () => {
       subs.forEach((p) => p.then((u) => u()));
       window.removeEventListener("focus", onFocus);
+      window.clearTimeout(moved);
     };
   }, [reboot, refreshMeetings, notify]);
 
@@ -226,6 +264,35 @@ export default function App() {
   // The width is read at the click, not from state: just after a resize, state can lag.
   const toggleSidebar = useCallback(() => (narrowNow() ? setDrawer((d) => !d) : setSidebarShown((v) => !v)), []);
   const showSidebar = useCallback(() => (narrowNow() ? setDrawer(true) : setSidebarShown(true)), []);
+  // In a narrow window the list is behind the page, so a click on a person opens it.
+  const showPerson = useCallback((name: string) => {
+    setPerson(name);
+    if (narrowNow()) setDrawer(true);
+  }, []);
+  // A job that was just queued can be missing from the list, so the view starts with its id.
+  const followJob = useCallback((jobId: string) => {
+    select({ type: "processing", jobId, notes: "", title: null });
+    blurSettingsField();
+    setSettings(null);
+    api.listJobs().then(setJobs).catch(() => {});
+  }, [select]);
+  /** Open a recording that Margin has: its meeting, or its job while there is no file. */
+  const openCopy = useCallback((copy: FirstCopy) => {
+    if (!copy.path) return followJob(copy.job_id);
+    select({ type: "meeting", path: copy.path });
+    blurSettingsField();
+    setSettings(null);
+  }, [select, followJob]);
+  const onSettings = useCallback((settings: Settings) => {
+    setBoot((b) => b && { ...b, settings });
+    refreshMeetings();
+  }, [refreshMeetings]);
+  const adder = useAddRecordings({
+    enabled: !!boot?.onboarded && !resetting,
+    notify,
+    // During a recording the live notes stay in front.
+    onFollow: (id) => (recorderRef.current?.recording ? notify("Recording added.") : followJob(id)),
+  });
   const openAsk = useCallback(() => setAskOpen(true), []);
   const closeAsk = useCallback(() => setAskOpen(false), []);
   // ⌘, opens the section you were on last, as System Settings does; a deep link (a
@@ -242,14 +309,18 @@ export default function App() {
 
   const start = async (kind: Kind, offer?: CalendarOffer) => {
     setBusy(true);
-    setCallApp(null);
-    setCalendarOffer(null);
+    setCall(null);
+    setOffers([]);
     try {
       const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
-      recorderRef.current = v;
-      setRecorder(v);
-      setLines([]);
-      setTick({ elapsed_secs: 0, level: 0 });
+      // The events of this recording can be here before the answer, and they know more: the
+      // question about the calendar, and the first lines.
+      if (recorderRef.current?.started_at !== v.started_at) {
+        recorderRef.current = v;
+        setRecorder(v);
+        setLines([]);
+        setTick(NO_TICK);
+      }
       setSelection({ type: "live" });
       blurSettingsField();
       setSettings(null);
@@ -275,7 +346,7 @@ export default function App() {
     }
   };
 
-  if (bootError) return <div className="fatal">Margin couldn't start: {bootError}</div>;
+  if (bootError) return <div className="fatal">{APP_NAME} couldn't start: {bootError}</div>;
   if (!boot) return <div className="splash" />;
   if (!boot.onboarded) {
     return (
@@ -287,6 +358,8 @@ export default function App() {
 
   const recording = !!recorder?.recording;
   const openMeeting = selection.type === "meeting" ? meetings.find((m) => m.path === selection.path) : undefined;
+  const showOffer = offers.length > 0 && !recording;
+  const showCall = !!call && !showOffer && !recording;
   const active = jobs.filter(isActiveJob);
   const listed = listedJobs(jobs);
   const finishing = selection.type === "meeting" ? active.find((j) => j.output_path === selection.path) ?? null : null;
@@ -308,6 +381,7 @@ export default function App() {
 
   return (
     <OneColumnContext.Provider value={oneColumn}>
+    <FoldersProvider root={boot.settings.output_dir} meetings={meetings} refresh={refreshMeetings} notify={notify}>
     <div className={shellClass}>
       {!settings && (
         <button
@@ -352,41 +426,47 @@ export default function App() {
       <main className="pane">
         <header className="toolbar" data-tauri-drag-region>
           <div className="toolbar-spacer" data-tauri-drag-region />
-          {calendarOffer && !recording && hasCalendar && (
-            <div className="call-banner" role="status">
-              <span>{calendarOffer.title}{eventTime(calendarOffer.start) && ` at ${eventTime(calendarOffer.start)}`}</span>
-              <button className="link-btn" onClick={() => start("call", calendarOffer)}>Start notes</button>
-              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCalendarOffer(null)}>×</button>
+          {/* One banner at a time. A calendar event is often the call that Margin also detects. */}
+          {showOffer && (
+            <div className="call-banner call-offers" role="status">
+              {offers.map((o) => (
+                <span className="call-offer" key={o.id}>
+                  <span className="call-title" title={o.title}>{o.title}</span>
+                  {eventTime(o.start) && <span className="banner-time">{eventTime(o.start)}</span>}
+                  <button className="link-btn" aria-label={`Record call: ${o.title}`} onClick={() => start("call", o)}>Record call</button>
+                </span>
+              ))}
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setOffers([])}>×</button>
             </div>
           )}
-          {callApp && !recording && canRecordCalls && (
+          {showCall && (
             <div className="call-banner" role="status">
-              <span>{callApp} looks active.</span>
-              <button className="link-btn" onClick={() => start("call")}>Record this call</button>
-              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCallApp(null)}>×</button>
+              <span>{call.app ? `${call.app} looks active.` : "Your browser is using the microphone."}</span>
+              <button className="link-btn" onClick={() => start("call")}>{call.app ? "Record this call" : "Record"}</button>
+              <button className="icon-btn small" aria-label="Dismiss" onClick={() => setCall(null)}>×</button>
             </div>
           )}
-          <UpdateBanner recording={recording} notify={notify} />
+          {!showOffer && !showCall && <UpdateBanner recording={recording} notify={notify} />}
           {recording ? (
             <div className="rec-control">
               <span className="rec-dot" aria-hidden />
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
-              {hasRecordingChip && boot.prefs.recording_chip && !recorder?.stopping && (
+              {boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
                   className="icon-btn shrink-btn"
                   aria-label="Shrink to the recording chip"
-                  title="Shrink to the recording chip. Margin keeps recording."
+                  title={`Shrink to the recording chip. ${APP_NAME} keeps recording.`}
                   onClick={() => api.shrinkToChip().catch((e) => notify(errorText(e), "error"))}
                 >
                   <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><rect x="11" y="8.5" width="6.5" height="3.5" rx="1.75" fill="currentColor" /></svg>
                 </button>
               )}
-              <button className="btn btn-stop" onClick={stop} disabled={busy || recorder?.stopping}>
-                {busy || recorder?.stopping ? "Saving…" : "Stop"}
+              <button className="btn btn-stop" onClick={stop} disabled={busy || recorder?.stopping} title={recorder?.finishing ? FINISHING : undefined}>
+                {recorder?.finishing ? "Finishing…" : busy || recorder?.stopping ? "Saving…" : "Stop"}
               </button>
             </div>
           ) : (
-            <RecordButton busy={busy} onStart={start} />
+            <RecordButton busy={busy} onStart={start} onAdd={adder.choose} />
           )}
           <button className="icon-btn" title={settings ? "Back (Esc)" : `Settings (${keys("⌘,", "Ctrl+,")})`} aria-label="Settings" aria-pressed={!!settings} onClick={() => (settings ? closeSettings() : openSettings())}>
             {/* The gear's teeth span y 1.5 to 16.5: the view box moves it down 1 unit, onto the centre line. */}
@@ -400,7 +480,7 @@ export default function App() {
                 boot={boot}
                 section={settings}
                 onBack={closeSettings}
-                onSaved={(s) => { setBoot((b) => b && { ...b, settings: s }); refreshMeetings(); }}
+                onSaved={onSettings}
                 onResetBusy={setResetting}
                 onReset={() => { setResetting(false); lastSection.current = "general"; setSettings(null); setAskOpen(false); setSelection({ type: "home" }); lastList.current = ""; setMeetings([]); reboot(); }}
                 notify={notify}
@@ -408,7 +488,7 @@ export default function App() {
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView recorder={recorder} lines={lines} level={tick.level} active={!settings} />
+            <LiveView notify={notify} recorder={recorder} lines={lines} tick={tick} active={!settings} />
           )}
           {selection.type === "processing" && (
             <ProcessingView
@@ -418,6 +498,7 @@ export default function App() {
               notes={selection.notes || jobs.find((j) => j.id === selection.jobId)?.draft || ""}
               title={selection.title}
               onOpen={(path) => setSelection({ type: "meeting", path })}
+              onSettings={openSettings}
               onRetry={(id) => api.retryJob(id).catch((e) => notify(errorText(e), "error"))}
               onDismiss={(id) =>
                 api
@@ -430,27 +511,36 @@ export default function App() {
           )}
           {selection.type === "meeting" && (
             <MeetingView
-              key={selection.path}
+              key={selection.view ?? selection.path}
               path={selection.path}
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
+              onOpenCopy={openCopy}
               job={finishing}
-              onPerson={setPerson}
+              onPerson={showPerson}
+              userName={boot.settings.user_name}
+              find={selection.find}
+              onWords={(vocabulary) => setBoot((b) => b && { ...b, settings: { ...b.settings, vocabulary } })}
             />
           )}
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (
             <Home
-              count={meetings.length}
-              outputDir={boot.settings.output_dir}
-              orphanedDraft={boot.orphaned_draft}
-              onDismissDraft={() => { api.discardOrphanedDraft(); setBoot({ ...boot, orphaned_draft: null }); }}
+              meetings={meetings}
+              jobs={jobs}
+              onOpen={select}
+              settings={boot.settings}
+              onSettings={onSettings}
+              onMade={openCopy}
+              notify={notify}
               onStart={start}
+              offers={offers}
+              onAdd={adder.choose}
               busy={busy}
             />
           )}
           <AskPanel
-            meeting={openMeeting ? { path: openMeeting.path, title: openMeeting.title } : null}
+            meeting={openMeeting ? { path: openMeeting.path, title: openMeeting.title, folder: openMeeting.folder } : null}
             scope={askScope}
             onScope={setAskScope}
             onOpenMeeting={(path) => setSelection({ type: "meeting", path })}
@@ -461,6 +551,18 @@ export default function App() {
           />
         </section>
       </main>
+      {adder.dropping && <DropHint />}
+      {adder.adding > 0 && !toast && <AddingNote count={adder.adding} />}
+      {adder.report && (
+        <AddReportDialog
+          report={adder.report}
+          onClose={adder.dismiss}
+          onOpen={(first) => {
+            adder.dismiss();
+            openCopy(first);
+          }}
+        />
+      )}
       {toast && (
         <div className={`toast toast-${toast.tone}`} role="status" onClick={() => setToast(null)}>
           {toast.text}
@@ -471,6 +573,16 @@ export default function App() {
         </div>
       )}
       <KeyboardShortcuts
+        onTextSize={(key) => {
+          const size = sizeForKey(key, boot.prefs.text_size ?? 100);
+          if (size === null) return false;
+          const prefs = { ...boot.prefs, text_size: size };
+          // Set at once, so the next key press steps from here.
+          setBoot({ ...boot, prefs });
+          api.saveAppPrefs(prefs).catch((e) => notify(errorText(e), "error"));
+          notify(`Text size ${size}%`);
+          return true;
+        }}
         onSettings={openSettings}
         onStart={start}
         canStart={!recording && !busy && !resetting}
@@ -487,10 +599,12 @@ export default function App() {
         onSidebar={() => !settings && toggleSidebar()}
       />
     </div>
+    </FoldersProvider>
     </OneColumnContext.Provider>
   );
 }
 
+const NO_TICK: Tick = { elapsed_secs: 0, level: 0, sides: null, capture_dead: false };
 const SIDEBAR_PREF = "margin.sidebar";
 const narrowNow = () => window.matchMedia(COMPACT_QUERY).matches;
 
@@ -512,19 +626,11 @@ function writePref(key: string, value: string | null) {
   }
 }
 
-function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => void }) {
+function RecordButton({ busy, onStart, onAdd }: { busy: boolean; onStart: (k: Kind) => void; onAdd: () => void }) {
   const [open, setOpen] = useMenu();
-  // Windows cannot record a call yet (D61). One button, for a meeting in the room.
-  if (!canRecordCalls) {
-    return (
-      <button className="btn btn-primary" disabled={busy} onClick={() => onStart("in-person")} title="Records the microphone, for a meeting in the room (Ctrl+Shift+R)">
-        Record
-      </button>
-    );
-  }
   return (
     <div className="split">
-      <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title="Records your mic and the other people on the call (⌘⇧R)">
+      <button className="btn btn-primary split-main" disabled={busy} onClick={() => onStart("call")} title={`Records your mic and the other people on the call (${keys("⌘⇧R", "Ctrl+Shift+R")})`}>
         Record call
       </button>
       <button
@@ -546,6 +652,10 @@ function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => 
             <strong>In person</strong>
             <span>Mic only, for a meeting in the room</span>
           </button>
+          <button role="menuitem" onClick={onAdd}>
+            <strong>Add a recording…</strong>
+            <span>An audio file, for example from your phone</span>
+          </button>
         </div>
       )}
     </div>
@@ -553,15 +663,17 @@ function RecordButton({ busy, onStart }: { busy: boolean; onStart: (k: Kind) => 
 }
 
 /** In-window shortcuts: ⌘, settings, ⌘F search, ⌘J Ask, ⌘\ sidebar, ⌘⇧R record a call,
- * ⌘⇧I record in person. On Windows the modifier is Ctrl, Ctrl+Shift+R records in person
- * (Windows cannot record a call yet), and Ctrl+Shift+N switches the notepad view. On
- * macOS the app menu has ⌘⇧N. */
-function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void }) {
+ * ⌘⇧I record in person. On Windows the modifier is Ctrl, and Ctrl+Shift+N switches the
+ * notepad view. On macOS the app menu has ⌘⇧N. */
+function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void; onTextSize: (key: string) => boolean }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (!hasModKey(e)) return;
       const key = e.key.toLowerCase();
-      if (key === ",") {
+      // Plus, minus and 0 change the text size, as in a browser.
+      if (onTextSize(key)) {
+        e.preventDefault();
+      } else if (key === ",") {
         e.preventDefault();
         onSettings();
       } else if (key === "f" && !e.shiftKey) {
@@ -577,7 +689,7 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
         onSidebar();
       } else if (e.shiftKey && (key === "r" || key === "i") && canStart) {
         e.preventDefault();
-        onStart(key === "r" && canRecordCalls ? "call" : "in-person");
+        onStart(key === "r" ? "call" : "in-person");
       } else if (isWindows && e.shiftKey && key === "n") {
         e.preventDefault();
         api.toggleNotepad().catch(() => {});
@@ -585,7 +697,7 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar]);
+  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize]);
   return null;
 }
 

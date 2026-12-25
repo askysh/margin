@@ -1,0 +1,13 @@
+{
+ "began": "2026-12-25T08:42:38.742726700+05:30",
+ "call": true,
+ "ms": 28000,
+ "mine": [],
+ "theirs": [],
+ "log": [
+  "{\"level\":\"warn\",\"message\":\"System audio capture was interrupted (default output changed). Reconnecting. The recording continues.\",\"step\":\"system_audio_interrupted\",\"ts\":\"2026-12-25T08:42:46.763273700+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"The default output device cannot be recorded, so system audio capture records \\\"Monitor\\\" for now. The call side can be missing. Minutes keeps trying.\",\"step\":\"system_audio_stand_in\",\"ts\":\"2026-12-25T08:42:46.766014200+05:30\"}",
+  "{\"from\":\"2026-12-25T08:42:46.763116900+05:30\",\"level\":\"warn\",\"message\":\"The call side of the recording may be missing for 12.0 seconds. \\\"Monitor\\\" was recorded in place of the default device.\",\"seconds\":12.019,\"side\":\"call\",\"stand_in\":\"Monitor\",\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:42:58.782983400+05:30\",\"ts\":\"2026-12-25T08:42:58.783081800+05:30\"}",
+  "{\"level\":\"info\",\"message\":\"System audio capture now follows \\\"Speakers\\\".\",\"step\":\"system_audio_route_changed\",\"ts\":\"2026-12-25T08:42:58.784373+05:30\"}"
+ ]
+}

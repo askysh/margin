@@ -101,7 +101,8 @@ The pull request template asks for all of this.
 
 Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes), pinned by tag or commit.
-Margin does not keep a fork.
+Margin does not keep a fork. One exception holds now, for two changes that upstream does not
+have yet (DECISIONS.md D104).
 
 1. Write the change as a small patch that upstream can take.
 2. Add it to [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md): what, why and where.

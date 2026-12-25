@@ -38,20 +38,27 @@ The state column uses only what the decisions, the issue texts and the field log
 | D55 | The cause of the worker stop 10 s after a Quit is not known. | Open. D100 adds an end line to the worker's log ("processing worker finished") and a panic hook, so a later case shows whether the worker ended on its own. Not tried on a real Quit. D55 asks core to resume a retry. The minutes-core pull request 1346 does this in v0.34, and Margin pins v0.34.2 since D102. Not tested in Margin. |
 | D97 | A closed lid, the Apple menu, a low battery and a thermal emergency still sleep the Mac, with the assertion held. | Known cost. Apple's header and QA1340 say so. The processing view says "Margin keeps your Mac awake until this is done. Closing the lid pauses it." It gives no estimate of the wait (issue #28 asked for one). Not seen on a real job. |
 | D97 | Not known: that the OS drops the assertion or the execution state when the process crashes or is killed. | One observation on macOS: after `kill -9` of a test process, `pmset -g assertions` did not list it. No document found. Windows: not tested. |
-| D97 | The Windows code (`SetThreadExecutionState`) is not compiled or run. | Open. Needs a Windows build and `powercfg /requests`. |
+| D97 | The Windows code (`SetThreadExecutionState`) is not checked with `powercfg /requests`. | Open. It compiles, and its unit test passes on Windows (2026-12-24). |
 | D97 | Not measured: the effect of the assertion on battery use and heat during a long job. | Open. |
 | D98 | Seconds asleep come from a gap between two clocks, checked every 5 s. A wall clock that is set forward counts as sleep. A gap under 2 s is ignored. | Open. Not compared with `pmset -g log` on a real sleep. |
 | D98 | Windows records no seconds asleep (`null`), and no power source or thermal state. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
 | D98 | The facts keep the engine that the config asks for, not the engine that core used. | Open. Core's `effective_batch_engine` is not public in the pin. |
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. The processing view, the meeting's Details and "Copy diagnostics" read these facts. They were not seen with facts of a real job. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
-| D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Open. Not measured. |
+| D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Measured on 2026-12-24 (D114): the app holds about 0.6 GB with the small live model, and about 1.7 to 2.3 GB once the large model loads. Since D114 it gives the model up when the worker wants it. It still keeps the model while a recording runs. |
 | D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Open. Known cost. Tests cover a sparse synthetic stem. Not seen on a real call. |
 | D102 | The job's checkpoint file (`<jobs>/<id>.checkpoint.json`, with transcript lines) stays on disk after a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that removes it. | Open. From upstream (v0.34.0). Not tested in Margin. |
 | D102 | Not measured on v0.34.2: the speed and the wait after Stop on real Hindi and English audio. | Open. Measured on 2026-11-30 on a synthetic call of 8 minutes in Hindi and English (D102): core accepted 6 of 6 pieces, and the wait from Stop to the transcript was 25 s against 60 s for 0.0.11. Synthetic voices are clean speech. On 8 minutes of a real call, a reviewer measured v0.34.1: 91 chunks became 75 calls, and the timing was the same as the pin. |
 | D102 | With decode groups, Whisper detects one language for each group. On audio that mixes Hindi and English sentences, more Hindi comes out as English text or in Latin letters. | Open. Measured on the synthetic call of D102: 19 lines with Devanagari text against 37 for 0.0.11. Not checked on a real call. |
 | D102 | A meeting that used rolling pieces no longer has exactly the words of a normal run. | Open. The e2e pass measures 185 of 188 words the same on a synthetic call. At 209265f it was 69 of 69 on a shorter call. |
 | D102 | Echo suppression is on by default in core (`transcription.cross_source_echo_suppression`). Not tested on a real call without headphones. | Open. From upstream (v0.33.2). Margin does not set the key. |
+| D105 | Not tested with a real calendar or a signed build. The time after Stop on real meetings is not measured. | Open. Tested with a fake calendar and synthetic speech on 2026-12-24. |
+| D105 | An event or an attendee that is added after Start is not in the meeting (D118). | Open. Known cost. |
+| D114 | Peak memory and the wait were measured with synthetic speech, a simulated capture and the headless developer bridge (no window). Not measured on a real call, on battery or with a signed build. | Open. Measured on 2026-12-24 on a MacBook Air M4 (D114). |
+| D114 | A new recording gets no rolling pieces while the worker transcribes the last meeting. After a long meeting, the new one falls behind, and more audio is left at its Stop. | Open. Known cost. |
+| D114 | Two copies can still load: a `margin --dev` command that transcribes in its own process, the Minutes app or CLI (they do not take Margin's lock), a lock file that cannot be opened, or an app that hangs with the model for 25 minutes (the worker then goes on), and a worker of an older version that still runs after an update. | Open. Known. |
+| D114 | A piece that runs longer than 20 s at Stop is not waited for. The worker does its audio again after it gets the lock. | Open. Not seen: a piece is now one decode group. |
+| D114 | The model lock is not compiled or run on Windows. | Open. |
 
 ## Live checks while recording, and the logs
 
@@ -89,14 +96,164 @@ The state column uses only what the decisions, the issue texts and the field log
 | D53 | Not checked: VoiceOver, reduced motion, a second display and a real call app. | Open. |
 | D54 | Screen-share hiding: not checked for the recording chip, macOS 14 and 15, and a real call app. | Open. |
 
+## Folders and Claude accounts
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D107 | Not tested: a real sign-in. The tests use a stand-in for `claude`. The names `email`, `orgId` and `orgName` in `claude auth status --json` are not in the documentation of Claude Code. A sign-in with no `email` stops with a message. | Open. Check with two real accounts, on macOS and on Windows. |
+| D107 | Not tested: the rules with a real calendar. `calendar-margin.swift` compiles on macOS 26 (25 December 2026). No test reads a calendar with it. | Open. Try an invite from each folder on a Mac. |
+| D107 | A stop of a running summary on a Mac finds the child processes with `pgrep`, because core gives `claude` its own process group. | Tested with the stand-in on macOS 26 (GitHub runner, 24 December 2026, both wall suites five times). Not tested with the real `claude`. |
+| D107 | The limit to one folder is the restricted mode and the permission system of Claude Code (D27), not the operating system. A bug there could let a run read more. | Known. The run has no write tool and no shell. `sandbox-exec` on macOS could add a second limit. |
+| D107 | The first folder is refused while a summary is written or a job waits. A summary from before the wall could still send its next part. | Closed. `the_first_folder_stops_a_summary_that_still_sends` in `tests/wall_attacks.rs`. |
+| D107 | The account is checked before each part of a summary and before each question in Ask. A sign-in that changes in the time between the check and the start of `claude` (well under a second) is not seen. | Open. The CLI has no way to say "run only as this account". |
+| D107 | One answer in Ask can take minutes, and `claude` reads its sign-in itself. If the user signs in with another account in that config folder during the answer, the rest can go to the new account. | Open. Margin cannot see it inside a run. |
+| D107 | Ollama on this computer can be something else behind the same address, such as a tunnel or a proxy program that sends the text on. Margin checks the address, the proxy variables and what Ollama says about the model. | Known. |
+| D107 | A folder with an account may use an Ollama on another computer, or a cloud model of Ollama, if the user set that. | Known. Settings names a cloud model. An address on another computer is only in `config.toml`. |
+| D107 | With folders, `[hooks] post_record` and core's knowledge base do not run. | Known cost. Only a hand-edited config has them. |
+| D107 | Not tested: a second start of the app on a Mac, and an update that starts the new Margin while the old one ends. The new one waits up to 5 s for the lock. | Partly settled. On Windows a second start shows the first window, a start at login stays quiet, and a killed Margin frees the lock (24 December 2026, debug build). |
+| D107 | A disk with no file locks (some network drives) has only the locks inside one process. | Known. The data folder is on the local disk by default. |
+| D107 | A rule can be wrong: core matches a recording to an event by time. A private call during a work meeting can go to the work folder, and its summary then goes to that account. | Known. Two events of two folders at the same time give Not sorted. One event does not. A move stops the summary, but it cannot take back what was sent. |
+| D107 | A meeting that was in a folder when Claude read it stays in the history of that account, on this computer and at Anthropic. | Known. A move ends the Ask conversations of the folder, so Margin does not send it again. |
+| D107 | Your name, the vocabulary and the summary instructions from Settings are the same for every account. | Known. They hold no meeting text. |
+| D107 | The folders and the wall are on one computer. Someone who deletes both `folders.json` and `state/wall` opens it again. A second computer with the same synced folder has no wall until its first folder. An older Margin version ignores the wall. | Known. |
+| D107 | With folders, or with Claude not chosen for summaries, core no longer asks Claude who a speaker is. | Known cost. |
+| D107 | The saved voices are one list for all folders. A voice match can write the name of a person from one folder into a meeting of another folder, and the account of that folder then reads the name. | Known. The name is there because Margin heard that voice in the meeting. A wrong match gives a wrong name. |
+| D107 | The start of the recording chooses between two events with one title, for *Sort them now*. | Tested with made-up events. Not tested with a real calendar. |
+| D107 | *Delete folder* leaves files that Margin does not list, such as the `.trash` of Obsidian, in the directory. A new folder with that name takes them. | Known. It starts with No Claude. |
+| D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
+| D107 | A step back to 0.0.12 removes the wall. An older version does not know folders, *Hidden* or restricted meetings, so its Ask and its summaries can send any meeting to the one Claude account that it uses. | Known. Nothing in this version can change the older one. The changelog says it: do not use Ask or summaries there. |
+| D132 | When Margin ends while it writes a summary, that summary does not start again by itself. | Known cost. *Summarize* in the meeting writes it. |
+| D133 | What Claude read before the first *Hide* stays read. | Known. No program can take it back. |
+| D133 | The first folder and the first *Hide* are still refused beside a worker of an older version, or with an edited config that starts another agent program. | Known, by choice. It ends with the job. |
+| D134 | Not tested: a real disk that is full or disconnected. The tests move the folder and block the target. | Open. |
+
+## Added recordings
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D108 | The Opus decoder (`ropus`) is young and has one author. | Open. Its version is in the lock. The tests compare the sound, and damaged packets did not stop it. |
+| D108 | A voice note was not tried from a real messaging app. | Open. The test files come from libopus and from macOS. |
+| D108 | On Windows, Symphonia decodes the compressed files. Upstream issue 21 says that its AAC decoder can make Whisper repeat text on non-English audio. | Open. English speech gave the right words on Windows (25 December 2026). Other languages were not tried. macOS uses Apple's decoder. |
+| D108 | Speaker separation gave one speaker for a 36 s talk of two made voices after AAC, and two for the WAV. | Open. Core's clustering, one sample. A 4 min AAC file gave two. |
+| D115 | DirectML's license says that the software can collect data for Microsoft. | Open. Not measured. Windows only. |
+| D108 | Not tested: a real iPhone and Android phone, a real cloud service with files that are not downloaded, and the drop in the real window. | Open. On Windows a cloud file with no service behind it was tried (25 December 2026). |
+| D108 | A phone file that was only in the cloud when the folder was turned on, and that got a new time later, is named in Settings and not added. | Known cost. Margin cannot compare it without a download. |
+| D108 | A cloud service that never ends a download holds the add of that file, and every add and Reset after it. | Open. Only a read in its own thread could have a time limit. |
+| D108 | A voice note in Opus that lost more than 60 s in one place is added with no message, and the later words have earlier times. | Open. Every sound that is there is kept. |
+| D108 | The decoders were tried with made-up damage in m4a, raw AAC, WAV, mp3 and Ogg Opus. A damaged Vorbis file was not tried. | Open. |
+| D108 | The audio of a meeting that was renamed or moved in another app, and of the time before a Reset, stays for ever, whatever *Keep audio* says. | Known cost. No record says whose file it is. |
+| D108 | An m4a in parts that has no length in its header can lose sound with no message. | Open. The length of each part would need a read of every part. |
+| D108 | Core can still write over a sound file that appears between the last stage of a job and its end. | Open. It is a moment of less than a second. UPSTREAM-PATCHES.md #34 closes it. |
+| D108 | Two people in a recording under 3 minutes become a Note. | Known cost. *Turn into a meeting* makes the meeting. |
+
 ## Windows
 
 | Decision | Risk or open measurement | State today |
 |---|---|---|
-| D61 | Not known: how Windows records the other people on a call. Core's `core-audio-tap` backend is for macOS only. | Open. It needs its own decision. Upstream issue 253 is the open request. |
+| D61 | Not known: how Windows records the other people on a call. Core's `core-audio-tap` backend is for macOS only. | Settled by D104: WASAPI loopback. |
 | D62 | Not tested: a real microphone, a release build, a PC that never had the build tools, Ask, summaries and the tray. | Partly settled. D63 records that a real microphone works. D62 has no note that says so. The rest is open. |
 | D63 | Not known: if an update from the Store resets the microphone answer. | Open. |
 | D63 | Not measured: a mostly Hindi meeting, the live transcript on the GPU, a second PC, and a PC with no `vulkan-1.dll`. | Open. |
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
 | D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+| D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without its changes takes them away. | Open until upstream has them all. Check each bump. |
+| D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
+| D117 | Not run on a real device: the warning for a side that is not recorded, and the missing parts of a real recording. | Open. Tested with recordings that the pinned core made with fake devices. |
+| D117 | On macOS Margin cannot say that the other side is lost: core gives no sign (UPSTREAM-PATCHES.md #29). | Settled by the pin of 2026-12-25 (D104): core writes the lines on macOS too. Not run on a Mac. |
+| D117 | Not run: the times of lost parts after a real sleep. | Open. Tested with a fake clock. |
+| D117 | A meeting with no job record, such as one from before a Reset, gets no line about a missing side. | Known cost. No record says that Margin made the recording. |
+| D107 | Core can need more than 2 minutes to move the audio beside the meeting, for example to a slow network drive. The meeting then goes to its folder without its audio. | Known. The audio stays where core puts it. |
+| D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |
+| D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Open. Not measured. |
+| D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
+| D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
+| D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+| D104 | Without headphones, a short word that you say at the same moment as the other person, and as loud as the echo, can leave your side of the transcript. | Known limit. Measure it on more calls. |
+| D104 | The limits for a jump over speech and for an echo come from two real calls and from test audio. | Open. Compare them on more calls. |
+| D137 | *Hindi and English* was tried on one real call, by reading. | Open. |
+| D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
+| D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
+| D119 | Not measured: the call suggestion with a real call in Teams, Zoom, FaceTime, another call program or a browser, on either system. Windows was tried with a test program that opens the microphone. macOS was tried with a fake list and one read with no program in a call. | Open. |
+| D119 | Some bundle ids of call programs and browsers are from memory and public reports, not from a Mac that has them: Zoom, Teams, Webex, Discord, Signal, Telegram, Skype, RingCentral, GoTo and most browsers. | Open. `margin --dev calls --all` during a call shows the real id. |
+| D119 | macOS names the program of a helper such as Safari's with a function that is not public. A macOS update can change it. | Known cost. Without it, a WebKit process counts as a browser. |
+| D119 | Not tested: that FaceTime records in `avconferenced`, and that the process list of Core Audio follows a microphone that a program opens and closes. | Open. A real call shows both. |
+| D119 | A call program that keeps the microphone open with no call asks as if a call started. A program that closes the microphone for 2 minutes with no recording asks again. A new call in the same program within 2 minutes gets no question. | Known cost. Open until it is seen with real programs. |
+| D119 | A browser tab or a call window that holds the microphone after a call keeps a silent call recording for about an hour more than the chosen limit. In a room with noise, only core's 8 hours end a recording. | Known cost. |
+| D119 | Windows can keep the notification back, for example with *Do not disturb*. With the window hidden, nothing else asks. | Known cost. In the test of 2026-12-25 no banner showed on screen, and the cause was not checked. |
+| D119 | Not tried: the chip on a second monitor, at another scale, with virtual desktops, with Narrator and over a real call program. | Open. A unit test covers the place at 150 %. |
+| D119 | A program that takes the screen in exclusive mode can cover the chip. | Known cost. Not tried. |
+| D130 | A different call that starts in the first 10 minutes of a meeting that the calendar offered gets no suggestion. | Known cost. |
+| D130 | A person who only listens for more than an hour, while the call side is lost, has a recording that ends by itself after the limit for silence. | Known cost. It has no sound, and the warning shows. |
+| D119 | The chip takes no keyboard, so Tab, the arrow keys and Escape do not reach it. | Known cost. Ctrl+Alt+Shift+R stops the recording. |
+
+## Claude reads a folder (MCP)
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D113 | Not tested: a real Claude Code and a real Claude Desktop. The tests use a stand-in for `claude`, made-up config files and the MCP Inspector. | Open. The owner's three steps check it. |
+| D113 | The folders limit this server, not the computer. A program that runs as you, such as a Claude Code session that may run commands or read files, can read the meeting files itself, or start the server with an id that it found. | Known. |
+| D113 | Margin cannot see which account Claude Desktop uses. Whoever is signed in there can read the folder. | Known. The window says so, and the user confirms. |
+| D113 | With Claude Code, a later sign-in with another account is seen only in the field `oauthAccount` of `.claude.json`, which is not documented. If a new version of Claude Code drops it, the new account can read the folder. | Open. |
+| D113 | A copy of the entry is found only in the Claude Code configs that Margin knows: the default one, `~/.claude-*`, and the ones of folders and Settings. A copy in another config folder, in a project's `.mcp.json`, in a plugin or in another MCP program is not found. | Known. |
+| D113 | The text of a meeting is what people said, and it can hold instructions to Claude. The server cannot change anything, but the Claude session can have tools that can. | Known. The server tells Claude not to follow such text. |
+| D113 | What Claude read stays in the history of that program and account, on this computer and at Anthropic. *Disconnect* does not take it back. | Known. |
+| D113 | On a Mac, a meetings folder in Documents, Desktop or iCloud Drive can make macOS ask for access for the Claude program that started the server. | Open. Not seen yet. |
+| D113 | Claude Code can pass `CLAUDE_CONFIG_DIR` to the server. The server refuses another folder when it sees one. It is not known if Claude Code passes it. | Open. |
+| D113 | Windows: the path of the Claude Desktop config of its Store version was not tested. | Open. The server, the entries and the hard-link check are tested there with a stand-in (24 December 2026, debug build). |
+| D113 | Claude Desktop can save its settings between Margin's last look at the file and the rename. That save is lost. | Known. The window is short, because Margin looks right before the rename. It was not measured. Quit Claude Desktop first to be sure. |
+| D113 | An old copy of the whole Margin folder brings back old connections, because it also has the old list of dead ids. | Known. `folders.json` alone does not. |
+| D113 | A meeting that gets `sensitivity: restricted` while Claude reads it, or after that, was already sent. Without folders, a meeting that core transcribes again can go to Claude for its speaker names. | Known. |
+| D113 | The Microsoft Store build shows no *Connect Claude* button. It needs an app execution alias, which is not tested. | Open. |
+| D113 | An old `minutes` entry is found only in the Claude Code configs and Claude Desktop, by its name or its command. | Known. |
+
+## Home, search and the Trash
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D120 | Not measured: the time of a search with a date on a large library. "may" and "march" read each meeting file one more time. | Open. Not measured. |
+| D122 | A meeting in the Trash that has a failed job keeps its title, its calendar event and its notes in that record. | Known cost. *Try again* needs them. |
+| D122 | A meeting that an older Margin put in the Trash keeps its names in the job record. So does a file that you delete outside Margin. | Known cost. |
+| D122 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
+| D123 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
+
+## Small polish
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D125 | Not tested: a paste into real mail, chat and document programs, on a Mac and on Windows. | Open. |
+| D126 | Not tested: the zoom of the real window on a Mac and on Windows. The pass zooms the page as a browser does. | Open. |
+| D127 | Not tested: the sound at another speed on a real recording. | Open. |
+| D128 | A word at the end of a long list can miss the 8 hints of core. | Known cost. The box says to keep the list short. |
+
+## The logo
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D103 | Not tested: the red dot of a recording in the real menu bar, and the tray icons for each display scale on a Windows PC. | Open. |
+| D106 | Not measured: the number of names per call on the 31 real calls, and how many voices core finds at the microphone in a room that was recorded as a call. With one voice, the whole room shows as "Speaker 1". | Open. Not measured. |
+| D109 | Not measured: which cause leaves the player with no length, audio that is still loading or a WAV header with size 0. The length now comes from the meeting file. | Open. If Play fails too, the WAV header is the cause. |
+| D112 | A confirm of a wrong name in a rename saves a voice sample under that name when *Recognize this voice* is on. A second rename does not remove it. | Known cost. Settings can forget the voice. |
+| D112 | A very small voice keeps its place in the colour order when its lines show as *Them*. A colour can be skipped, and two people six places apart share a colour. | Known cost. The name is always there. |
+| D116 | On Windows, with a busy thread on every core, Whisper on the CPU is still many times slower. | Known limit. |
+| D116 | On Windows with an NVIDIA card, the first transcript after an install or a driver update waits 13 to 17 s for the driver to compile shaders. | Known cost, once for each driver cache. A warm-up process after the model download is possible, but it is not a small change. D116 has the reasons. |
+| D116 | Not measured: the voice detector on a Mac with every core busy. | Open. |
+
+## Calendars
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D118 | Not tested: a real link of Google, Outlook or iCloud. Not known: whether each one gives the invited people, how soon a change shows, and whether it sends an ETag. | Open. Try one of each. |
+| D118 | Not tested: the real Google sign-in, its warning page, a company account, and the ETag of the Calendar API. All tests use a stand-in. | Open. Needs the client id of the owner. |
+| D118 | Not tested: the real Keychain. A signed update must read the entries of the version before it without a question. | Open. `cargo test the_store_of_this_system -- --ignored` writes and deletes one entry. On Windows it passed with the real Credential Manager on 2026-12-25: save, read, a link that is too long, remove and Reset. |
+| D118 | The Windows part of `open_url` was not run. | Open. Test it on Windows. |
+| D118 | Not tested: the notification with *Record call*, in the app on both systems. On Windows a button in a notification may not work. The banner in the window does not need it. | Open. |
+| D118 | Not tested: `calendar-events --margin` with Calendars access, in a signed build. Without access it ends with code 2. | Open. |
+| D118 | The names go to the pieces through a copy of core's rule. A new core can change the rule. | Known. A test compares the copy with core at each bump. A miss makes a meeting slow and not wrong. |
+| D118 | *Remove* of a Google account does not end the access at Google. The key on this computer is deleted, and Google still lists Margin. | Known, by choice. The link beside *Remove* opens Google's page. |
+| D118 | After a yes to "Is this…?" during a recording, the decoder does not get the names of the event, because core would refuse the pieces. | Known cost. The names are in the file. |
+| D118 | A calendar that never gives a whole answer, such as a link with an event that Margin cannot read, stops the question and the folder for all calendars. | Known. A doubt gives *Not sorted*. |
+| D118 | Google's policy forbids the use of its user data to train a model. A Claude account of a person can allow Anthropic to train on chats. Margin cannot see that setting. | Open. The owner decides before the check by Google. PRIVACY.md tells the user to switch it off. |
+| D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
+| D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
+| D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |

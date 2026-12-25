@@ -9,11 +9,16 @@ use minutes_core::config::Config;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// TheWhisper by TheStage AI, a Whisper model for meetings that mix Hindi and English (D137).
+pub const HINDI_MODEL: &str = "large-v3-turbo-hindi";
+
 pub const MODELS: &[(&str, &str, u64)] = &[
     // (id, label, approximate bytes)
     ("base", "Fast", 147_951_465),
     ("small", "Balanced", 487_601_967),
     ("large-v3-turbo", "Best", 1_624_555_275),
+    // The id starts with "large", so the live transcript uses Balanced (`live_model`).
+    (HINDI_MODEL, "Hindi and English", 874_207_906),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,13 +61,13 @@ pub struct AppSettings {
     pub summary_instructions: Option<String>,
     #[serde(default)]
     pub open_at_login: Option<bool>,
+    /// Set when Windows has open at login turned off and only Windows can turn it on:
+    /// "user" or "policy". Margin fills it, and a save ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_at_login_blocked: Option<String>,
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
-    /// Start notes from my calendar (calendar_watch.rs). Core's `[calendar]` section holds
-    /// it. Turning it on needs Calendars access, so `commands.rs` asks first (D67).
-    #[serde(default)]
-    pub calendar: Option<bool>,
 }
 
 /// Choices offered for "Stop after silence", in minutes. 30 is core's default.
@@ -134,8 +139,8 @@ fn fresh_with(prefs: &crate::prefs::Prefs) -> Config {
     cfg.summarization.engine = "none".into();
     cfg.diarization.engine = "auto".into();
     cfg.identity.name = full_user_name();
-    // Off until the person turns on "Start notes from my calendar", which asks for
-    // Calendars access first (D9, D67). Core's own default is on.
+    // Core never reads a calendar: Margin does, and gives each job its event (D118). Core's
+    // own default is on.
     cfg.calendar.enabled = false;
     pin_with(&mut cfg, prefs);
     cfg
@@ -197,8 +202,8 @@ pub fn settings(cfg: &Config) -> AppSettings {
         vocabulary: None,
         summary_instructions: None,
         open_at_login: None,
+        open_at_login_blocked: None,
         rolling_transcription: None,
-        calendar: Some(cfg.calendar.enabled),
     }
 }
 
@@ -246,23 +251,7 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     if let Some(on) = s.hide_from_screen_share {
         cfg.privacy.hide_from_screen_share = on;
     }
-    if let Some(on) = s.calendar {
-        apply_calendar(cfg, on);
-    }
     Ok(())
-}
-
-/// One switch sets the three keys together: core reads the calendar, names a meeting
-/// from its event, and skips events with no people and no link (focus blocks). A save
-/// that repeats the stored value leaves the keys alone, so a hand edit of the other two
-/// survives every other change in Settings.
-fn apply_calendar(cfg: &mut Config, on: bool) {
-    if on == cfg.calendar.enabled {
-        return;
-    }
-    cfg.calendar.enabled = on;
-    cfg.calendar.use_event_title_for_meeting_title = on;
-    cfg.calendar.require_attendees_or_url = on;
 }
 
 fn apply_recording(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
@@ -318,8 +307,15 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
     if !cfg.retention.auto_cleanup {
         return 0;
     }
-    let plan = minutes_core::retention::preview_audio_retention(cfg, chrono::Local::now());
-    let removal = minutes_core::retention::apply_audio_retention(&plan);
+    let (days, restricted) = (cfg.retention.successful_audio_days, cfg.retention.restricted_audio_days);
+    let Some(records) = crate::keepaudio::Records::load() else {
+        tracing::warn!("the list of added recordings cannot be read, so no audio is deleted");
+        return 0;
+    };
+    let mut plan = minutes_core::retention::preview_audio_retention(cfg, chrono::Local::now());
+    records.spare(&mut plan, days, restricted);
+    let mut removal = minutes_core::retention::apply_audio_retention(&plan);
+    removal.removed.extend(records.due(days, restricted).into_iter().filter(|p| std::fs::remove_file(p).is_ok()));
     for e in &removal.errors {
         tracing::warn!(path = %e.path.display(), error = %e.error, "audio cleanup");
     }
@@ -371,6 +367,7 @@ mod tests {
         assert_eq!(live_model("base"), "base");
         assert_eq!(live_model("small"), "small");
         assert_eq!(live_model("large-v3-turbo"), "small");
+        assert_eq!(live_model(HINDI_MODEL), "small");
     }
 
     #[test]
@@ -414,41 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn the_calendar_switch_sets_the_three_core_keys() {
-        let (mut cfg, mut s) = base();
-        cfg.calendar.enabled = false;
-        s.calendar = Some(true);
-        apply(&mut cfg, &s).unwrap();
-        assert!(cfg.calendar.enabled && cfg.calendar.use_event_title_for_meeting_title && cfg.calendar.require_attendees_or_url);
-        assert_eq!(settings(&cfg).calendar, Some(true));
-        s.calendar = Some(false);
-        apply(&mut cfg, &s).unwrap();
-        assert!(!cfg.calendar.enabled && !cfg.calendar.use_event_title_for_meeting_title && !cfg.calendar.require_attendees_or_url);
-        assert_eq!(settings(&cfg).calendar, Some(false));
-    }
-
-    #[test]
-    fn a_save_without_a_change_keeps_the_calendar_keys() {
-        let (mut cfg, mut s) = base();
-        cfg.calendar.enabled = true;
-        cfg.calendar.require_attendees_or_url = false;
-        s.calendar = None;
-        apply(&mut cfg, &s).unwrap();
-        s.calendar = Some(true);
-        apply(&mut cfg, &s).unwrap();
-        assert!(cfg.calendar.enabled && !cfg.calendar.require_attendees_or_url);
-    }
-
-    #[test]
-    fn nothing_but_the_switch_turns_the_calendar_on_or_off() {
-        let prefs = crate::prefs::Prefs::default();
-        assert!(!fresh_with(&prefs).calendar.enabled);
-        let mut cfg = fresh_with(&prefs);
-        pin_with(&mut cfg, &prefs);
-        assert!(!cfg.calendar.enabled);
-        cfg.calendar.enabled = true;
-        pin_with(&mut cfg, &prefs);
-        assert!(cfg.calendar.enabled, "a load must not turn the person's choice off");
+    fn core_reads_no_calendar_in_a_new_config() {
+        assert!(Config::default().calendar.enabled, "core's default changed");
+        assert!(!fresh_with(&crate::prefs::Prefs::default()).calendar.enabled);
     }
 
     #[test]

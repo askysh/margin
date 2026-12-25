@@ -7,7 +7,7 @@
   --sheet: #f6f8f3;
   --ink: #1c2430;
   --ink-2: #445060;
-  --pencil: #67717c;
+  --pencil: #5e6873;
   --placeholder: #5e6873;
   --hair: #d5ddd2;
   --hair-strong: #c3cdc0;
@@ -15,10 +15,25 @@
   --rule-ink: #3b7660;
   --rule-soft: rgba(94, 148, 128, 0.42);
   --rule-wash: rgba(94, 148, 128, 0.12);
+  /* One for each speaker (D112). No green, which is you, and no red, which means live. */
+  --speaker-1: #2c5f8f;
+  --speaker-2: #7d540a;
+  --speaker-3: #883d72;
+  --speaker-4: #574b9c;
+  --speaker-5: #8a4a30;
+  --speaker-6: #9c2a9e;
   --tally: #d63f2a;
   --danger: #a5402e;
   --sidebar: rgba(226, 233, 222, 0.72);
   --shadow: 0 1px 2px rgba(28, 36, 48, 0.06), 0 8px 28px rgba(28, 36, 48, 0.1);
+
+  /* The colours of the user's folders (D107). None is the red of a recording. */
+  --folder-clay: #c4744a;
+  --folder-blue: #4c86b8;
+  --folder-green: #5e9466;
+  --folder-plum: #8f79b8;
+  --folder-gold: #b08a2e;
+  --folder-slate: #78848f;
 
   --f-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --f-note: "Recursive Variable", ui-rounded, -apple-system, sans-serif;
@@ -42,9 +57,22 @@
     --rule-ink: #8cc2ac;
     --rule-soft: rgba(111, 168, 147, 0.4);
     --rule-wash: rgba(111, 168, 147, 0.12);
+    --speaker-1: #8fbce8;
+    --speaker-2: #d7b46c;
+    --speaker-3: #d99bc8;
+    --speaker-4: #b3abe9;
+    --speaker-5: #dca58e;
+    --speaker-6: #e58fee;
     --tally: #f05a43;
     --danger: #e07a64;
     --sidebar: rgba(24, 30, 35, 0.66);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 32px rgba(0, 0, 0, 0.4);
+
+    --folder-clay: #e08a5b;
+    --folder-blue: #6fa8dc;
+    --folder-green: #84b98c;
+    --folder-plum: #b7a6d9;
+    --folder-gold: #d3ad52;
+    --folder-slate: #9aa7b0;
   }
 }

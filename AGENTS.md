@@ -14,10 +14,20 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `docs/architecture.md` | The processes, who owns which file, and the life of a meeting from Start to the file. Read it before a change that moves work between processes. |
 | `src-tauri/src/` | The Rust backend, one module per area. `main.rs` registers the commands. `commands.rs` is the command surface the UI calls. |
 | `src-tauri/src/recorder.rs`, `rolling.rs`, `processing.rs` | Recording, rolling transcription, and the processing worker. |
+| `src-tauri/src/records.rs` | Core's records of the finished jobs, in memory. Use it to ask which job wrote a meeting file (D131). |
+| `src-tauri/src/homenotes.rs` | What the start page says at its top: a meetings folder that is gone, audio with no meeting, accounts to choose again (D134). |
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
 | `src-tauri/src/applespeech.rs`, `src-tauri/speech/` | The Apple Speech live transcript and its Swift helper, `margin-speech` (D56). |
+| `src-tauri/src/added.rs`, `audiofile.rs`, `inbox.rs`, `voicenote.rs` | Add a recording, the check of its format, the folder for phone recordings, and a Note that becomes a meeting (D108). |
+| `src-tauri/src/capturewatch.rs`, `missingaudio.rs` | The warning for a side that is not recorded, and the missing parts of a finished meeting (D117). |
+| `src-tauri/src/calendar/`, `calendar_watch.rs`, `calendar_lookup.rs` | Calendar links, Google accounts and the calendars of the Mac (D118). A link or a key goes only through `calendar/secrets.rs`. |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
+| `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |
+| `src-tauri/src/wall.rs`, `claude_job.rs` | Which folder and which Claude account a `claude` run gets, and the process that runs a summary (D107). Every start of `claude` asks `wall.rs` first. |
+| `src-tauri/src/folders.rs`, `moves.rs`, `placement.rs` | The folders, moving a meeting with all its files, and the rules for new meetings (D107). |
+| `src-tauri/src/mcp.rs`, `mcp_tools.rs`, `mcp_guard.rs` | `margin --mcp`, the read-only MCP server for one folder (D113). Every call opens the folder through `mcp_guard.rs`. |
+| `src-tauri/src/connect.rs`, `connections.rs`, `jsonedit.rs` | *Connect Claude*: the entries in Claude Code and Claude Desktop, and the records that give them access (D113). |
 | `src-tauri/src/reset.rs`, `paths.rs`, `corecfg.rs` | Reset, every path Margin uses, and the minutes-core config. |
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |
 | `src-tauri/Cargo.toml`, `Cargo.lock` | The minutes-core pin and the lock seeded from upstream. |
@@ -39,7 +49,7 @@ export CXXFLAGS="-I$(xcrun --show-sdk-path)/usr/include/c++/v1" MACOSX_DEPLOYMEN
 
 ```bash
 bun install
-(cd src-tauri && cargo test)                       # Rust unit tests
+(cd src-tauri && cargo test)                       # Rust tests, and the Claude wall (tests/wall.rs)
 bunx tsc --noEmit && bun run build                 # UI type check and build
 bun run build && (cd src-tauri && cargo build)     # build for the e2e pass
 node scripts/e2e/run.mjs --audio meeting.wav \
@@ -62,6 +72,9 @@ The owner uses Margin every day. Their meetings, settings and voices are real.
   Obsidian vault, `~/.minutes` or `~/.config/minutes`, except to read the models folder
   for `--seed-models`.
 - The e2e pass makes its own sandbox. Use it in place of the real app for QA.
+- On Windows, `voices.db` does not follow the sandbox. When a real `%USERPROFILE%\.minutes`
+  exists, the pass stops. Do not move that folder. Let the pass run in CI
+  (`.github/workflows/windows-e2e.yml`).
 
 ## Conventions
 
@@ -97,10 +110,16 @@ already there without a new fact. Say what the new fact is.
 - minutes-core comes from upstream `silverstein/minutes`, pinned by tag or commit in
   `src-tauri/Cargo.toml`. Margin keeps no fork, and minutes-core code is never copied into
   this repository.
+- One exception now (DECISIONS.md D104): the pin is a commit of `askysh/minutes`, branch
+  `margin/v0.34.2-patches`. It is `v0.34.2` plus the changes that D104 lists: the Windows call
+  capture, the fix for Hindi lines, and a recording that goes on when an audio device goes
+  away. Add no other change there without a decision. The pin goes back to upstream when
+  upstream has them all.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.
 - `.github/workflows/upstream-bump.yml` opens a pull request for each new upstream release
-  tag. Review that pull request. Do not bump by hand to the same tag.
+  tag. Review that pull request. Do not bump by hand to the same tag. While the exception
+  above holds, check first that the tag has all of them. The bump takes them away if not.
 - A gap in minutes-core goes into [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) as a patch
   that upstream can take. Work around it in Margin until upstream ships it.
 

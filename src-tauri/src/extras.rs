@@ -6,9 +6,9 @@
 //!   "meeting" template. Core looks for project templates in `<cwd>/.minutes/templates/`,
 //!   and Margin runs with the state directory as its working directory (`use_state_cwd`),
 //!   so nothing is written to the shared `~/.minutes` (DECISIONS.md, settings parity).
-//! - **Open at login**: a LaunchAgent in `~/Library/LaunchAgents`. Not on Windows (D61):
-//!   a Store package needs a startup task in its manifest, which Margin does not have yet.
-//!   There the setting reads as off, a save leaves it alone, and Settings does not show it.
+//! - **Open at login**: on macOS a LaunchAgent in `~/Library/LaunchAgents`. On Windows the
+//!   `Run` key for the copy from the installer, and the startup task of the Store package
+//!   (win.rs, D119).
 //! - **Transcribe during the meeting**: Margin's prefs.json (rolling.rs).
 
 use crate::{corecfg::AppSettings, paths};
@@ -24,11 +24,48 @@ pub const LOGIN_ARG: &str = "--at-login";
 const MAX_INSTRUCTIONS: usize = 2000;
 const MAX_TERMS: usize = 100;
 
+/// Whether the system starts Margin at login, and who turned it off when it does not.
+/// macOS answers only `On` or `Off`. Windows also says when the person, or their
+/// organization, turned it off there (D119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum LoginItem {
+    Off,
+    On,
+    OffByUser,
+    OffByPolicy,
+}
+
+impl LoginItem {
+    /// Why the switch cannot turn it on, for the UI.
+    pub fn blocked(self) -> Option<String> {
+        match self {
+            LoginItem::OffByUser => Some("user".into()),
+            LoginItem::OffByPolicy => Some("policy".into()),
+            LoginItem::On | LoginItem::Off => None,
+        }
+    }
+}
+
+/// What the Startup switch shows.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LoginState {
+    pub on: bool,
+    pub blocked: Option<String>,
+}
+
+pub fn login_state() -> LoginState {
+    let item = login_item();
+    LoginState { on: item == LoginItem::On, blocked: item.blocked() }
+}
+
 /// Fill in the fields of `s` that are stored here.
 pub fn fill(mut s: AppSettings) -> AppSettings {
     s.vocabulary = Some(vocabulary_terms());
     s.summary_instructions = Some(summary_instructions());
-    s.open_at_login = Some(open_at_login());
+    let login = login_state();
+    s.open_at_login = Some(login.on);
+    s.open_at_login_blocked = login.blocked;
     s.rolling_transcription = Some(crate::rolling::pref());
     s
 }
@@ -102,7 +139,7 @@ fn clean_terms(terms: &[String]) -> Vec<String> {
 
 // ---------------------------------------------------------------- summary instructions
 
-fn template_path() -> PathBuf {
+pub(crate) fn template_path() -> PathBuf {
     paths::state_dir().join(".minutes/templates").join(format!("{TEMPLATE_SLUG}.md"))
 }
 
@@ -152,17 +189,31 @@ fn template_text(instructions: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- open at login
 
+#[cfg_attr(windows, allow(dead_code))]
 fn login_plist_path() -> PathBuf {
     paths::home().join("Library/LaunchAgents").join(format!("{LOGIN_LABEL}.plist"))
 }
 
-pub fn open_at_login() -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    login_plist_path().exists()
+#[cfg(windows)]
+pub fn login_item() -> LoginItem {
+    crate::win::login_item()
 }
 
+#[cfg(not(windows))]
+pub fn login_item() -> LoginItem {
+    if cfg!(target_os = "macos") && login_plist_path().exists() {
+        LoginItem::On
+    } else {
+        LoginItem::Off
+    }
+}
+
+#[cfg(windows)]
+pub fn set_open_at_login(on: bool) -> Result<(), String> {
+    crate::win::set_login_item(on).map_err(|e| format!("Couldn't change open at login: {e}"))
+}
+
+#[cfg(not(windows))]
 pub fn set_open_at_login(on: bool) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Ok(());
@@ -181,6 +232,7 @@ pub fn set_open_at_login(on: bool) -> Result<(), String> {
 
 /// Opens Margin by bundle ID, so the item keeps working if the app is moved. The extra
 /// argument tells Margin to start in the menu bar without showing its window.
+#[cfg_attr(windows, allow(dead_code))]
 fn login_plist() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>

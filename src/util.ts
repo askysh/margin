@@ -1,4 +1,4 @@
-import type { Job, SearchHit, SearchResponse } from "./api";
+import type { Job, MeetingDetail, SearchDates, SearchHit, SearchResponse, Speaker } from "./api";
 import { useEffect, useRef } from "react";
 
 export function clock(secs: number): string {
@@ -59,6 +59,19 @@ export function shortTime(iso: string | null): string {
   return isNaN(d.getTime()) ? "" : timeFmt.format(d);
 }
 
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const monthDayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+/** When a meeting was, for its row in the list. The group label already says "Today" and
+ * "Yesterday". Under "This week" and a month name the row must say which day. */
+export function rowTime(iso: string | null, now = new Date()): string {
+  const time = shortTime(iso);
+  if (!iso || !time) return time;
+  const label = groupLabel(iso, now);
+  if (label === "Today" || label === "Yesterday") return time;
+  return `${(label === "This week" ? weekdayFmt : monthDayFmt).format(new Date(iso))} · ${time}`;
+}
+
 /** Library groups, newest first: Today, Yesterday, This week, then month names. */
 export function groupLabel(iso: string | null, now = new Date()): string {
   if (!iso) return "Undated";
@@ -73,22 +86,41 @@ export function groupLabel(iso: string | null, now = new Date()): string {
   return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
-/** Display names for a meeting's labels. Raw `SPEAKER_n` become "Speaker k", where k is
- * the speaker's order of first appearance among all speakers, named or not. Renaming one
- * speaker never renumbers the others. Names pass through. */
-export function speakerNames(order: string[]): Map<string, string> {
-  const out = new Map<string, string>();
-  let n = 0;
-  for (const label of order) {
-    if (out.has(label)) continue;
-    n++;
-    out.set(label, label === "MICROPHONE" ? "You" : label === "SYSTEM" ? "Them" : label === UNKNOWN_SPEAKER ? "Unknown speaker" : isRawSpeaker(label) ? `Speaker ${n}` : label);
-  }
-  return out;
+/** One line of text, for a title: a pasted line break becomes a space. */
+export function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
 }
 
-/** The label core writes for a stretch that matched no speaker. The file keeps it. */
-const UNKNOWN_SPEAKER = "UNKNOWN";
+/** Display name for each label of the file. The backend decides who is who and what each
+ * person is called (people.rs, D106). */
+export function speakerNames(speakers: Speaker[]): Map<string, string> {
+  return new Map(speakers.flatMap((s) => s.labels.map((label) => [label, s.display] as const)));
+}
+
+/** The summary's `SPEAKER_2` as the name that the transcript shows for it. */
+export function withNames(text: string, names: Map<string, string>): string {
+  return text.replace(/\bSPEAKER_\d+\b/g, (label) => names.get(label) ?? label);
+}
+
+/** True when Margin shows two or more labels of the file as one person. */
+export function hasJoined(m: MeetingDetail): boolean {
+  return m.speakers.some((s) => s.labels.length > 1);
+}
+
+/** The meeting with one label for each person, so a line, its chip and its name agree. With
+ * `everyLabel`, each label of the file stands alone under its own text: the user checks a
+ * join there, and names one label to take it out of the join. */
+export function bySpeaker(m: MeetingDetail, everyLabel: boolean): MeetingDetail {
+  if (!everyLabel) {
+    const person = new Map(m.speakers.flatMap((s) => s.labels.map((label) => [label, s.label] as const)));
+    return { ...m, transcript: m.transcript.map((t) => ({ ...t, speaker: t.speaker && (person.get(t.speaker) ?? t.speaker) })) };
+  }
+  const turns = new Map<string, number>();
+  for (const t of m.transcript) if (t.speaker) turns.set(t.speaker, (turns.get(t.speaker) ?? 0) + 1);
+  const mine = new Set(m.speakers.flatMap((s) => (s.you ? s.labels : [])));
+  const speakers = [...turns].map(([label, n]) => ({ label, labels: [label], name: isRawSpeaker(label) ? null : label, display: label, unsure: false, you: mine.has(label), place: null, turns: n }));
+  return { ...m, speakers };
+}
 
 /** Labels core writes before anyone is named: diarized `SPEAKER_n`, `UNKNOWN`, or the capture
  * source (`MICROPHONE` = your mic, `SYSTEM` = the call) on call recordings. */
@@ -164,7 +196,22 @@ export function withoutPatch<T extends object>(current: T, patch: Partial<T>, ba
 
 /** The answer of `search_meetings` in one shape. An older backend answers with the bare list
  * of hits, and a missing or null `corrected` means that the query was used as typed. */
-export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchHit[]; corrected: string | null } {
+export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchHit[]; corrected: string | null; dates?: SearchDates } {
   if (Array.isArray(r)) return { hits: r, corrected: null };
-  return { hits: r.hits, corrected: r.corrected || null };
+  return { hits: r.hits, corrected: r.corrected || null, dates: r.dates };
+}
+
+/** The last part of a path, with either separator: Windows paths have a backslash. */
+export function fileName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+/** Say something when `work` takes longer than a second. */
+export async function saySlow<T>(work: Promise<T>, say: () => void): Promise<T> {
+  const timer = globalThis.setTimeout(say, 1000);
+  try {
+    return await work;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }

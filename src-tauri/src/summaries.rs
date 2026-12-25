@@ -88,6 +88,24 @@ pub fn ollama_models(base_url: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Does this model run where Ollama runs? A cloud model has the tag `cloud` or ends in
+/// `-cloud`, and `/api/tags` names its `remote_host`, also when it was given another name.
+/// `None` when Ollama does not answer or does not have the model.
+pub fn ollama_runs_here(base_url: &str, model: &str) -> Option<bool> {
+    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(1500))).build().new_agent();
+    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    let body: serde_json::Value = agent.get(&url).call().ok()?.body_mut().read_json().ok()?;
+    model_is_local(&body, model)
+}
+
+fn model_is_local(tags: &serde_json::Value, model: &str) -> Option<bool> {
+    let full = |name: &str| if name.contains(':') { name.to_lowercase() } else { format!("{}:latest", name.to_lowercase()) };
+    let row = tags["models"].as_array()?.iter().find(|m| m["name"].as_str().is_some_and(|n| full(n) == full(model)))?;
+    let set = |key: &str| row[key].as_str().is_some_and(|v| !v.is_empty());
+    let name = model.to_lowercase();
+    Some(!(name.ends_with(":cloud") || name.ends_with("-cloud") || set("remote_host") || set("remote_model")))
+}
+
 pub fn detect(ollama_url: &str) -> SummaryBackends {
     let models = ollama_models(ollama_url);
     SummaryBackends {
@@ -104,6 +122,16 @@ pub fn is_running(path: &str) -> bool {
     RUNNING.lock().unwrap().iter().any(|p| p == path)
 }
 
+pub fn any_running() -> bool {
+    !RUNNING.lock().unwrap().is_empty()
+}
+
+/// The same, when the caller can have another spelling of the path.
+pub fn is_running_file(path: &std::path::Path) -> bool {
+    let running = RUNNING.lock().unwrap().clone();
+    running.iter().any(|p| crate::processing::same_file(std::path::Path::new(p), path))
+}
+
 /// Marks a meeting as summarizing for as long as the guard lives. `None` when a summary
 /// for it is already being written.
 pub fn start(path: &str) -> Option<RunningGuard> {
@@ -113,11 +141,13 @@ pub fn start(path: &str) -> Option<RunningGuard> {
     }
     running.push(path.to_string());
     drop(running);
+    let lock = crate::locks::share(&crate::locks::of_meeting(std::path::Path::new(path)));
     crate::events::emit("summary-status", serde_json::json!({ "path": path, "running": true }));
-    Some(RunningGuard(path.to_string()))
+    Some(RunningGuard(path.to_string(), lock))
 }
 
-pub struct RunningGuard(String);
+/// The second field tells the other Margin processes that this meeting is in use.
+pub struct RunningGuard(String, #[allow(dead_code)] Option<crate::locks::Held>);
 
 impl Drop for RunningGuard {
     /// Every run ends with `running: false`, also a run that failed or was refused, so the
@@ -176,7 +206,7 @@ fn apply_notes_draft(draft: &std::path::Path) {
         let _ = std::fs::remove_file(draft);
         return;
     };
-    let path = std::path::Path::new(&d.path);
+    let path = &crate::moves::follow(std::path::Path::new(&d.path));
     if !path.exists() {
         tracing::info!("the meeting of a notes draft is gone; dropping the draft");
         let _ = std::fs::remove_file(draft);
@@ -187,6 +217,14 @@ fn apply_notes_draft(draft: &std::path::Path) {
             let _ = std::fs::remove_file(draft);
         }
         Err(error) => tracing::warn!(%error, "could not put the notes typed during a summary in the file"),
+    }
+}
+
+/// Notes of `path` that wait in a draft and whose run is over go into the file now.
+pub fn settle_notes_draft(path: &str) {
+    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_running(path) {
+        apply_notes_draft(&notes_draft_path(path));
     }
 }
 
@@ -209,13 +247,34 @@ pub fn summarize_in_background(path: String, untitled: bool) {
     if crate::corecfg::load().summarization.engine == "none" {
         return;
     }
+    // A folder with no Claude is a choice, not a failure: say nothing (D107).
+    let no_claude = |path: &str| {
+        let (cfg, path) = (crate::corecfg::load(), crate::moves::follow(std::path::Path::new(path)));
+        cfg.summarization.engine == "agent" && matches!(crate::wall::for_meeting(&path), Err(crate::wall::Refusal::NoClaude(_)))
+    };
+    if no_claude(&path) {
+        tracing::info!("no summary: no Claude account may read this meeting");
+        return;
+    }
     std::thread::Builder::new()
         .name("margin-summary".into())
         .spawn(move || {
             let fallback = untitled.then(|| file_title(std::path::Path::new(&path))).flatten();
-            let result = crate::commands::ops::summarize_meeting(path.clone());
+            let mut result = crate::commands::ops::summarize_meeting(path.clone());
+            // The meeting can move while the summary is written.
+            let path = crate::moves::follow(std::path::Path::new(&path)).display().to_string();
             if let Err(error) = &result {
-                tracing::warn!(%error, path, "summary after processing failed");
+                let gone = !std::path::Path::new(&path).exists();
+                if gone {
+                    // The user deleted it, and the Trash cleaned the log before this line. So
+                    // the line has no name, and there is nothing to tell.
+                    tracing::info!("no summary: the meeting is gone");
+                } else {
+                    tracing::warn!(%error, path, "summary after processing failed");
+                }
+                if gone || no_claude(&path) {
+                    result = Ok(());
+                }
             }
             if let (Ok(()), Some(fallback)) = (&result, fallback) {
                 title_from_summary(std::path::Path::new(&path), &fallback);
@@ -230,7 +289,7 @@ pub fn summarize_in_background(path: String, untitled: bool) {
 }
 
 fn file_title(path: &std::path::Path) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = crate::fsutil::read_meeting(path).ok()?;
     let (fm, _) = minutes_core::markdown::split_frontmatter(&content);
     serde_yaml::from_str::<minutes_core::markdown::Frontmatter>(fm).ok().map(|f| f.title)
 }
@@ -241,30 +300,11 @@ fn file_title(path: &std::path::Path) -> Option<String> {
 /// changes. The file keeps its name, so links and the job record still find it, as with a
 /// title typed in the meeting view. A title changed since Stop is kept.
 fn title_from_summary(path: &std::path::Path, fallback: &str) {
-    let refined = (|| -> Result<Option<String>, String> {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
-        let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
-        if fm.title != fallback {
-            return Ok(None);
-        }
-        let Some(text) = crate::library::sections(body).into_iter().find(|s| s.heading == "Summary").map(|s| s.body) else {
-            return Ok(None);
-        };
-        let summary = minutes_core::summarize::Summary {
-            title: None,
-            text: text.clone(),
-            decisions: fm.decisions.iter().map(|d| d.text.clone()).collect(),
-            action_items: fm.action_items.iter().map(|a| a.task.clone()).collect(),
-            open_questions: vec![],
-            commitments: vec![],
-            key_points: vec![],
-            participants: fm.attendees.clone(),
-        };
-        let cfg = crate::corecfg::load();
-        let answer = minutes_core::summarize::refine_title(&text, &summary, &fm.entities, &cfg).map_err(|e| e.to_string())?;
-        Ok(clean_title(&answer.title))
-    })();
+    if file_title(path).as_deref() != Some(fallback) {
+        return;
+    }
+    let refined = title_as_account(path);
+    let path = &crate::moves::follow(path);
     match refined {
         Ok(Some(title)) => {
             // The user may have renamed it while the model ran: check again under the lock.
@@ -280,6 +320,63 @@ fn title_from_summary(path: &std::path::Path, fallback: &str) {
         Ok(None) => tracing::info!("no title from the summary; the meeting keeps its title"),
         Err(error) => tracing::warn!(%error, "title from the summary failed"),
     }
+}
+
+/// Ask for the title as the account of the meeting's folder at this moment (D107).
+fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
+    use crate::wall::{self, Engine, Refusal};
+    let cfg = crate::corecfg::load();
+    let engine = wall::engine(&cfg).map_err(Refusal::message)?;
+    loop {
+        let gate = crate::moves::gate();
+        let path = crate::moves::follow(path);
+        let grant = match engine {
+            Engine::Claude => Some(wall::for_meeting(&path).map_err(Refusal::message)?).filter(|g| !g.is_open()),
+            Engine::Ollama => wall::check_ollama(&cfg, &path).map(|()| None).map_err(Refusal::message)?,
+            _ => wall::check_restricted(&path).map(|()| None).map_err(Refusal::message)?,
+        };
+        let registered = crate::claude_job::register(&path);
+        let _open = crate::claude_job::before_wall();
+        drop(gate);
+        match crate::claude_job::run(&registered, grant.as_ref(), &path, crate::claude_job::Kind::Title) {
+            crate::claude_job::Outcome::Done { title, .. } => return Ok(title),
+            crate::claude_job::Outcome::Failed(error) => return Err(error),
+            crate::claude_job::Outcome::Interrupted => {}
+        }
+    }
+}
+
+/// Core's title prompt over the summary in the file. It runs in a process of its own
+/// (claude_job.rs).
+pub fn ask_title(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<Option<String>, String> {
+    let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
+    let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
+    let fm: minutes_core::markdown::Frontmatter = serde_yaml::from_str(fm_text).map_err(|e| e.to_string())?;
+    let Some(text) = crate::library::sections(body).into_iter().find(|s| s.heading == "Summary").map(|s| s.body) else {
+        return Ok(None);
+    };
+    let summary = minutes_core::summarize::Summary {
+        title: None,
+        text: text.clone(),
+        decisions: fm.decisions.iter().map(|d| d.text.clone()).collect(),
+        action_items: fm.action_items.iter().map(|a| a.task.clone()).collect(),
+        open_questions: vec![],
+        commitments: vec![],
+        key_points: vec![],
+        participants: fm.attendees.clone(),
+    };
+    let answer = minutes_core::summarize::refine_title(&text, &summary, &fm.entities, cfg).map_err(|e| e.to_string())?;
+    Ok(clean_title(&answer.title))
+}
+
+/// Core's rewrite of the summary, with the instructions from Settings. It runs in a process of
+/// its own (claude_job.rs).
+pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<minutes_core::resummarize::ResummarizeReport, minutes_core::error::ResummarizeError> {
+    minutes_core::resummarize::resummarize_meeting(
+        path,
+        cfg,
+        &minutes_core::resummarize::ResummarizeOptions { apply: true, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
+    )
 }
 
 const PREAMBLE_OPENERS: &[&str] = &[
@@ -365,7 +462,7 @@ pub fn strip_summary_chatter(content: &str) -> Option<String> {
 /// written when nothing changes, and not when the new text differs from the old one anywhere
 /// but in the Summary section. A failure leaves the summary as it is.
 pub fn clean_summary_locked(path: &std::path::Path) -> Result<bool, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     let Some(clean) = strip_summary_chatter(&content) else { return Ok(false) };
     if let Err(reason) = crate::library::only_section_changed(&content, &clean, "Summary", "a section other than Summary would change") {
         tracing::warn!(reason, "summary clean-up refused: it would change other parts of the meeting file");
@@ -391,7 +488,22 @@ fn clean_title(answer: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_title, strip_summary_chatter};
+    use super::{clean_title, model_is_local, strip_summary_chatter};
+
+    #[test]
+    fn a_cloud_model_is_seen_by_its_name_and_by_what_ollama_says() {
+        let tags = serde_json::json!({ "models": [
+            { "name": "llama3.2:latest" }, { "name": "gpt-oss:120b-cloud", "remote_host": "https://ollama.com:443" },
+            { "name": "glm-4.6:cloud" }, { "name": "mine:latest", "remote_model": "gpt-oss:120b", "remote_host": "https://ollama.com:443" },
+        ] });
+        assert_eq!(model_is_local(&tags, "llama3.2"), Some(true));
+        assert_eq!(model_is_local(&tags, "llama3.2:latest"), Some(true));
+        for cloud in ["gpt-oss:120b-cloud", "glm-4.6:cloud", "mine", "mine:latest"] {
+            assert_eq!(model_is_local(&tags, cloud), Some(false), "{cloud}");
+        }
+        assert_eq!(model_is_local(&tags, "gemma3"), None);
+        assert_eq!(model_is_local(&serde_json::json!({}), "llama3.2"), None);
+    }
 
     #[test]
     fn a_title_answer_is_cleaned_or_refused() {

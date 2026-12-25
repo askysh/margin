@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type ResetPreview } from "../api";
 import { bytes, tildify } from "../util";
-import { isWindows } from "../platform";
+import { APP_NAME, isWindows } from "../platform";
 
 type Notify = (t: string, tone?: "info" | "error") => void;
 
@@ -23,7 +23,10 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
     onBusy(true);
     try {
       const r = await api.reset({ delete_meetings: deleteMeetings, delete_models: deleteModels, forget_voices: forgetVoices });
-      notify(r.meetings_trashed ? `Margin was reset. ${r.meetings_trashed} meetings moved to the Trash.` : "Margin was reset. Your meetings are untouched.");
+      forgetViewPrefs();
+      notify(r.meetings_trashed ? `${APP_NAME} was reset. ${r.meetings_trashed} meetings moved to the Trash.` : `${APP_NAME} was reset. Your meetings are untouched.`);
+      // The reset is done, but the Keychain kept something. This says what to do.
+      if (r.calendars_left) notify(r.calendars_left, "error");
       onDone();
     } catch (e) {
       notify(errorText(e), "error");
@@ -40,10 +43,14 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
       onCancel();
     }}>
       <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-title">
-        <h1 id="reset-title">Reset Margin?</h1>
+        <h1 id="reset-title">Reset {APP_NAME}?</h1>
         <p>Your settings are cleared and setup runs again.{isWindows ? "" : " macOS keeps the permissions you already gave."}</p>
         <ul className="reset-list">
           <li className="reset-always">Settings, the processing queue and logs are cleared.</li>
+          {(preview?.folder_count ?? 0) > 0 && (
+            <li className="reset-always">{deleteMeetings ? "Your folders go, with their Claude accounts and rules." : "Your folders stay, but they lose their Claude accounts and rules. You choose them again."}</li>
+          )}
+          {!deleteMeetings && <li className="reset-always">Recordings with no meeting yet move to <span className="path">failed-captures</span> in your meetings folder, each with its title and notes.</li>}
           <li>
             <label className="check">
               <input type="checkbox" checked={!deleteMeetings} onChange={(e) => setDeleteMeetings(!e.target.checked)} />
@@ -59,7 +66,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
           <li>
             <label className="check">
               <input type="checkbox" checked={!forgetVoices} onChange={(e) => setForgetVoices(!e.target.checked)} />
-              <span>Keep recognised voices <span className="quiet">({preview?.voice_count ?? "…"}{preview?.upstream_app_installed ? ", shared with the Minutes app" : ""})</span></span>
+              <span>Keep recognized voices <span className="quiet">({preview?.voice_count ?? "…"}{preview?.upstream_app_installed ? ", shared with the Minutes app" : ""})</span></span>
             </label>
           </li>
         </ul>
@@ -71,19 +78,28 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
         )}
         <div className="dialog-actions">
           <button className="btn btn-quiet" onClick={onCancel} disabled={busy} autoFocus={!needsTyping}>Cancel</button>
-          <button className="btn btn-danger" onClick={run} disabled={!canReset}>{busy ? "Resetting…" : "Reset Margin"}</button>
+          <button className="btn btn-danger" onClick={run} disabled={!canReset}>{busy ? "Resetting…" : `Reset ${APP_NAME}`}</button>
         </div>
       </div>
     </div>
   );
 }
 
+/** What the window keeps itself: the speed of the player and the hidden sidebar. */
+function forgetViewPrefs() {
+  try {
+    Object.keys(window.localStorage).filter((key) => key.startsWith("margin.")).forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // A view preference is no private data.
+  }
+}
+
 /** aria-modal promises that focus stays in the dialog: Tab from the last control goes to
  * the first, and Shift-Tab from the first to the last. */
-function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
+export function keepFocusIn(e: React.KeyboardEvent<HTMLElement>) {
   const dialog = e.currentTarget.querySelector<HTMLElement>(".dialog");
   if (!dialog) return;
-  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]:not([tabindex='-1'])")].filter(
+  const controls = [...dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter(
     (el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null,
   );
   if (controls.length === 0) return;

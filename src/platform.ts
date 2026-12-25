@@ -19,17 +19,15 @@ export const ENTER_KEY = isWindows ? "Enter" : "Return";
 /** The global shortcut, as shortcut.rs registers it. */
 export const GLOBAL_SHORTCUT = isWindows ? "Ctrl+Alt+Shift+R" : "⌃⌥⌘R";
 
-/** Start notes from my calendar reads the macOS calendar. Windows has no such switch yet. */
-export const hasCalendar = !isWindows;
-export const CALENDAR_TITLE = "Start notes from my calendar";
-export const CALENDAR_HELP = `When a meeting on your calendar starts, Margin offers to start notes under its name. ${OS_NAME} asks to read your calendar when you switch this on.`;
-
-/** Windows cannot record the other people on a call yet. */
-export const canRecordCalls = !isWindows;
-/** The recording chip, Open at login and Apple Speech are macOS only for now. */
-export const hasRecordingChip = !isWindows;
-export const hasOpenAtLogin = !isWindows;
+/** Apple Speech is macOS only. */
 export const hasAppleSpeech = !isWindows;
+/** Windows says "sign in" where macOS says "log in". */
+export const LOGIN_TITLE = isWindows ? `Open ${APP_NAME} when you sign in` : `Open ${APP_NAME} when you log in`;
+/** Why the switch is off and cannot be turned on in Margin: Windows turned it off. */
+export const LOGIN_BLOCKED = {
+  user: "Windows has this turned off. Turn it on in Windows Settings, Apps, Startup.",
+  policy: "Your organization turned this off in Windows.",
+};
 /** On Windows only the copy from the installer updates itself, and the Store updates the
  * Store package. The backend decides at run time (`UpdateStatus.supported`), and Settings
  * shows Updates only when it says yes. The macOS app always shows the section. */

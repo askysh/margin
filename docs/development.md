@@ -60,7 +60,7 @@ The UI is React and TypeScript in `src/`, built by Vite. The backend is Rust in
 ## Tests
 
 ```bash
-(cd src-tauri && cargo test)      # Rust unit tests
+(cd src-tauri && cargo test)      # Rust unit tests and the Claude wall
 bun test                          # UI unit tests (src/*.test.ts)
 bunx tsc --noEmit                 # UI type check (CI runs this and `bun run build`)
 ```
@@ -82,7 +82,7 @@ Run the Rust tests and the end-to-end pass locally.
 - It uses a sandbox `HOME` and `MARGIN_HOME`. Your settings, meetings and voices are never
   touched.
 - The bridge refuses permission requests, so no macOS prompt can appear. It also refuses
-  the "Start notes from my calendar" switch, and the pass checks that.
+  to add the calendars of the Mac, and the pass checks that.
 - On macOS the pass runs a copy of `debug/margin` in `$E2E_DIR/bin/`. It puts a fake
   `calendar-events` beside the copy. Core looks for the helper beside the running binary
   first, so the real helper, which reads your calendar, never runs. The fake logs its
@@ -98,7 +98,8 @@ and `afconvert`). The same command makes the same files on each Mac:
 
 - `meeting.wav`: 29 s, two voices. It says "legal review", which the search check finds.
 - `call.wav`: a 139 s call with `call.voice.wav`, `call.system.wav` and `call.live.jsonl`.
-  The speech stops after 25 s. The silence after it lets the test press Stop.
+  The speech stops after 25 s. The silence after it lets the test press Stop. Your side
+  has faint noise where nobody speaks, as a working microphone is never exact zeros (D117).
 - `models/`: links to `ggml-small.bin`, `ggml-silero-v6.2.0.bin` and `diarization/` in
   your Margin install, if they exist. Links use no disk space. Give this folder to
   `--seed-models` to skip the download.
@@ -114,33 +115,105 @@ node scripts/e2e/run.mjs --audio $F/meeting.wav --seed-models $F/models \
 Add `--dark` to run the pass in dark mode. `scripts/e2e/fake-ollama.py` and
 `scripts/e2e/fake-claude.py` stand in for Ollama and the `claude` CLI. `$E2E_OUT` is
 `/tmp/margin-e2e/out` by default. `E2E_BRIDGE_PORT`, `E2E_UI_PORT`, `E2E_OLLAMA_PORT` and
-`CARGO_TARGET_DIR` move a run off the default ports and build folder. The comment at the
+`CARGO_TARGET_DIR` move a run off the default ports and build folder. `E2E_TIMEOUT` (ms)
+raises the default wait of each action, for a loaded machine. The comment at the
 top of `run.mjs` lists every option.
 
-### The calendar and rolling transcription
+### The calendars
 
-`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when the
-calendar is on (issue 29). It needs the same build, the `call.wav` fixture and the models:
+`scripts/e2e/calendar.mjs` drives setup, Settings → Calendar and the offer in the window (D118).
+The script itself stands in for every provider: calendar links, Google's sign-in and Google's
+Calendar API. It records one of two meetings that start now, and waits until the meeting is in
+the right folder. Then it records by hand and answers the question "Is this…?", during a recording
+and after one. At the end it looks for each secret in every file of the sandbox:
+
+```bash
+node scripts/e2e/calendar.mjs --simulate $F/call.wav --seed-models $F/models [--shots <dir>]
+```
+
+A debug build has these doors for it. A release build has none of them:
+
+- `MARGIN_CALENDAR_FAKE=127.0.0.1:<port>`: `https://host/path` goes to
+  `http://127.0.0.1:<port>/host/path`, after all the checks of the address.
+- `MARGIN_CALENDAR_EVERY_MS`: how often the watcher looks for a meeting.
+- `MARGIN_GOOGLE_CLIENT_ID` and `MARGIN_GOOGLE_CLIENT_SECRET`, at run time.
+
+`scripts/e2e/calendar-attack.mjs` sends a hostile feed to the backend, with no browser: a title that
+wants to be code, 400 meetings at one time, and a restart in the middle. It takes the same
+options, without `--shots`.
+
+`scripts/e2e/calendar-rolling.mjs` shows that core takes the rolling pieces when a meeting has a
+calendar event (D105, D118): for the calendars of the Mac, with a fake helper, for a link, and for a
+start by hand, where core gets an empty event:
 
 ```bash
 node scripts/e2e/calendar-rolling.mjs --audio $F/call.wav --seed-models $F/models
 ```
 
-- It makes two sandboxes under `$E2E_DIR/calendar-rolling`. Each runs a copy of
-  `debug/margin` with a fake `calendar-events` beside it. The fake logs its calls and
-  answers with one generic event that overlaps the recording.
-- The binary writes a fresh config, and the script turns the calendar on in it. The QA bridge
-  refuses that switch, so the script does not use the bridge.
-- It runs `margin --dev rolling-job <call.wav> <speed> --untitled`. The pieces are long and
-  the speed is low, so the first piece starts more than 60 s after Start. Inside 60 s core
-  asks the helper for "now" and sends no reference time. Later it sends the recording start.
-  The script checks the arguments that the fake logged.
-- Run 1 asserts that the helper ran at least twice with the same reference time, that core
-  took every piece and refused none, and that the meeting has the event title.
-- Run 2 is the control. The fake gives another title from the second call on, and core must
-  refuse the pieces as `settings_or_hints`. It shows that the check can fail.
-- The run takes about 3 minutes for each sandbox. `--speed`, `--piece-secs` and `--keep` are
-  the options.
+`--speed`, `--piece-secs`, `--only mac|link|hand` and `--keep` are the options. On Windows it runs the
+parts `link` and `hand`, because there is no helper.
+
+The unit tests of `src-tauri/src/calendar/` need no network. A test that reads or writes files
+runs in a process and a home folder of its own (`calendar/sandbox.rs`). No test uses the real
+Keychain or Credential Manager, except two that run only by hand. The second one is for Windows:
+
+```bash
+(cd src-tauri && cargo test the_store_of_this_system -- --ignored)
+```
+
+### Folders and Claude accounts
+
+Two passes check the wall between Claude accounts (D107). Both use a stand-in for the
+`claude` CLI, `src-tauri/tests/fake/claude.rs`. It signs in nobody and sends nothing. It
+records what Margin gave it, and it reads all that Claude could read with those arguments.
+
+- `cargo test --test wall` runs the real binary in sandboxes. Run it after each change that
+  starts `claude`, moves a meeting file, or changes a prompt.
+- `cargo test --test seams` runs the real binary where folders, added recordings, lost audio
+  and Reset meet. It also checks that `--mcp`, `--claude-job`, `--claude-relay`, the worker
+  and `--dev` start beside a running app.
+- `cargo test --test killed` kills Margin on Windows at random moments and looks for processes that
+  stay (D136). `MARGIN_KILL_ROUNDS=50` makes 50 kills of each kind.
+- `cargo test --test wall_attacks`, `wall_attacks_2` and `wall_attacks_3` hold the tests of
+  three independent reviews, and `mcp_attacks` and `mcp_attacks_3` those of *Connect Claude*
+  (D113). Each one is a way through the wall. Do not weaken one to make it pass.
+- `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
+  needs no audio and no models. It runs on macOS and on Windows.
+- `node scripts/e2e/home.mjs [--shots <dir>]` does the same for the start page, the search and
+  the Trash (D120 to D123). Its Trash step runs only in a tree that has the stand-in of
+  `trashcan.rs`, so that no test fills your Trash.
+- `node scripts/e2e/polish.mjs [--shots <dir>]` checks titles, *Copy*, the text size, the
+  player and *Add to names and words* (D124 to D128). It also looks for cut controls in the
+  narrowest window at 90% and 150%.
+
+Three passes check the MCP server and *Connect Claude* (D113). They use a second stand-in,
+`src-tauri/tests/fake/claude_mcp.rs`, and made-up Claude settings in a sandbox.
+
+- `cargo test --test mcp` starts `margin --mcp` and talks to it over its protocol. Run it
+  after each change to the server, to the folders or to the wall.
+- `cargo test --test mcp_connect` adds and removes the entries, and starts them.
+- `node scripts/e2e/connect.mjs [--shots <dir>]` drives the folder settings.
+
+To look at the server by hand, use the MCP Inspector with a sandbox `HOME`:
+`npx @modelcontextprotocol/inspector --cli <margin> --mcp --connection <id> --method tools/list`.
+
+### Add a recording
+
+`scripts/e2e/add-recording.mjs` checks the added recordings, the Notes and the phone folder
+(D108), in a sandbox of its own:
+
+```bash
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --seed-models $F/models [--m4a x.m4a]
+node scripts/e2e/add-recording.mjs --audio $F/meeting.wav --no-processing
+```
+
+To check that no step needs ffmpeg, give the script a `PATH` that has none.
+
+`--no-processing` leaves the jobs in the queue. Use it on a Windows PC that has a real
+`.minutes` folder. It does not transcribe, so it does not open `voices.db`.
+In a debug build with `MARGIN_HOME`, *Move to Trash* moves files to `$MARGIN_HOME/trash`, and
+not to your Trash (`trashcan.rs`).
+`margin --dev audio <file>` says what Margin finds in a file, and adds nothing.
 
 ### README screenshots
 
@@ -170,7 +243,7 @@ M=src-tauri/target/debug/margin
 $M --dev models                          # download speech models (~520 MB)
 $M --dev preflight call                  # the device checks Start runs, without recording
 $M --dev permissions                     # the permission state, as JSON
-$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process
+$M --dev process meeting.wav "Title"     # process a WAV as a meeting, in-process, no summary
 $M --dev queue meeting.wav "Title" notes.md   # what Stop does: queue + worker child
 $M --dev list | read <file.md>
 $M --dev rename <file.md> SPEAKER_2 Priya
@@ -187,9 +260,9 @@ $M --dev serve [port]                    # QA bridge for scripts/e2e
 
 ## Windows
 
-The Windows build is on the `windows-port` branch (DECISIONS.md D61). It records a meeting
-in the room from the microphone, transcribes it and writes the meeting file. It does not
-record a call, and it has no recording chip, no Open at login and no Apple Speech. The
+The Windows build (DECISIONS.md D61) records a call (D104) or a meeting in the room,
+transcribes it and writes the meeting file. It has no Apple Speech and no notes from the
+calendar. The
 copy from the installer updates itself, and the Store updates the Store package
 ([Updates on Windows](#updates-on-windows)). Whisper runs on the graphics card through Vulkan, and on the CPU when
 the PC has no usable one ([Whisper on the GPU](#whisper-on-the-gpu)).
@@ -271,6 +344,7 @@ folder, and now it is `target/<profile>/build`. Two things follow:
 |---|---|---|
 | `DirectML.dll` | the ONNX Runtime download of `ort-sys` | ONNX Runtime is linked into `margin.exe` and imports it. |
 | `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Visual Studio, `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` | whisper.cpp and ONNX Runtime use the Visual C++ runtime. A PC without it gives error 0xC0000135 and no window. |
+| `vcomp140.dll` | Visual Studio, the `Microsoft.VC*.OpenMP` folder beside the one above | whisper.cpp uses OpenMP for its threads (D116). A PC without it does not start the app. |
 
 ONNX Runtime and the WebView2 loader are linked into `margin.exe`. They need no DLL.
 
@@ -302,10 +376,96 @@ Under `cargo test`, cargo puts every link folder of the build on the PATH. whisp
 has many, and the PATH goes past the length that `cmd.exe` searches. A test that starts
 a program through `cmd.exe` must give the full path of the program.
 
-The end-to-end pass runs on Windows as far as the build goes. The comment at the top of
-`scripts/e2e/run.mjs` says what differs. `scripts/e2e/make-fixtures.sh` needs the macOS
-voices, so make the test audio another way: the Windows voices (`System.Speech`) can
-write the same lines to 16 kHz mono WAV files.
+The end-to-end pass runs on Windows, against the Windows page. It leaves out the checks of
+what the Windows app does not have, and prints their names. It needs Python 3 and `rustc`
+for the stand-ins, and Git Bash for the fixtures. Get the models in a sandbox:
+
+```bash
+F=C:/margin-fixtures
+scripts/e2e/make-fixtures.sh "$F"                       # with the Windows voices
+HOME="$F/sandbox" MARGIN_HOME="$F/sandbox/margin" src-tauri/target/debug/margin.exe --dev models
+node scripts/e2e/run.mjs --audio $F/meeting.wav --simulate $F/call.wav \
+  --seed-models $F/sandbox/margin/state/models --summaries fake-ollama
+```
+
+`.github/workflows/windows-e2e.yml` runs the Rust tests and this pass on each pull request.
+On a PC with a real `.minutes` folder, that is the only place where the pass runs.
+
+### Record call
+
+Core records the sound that the PC plays with WASAPI loopback (`wasapi-loopback`), and the
+microphone with it. The two stems are beside the meeting, as on macOS. What differs:
+
+- Loopback on many devices records after the volume control. `loudness.rs` and
+  `capturewatch.rs` say how the live view handles that.
+- A muted PC gives plain silence and no error. So does a call that plays on an output that
+  Windows uses for nothing. Margin warns after a minute in which you speak.
+
+### Open Margin when you sign in
+
+The switch in Settings → General has two forms (D119, `win.rs`):
+
+- The installer and a bare `margin.exe` write a value of the `Run` key of the current user,
+  `"<path>\margin.exe" --at-login`, with the name `Margin Notes`. The uninstaller removes
+  the value with the name of the product. An update keeps it. With `MARGIN_HOME` set, the
+  name is `Margin Notes (test)`, so a test cannot change the entry of your own Margin.
+- The Store package has a startup task in its manifest. It is off until the person turns it
+  on. Margin asks Windows with the `StartupTask` API.
+
+With `--at-login`, Margin starts in the notification area and shows no window. When the
+person turns the entry off in Task Manager or in Windows Settings, the switch is off and
+says where to turn it on. Margin cannot turn it on again. To see what Margin reads:
+
+```bash
+margin --dev login          # {"on":false,"blocked":null}
+margin --dev login on
+```
+
+### Call suggestions
+
+`calldetect.rs` has the rules, the same on both systems (D119). It looks every 5 s at which
+programs have a microphone open. It asks on the second look, so 5 to 10 s after the start,
+and one time for each call. A call is over after 2 minutes with no open microphone. While a
+call records, sound on the call side also says that the call goes on. It does not ask while
+it records, and not after Stop for the same call.
+
+Only the reading of the system differs:
+
+- `micwatch.rs` (Windows) reads the audio sessions of the active microphones. The names that
+  count are file names, such as `huddle.exe`.
+- `micwatch_mac.rs` (macOS) reads the process objects of Core Audio. The names that count are
+  bundle ids, such as `com.google.Chrome`. An id also covers the ids below it. A helper
+  with an id of its own belongs to the process that macOS holds responsible for it.
+
+A name in `[call_detection] apps` of `config.toml` counts too: a file name on Windows. On
+macOS it is a bundle id, the name of the app, or the file name of the program. To see what
+Margin sees, and what one look costs:
+
+```bash
+margin --dev calls                    # {"processes":32,"using":["Zoom"]}
+margin --dev calls --measure 1000     # CPU time of one look, in ms
+margin --dev calls --all              # macOS: each process that Core Audio knows
+```
+
+Run `--all` during a real call to see the id of a program that Margin does not know.
+
+To test without a microphone, a debug build reads `MARGIN_SIMULATE_CALLS`: a file that lists
+the programs with an open microphone, one on each line. The end-to-end pass on macOS uses it.
+To play a call program on Windows, build `scripts/e2e/mic-user.rs` with `rustc`, under a
+name that `[call_detection] apps` of your sandbox lists. It opens the default microphone and
+takes no sound from it.
+
+### The recording chip
+
+`chip_rules.rs` says when the chip shows, and the page is the same on both systems.
+`chip_win.rs` makes the window on Windows (D119):
+
+- It is a tool window that is never active (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`), above
+  all others, at the right edge of the work area of the monitor of the main window.
+- Margin shows and hides it with `ShowWindow`. Tauri's `show` makes a window active.
+- Every 2 s it goes back on top, and to a screen that is there after a change of screens.
+- The page cannot take the keyboard, so the keys of the chip (Tab, the arrows, Escape) do
+  nothing on Windows. The window, the notification area and the shortcut do the same.
 
 ### Where the files are
 
@@ -441,6 +601,12 @@ shortcuts and the Apps entry. With "Delete the application data" checked, it als
 removes `%LOCALAPPDATA%\com.akashmishra.margin` and the key
 `HKCU\Software\Askysh\Margin Notes`. It never removes `%LOCALAPPDATA%\Margin` (settings
 and models), the meetings folder or `%USERPROFILE%\.minutes`.
+
+Before that, `src-tauri/installer.nsh` runs `margin.exe --forget-calendar-links`, which deletes
+the entries of Margin in the Credential Manager (D135). An update keeps them, and so does a new
+setup exe that removes the old version first. An uninstall of the Store package runs no code of
+Margin, so there the entries stay. Do a Reset first, or remove the entries that end in
+`com.akashmishra.margin.calendar` by hand (Credential Manager, *Windows Credentials*).
 
 ### Updates on Windows
 
@@ -591,7 +757,11 @@ Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes). Rolling transcription needs
 the transcript checkpoint patch, which upstream merged in
 [PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
-`src-tauri/Cargo.toml` pins minutes-core by tag. The pin is `v0.34.2` (commit `1eeef6d`).
+`src-tauri/Cargo.toml` pins minutes-core by tag or commit. The pin now is a commit of
+`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the Windows call capture and the fix for
+Hindi lines (DECISIONS.md D104). The script and the workflow below move the pin to upstream.
+Before you use them, check that the new ref has both changes (UPSTREAM-PATCHES.md #26 and
+#27).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
@@ -652,8 +822,8 @@ Before you merge the pull request:
 The repository setting **Settings > Actions > General > Allow GitHub Actions to create and
 approve pull requests** must be on. Without it, the last job fails.
 
-A Windows check goes in this workflow as a job on `windows-latest`, next to the macOS job,
-when the Windows port is on `next-release`.
+The pull request also starts `.github/workflows/windows-e2e.yml`, after a person approves
+the workflows.
 
 ### The steps of a minutes-core bump
 

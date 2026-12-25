@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type AppPrefs, type Backends, type Boot, type Permissions, type Settings, type SettingsOptions, type Voice } from "../api";
 import { withoutPatch } from "../util";
+import { isWindows } from "../platform";
 import type { SectionId } from "./SettingsNav";
 import { ResetDialog } from "./ResetDialog";
+import { CalendarSection } from "./Calendars";
 import { GeneralSection, RecordingSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
+import { PhoneSection } from "./PhoneRecordings";
 import { AboutSection, IntegrationsSection, PermissionsSection, ResetSection, UpdatesSection, VoicesSection } from "./SettingsMore";
 
 export { SettingsNav } from "./SettingsNav";
@@ -54,6 +57,8 @@ export function SettingsPage({ boot, section, onBack, onSaved, onReset, onResetB
         <div className="set-inner" key={section}>
           {section === "general" && <GeneralSection {...view} />}
           {section === "recording" && <RecordingSection {...view} />}
+          {section === "calendar" && <CalendarSection {...view} />}
+          {section === "phone" && <PhoneSection {...view} />}
           {section === "transcription" && <TranscriptionSection {...view} />}
           {section === "summaries" && <SummariesSection {...view} />}
           {section === "voices" && <VoicesSection {...view} />}
@@ -77,20 +82,38 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const [backends, setBackends] = useState<Backends | null>(null);
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
-  const [mcp, setMcp] = useState("");
   const [options, setOptions] = useState<SettingsOptions | null>(null);
   const [prefs, setPrefs] = useState<AppPrefs>(boot.prefs);
+  const prefsWaiting = useRef(0);
+  // The keys of the text size change the prefs while this page is open (D126). While a change
+  // is being saved, the news of an earlier one does not know it, and the answer comes anyway.
+  useEffect(() => {
+    if (prefsWaiting.current === 0) setPrefs(boot.prefs);
+  }, [boot.prefs]);
 
   const refreshPerms = () => api.permissions().then(setPerms).catch(() => {});
   useEffect(() => {
     api.summaryBackends().then(setBackends).catch(() => {});
     refreshPerms();
     api.listVoices().then(setVoices).catch(() => {});
-    api.mcpSnippet().then(setMcp).catch(() => {});
     api.settingsOptions().then(setOptions).catch(() => setOptions(NO_OPTIONS));
     // Permissions change in System Settings, so look again whenever the window comes back.
     window.addEventListener("focus", refreshPerms);
     return () => window.removeEventListener("focus", refreshPerms);
+  }, []);
+  // Task Manager and Windows Settings can turn open at login off and on again.
+  useEffect(() => {
+    if (!isWindows) return;
+    const refresh = () => api.loginState().then(({ on, blocked }) => {
+      // A save that runs brings its own answer.
+      if (pendingSaves.current) return;
+      const login = { open_at_login: on, open_at_login_blocked: blocked ?? undefined };
+      confirmed.current = { ...confirmed.current, ...login };
+      latest.current = { ...latest.current, ...login };
+      setS(latest.current);
+    }).catch(() => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
 
   // Each change applies on top of the latest settings, and saves go one at a time, so a
@@ -100,11 +123,12 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const confirmed = useRef<Settings>(boot.settings);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pendingSaves = useRef(0);
-  const save = (patch: Partial<Settings>) => {
+  /** Answers with the reason of a refusal, or null when the change is saved. */
+  const save = (patch: Partial<Settings>): Promise<string | null> => {
     latest.current = { ...latest.current, ...patch };
     setS(latest.current);
     pendingSaves.current++;
-    queue.current = queue.current.then(async () => {
+    const result = queue.current.then(async () => {
       let saved: Settings;
       try {
         const payload: Settings = { ...latest.current };
@@ -117,7 +141,7 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
         latest.current = withoutPatch(latest.current, patch, confirmed.current);
         setS(latest.current);
         notify(errorText(e), "error");
-        return;
+        return errorText(e);
       }
       pendingSaves.current--;
       confirmed.current = saved;
@@ -131,26 +155,39 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
           const files = await api.modelsStatus();
           if (files.some((f) => !f.installed)) await api.downloadModels();
         }
-        if (patch.output_dir) api.mcpSnippet().then(setMcp);
       } catch (e) {
         notify(errorText(e), "error");
       }
+      return null;
     });
+    queue.current = result.then(() => {});
+    return result;
   };
 
   // Recording sounds, the global shortcut and updates live in prefs.json, saved on their own.
+  // They go one at a time too. Only the answer to the last change counts, because an earlier
+  // one does not know that change, and the switch would go back for a moment.
+  const prefsQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const prefsChange = useRef(0);
   const changePrefs = async (next: AppPrefs) => {
     const before = prefs;
+    const change = ++prefsChange.current;
+    prefsWaiting.current++;
     setPrefs(next);
+    const result = prefsQueue.current.then(() => api.saveAppPrefs(next));
+    prefsQueue.current = result.catch(() => {});
     try {
-      setPrefs(await api.saveAppPrefs(next));
+      const saved = await result;
+      if (change === prefsChange.current) setPrefs(saved);
     } catch (e) {
-      setPrefs(before);
+      if (change === prefsChange.current) setPrefs(before);
       notify(`Not saved: ${errorText(e)}`, "error");
+    } finally {
+      prefsWaiting.current--;
     }
   };
 
-  return { s, save, options, backends, perms, refreshPerms, voices, setVoices, mcp, prefs, changePrefs };
+  return { s, save, options, backends, perms, refreshPerms, voices, setVoices, prefs, changePrefs };
 }
 
 /** Esc leaves Settings. The Reset dialog takes Esc for itself while it is open. */

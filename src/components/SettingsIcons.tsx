@@ -23,6 +23,18 @@ export const SettingsIcons = {
       <path d="M3.25 7.75a4.75 4.75 0 009.5 0M8 12.5v1.75" />
     </Icon>
   ),
+  calendar: () => (
+    <Icon>
+      <rect x="2.25" y="3.25" width="11.5" height="10.5" rx="2" />
+      <path d="M2.25 6.75h11.5M5.25 1.75v3M10.75 1.75v3" />
+    </Icon>
+  ),
+  phone: () => (
+    <Icon>
+      <rect x="4.5" y="1.75" width="7" height="12.5" rx="1.75" />
+      <path d="M7.25 11.75h1.5" />
+    </Icon>
+  ),
   transcription: () => (
     <Icon>
       <path d="M2.5 4h11M2.5 7h11M2.5 10h7M2.5 13h4.5" />

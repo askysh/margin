@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, chipApi, errorText, on, type RecorderView, type RollingProgress } from "../api";
-import { CHIP_ALERT, rollingChipHint } from "../facts";
+import { CHIP_ALERT, FINISHING, rollingChipHint } from "../facts";
 import { clock } from "../util";
 import { Logo } from "../components/Logo";
+import { APP_NAME } from "../platform";
 
 /** Room left of the pill for its shadow, in points. The same as PAD_LEFT in chip.rs. */
 const PAD = 20;
@@ -13,7 +14,7 @@ const WIDE = 260;
 /** Seconds with no sound before the chip says so, and how long the words then show. */
 const SILENT_AFTER = 20;
 const SILENT_SAYS = 8;
-/** How long the words "Call audio problem" show when a call audio alert starts. */
+/** How long the words "Audio problem" show when an audio alert starts. */
 const ALERT_SAYS = 8;
 /** Stop needs a second click within this time. */
 const DISARM_MS = 3000;
@@ -31,7 +32,7 @@ type Tick = { elapsed_secs: number; level: number };
 export function Chip() {
   const [shown, setShown] = useState(false);
   const [entering, setEntering] = useState(false);
-  const [rec, setRec] = useState({ recording: false, stopping: false });
+  const [rec, setRec] = useState({ recording: false, stopping: false, finishing: false });
   const [tick, setTick] = useState<Tick>({ elapsed_secs: 0, level: 0 });
   const [silentFor, setSilentFor] = useState(0);
   const zeroFrom = useRef<number | null>(null);
@@ -78,7 +79,7 @@ export function Chip() {
       on<boolean>("chip-visible", setShown),
       on<boolean>("chip-pointer", setHoverNative),
       on<RecorderView>("recorder", (v) => {
-        setRec({ recording: v.recording, stopping: v.stopping });
+        setRec({ recording: v.recording, stopping: v.stopping, finishing: v.finishing });
         setAlert(v.recording ? v.capture_alert ?? null : null);
         setRolling(v.recording ? v.rolling ?? null : null);
       }),
@@ -89,7 +90,7 @@ export function Chip() {
     Promise.all(subs).then(() => {
       chipApi.hello().then(setShown).catch(() => {});
       api.recorderView().then((v) => {
-        setRec({ recording: v.recording, stopping: v.stopping });
+        setRec({ recording: v.recording, stopping: v.stopping, finishing: v.finishing });
         setAlert(v.recording ? v.capture_alert ?? null : null);
         setRolling(v.recording ? v.rolling ?? null : null);
         setTick((t) => (t.elapsed_secs ? t : { elapsed_secs: v.elapsed_secs, level: v.level }));
@@ -142,7 +143,7 @@ export function Chip() {
     if (armed) setSaid("Click Stop again to stop the recording.");
   }, [armed]);
   useEffect(() => {
-    if (silent) setSaid("Margin hears no sound. It is still recording.");
+    if (silent) setSaid(`${APP_NAME} hears no sound. It is still recording.`);
   }, [silent]);
   useEffect(() => {
     if (alert) setSaid(alert);
@@ -273,7 +274,7 @@ export function Chip() {
     }
   };
 
-  const msg = saving ? "Saving" : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
+  const msg = saving ? (rec.finishing ? FINISHING : "Saving") : alertNew && alerted ? CHIP_ALERT : announce ? "No sound comes in" : "";
   const classes = [
     "chip",
     !shown && "off",
@@ -286,10 +287,10 @@ export function Chip() {
   ].filter(Boolean).join(" ");
   const lv = saving || silent ? 0 : Math.min(1, Math.sqrt(Math.max(0, tick.level) / 60));
   const faceLabel = saving
-    ? "Saving the recording"
-    : `Margin is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
+    ? (rec.finishing ? FINISHING : "Saving the recording")
+    : `${APP_NAME} is recording, ${spoken(minutes)}${silent ? ". No sound comes in" : ""}${alerted ? `. ${alert}` : ""}${behind ? `. ${behind}` : ""}. Open notes`;
   // The chip has no room for a sentence, so the tooltip says it.
-  const faceTitle = saving ? "Saving" : [alert, behind].filter(Boolean).join(" ") || "Open notes";
+  const faceTitle = saving ? msg : [alert, behind].filter(Boolean).join(" ") || "Open notes";
 
   return (
     // A right-click must not open the web view's menu (Reload, Inspect Element) on the chip.
@@ -298,7 +299,7 @@ export function Chip() {
         ref={pill}
         className={classes}
         role="group"
-        aria-label="Margin recording"
+        aria-label={`${APP_NAME} recording`}
         style={{ ["--lv" as string]: lv.toFixed(2) }}
         onPointerEnter={() => setHoverDom(true)}
         onPointerLeave={() => setHoverDom(false)}

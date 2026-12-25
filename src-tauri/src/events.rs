@@ -32,17 +32,23 @@ pub const OPEN_LIVE: &str = "open-live";
 /// itself sends it, so the person sees why while the chip is the only window.
 pub const SHOW_MAIN: &str = "__show-main";
 
+/// "Add a Recording…" in a menu: bring the window forward and open its file dialog.
+pub const ADD_RECORDING: &str = "add-recording";
+
 /// A system notification for the host to show (the QA bridge only queues it).
 pub const NOTIFY: &str = "notify";
 
-/// A calendar event that Margin offers to take notes for (calendar_watch.rs). The page gets
-/// it as the `calendar-upcoming` event and sends it back to start the notes.
+/// A meeting that Margin offers to record (calendar_watch.rs). The page gets a list of them as
+/// the `calendar-upcoming` event, and sends one back to start. The people, the calendars and the
+/// link of the event stay in the backend, under this id.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct CalendarOffer {
+    pub id: String,
     pub title: String,
+    /// "YYYY-MM-DD HH:MM", local.
     pub start: String,
-    pub url: Option<String>,
-    pub attendees: Vec<String>,
+    /// The end of the meeting, in seconds since 1970. The offer ends then too.
+    pub end: i64,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
@@ -56,7 +62,7 @@ pub struct Notice {
     /// The job a failure notification is about. A click opens it in the window.
     #[serde(default)]
     pub job: Option<String>,
-    /// Set for "a calendar event starts": the notification offers Start notes.
+    /// Set for "a calendar event starts": the notification offers Record call.
     #[serde(default)]
     pub calendar: Option<CalendarOffer>,
 }
@@ -77,4 +83,36 @@ pub fn emit<T: Serialize>(name: &str, payload: T) {
 
 pub fn refresh_tray() {
     emit(TRAY_REFRESH, ());
+}
+
+/// Says how far a long move of meetings is: `move-progress` with `{ done, total }`, and null at
+/// the end. The first second says nothing, because most moves are done by then.
+pub struct Progress {
+    total: usize,
+    done: usize,
+    next: std::time::Instant,
+    said: bool,
+}
+
+impl Progress {
+    pub fn new(total: usize) -> Self {
+        Progress { total, done: 0, next: std::time::Instant::now() + std::time::Duration::from_secs(1), said: false }
+    }
+
+    pub fn step(&mut self) {
+        self.done += 1;
+        if self.done < self.total && std::time::Instant::now() >= self.next {
+            self.next = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            self.said = true;
+            emit("move-progress", serde_json::json!({ "done": self.done, "total": self.total }));
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if self.said {
+            emit("move-progress", ());
+        }
+    }
 }
