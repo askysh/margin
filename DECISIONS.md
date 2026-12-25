@@ -3704,3 +3704,18 @@ cost that nobody had measured.
   cloud that takes long, and it looks as if the meetings are gone. It says "Reading your meetings…".
 - **The player.** WebKit gives up on a file that sends nothing for 10 s. `meeting_audio` now reads the
   start of the recording before the player gets its address, so the download can take its time.
+
+### D139. After an update, the new Margin starts when the old one has ended
+- New fact: on macOS, "Restart to update" left the icon that the user keeps in the Dock without its
+  app, and put a second icon beside it. `app.restart()` opens the new app while the old one runs. The
+  Dock then sees that its icon belongs to a running app, and makes a new one.
+- Options: (a) keep the folder of the app and exchange only its contents, (b) a helper that waits for
+  the end of the old process and then opens the app. Pick: **(b)**. With (a) the old process still
+  runs, so the second icon stays.
+- The helper is `/bin/sh` with a fixed text, in its own process group. It opens the app after about a
+  minute in any case. The argument of the login item does not go to the new process, so its window opens. A
+  recording that starts while the question or the install runs is saved first.
+- Windows starts as before. There the setup starts the new version after Margin ended.
+- Cost: the update that brings this change is still installed by the old version. After that one, the
+  second icon can come once more. *Quit* installs the update too, and has no such fault.
+- Not seen on a real Dock: the cause comes from the code of Tauri and of the Dock.

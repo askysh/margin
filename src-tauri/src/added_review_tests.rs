@@ -428,7 +428,8 @@ fn random_damage_in_a_compressed_file_never_panics() {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| room.add(path.file_name().unwrap().to_str().unwrap()))).is_err() {
             panics.push((round, bytes));
         }
-        if start.elapsed() > Duration::from_secs(5) {
+        // Round 492 gives a packet a size of 2 GB. A GitHub Mac needs about 5 s for that one.
+        if start.elapsed() > Duration::from_secs(30) {
             slow.push((round, start.elapsed()));
         }
         let _ = std::fs::remove_file(path);

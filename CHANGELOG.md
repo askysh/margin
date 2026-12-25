@@ -5,6 +5,15 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
+## [0.0.15] - Unreleased
+
+### Fixed
+
+- On a Mac, *Restart to update* keeps the icon that you pinned to the Dock. Before, a second icon
+  came beside it. The update to 0.0.15 itself can still do it one last time (D139).
+- *Restart to update* does not cut off a recording that starts in the same moment.
+- A damaged m4a file can no longer make Margin ask for gigabytes of memory.
+
 ## [0.0.14] - 2026-12-25
 
 ### Fixed
