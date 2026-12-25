@@ -51,7 +51,8 @@ fn jobs_that_get_their_notes(s: &Sandbox, count: usize) -> usize {
         record(s, id, "complete", path, &audio);
     }
     // The watcher looks every second or two. Stop when nothing changed for eight seconds.
-    let done = || files.iter().filter(|(_, path)| std::fs::read_to_string(path).unwrap().contains("typed words")).count();
+    // On Windows a file cannot be read while Margin writes it. The next look reads it.
+    let done = || files.iter().filter(|(_, path)| std::fs::read_to_string(path).is_ok_and(|t| t.contains("typed words"))).count();
     let (mut best, mut quiet) = (done(), 0);
     while best < count && quiet < 80 {
         std::thread::sleep(std::time::Duration::from_millis(100));
