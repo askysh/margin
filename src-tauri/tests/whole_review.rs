@@ -163,7 +163,8 @@ fn a_meeting_that_ends_while_margin_is_closed_gets_its_summary() {
             typed(s, id, "- typed words");
         }
     });
-    let text = |path: &str| std::fs::read_to_string(path).unwrap();
+    // On Windows a file cannot be read while the summary writes it.
+    let text = |path: &str| wait_for("a read", || std::fs::read_to_string(path).ok());
     wait_for("the summaries", || [&marked, &fresh].iter().all(|p| text(p).contains("## Summary")).then_some(()));
     wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| text(p).contains("typed words")).then_some(()));
     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -273,7 +274,7 @@ fn a_meetings_folder_that_is_gone_is_not_made_again_without_a_click() {
 #[test]
 fn the_start_page_names_audio_that_is_no_meeting() {
     let s = Sandbox::new("whole-audio", "claude_attack.rs");
-    let wav = s.base.join("margin/state/current.wav");
+    let wav = s.base.join("margin").join("state").join("current.wav");
     std::fs::write(&wav, [0u8; 40]).unwrap();
     assert_eq!(home(&s)["audio"], json!([]), "a header with no sound");
     std::fs::write(&wav, [1u8; 4000]).unwrap();
