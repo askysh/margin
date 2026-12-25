@@ -11,9 +11,12 @@ import { HomeNotes, useHomeNotes } from "./HomeNotes";
 import { Logo } from "./Logo";
 import { DownloadProgress } from "./Models";
 import { APP_NAME, TRAY } from "../platform";
+import { useSlow } from "../useSlow";
 
 interface Props {
   meetings: MeetingSummary[];
+  /** The meetings folder was read. Before that, an empty list is not a new start. */
+  read: boolean;
   jobs: Job[];
   settings: Settings;
   onSettings: (s: Settings) => void;
@@ -32,13 +35,14 @@ interface Props {
 const EVENTS = 3;
 
 /** The start page: what you need today (D123). With no meeting yet, it says what Margin does. */
-export function Home({ meetings, jobs, settings, onSettings, onMade, notify, onStart, offers, onAdd, onOpen, busy }: Props) {
+export function Home({ meetings, read: listRead, jobs, settings, onSettings, onMade, notify, onStart, offers, onAdd, onOpen, busy }: Props) {
   // The banner above has Record call for these. One meeting shows once.
   const events = useToday().filter((e) => !offers.some((o) => o.title === e.title && o.start === e.start));
   const { folders } = useFolders();
   const { notes, read } = useHomeNotes(JSON.stringify([settings.output_dir, meetings.length, jobs.map((j) => [j.id, j.state]), folders]));
   // With the meetings folder gone the list is empty too, and the meetings are not lost.
-  const first = meetings.length === 0 && jobs.length === 0 && !notes?.folder_gone;
+  const slow = useSlow(!listRead);
+  const first = listRead && meetings.length === 0 && jobs.length === 0 && !notes?.folder_gone;
   const now = new Date();
   const list = homeList(meetings, jobs, now);
 
@@ -112,7 +116,10 @@ export function Home({ meetings, jobs, settings, onSettings, onMade, notify, onS
         {!first && (
           <section className="home-section" aria-label="Today">
             <h2 className="eyebrow">Today</h2>
-            {list.today.length > 0 ? <Rows rows={list.today} now={now} onOpen={onOpen} /> : <p className="home-calm">No meetings recorded yet today.</p>}
+            {list.today.length > 0 && <Rows rows={list.today} now={now} onOpen={onOpen} />}
+            {list.today.length === 0 && listRead && <p className="home-calm">No meetings recorded yet today.</p>}
+            {/* Files in iCloud or OneDrive can take a while. */}
+            {slow && <p className="home-calm" role="status">Reading your meetings…</p>}
           </section>
         )}
         {list.recent.length > 0 && (

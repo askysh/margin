@@ -126,6 +126,42 @@ try {
   check("the plain text is Markdown", copied.text.startsWith(`# ${hero.title}\n`) && copied.text.includes("- [ ] @Daniel Okafor:"), copied.text.slice(0, 80));
   check("the formatted text has headings, lists and boxes", ["<h1>", "<h2>Summary</h2>", "<ul><li>", "☐ @Daniel Okafor"].every((s) => copied.html.includes(s)) && !copied.html.includes("- ["), copied.html.slice(0, 200));
 
+  // A file that is only in the cloud downloads first. The page and the player say so, and a
+  // recording that did not come can be asked for again (D138).
+  let refuse = true;
+  await page.route(`${bridge}/invoke`, async (route) => {
+    const cmd = JSON.parse(route.request().postData() || "{}").cmd;
+    if (cmd === "read_meeting") await new Promise((done) => setTimeout(done, 2500));
+    if (cmd !== "meeting_audio") return route.continue();
+    await new Promise((done) => setTimeout(done, 2500));
+    if (!refuse) return route.continue();
+    refuse = false;
+    return route.fulfill({ json: { ok: false, error: "no recording yet" }, headers: { "access-control-allow-origin": "*" } });
+  });
+  await row("We Should Move").click();
+  await page.getByText("Opening the meeting…").waitFor();
+  await row(hero.title).click();
+  await page.getByText("Getting the recording ready.").waitFor();
+  check("a slow file says that it opens", (await page.locator(".turn").count()) > 0);
+  await page.locator(".player-note").getByRole("button", { name: "Try again" }).click();
+  await page.locator(".player audio").waitFor({ state: "attached" });
+  check("a recording that did not come can be tried again", (await page.locator(".player-note").count()) === 0);
+  await page.unroute(`${bridge}/invoke`);
+
+  // The list of the meetings comes late: the start page does not say that there are none.
+  await page.route(`${bridge}/invoke`, async (route) => {
+    if (JSON.parse(route.request().postData() || "{}").cmd === "list_meetings") await new Promise((done) => setTimeout(done, 5000));
+    return route.continue();
+  });
+  await page.reload();
+  await page.getByText("Reading your meetings…").waitFor();
+  check("a slow list is not a first start", !(await page.getByText("Your first meeting starts here.").isVisible()) && !(await page.getByText("No meetings recorded yet today.").isVisible()));
+  await row(hero.title).waitFor();
+  check("the start page has the meetings then", (await page.getByText("Reading your meetings…").count()) === 0);
+  await page.unroute(`${bridge}/invoke`);
+  await row(hero.title).click();
+  await page.locator(".turn").first().waitFor();
+
   // The player.
   const audio = () => page.evaluate(() => { const a = document.querySelector(".player audio"); return { paused: a.paused, at: a.currentTime, rate: a.playbackRate, length: a.duration }; });
   await until("the recording", async () => (await audio()).length > 30);

@@ -4,6 +4,7 @@ import { api } from "../api";
 import { clock } from "../util";
 import { playerSecs } from "../times";
 import { SHOW_IN_FILES } from "../platform";
+import { useSlow } from "../useSlow";
 import { nextSpeed, playerKey, SKIP_SECS, storedSpeed } from "../playerKeys";
 
 export interface AudioHandle {
@@ -27,6 +28,8 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
   const audio = useRef<HTMLAudioElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const slow = useSlow(!src && !failed);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [media, setMedia] = useState(0);
@@ -36,11 +39,15 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
 
   useEffect(() => {
     let live = true;
+    setFailed(false);
+    setSrc(null);
+    setPlaying(false);
+    setTime(0);
     api.meetingAudio(path).then((p) => live && setSrc(convertFileSrc(p)), () => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, tries]);
 
   // play() rejects with AbortError when a pause or a new seek comes before it starts, for
   // example two timestamp clicks in a row. That is not a broken recording.
@@ -90,8 +97,14 @@ export const AudioPlayer = forwardRef<AudioHandle, Props>(function AudioPlayer({
     if (el) el.playbackRate = el.defaultPlaybackRate = speed;
   }, [speed, src]);
 
-  if (failed) return <p className="player-note">This recording can't be played here. Use {SHOW_IN_FILES} to open it.</p>;
-  if (!src) return null;
+  if (failed)
+    return (
+      <p className="player-note">
+        This recording can't be played here. <button className="link-btn" onClick={() => setTries((n) => n + 1)}>Try again</button>, or use {SHOW_IN_FILES} to open it.
+      </p>
+    );
+  // A recording that is only in iCloud or OneDrive downloads before it can play.
+  if (!src) return slow ? <p className="player-note" role="status">Getting the recording ready. If it is only in the cloud, it downloads first.</p> : null;
 
   const toggle = () => {
     const el = audio.current;
