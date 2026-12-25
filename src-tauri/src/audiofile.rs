@@ -271,8 +271,12 @@ fn sound_track(moov: &[u8]) -> Option<&[u8]> {
     })
 }
 
-/// False when a table in the header of an MPEG-4 file has more rows than bytes. Symphonia
-/// asks for the memory of all rows at once, and a program that gets no memory ends.
+/// One packet of sound has some hundred bytes, and one of Apple Lossless some thousand.
+const MAX_PACKET: u32 = 64 << 20;
+
+/// False when a table in the header of an MPEG-4 file has more rows than bytes, or when it
+/// names a packet of gigabytes. Symphonia asks for the memory of all rows, and of a packet,
+/// at once, and a program that gets no memory ends.
 pub fn tables_fit(file: &mut File) -> std::io::Result<bool> {
     let (len, mut at) = (file.metadata()?.len(), 0u64);
     while at + 8 <= len {
@@ -298,14 +302,18 @@ fn rows_fit(body: &[u8]) -> bool {
         // The table has 4 bytes of flags, for `stsz` the size of each sample, then the number.
         let (count_at, row) = match kind {
             b"trak" | b"mdia" | b"minf" | b"stbl" | b"traf" => return rows_fit(inner),
-            b"stsz" if be32(inner, 4) != Some(0) => return true,
+            b"stsz" if be32(inner, 4) != Some(0) => return be32(inner, 4).is_some_and(|size| size <= MAX_PACKET),
             b"stsz" => (8, 4),
             b"stco" => (4, 4),
             b"co64" | b"stts" => (4, 8),
             b"stsc" => (4, 12),
             _ => return true,
         };
-        be32(inner, count_at).is_some_and(|rows| u64::from(rows) * row <= (inner.len() - count_at - 4) as u64)
+        let Some(rows) = be32(inner, count_at).filter(|&rows| u64::from(rows) * row <= (inner.len() - count_at - 4) as u64) else {
+            return false;
+        };
+        let mut sizes = inner[count_at + 4..].chunks_exact(4).take(rows as usize);
+        kind != b"stsz" || sizes.all(|size| be32(size, 0).is_some_and(|size| size <= MAX_PACKET))
     })
 }
 

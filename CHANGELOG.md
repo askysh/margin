@@ -12,6 +12,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - On a Mac, *Restart to update* keeps the icon that you pinned to the Dock. Before, a second icon
   came beside it. The update to 0.0.15 itself can still do it one last time (D139).
 - *Restart to update* does not cut off a recording that starts in the same moment.
+- A damaged m4a file can no longer make Margin ask for gigabytes of memory.
 
 ## [0.0.14] - 2026-12-25
 
