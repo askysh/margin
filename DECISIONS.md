@@ -1248,7 +1248,7 @@ The full comparison is in `docs/parity/app.md`.
 - **More changes in the pin (2026-12-25).** New fact: in a real call a headset went off, and
   core did not open the microphone again. The rest of the meeting had no sound (D117). An
   in-person recording ended. This is in core, and Margin cannot work around it. The pin is now
-  `fa13016c`, the branch `margin/v0.34.2-patches` of `askysh/minutes`. It has the two changes
+  `16cbb465`, the branch `margin/v0.34.2-patches` of `askysh/minutes`. It has the two changes
   and these, for both systems:
   - A microphone or a call side that goes away does not end or empty a recording. Core
     records another device, or silence, until the wanted one works. It also holds in person
@@ -3178,9 +3178,10 @@ decision says what differs from the pull request.
   programs, and digital silence in them is no fault of a microphone). The moment of Stop in
   the job record is the proof. Cost: a meeting with no job record, such as one from before a
   Reset, gets no new line.
-- Core's `seconds` in `recording_part_lost` count the time that the computer slept. Margin
-  does not show them. It keeps a list of where the clock is in the audio, and changes the
-  start and the end of each part into a time of the recording.
+- The start and the end in `recording_part_lost` are clock times, and the audio does not have
+  the time that the computer slept. Margin keeps a list of where the clock is in the audio,
+  and changes each into a time of the recording. This also holds for a sleep before the loss.
+  Core writes a loss that goes on over a sleep as two parts, and Margin says it as one.
 - `stand_in` in that line means that core recorded another output in place of the one that it
   lost. Then there is sound, and the call can still be missing. Margin says "may be missing"
   and does not ask for zeros in the stem. Core writes it on Windows only.
