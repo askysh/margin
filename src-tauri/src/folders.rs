@@ -550,15 +550,9 @@ pub fn start() -> Result<(), String> {
     if load().started {
         return Ok(());
     }
-    // The worker that runs now, or starts for a waiting job, can still ask Claude who the
-    // speakers are, with the sign-in from before the wall (processing.rs `worker_config`). A
-    // summary that runs can still send its next part. So the wall waits for both.
-    if minutes_core::jobs::worker_active() || crate::processing::busy() {
-        return Err("Margin is still finishing a meeting. Try again when it is done.".into());
-    }
-    if crate::summaries::any_running() || !crate::locks::is_free(crate::claude_job::BEFORE_WALL) {
-        return Err("Margin is still writing a summary. Try again when it is done.".into());
-    }
+    // A private call must be hidden at once, so this does not wait for a job or a summary. A
+    // summary stops, and what the worker starts for Claude looks for the wall first (D133).
+    crate::claude_job::stop_for_wall()?;
     crate::chat::stop_everything()?;
     if !crate::locks::is_free(&crate::locks::of_folder("")) {
         return Err("Another Margin is still answering a question in Ask. Try again when it is done.".into());

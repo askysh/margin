@@ -53,19 +53,24 @@ fn queue(s: &Sandbox, id: &str, file: &str) -> PathBuf {
     jobs
 }
 
-/// A worker reads the folders once, when it starts. It starts for a job that waits.
+/// A worker of the version before reads the folders once, when it starts, and nothing holds back
+/// what it sends. A job that waits holds up nothing: its worker starts after the wall (D133).
 #[test]
-fn finding_17_the_first_folder_waits_for_a_job_that_waits() {
+fn finding_17_the_first_folder_waits_only_for_a_worker_of_an_older_version() {
     let s = sandbox("f17");
     let path = s.put("n.md", &meeting("Loose plan", LOOSE_WORD, "", false));
-    let jobs = queue(&s, "300", &path);
+    queue(&s, "300", &path);
+    // A process that runs, and that holds no lock of a worker.
+    let pid = s.base.join("margin/state/processing-worker.pid");
+    std::fs::write(&pid, std::process::id().to_string()).unwrap();
     let refused = s.margin.try_call("create_folder", json!({ "name": "Work", "color": "clay" }));
-    assert!(refused.is_err(), "the wall started while a job waits");
+    assert!(refused.is_err_and(|e| e.contains("finishing a meeting")), "the wall started beside a worker of an older version");
     assert!(!s.store().exists());
     // Hiding a meeting starts the wall too.
     let other = s.put("o.md", &meeting("Other", LOOSE_WORD, "", false));
     assert!(s.margin.move_to(&other, "hidden").is_err());
-    std::fs::remove_file(jobs.join("300.json")).unwrap();
+    std::fs::remove_file(pid).unwrap();
+    s.margin.move_to(&other, "hidden").unwrap();
     s.margin.folder("Work");
 }
 
@@ -255,7 +260,7 @@ fn one_relay(s: &Sandbox, go: &Path, stop: impl FnOnce()) -> bool {
     environment(&mut command, &s.base);
     let mut relay = command
         .arg("--claude-relay")
-        .env("MARGIN_RELAY_ORDER", json!({ "claude": claude, "account": account, "folder": "Work", "go": go }).to_string())
+        .env("MARGIN_RELAY_ORDER", json!({ "claude": claude, "account": [account, "Work"], "go": go }).to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

@@ -17,10 +17,13 @@
 //! each `@path` in the text, and starts the real `claude` with Margin's own flags. This
 //! happens for every part, and a part does not go out after the run was stopped.
 //!
-//! While the wall is off, summaries run in the app process, as before folders.
+//! While the wall is off, a run uses the sign-in and the arguments of core, as before folders.
+//! It has its own process too, also for Ollama. So the first Hide can stop it at once (D133).
+//! The worker that transcribes cannot be stopped, or its work is lost. It gets the script too,
+//! and that relay starts nothing once the wall is on.
 
-use crate::wall::Grant;
-use crate::{chat, corecfg, extras, paths, summaries};
+use crate::wall::{Engine, Grant};
+use crate::{chat, corecfg, extras, folders, paths, summaries};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -33,7 +36,9 @@ use std::time::{Duration, Instant};
 pub const FLAG: &str = "--claude-job";
 pub const RELAY_FLAG: &str = "--claude-relay";
 /// The lock of the runs that started before the wall and have no folder (locks.rs).
-pub const BEFORE_WALL: &str = "before-wall";
+const BEFORE_WALL: &str = "before-wall";
+/// The lock of a worker that sends nothing to another program once the wall is on.
+const SAFE_WORKER: &str = "safe-worker";
 /// The environment of a relay: the program to start, and the order (`Order`) for it.
 const RELAY_EXE: &str = "MARGIN_RELAY_EXE";
 const RELAY_ORDER: &str = "MARGIN_RELAY_ORDER";
@@ -53,18 +58,27 @@ pub enum Kind {
 struct Request {
     kind: Kind,
     path: PathBuf,
-    /// The script that starts the relay. Core takes it for `claude`.
-    claude: String,
+    /// The script that starts the relay. Core takes it for `claude`. None when the config
+    /// names another engine.
+    claude: Option<String>,
 }
 
 /// What a relay needs to know. It holds no secret.
 #[derive(Debug, Serialize, Deserialize)]
 struct Order {
     claude: String,
-    account: crate::folders::ClaudeChoice,
-    folder: String,
-    /// This file is there while the run may go on.
-    go: PathBuf,
+    /// The account and the name of its folder. None: the run is from before the wall, and it
+    /// ends when the wall is on.
+    account: Option<(folders::ClaudeChoice, String)>,
+    /// This file is there while the run may go on. None for the worker.
+    go: Option<PathBuf>,
+}
+
+impl Order {
+    fn go_on(&self) -> Result<(), String> {
+        let ended = self.go.as_ref().is_some_and(|go| !go.exists()) || (self.account.is_none() && folders::load().started);
+        if ended { Err("Margin stopped this run.".into()) } else { Ok(()) }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -136,23 +150,47 @@ pub fn register(path: &Path) -> Registered {
     Registered { key, run, _lock: crate::locks::share(&crate::locks::of_meeting(path)) }
 }
 
-/// For a run in the app process with no folder. While one runs, in any Margin, the wall does
-/// not start (`folders::start`). `None` with folders, where only a local Ollama runs here.
+/// For a run with no folder. While one runs in another Margin, the wall does not start.
+/// `None` with folders.
 pub fn before_wall() -> Option<crate::locks::Held> {
-    (!crate::folders::load().started).then(|| crate::locks::share(BEFORE_WALL)).flatten()
+    (!folders::load().started).then(|| crate::locks::share(BEFORE_WALL)).flatten()
 }
 
-/// Stop the run about this meeting, and wait until it let go of the file. A summary that
-/// runs in the app process (Ollama, or from before the first folder) cannot be stopped.
+/// Before the wall starts: nothing that Margin started so far may go on to send a meeting.
+/// The caller holds `moves::gate`, so nothing new starts.
+pub fn stop_for_wall() -> Result<(), String> {
+    // A worker of an older version, or one with a program that Margin cannot hold back.
+    if minutes_core::jobs::worker_active() && crate::locks::is_free(SAFE_WORKER) {
+        return Err("Margin is still finishing a meeting. Try again when it is done.".into());
+    }
+    let all: Vec<Arc<Run>> = runs().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    all.iter().for_each(|run| stop(run));
+    let started = Instant::now();
+    while !runs().lock().unwrap_or_else(|e| e.into_inner()).is_empty() || summaries::any_running() {
+        if started.elapsed() > LET_GO {
+            return Err("Margin couldn't stop a summary. Try again in a moment.".into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if crate::locks::becomes_free(BEFORE_WALL) {
+        return Ok(());
+    }
+    Err("Another Margin is still writing a summary. Try again when it is done.".into())
+}
+
+fn stop(run: &Run) {
+    run.stopped.store(true, Ordering::SeqCst);
+    stop_child(run);
+}
+
+/// Stop the run about this meeting, and wait until it let go of the file.
 pub fn stop_for_move(path: &Path) -> Result<(), String> {
     let key = key_of(path);
     let run = runs().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
     match run {
-        Some(run) => {
-            run.stopped.store(true, Ordering::SeqCst);
-            stop_child(&run);
-        }
-        None if summaries::is_running_file(path) => return Err("Margin is writing this meeting's summary. Try again when it's done.".into()),
+        Some(run) => stop(&run),
+        // A run that is about to end.
+        None if summaries::is_running_file(path) => {}
         None => return check_others(path),
     }
     let started = Instant::now();
@@ -186,9 +224,10 @@ fn stop_child(run: &Run) {
     }
 }
 
-/// Run one job as the account of `grant`. The identity is checked last, so nothing of the
-/// meeting is read before it is right.
-pub fn run(registered: &Registered, grant: &Grant, path: &Path, kind: Kind) -> Outcome {
+/// Run one job as the account of `grant`, or with the engine of the config when there is none:
+/// before the wall, and for Ollama. The identity is checked last, so nothing of the meeting is
+/// read before it is right.
+pub fn run(registered: &Registered, grant: Option<&Grant>, path: &Path, kind: Kind) -> Outcome {
     let run = &registered.run;
     let result = start(run, grant, path, kind);
     if run.stopped.load(Ordering::SeqCst) {
@@ -197,7 +236,7 @@ pub fn run(registered: &Registered, grant: &Grant, path: &Path, kind: Kind) -> O
     match result {
         Ok(Answer { error: Some(error), .. }) => {
             // Core wraps what the relay said in its own words. Ask once more for the plain ones.
-            let changed = crate::wall::claude_bin().and_then(|bin| grant.check_identity(&bin).err());
+            let changed = grant.and_then(|grant| grant.check_identity(&crate::wall::claude_bin()?).err());
             Outcome::Failed(changed.unwrap_or(error))
         }
         Err(error) => Outcome::Failed(error),
@@ -205,26 +244,38 @@ pub fn run(registered: &Registered, grant: &Grant, path: &Path, kind: Kind) -> O
     }
 }
 
-fn start(run: &Run, grant: &Grant, path: &Path, kind: Kind) -> Result<Answer, String> {
-    let claude = crate::wall::claude_bin().ok_or(chat::NOT_INSTALLED)?;
+fn start(run: &Run, grant: Option<&Grant>, path: &Path, kind: Kind) -> Result<Answer, String> {
     let dir = work_dir()?;
-    grant.check_identity(&claude)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (account, folder) = grant.choice().ok_or("A summary in its own process needs a folder.")?;
-    let (relay, go) = relay_files()?;
-    *run.go.lock().unwrap_or_else(|e| e.into_inner()) = Some(go.clone());
-    let order = serde_json::to_string(&Order { claude, account, folder, go }).map_err(|e| e.to_string())?;
     let mut command = Command::new(&exe);
     command.arg(FLAG).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    grant.apply(&mut command);
-    command.env(RELAY_EXE, &exe).env(RELAY_ORDER, order);
+    let claude = match grant {
+        Some(grant) => {
+            let claude = crate::wall::claude_bin().ok_or(chat::NOT_INSTALLED)?;
+            grant.check_identity(&claude)?;
+            let account = grant.choice().ok_or("A summary for a folder needs its account.")?;
+            grant.apply(&mut command);
+            Some((claude, Some(account)))
+        }
+        None if starts_claude(&corecfg::load()) => Some((crate::wall::claude_bin().ok_or(chat::NOT_INSTALLED)?, None)),
+        None => None,
+    };
+    let relay = match claude {
+        Some((claude, account)) => {
+            let (relay, go) = (relay_script()?, go_file()?);
+            *run.go.lock().unwrap_or_else(|e| e.into_inner()) = Some(go.clone());
+            give_order(&mut command, &exe, &Order { claude, account, go: Some(go) })?;
+            Some(relay.display().to_string())
+        }
+        None => None,
+    };
     #[cfg(windows)]
     let (mut child, job) = crate::win::spawn_in_job(&mut command).map_err(|e| format!("Couldn't start the summary: {e}"))?;
     #[cfg(unix)]
     let mut child = command.spawn().map_err(|e| format!("Couldn't start the summary: {e}"))?;
     let mut input = child.stdin.take().ok_or("The summary process has no input.")?;
     let output = child.stdout.take().ok_or("The summary process has no output.")?;
-    let request = serde_json::to_string(&Request { kind, path: path.to_path_buf(), claude: relay.display().to_string() }).map_err(|e| e.to_string())?;
+    let request = serde_json::to_string(&Request { kind, path: path.to_path_buf(), claude: relay }).map_err(|e| e.to_string())?;
     {
         // A stop that came before this lock finds no child to stop, so look here again.
         let mut slot = run.child.lock().unwrap_or_else(|e| e.into_inner());
@@ -246,23 +297,76 @@ fn start(run: &Run, grant: &Grant, path: &Path, kind: Kind) -> Result<Answer, St
     answer.ok_or_else(|| "The summary process ended without an answer.".into())
 }
 
-/// The script that core starts as `claude`, and a new file that says "go on".
-fn relay_files() -> Result<(PathBuf, PathBuf), String> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The engine of the config is the `claude` program. A config that the user edited can name
+/// another agent CLI.
+fn starts_claude(cfg: &minutes_core::config::Config) -> bool {
+    let program = cfg.summarization.agent_command.trim();
+    let name = Path::new(program).file_stem().and_then(|s| s.to_str()).unwrap_or("claude");
+    crate::wall::engine(cfg) == Ok(Engine::Claude) && name.eq_ignore_ascii_case("claude")
+}
+
+fn give_order(command: &mut Command, exe: &Path, order: &Order) -> Result<(), String> {
+    command.env(RELAY_EXE, exe).env(RELAY_ORDER, serde_json::to_string(order).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn relay_dir() -> PathBuf {
+    paths::state_dir().join("claude-relay")
+}
+
+/// The script that core starts as `claude`.
+fn relay_script() -> Result<PathBuf, String> {
     // Core looks at the name to know what kind of agent it is. The path of Margin comes from
     // the environment, so nothing in it can change the script.
-    let (name, text) = if cfg!(windows) { ("claude.cmd", format!("@\"%{RELAY_EXE}%\" {RELAY_FLAG}\r\n")) } else { ("claude", format!("#!/bin/sh\nexec \"${RELAY_EXE}\" {RELAY_FLAG}\n")) };
-    let dir = paths::state_dir().join("claude-relay");
-    let (script, go) = (dir.join(name), dir.join(format!("{}-{}.go", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst))));
+    let (name, text) = if cfg!(windows) { ("claude.cmd", format!("@\"%{RELAY_EXE}%\" {RELAY_FLAG} %*\r\n")) } else { ("claude", format!("#!/bin/sh\nexec \"${RELAY_EXE}\" {RELAY_FLAG} \"$@\"\n")) };
+    let script = relay_dir().join(name);
     let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(relay_dir())?;
         if std::fs::read(&script).ok().as_deref() != Some(text.as_bytes()) {
             crate::fsutil::write_atomic(&script, text.as_bytes(), Some(0o700))?;
         }
-        std::fs::write(&go, b"")
+        Ok(())
     };
     write().map_err(|e| format!("Couldn't prepare the summary: {e}"))?;
-    Ok((script, go))
+    Ok(script)
+}
+
+/// A new file that says "go on".
+fn go_file() -> Result<PathBuf, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let go = relay_dir().join(format!("{}-{}.go", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+    std::fs::write(&go, b"").map_err(|e| format!("Couldn't prepare the summary: {e}"))?;
+    Ok(go)
+}
+
+// ---------------------------------------------------------------- the worker
+
+/// Before the wall, core's worker asks `claude` who the speakers are (processing.rs
+/// `worker_config`). Give it the script in place of `claude`.
+pub fn order_for_worker(worker: &mut Command) {
+    let cfg = corecfg::load();
+    if folders::load().started || !starts_claude(&cfg) {
+        return;
+    }
+    let mut give = || give_order(worker, &std::env::current_exe().map_err(|e| e.to_string())?, &Order { claude: crate::wall::claude_bin().ok_or(chat::NOT_INSTALLED)?, account: None, go: None });
+    if let Err(error) = give() {
+        tracing::info!(error, "the worker asks no Claude for the names of speakers");
+    }
+}
+
+/// In the worker: the script, when Margin gave it an order.
+pub fn script_in_worker() -> Option<PathBuf> {
+    std::env::var_os(RELAY_ORDER)?;
+    relay_script().ok()
+}
+
+/// Held by the worker while it runs, when the wall may start meanwhile. `cfg` is the config
+/// that it gives to core.
+pub fn safe_worker(cfg: &minutes_core::config::Config) -> Option<crate::locks::Held> {
+    let relayed = script_in_worker().is_some_and(|script| cfg.summarization.agent_command == script.display().to_string());
+    let sends_nothing = cfg.summarization.agent_command == crate::processing::no_claude();
+    let quiet = cfg.hooks.post_record.is_none() && !cfg.knowledge.enabled;
+    ((relayed || sends_nothing) && quiet).then(|| crate::locks::share(SAFE_WORKER)).flatten()
 }
 
 /// The working directory of the runs: only the summary instructions are in it, because core
@@ -312,11 +416,13 @@ pub fn child() -> i32 {
     0
 }
 
-/// The config with `claude` as the engine, and the program that the app checked.
+/// The config, with the script as `claude` when the app gave one.
 fn config(request: &Request) -> minutes_core::config::Config {
     let mut cfg = corecfg::load();
-    cfg.summarization.engine = "agent".into();
-    cfg.summarization.agent_command = request.claude.clone();
+    if let Some(claude) = &request.claude {
+        cfg.summarization.engine = "agent".into();
+        cfg.summarization.agent_command = claude.clone();
+    }
     cfg
 }
 
@@ -353,8 +459,8 @@ fn stop_children() {
 
 // ---------------------------------------------------------------- the relay
 
-/// What `claude` gets for a summary or a title: no tools, no MCP servers, none of the
-/// account's own settings. Core's arguments are not used.
+/// What `claude` gets for a summary or a title behind the wall: no tools, no MCP servers, none
+/// of the account's own settings. Core's arguments are not used.
 const RELAY_ARGS: [&str; 13] =
     ["-p", "--safe-mode", "--restricted", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#, "--tools", "", "--output-format", "text", "-"];
 
@@ -374,26 +480,44 @@ fn relay_once() -> Result<i32, String> {
     let order: Order = std::env::var(RELAY_ORDER).ok().and_then(|o| serde_json::from_str(&o).ok()).ok_or("Margin gave no order for this run.")?;
     let mut prompt = Vec::new();
     std::io::Read::read_to_end(&mut std::io::stdin(), &mut prompt).map_err(|e| e.to_string())?;
-    let prompt = crate::wall::without_mentions(&String::from_utf8_lossy(&prompt));
-    let go_on = || if order.go.exists() { Ok(()) } else { Err("Margin stopped this run.".to_string()) };
-    go_on()?;
-    crate::wall::check_choice(&order.claude, &order.account, &order.folder)?;
+    order.go_on()?;
     let mut command = Command::new(&order.claude);
-    crate::wall::apply_choice(&mut command, &order.account);
-    command.args(RELAY_ARGS).env_remove(RELAY_ORDER).env_remove(RELAY_EXE).stdin(Stdio::piped());
+    match &order.account {
+        Some((account, folder)) => {
+            prompt = crate::wall::without_mentions(&String::from_utf8_lossy(&prompt)).into_bytes();
+            crate::wall::check_choice(&order.claude, account, folder)?;
+            crate::wall::apply_choice(&mut command, account);
+            command.args(RELAY_ARGS);
+        }
+        // After the program and the flag come the arguments of core.
+        None => drop(command.args(std::env::args_os().skip(2))),
+    }
+    command.env_remove(RELAY_ORDER).env_remove(RELAY_EXE).stdin(Stdio::piped());
     #[cfg(windows)]
     crate::win::no_window(&mut command);
     let mut child = command.spawn().map_err(|e| format!("Couldn't start Claude: {e}"))?;
     let mut input = child.stdin.take().ok_or("Claude has no input.")?;
     // The last look before the text goes out.
-    if let Err(stopped) = go_on() {
+    if let Err(stopped) = order.go_on() {
         let _ = child.kill();
         let _ = child.wait();
         return Err(stopped);
     }
-    let sent = input.write_all(prompt.as_bytes());
-    drop(input);
-    let status = child.wait().map_err(|e| e.to_string())?;
-    sent.map_err(|e| format!("Claude did not take the whole text: {e}"))?;
+    let sent = std::thread::spawn(move || input.write_all(&prompt));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        // Nobody stops the relay of the worker, so it looks for itself.
+        if let Err(stopped) = order.go_on() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(stopped);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if let Ok(Err(error)) = sent.join() {
+        return Err(format!("Claude did not take the whole text: {error}"));
+    }
     Ok(status.code().unwrap_or(1))
 }

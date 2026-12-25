@@ -631,7 +631,7 @@ pub mod ops {
         let Some(_running) = summaries::start(&p.display().to_string()) else {
             return Err("Margin is already writing this meeting's summary.".into());
         };
-        let registered = grant.as_ref().map(|_| claude_job::register(&p));
+        let registered = claude_job::register(&p);
         let _before_wall = claude_job::before_wall();
         drop(gate);
         let mut interrupted = false;
@@ -641,16 +641,13 @@ pub mod ops {
             // Core writes the whole file, and drops the frontmatter keys it does not know.
             // Read the file first, then put those keys back before the lock is released.
             let before = crate::fsutil::read_meeting(&p).ok();
-            let applied = match (&grant, &registered) {
-                (Some(grant), Some(run)) => match claude_job::run(run, grant, &p, claude_job::Kind::Summary) {
-                    claude_job::Outcome::Done { applied, .. } => Ok(applied),
-                    claude_job::Outcome::Failed(error) => Err(error),
-                    claude_job::Outcome::Interrupted => {
-                        interrupted = true;
-                        Ok(false)
-                    }
-                },
-                _ => summaries::resummarize(&p, &cfg).map(|r| r.applied).map_err(|e| e.to_string()),
+            let applied = match claude_job::run(&registered, grant.as_ref(), &p, claude_job::Kind::Summary) {
+                claude_job::Outcome::Done { applied, .. } => Ok(applied),
+                claude_job::Outcome::Failed(error) => Err(error),
+                claude_job::Outcome::Interrupted => {
+                    interrupted = true;
+                    Ok(false)
+                }
             };
             if let (Ok(applied), Some(before)) = (&applied, &before) {
                 if *applied {

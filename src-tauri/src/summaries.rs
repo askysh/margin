@@ -320,33 +320,18 @@ fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
     use crate::wall::{self, Engine, Refusal};
     let cfg = crate::corecfg::load();
     let engine = wall::engine(&cfg).map_err(Refusal::message)?;
-    if engine != Engine::Claude {
-        // The meeting counts as in use, so it cannot move to a place with another rule.
-        let gate = crate::moves::gate();
-        let path = crate::moves::follow(path);
-        if engine == Engine::Ollama {
-            wall::check_ollama(&cfg, &path).map_err(Refusal::message)?;
-        } else {
-            wall::check_restricted(&path).map_err(Refusal::message)?;
-        }
-        let _running = start(&path.display().to_string()).ok_or("Margin is already writing this meeting's summary.")?;
-        let _open = crate::claude_job::before_wall();
-        drop(gate);
-        return ask_title(&path, &cfg);
-    }
     loop {
         let gate = crate::moves::gate();
         let path = crate::moves::follow(path);
-        let grant = crate::wall::for_meeting(&path).map_err(crate::wall::Refusal::message)?;
-        if grant.is_open() {
-            let _running = start(&path.display().to_string()).ok_or("Margin is already writing this meeting's summary.")?;
-            let _open = crate::claude_job::before_wall();
-            drop(gate);
-            return ask_title(&path, &cfg);
-        }
+        let grant = match engine {
+            Engine::Claude => Some(wall::for_meeting(&path).map_err(Refusal::message)?).filter(|g| !g.is_open()),
+            Engine::Ollama => wall::check_ollama(&cfg, &path).map(|()| None).map_err(Refusal::message)?,
+            _ => wall::check_restricted(&path).map(|()| None).map_err(Refusal::message)?,
+        };
         let registered = crate::claude_job::register(&path);
+        let _open = crate::claude_job::before_wall();
         drop(gate);
-        match crate::claude_job::run(&registered, &grant, &path, crate::claude_job::Kind::Title) {
+        match crate::claude_job::run(&registered, grant.as_ref(), &path, crate::claude_job::Kind::Title) {
             crate::claude_job::Outcome::Done { title, .. } => return Ok(title),
             crate::claude_job::Outcome::Failed(error) => return Err(error),
             crate::claude_job::Outcome::Interrupted => {}
@@ -354,8 +339,8 @@ fn title_as_account(path: &std::path::Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Core's title prompt over the summary in the file. It runs in the app, or in the process
-/// that has the account (claude_job.rs).
+/// Core's title prompt over the summary in the file. It runs in a process of its own
+/// (claude_job.rs).
 pub fn ask_title(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<Option<String>, String> {
     let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     let (fm_text, body) = minutes_core::markdown::split_frontmatter(&content);
@@ -377,8 +362,8 @@ pub fn ask_title(path: &std::path::Path, cfg: &minutes_core::config::Config) -> 
     Ok(clean_title(&answer.title))
 }
 
-/// Core's rewrite of the summary, with the instructions from Settings. It runs in the app, or
-/// in the process that has the account (claude_job.rs).
+/// Core's rewrite of the summary, with the instructions from Settings. It runs in a process of
+/// its own (claude_job.rs).
 pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<minutes_core::resummarize::ResummarizeReport, minutes_core::error::ResummarizeError> {
     minutes_core::resummarize::resummarize_meeting(
         path,

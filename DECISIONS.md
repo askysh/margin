@@ -3533,3 +3533,22 @@ closed got its notes at the next start, and no summary and no message.
   something. Pick: **the last day**. The time of a Quit is not there after a crash.
 - Cost: when Margin ends while it writes a summary, that summary does not start again by itself.
   *Summarize* in the meeting still writes it.
+
+### D133. The first folder and the first Hide do not wait
+New fact: the first Hide was refused while a job or a summary ran. That is the moment in which a
+person wants to hide a private call. The refusal protected the wall (D107): a summary from before
+the wall could send its next part, and the worker could ask Claude for the names of the speakers.
+- **Each summary has a process of its own**, also before the first folder and with Ollama. So
+  Margin can stop it. The first folder and the first Hide stop every summary that runs. A meeting
+  that Claude may still read gets its summary again, and a hidden one does not.
+- **The worker goes on**, because a stop loses the transcript. Before the wall it starts Claude
+  only through Margin's own small program. That one looks for the wall before each start, and
+  every 50 ms while Claude runs. When the wall is on, it ends Claude and sends nothing.
+- Options for the worker were to stop it, or to take the names of speakers from Claude away for
+  everyone. Pick: **the small program**. The first loses up to an hour of work, and the second
+  takes a function away.
+- **Margin still refuses** in two rare cases, because it cannot hold back what runs: a worker of
+  an older version that still runs after an update, and a config that the user edited, with
+  another agent program, a `post_record` command or core's knowledge base.
+- Cost: what Claude read before the click stays read. A summary with Ollama that runs at the
+  moment of the first folder starts again from its beginning.

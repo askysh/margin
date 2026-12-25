@@ -76,6 +76,8 @@ pub fn install_panic_hook() {
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
     let cfg = worker_config(corecfg::load());
+    // The first folder and the first Hide do not wait for this worker (D133).
+    let _safe = crate::claude_job::safe_worker(&cfg);
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
@@ -144,13 +146,23 @@ fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir:
 ///
 /// Every caller of core's queue uses this, also the developer CLI.
 pub fn worker_config(cfg: minutes_core::config::Config) -> minutes_core::config::Config {
-    worker_config_with(cfg, crate::folders::load().started)
+    let folders = crate::folders::load().started;
+    let mut cfg = worker_config_with(cfg, folders);
+    // Claude, only while there is no folder: the script stops at the first one (claude_job.rs).
+    if let Some(script) = crate::claude_job::script_in_worker().filter(|_| cfg.summarization.agent_command != no_claude()) {
+        cfg.summarization.agent_command = script.display().to_string();
+    }
+    cfg
+}
+
+/// A full path that does not exist: core looks for nothing else, and the start fails.
+pub fn no_claude() -> String {
+    paths::state_dir().join("no-claude-here").join("none").display().to_string()
 }
 
 fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
     if folders || cfg.summarization.engine != "agent" {
-        // A full path that does not exist: core looks for nothing else, and the start fails.
-        cfg.summarization.agent_command = paths::state_dir().join("no-claude-here").join("none").display().to_string();
+        cfg.summarization.agent_command = no_claude();
     }
     cfg.summarization.engine = "none".into();
     if folders {
@@ -195,6 +207,7 @@ pub fn spawn_worker() {
     let mut cmd = std::process::Command::new(exe);
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
+    crate::claude_job::order_for_worker(&mut cmd);
     if let Ok(log) = log {
         if let Ok(clone) = log.try_clone() {
             cmd.stdout(clone);

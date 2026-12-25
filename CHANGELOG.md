@@ -245,6 +245,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   notes, their title, their folder and their summary (D132).
 - A meeting that became ready while Margin was closed gets its summary and its message at the
   next start (D132).
+- You can hide a meeting at once, also while Margin writes its summary or works on another
+  meeting. No Claude account gets any part of it after the click. Before, the first *Hide* and the
+  first folder were refused until all work was done (D133).
 
 ## [0.0.12] - 2026-11-30
 

@@ -172,3 +172,59 @@ fn a_meeting_that_ends_while_margin_is_closed_gets_its_summary() {
     std::thread::sleep(std::time::Duration::from_secs(3));
     assert_eq!(s.calls().len(), calls);
 }
+
+/// A private call: the summary runs, and the person hides the meeting. It is the first hidden
+/// meeting, so it also starts the wall.
+#[test]
+fn the_first_hide_stops_the_summary_at_once() {
+    let s = Sandbox::new("whole-hide", "claude_attack.rs");
+    let path = s.put("private.md", &meeting("Private", LOOSE_WORD, "", true));
+    s.mark("hold", Some(""));
+    std::thread::scope(|t| {
+        let summary = t.spawn(|| s.margin.try_call("summarize_meeting", json!({ "path": path })));
+        wait_for("the first part", || (!s.calls().is_empty()).then_some(()));
+        let start = std::time::Instant::now();
+        let hidden = s.margin.move_to(&path, "hidden").unwrap();
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        let at = now();
+        s.mark("hold", None);
+        let error = summary.join().unwrap().unwrap_err();
+        assert!(error.contains("hidden") || error.contains("in no folder"), "{error}");
+        assert!(s.calls().iter().all(|c| c.got() <= at), "Claude got a part after the click");
+        let text = std::fs::read_to_string(&hidden).unwrap();
+        assert!(hidden.contains("Hidden") && !text.contains("## Summary"));
+    });
+}
+
+/// What core's worker starts as `claude` while there is no folder. It sends the start of the
+/// transcript, to find the names of the speakers.
+fn relay(s: &Sandbox, prompt: &str) -> std::process::Child {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let claude = s.margin.call("summary_backends", json!({}))["claude_path"].as_str().unwrap().to_string();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_margin"));
+    environment(&mut command, &s.base);
+    command.env("MARGIN_RELAY_ORDER", json!({ "claude": claude, "account": null, "go": null }).to_string()).env("MARGIN_RELAY_EXE", "x");
+    let mut child = command.current_dir(s.base.join("home/.claude")).args(["--claude-relay", "-p", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(prompt.as_bytes()).unwrap();
+    child
+}
+
+#[test]
+fn the_worker_asks_claude_for_names_only_until_the_first_folder() {
+    let s = Sandbox::new("whole-names", "claude_attack.rs");
+    let out = relay(&s, "one zebraone").wait_with_output().unwrap();
+    assert!(out.status.success() && !out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(s.calls()[0].seen().contains("zebraone") && s.calls()[0].get("args").contains("-p"));
+    // One that runs when the wall starts ends then.
+    s.mark("hold", Some(""));
+    let running = relay(&s, "two zebratwo");
+    wait_for("the second run", || (s.calls().len() == 2).then_some(()));
+    s.margin.folder("Work");
+    let out = running.wait_with_output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    s.mark("hold", None);
+    let out = relay(&s, "three zebrathree").wait_with_output().unwrap();
+    assert!(!out.status.success(), "it ran after the first folder");
+    assert_eq!(s.calls().len(), 2);
+}
