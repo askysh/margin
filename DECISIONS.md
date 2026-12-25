@@ -3375,6 +3375,9 @@ are under *Both systems*.
   - Margin asks on the second look, so a test sound does not ask. One question for each
     call. None while Margin records, and none after Stop for that call. How long a call lasts
     with no stream is under *Both systems*.
+  - A muted microphone counts. The session stays active, and only its level is zero. Measured on
+    2026-12-25 with a microphone that gave level 0 and with one that Windows muted. A call program
+    whose microphone goes away has no session until it opens another one, so the question waits.
 - CPU, measured on 2026-12-25 with a debug build: one look takes less than 1 ms of one core,
   and about 12 ms when a new program has the microphone, because Margin then reads the list
   of processes. It keeps the names, so it reads the list one time. The audio service of
