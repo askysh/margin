@@ -1008,12 +1008,12 @@ function writeWav(file, samples) {
 }
 /** A call of `secs` seconds. The other side speaks. Your side is a quiet room, which is never
  * exact zeros, but for the seconds in `dead`, where the microphone gives exact zeros. */
-function writeCallWithSilentPart(file, speech, secs, [from, to]) {
+function writeCallWithSilentPart(file, speech, secs, dead) {
   const src = fs.readFileSync(speech);
   const data = src.indexOf("data") + 8;
   const spoken = Math.floor((src.length - data) / 2);
   const system = Array.from({ length: secs * 16000 }, (_, i) => (i < spoken ? src.readInt16LE(data + i * 2) : 0));
-  const voice = system.map((_, i) => (i >= from * 16000 && i < to * 16000 ? 0 : i % 2 ? 1 : -1));
+  const voice = system.map((_, i) => (dead.some(([from, to]) => i >= from * 16000 && i < to * 16000) ? 0 : i % 2 ? 1 : -1));
   writeWav(file, system.map((s, i) => Math.max(-32768, Math.min(32767, s + voice[i]))));
   writeWav(file.replace(/\.wav$/, ".voice.wav"), voice);
   writeWav(file.replace(/\.wav$/, ".system.wav"), system);
@@ -1021,7 +1021,22 @@ function writeCallWithSilentPart(file, speech, secs, [from, to]) {
 if (simulate) {
   await check("a silent part of your side is said while recording and on the meeting (D117)", async () => {
     const source = path.join(base, "silent-part.wav");
-    writeCallWithSilentPart(source, audio, 60, [8, 24]);
+    // The microphone goes away from 8 s to 24 s, and core says so in its log. From 28 s to
+    // 37 s it works and gives zeros, as with a noise gate: that is no loss (D138).
+    writeCallWithSilentPart(source, audio, 60, [[8, 24], [28, 37]]);
+    const voice = path.join(marginHome, "state", "current.voice.wav");
+    const recorded = async (secs) => {
+      const deadline = Date.now() + 60000;
+      while (!fs.existsSync(voice) || fs.statSync(voice).size < 44 + secs * 32000) {
+        assert(Date.now() < deadline, `the recording did not get to ${secs} s`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const coreSays = (entry) => {
+      const log = path.join(marginHome, "state", "logs", "minutes.log");
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      fs.appendFileSync(log, JSON.stringify({ ts: new Date().toISOString(), level: "warn", message: "e2e", ...entry }) + "\n");
+    };
     const marker = path.join(marginHome, "e2e-capture-source");
     fs.writeFileSync(marker, source);
     try {
@@ -1030,11 +1045,19 @@ if (simulate) {
       await page.locator(".page-live").waitFor({ timeout: 10000 });
       await page.getByLabel("Meeting title").fill("QA silent part");
       const warning = page.locator(".page-live .callout-error");
+      await recorded(8.5);
+      const from = new Date(Date.now() - 500).toISOString();
+      coreSays({ step: "microphone_lost" });
       await warning.filter({ hasText: /Your side is not recorded since 0:0[78]\./ }).waitFor({ timeout: 45000 });
       await page.locator(".side-level.is-lost", { hasText: "You" }).waitFor();
       await page.screenshot({ path: path.join(out, "warning-live.png"), animations: "disabled" });
+      await recorded(24);
+      coreSays({ step: "microphone_opened" });
+      coreSays({ step: "recording_part_lost", side: "microphone", from, to: new Date().toISOString(), seconds: 16, stand_in: null });
       await page.locator(".capture-note", { hasText: /Your side is recorded again from 0:2[34]\./ }).waitFor({ timeout: 45000 });
       await warning.waitFor({ state: "detached" });
+      await recorded(36.5);
+      assert((await warning.count()) === 0, "a microphone that is only silent got a warning");
       const notes = (await bridgeEvents()).filter((e) => e.seq > since && e.event === "notify" && /not recorded/.test(e.payload.title));
       assert(notes.length === 1, `${notes.length} notifications: ${notes.map((e) => e.payload.body).join(" | ")}`);
       await page.getByRole("button", { name: "Stop" }).click();

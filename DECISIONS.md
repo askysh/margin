@@ -3145,6 +3145,7 @@ decision says what differs from the pull request.
 - Why it was quiet: D68 reads the microphone once, at 30 s. The stall rule of D99 sees no
   stall, because core now fills a dead side with silence, so the files grow. The line of
   D104 for a silent call side waits two minutes.
+- **Changed by D138:** for your side too, the proof is core's log, and not the zeros.
 - The proof for your side is exact zeros. A working microphone in a quiet room is never
   exact zeros. Options: a low level (it cannot tell a quiet person from a dead device), or
   exact zeros. Pick: **exact zeros**, for 5 s, in the voice stem (in person, in the
@@ -3672,3 +3673,34 @@ the words wrong, and Best 27 to 47 %.
   see it, the release workflow does not start, and the Homebrew workflow skips it.
 - The live transcript uses Balanced with this model too. Its Hindi stays rough until the recording
   ends.
+
+### D138. Silence is no proof that a microphone stopped
+New fact: on the first day of 0.0.13, a real call of two hours said "Your side is missing in 216
+places, 1:21:49 in all". A device does not fail 216 times, with speech in between. A microphone with
+a noise gate or voice isolation gives exact zeros while its user does not speak. D117 had this as a
+cost that nobody had measured.
+- Options: a longer time of zeros, a check whether the file has many short runs of zeros, or the
+  proof that the call side has already, core's log. Pick: **core's log**, on macOS and on Windows. Core
+  writes `microphone_lost`, `microphone_opened` and `recording_part_lost` with the side `microphone`.
+  A user who listens for ten minutes has the same zeros as a dead device, so no time is long enough.
+- The zeros still give the exact ends. The live warning needs 5 s of zeros after the line of core. Core
+  writes the line a moment late, so zeros up to 2 s before it belong to the loss. On macOS the file is
+  up to 1.8 s behind the line, so only sound more than 3 s after it says that the device works.
+- Cost: a microphone that sends zeros and no error in the middle of a call gets no warning. The check
+  of its level 30 s after Start (D68) stays. A meeting from before this version has no line about your
+  side, as nothing kept core's lines for it.
+- Parts that 0.0.13 kept for your side, or for a recording in person, are not shown. `RULE` in
+  `missingaudio.rs` says by which rule the parts were found.
+- **Opening a meeting reads no audio.** `read_meeting` read both stems when nothing was kept. That
+  takes 1 to 2 s for two hours of audio on a disk. On that Mac, which keeps files in iCloud, the reads
+  waited for 15 s or more, and the page stayed empty. With no loss in the log there is nothing to look for. With
+  one, the parts are found when the meeting gets ready, and a file that is only in the cloud is not read.
+- One exception: a meeting where 0.0.13 kept a loss of the call side has its audio read once, when
+  the audio is on this computer.
+- **The other texts.** The notice of a call with one silent side said "Your microphone was not
+  recorded". Core only knows that it had no sound, and a person who listens is silent too. It says now
+  "No sound came from your microphone." The check 30 s after Start says "If you have spoken, check".
+- **The start page** said "Your first meeting starts here." until the list was read. With files in the
+  cloud that takes long, and it looks as if the meetings are gone. It says "Reading your meetings…".
+- **The player.** WebKit gives up on a file that sends nothing for 10 s. `meeting_audio` now reads the
+  start of the recording before the player gets its address, so the download can take its time.

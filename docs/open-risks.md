@@ -8,8 +8,9 @@ decision.
 A new decision that has an open risk adds a row here. When a measurement settles a row,
 change its state and name the date and the source. Do not delete the row.
 
-Decisions D67 to D94 are reserved for an open pull request. They are not in
-DECISIONS.md, so they are not in this table.
+Decisions D67 to D94 belong to pull request #25. DECISIONS.md has the ten that Margin took
+from it: D67, D68, D73, D74, D76, D77, D78, D79, D93 and D94. Their open risks stand there,
+not in this table.
 
 The state column uses only what the decisions, the issue texts and the field logs say.
 "Open" means that no later fact in the repository settles the line.
@@ -165,7 +166,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D117 | A meeting with no job record, such as one from before a Reset, gets no line about a missing side. | Known cost. No record says that Margin made the recording. |
 | D107 | Core can need more than 2 minutes to move the audio beside the meeting, for example to a slow network drive. The meeting then goes to its folder without its audio. | Known. The audio stays where core puts it. |
 | D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |
-| D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Open. Not measured. |
+| D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Settled by D138 (2026-12-25): a real call showed 216 false parts. |
+| D138 | A microphone that sends exact zeros and no error in the middle of a call gets no warning. | Known cost. The check of its level 30 s after Start stays. |
+| D138 | A recording that is only in the cloud was tried with a slow answer, not with a real download from iCloud or OneDrive. | Open. |
 | D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |

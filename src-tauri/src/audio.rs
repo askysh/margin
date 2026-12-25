@@ -50,13 +50,23 @@ fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
+/// Read the start of the recording before the player asks for it. A file that is only in the
+/// cloud downloads now, however long that takes. WebKit gives up after 10 s (D138).
+fn fetch(path: &Path) -> std::io::Result<()> {
+    std::fs::File::open(path)?.take(64 * 1024).read_to_end(&mut Vec::new()).map(|_| ())
+}
+
 /// The app's command: the recording's path, now readable through the asset protocol.
 #[tauri::command]
 pub async fn meeting_audio(app: tauri::AppHandle, path: String) -> Result<String, String> {
     use tauri::Manager;
-    let wav = tauri::async_runtime::spawn_blocking(move || library::audio_path(Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())??;
+    let wav = tauri::async_runtime::spawn_blocking(move || {
+        let wav = library::audio_path(Path::new(&path))?;
+        fetch(&wav).map_err(|e| e.to_string())?;
+        Ok::<_, String>(wav)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     app.asset_protocol_scope().allow_file(&wav).map_err(|e| e.to_string())?;
     Ok(wav.display().to_string())
 }

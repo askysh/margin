@@ -5,6 +5,23 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
+## [0.0.14] - 2026-12-25
+
+### Fixed
+
+- Margin no longer says "Your side is missing" when you were only silent. Some microphones,
+  and voice isolation, send no sound at all while you do not speak, and 0.0.13 took that for a
+  lost recording: during a call and on older meetings. Now it says so only when the microphone
+  really stopped. Wrong lines on older meetings go away by themselves (D138).
+- A meeting opens at once. 0.0.13 read all the audio of an older call first, and the page
+  stayed empty. With audio that is only in iCloud or OneDrive, that took very long (D138).
+- A recording that is only in iCloud or OneDrive plays when it is downloaded. Before, Margin
+  gave up after 10 seconds. The page now says what it waits for, and has *Try again*.
+- A call in which one side was silent says "No sound came from your microphone", not that your
+  microphone was not recorded (D138).
+- The start page no longer says "Your first meeting starts here." while your meetings are being
+  read. It says "Reading your meetings…" (D138).
+
 ## [0.0.13] - 2026-12-25
 
 **Before you go back to 0.0.12:** an older version does not know folders, *Hidden* or restricted

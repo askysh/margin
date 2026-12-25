@@ -40,6 +40,8 @@ export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
+  /** The list was read once. Until then an empty list says nothing. */
+  const [listRead, setListRead] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selection, setSelection] = useState<Selection>({ type: "home" });
   const [recorder, setRecorder] = useState<RecorderView | null>(null);
@@ -115,7 +117,8 @@ export default function App() {
           lastList.current = json;
           setMeetings(list);
         })
-        .catch(() => {}),
+        .catch(() => {})
+        .finally(() => setListRead(true)),
     [],
   );
 
@@ -527,6 +530,7 @@ export default function App() {
           {(selection.type === "home" || (selection.type === "live" && !recorder?.recording)) && (
             <Home
               meetings={meetings}
+              read={listRead}
               jobs={jobs}
               onOpen={select}
               settings={boot.settings}
