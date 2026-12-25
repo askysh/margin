@@ -90,6 +90,8 @@ const LOST_AFTER_MS: u64 = 5_000;
 /// The same before the microphone gave its first sound: a Bluetooth microphone that
 /// connects sends zeros for some seconds.
 const LOST_AFTER_START_MS: u64 = 10_000;
+/// Two parts that core reports this close to each other are one loss.
+const TWO_PARTS_ARE_ONE_MS: u64 = 2_000;
 /// The zeros must also be seen for this long on the clock. A file that jumps ahead, as
 /// after sleep, is then not a loss at once.
 const ZEROS_SEEN_FOR: Duration = Duration::from_secs(4);
@@ -133,8 +135,7 @@ pub fn call_capture(line: &str) -> Option<CallCapture> {
     CALL_LOST_STEPS.contains(&step).then_some(CallCapture::Lost)
 }
 
-/// A part of the call side that core says it lost, in clock time. Core's line also has
-/// `seconds`. Margin does not use it: it counts the time in which the computer slept.
+/// A part of the call side that core says it lost, in clock time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LostTime {
     pub from: DateTime<FixedOffset>,
@@ -763,10 +764,16 @@ impl Watch {
             }
         }
         // Core's own times are better than the ones that Margin saw.
-        if let Some(gap) = reported {
+        if let Some(gap) = &mut reported {
+            // Core writes a loss that goes on over the sleep of the computer as two parts.
+            // The recording does not have the sleep, so they are one there.
+            let before = self.call_parts.iter().find(|p| p.from < gap.from && p.to.abs_diff(gap.from) <= TWO_PARTS_ARE_ONE_MS);
+            if let Some(before) = before {
+                (gap.from, gap.maybe) = (before.from, gap.maybe || before.maybe);
+            }
             self.call_parts.retain(|p| p.from > gap.to || p.to < gap.from);
             self.call_parts.push(Lost { from: gap.from, to: gap.to, maybe: gap.maybe });
-            theirs_back = theirs_back.map(|_| gap);
+            theirs_back = theirs_back.map(|_| *gap);
         }
         // A part that core reports, and that was never warned about, still gets its line.
         let missed = reported.filter(|_| theirs_back.is_none() && self.theirs.lost.is_none());
@@ -1715,6 +1722,23 @@ mod tests {
         assert_eq!(watch.note(clock.at(90)).as_deref(), Some("The other side is recorded again from 1:29. It is missing from 0:59 to 1:29."));
         assert_eq!(watch.lost_call_parts(), vec![lost(59_000, 89_500)]);
         assert_eq!(watch.alert(), None);
+    }
+
+    #[test]
+    fn a_loss_over_the_sleep_of_the_computer_is_one_loss() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        sides(&mut watch, &mut clock, 1..30, true, Some(true));
+        side_tick(&mut watch, &mut clock, 30, true, Some(false), Some(CallCapture::Lost));
+        sides(&mut watch, &mut clock, 31..50, true, Some(false));
+        // The computer slept here. Core ends the part, and begins a new one after the sleep.
+        part_tick(&mut watch, &mut clock, 50, None, lost(29_500, 49_800));
+        assert!(watch.alert().is_some_and(|text| text.starts_with("The other side is not recorded since 0:30.")), "{:?}", watch.alert());
+        assert_eq!(watch.note(clock.at(50)), None);
+        sides(&mut watch, &mut clock, 51..70, true, Some(false));
+        part_tick(&mut watch, &mut clock, 70, Some(CallCapture::Back), lost(50_000, 69_500));
+        assert_eq!(watch.note(clock.at(70)).as_deref(), Some("The other side is recorded again from 1:09. It is missing from 0:29 to 1:09."));
+        assert_eq!(watch.lost_call_parts(), vec![lost(29_500, 69_500)]);
     }
 
     #[test]
