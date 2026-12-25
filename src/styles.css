@@ -404,7 +404,9 @@ button { cursor: default; }
 .segmented button { border: none; background: none; padding: 6px 14px; border-radius: 7px; font-weight: 500; font-size: 13px; color: var(--ink-2); transition: background 120ms, color 120ms; }
 .segmented button:hover:not(.on) { background: var(--paper-2); color: var(--ink); }
 .segmented button.on { background: var(--ink); color: var(--paper); }
-.segmented .mono { margin-left: 5px; font-size: 12px; opacity: 0.62; }
+.segmented .mono { margin-left: 5px; font-size: 12px; opacity: 0.62; white-space: nowrap; }
+/* Four choices do not fit in one line of a narrow window. */
+@media (max-width: 599px) { .segmented { display: grid; grid-template-columns: 1fr 1fr; } }
 
 .perms { width: 100%; }
 .perm-icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--rule-wash); color: var(--rule); transition: background 200ms, color 200ms; }
@@ -428,7 +430,7 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 .field-inline { width: auto; padding: 4px 8px; font-size: 12.5px; }
 
 .options { display: grid; gap: 8px; }
-.options-row { grid-template-columns: repeat(3, 1fr); }
+.options-row { grid-template-columns: repeat(2, 1fr); }
 .option { text-align: left; display: grid; gap: 3px; align-content: start; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--hair-strong); background: var(--sheet); position: relative; }
 .option:not(:disabled):hover { border-color: color-mix(in srgb, var(--rule) 60%, var(--hair-strong)); }
 .option:disabled { opacity: 0.55; }

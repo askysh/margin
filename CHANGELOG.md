@@ -5,7 +5,7 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
-## [0.0.13] - Unreleased
+## [0.0.13] - 2026-12-25
 
 **Before you go back to 0.0.12:** an older version does not know folders, *Hidden* or restricted
 meetings. The limits for Claude do not exist there. Ask and summaries can send every meeting,
@@ -15,6 +15,9 @@ they are.
 
 ### Added
 
+- A speech model for meetings that mix Hindi and English, in setup and in Settings →
+  Transcription. It is TheWhisper by TheStage AI. Many English words come out in Hindi letters
+  (D137).
 - Margin Notes for Windows records a call: your microphone and the other people, with no
   extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
   and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting
@@ -42,10 +45,10 @@ they are.
 - *Hide* takes a meeting out of the list, the search and the menu bar.
 - A folder can take meetings by who is invited, such as `@example.com`. With new rules, Margin
   offers to sort the meetings that you already have.
-- Calendars, on macOS and Windows. Settings → Calendar takes a Google account, private calendar
-  links from Google, Outlook and others, and on a Mac the calendars of the Mac. You can add
-  several of each. When a meeting starts, Margin names it and offers *Record call*, with the title
-  filled in. It never records by itself (D118).
+- Calendars, on macOS and Windows. Settings → Calendar takes private calendar links from
+  Google, Outlook and others, and on a Mac the calendars of the Mac. You can add several of
+  each. When a meeting starts, Margin names it and offers *Record call*, with the title filled
+  in. It never records by itself (D118).
 - A meeting goes into a folder by itself only when you start it from Margin's message. When you
   start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
   the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
@@ -54,9 +57,8 @@ they are.
   *Not sorted* (D118).
 - The same meeting in two calendars shows once. Two meetings at the same time are both offered
   (D118).
-- A calendar link and the key of an account are only in the Keychain or the Credential Manager.
-  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
-  Google's page that ends the access everywhere (D118).
+- A calendar link is only in the Keychain or the Credential Manager.
+  *Remove* and *Reset Margin…* delete it on this computer (D118).
 - Setup has a calendar step that you can skip.
 - *Add a recording*: drop audio files on the window, or choose them from Home, from the menu
   of the Record button or from the menu bar. Margin takes m4a, mp3, wav, aac, Ogg and Opus
@@ -124,6 +126,8 @@ they are.
 
 ### Changed
 
+- Setup and Settings now say which speech model to take for English, and which one for Hindi and
+  English together (D137).
 - Each person in a call has one name. Your side was often split between "You" and
   "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
   labels when it is safe, also in older meetings, and the files stay as they are. A rename
@@ -206,6 +210,13 @@ they are.
   the recording chip.
 - Settings: when you change two switches in quick succession, such as *Sounds* and *Keyboard
   shortcut in every app*, both changes stay. Before, one switch could go back.
+- A sentence no longer stands twice in the transcript, a few seconds apart (D104).
+- Margin looks again at speech that the model jumped over. Before, up to half a minute of a call
+  could be missing from the transcript, with no sign of it (D104).
+- Without headphones, the words of the other person no longer stand under your name as often.
+  Margin compares the sound, so a sentence that you repeat stays yours (D104).
+- The live transcript no longer fills with one word that repeats (D104).
+- A meeting no longer gets a name such as "Phone Ringing" from a sound at its start (D104).
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
   lines were in English, and showed no sign of it (D104).
 - On the Mac, *Stop after silence* ended a call that was still going, when both sides were

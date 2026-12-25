@@ -197,7 +197,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
         <SelectRow
           id="set-language"
           label="Language spoken in meetings"
-          help="Choose one only if auto-detect gets your meetings wrong. For meetings that mix two languages, such as Hindi and English, keep Auto-detect and use the Best model."
+          help="Choose one only if auto-detect gets your meetings wrong. For meetings that mix Hindi and English, keep Auto-detect and use the Hindi and English model."
           value={s.transcription_language ?? "auto"}
           choices={[{ value: "auto", label: "Auto-detect" }, ...(options?.languages ?? []).map((l) => ({ value: l.code, label: l.name }))]}
           onChange={(code) => save({ transcription_language: code })}
@@ -226,7 +226,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording.`}
+      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your ${DEVICE} and the model. Uses more battery while recording.`}
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />

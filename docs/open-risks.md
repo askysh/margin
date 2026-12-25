@@ -169,6 +169,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
+| D104 | Without headphones, a short word that you say at the same moment as the other person, and as loud as the echo, can leave your side of the transcript. | Known limit. Measure it on more calls. |
+| D104 | The limits for a jump over speech and for an echo come from two real calls and from test audio. | Open. Compare them on more calls. |
+| D137 | *Hindi and English* was tried on one real call, by reading. | Open. |
 | D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
 | D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
 | D119 | Not measured: the call suggestion with a real call in Teams, Zoom, FaceTime, another call program or a browser, on either system. Windows was tried with a test program that opens the microphone. macOS was tried with a fake list and one read with no program in a call. | Open. |
