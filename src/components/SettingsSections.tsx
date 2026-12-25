@@ -226,7 +226,7 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording.`}
+      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your ${DEVICE} and the model. Uses more battery while recording.`}
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />
