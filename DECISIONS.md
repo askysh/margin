@@ -3712,9 +3712,10 @@ cost that nobody had measured.
 - Options: (a) keep the folder of the app and exchange only its contents, (b) a helper that waits for
   the end of the old process and then opens the app. Pick: **(b)**. With (a) the old process still
   runs, so the second icon stays.
-- The helper is `/bin/sh` with a fixed text, in its own process group. It opens the app after 60 s in
-  any case. The argument of the login item does not go to the new process, so its window opens.
-- Windows does not change. There the setup starts the new version after Margin ended.
+- The helper is `/bin/sh` with a fixed text, in its own process group. It opens the app after about a
+  minute in any case. The argument of the login item does not go to the new process, so its window opens. A
+  recording that starts while the question or the install runs is saved first.
+- Windows starts as before. There the setup starts the new version after Margin ended.
 - Cost: the update that brings this change is still installed by the old version. After that one, the
   second icon can come once more. *Quit* installs the update too, and has no such fault.
 - Not seen on a real Dock: the cause comes from the code of Tauri and of the Dock.
