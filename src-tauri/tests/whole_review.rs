@@ -50,8 +50,8 @@ fn jobs_that_get_their_notes(s: &Sandbox, count: usize) -> usize {
     for (id, path) in &files {
         record(s, id, "complete", path, &audio);
     }
-    // The watcher looks every second or two. Stop when nothing changed for eight seconds.
-    let done = || files.iter().filter(|(_, path)| std::fs::read_to_string(path).unwrap().contains("typed words")).count();
+    // The watcher looks every second or two. Stop when nothing changed for eight seconds. A read fails on Windows while Margin writes.
+    let done = || files.iter().filter(|(_, path)| std::fs::read_to_string(path).is_ok_and(|text| text.contains("typed words"))).count();
     let (mut best, mut quiet) = (done(), 0);
     while best < count && quiet < 80 {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -199,7 +199,7 @@ fn the_first_hide_stops_the_summary_at_once() {
         let error = summary.join().unwrap().unwrap_err();
         assert!(error.contains("hidden") || error.contains("in no folder"), "{error}");
         assert!(s.calls().iter().all(|c| c.got() <= at), "Claude got a part after the click");
-        let text = std::fs::read_to_string(&hidden).unwrap();
+        let text = wait_for("a read", || std::fs::read_to_string(&hidden).ok());
         assert!(hidden.contains("Hidden") && !text.contains("## Summary"));
     });
 }
