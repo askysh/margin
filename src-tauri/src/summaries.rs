@@ -264,8 +264,15 @@ pub fn summarize_in_background(path: String, untitled: bool) {
             // The meeting can move while the summary is written.
             let path = crate::moves::follow(std::path::Path::new(&path)).display().to_string();
             if let Err(error) = &result {
-                tracing::warn!(%error, path, "summary after processing failed");
-                if no_claude(&path) {
+                let gone = !std::path::Path::new(&path).exists();
+                if gone {
+                    // The user deleted it, and the Trash cleaned the log before this line. So
+                    // the line has no name, and there is nothing to tell.
+                    tracing::info!("no summary: the meeting is gone");
+                } else {
+                    tracing::warn!(%error, path, "summary after processing failed");
+                }
+                if gone || no_claude(&path) {
                     result = Ok(());
                 }
             }
