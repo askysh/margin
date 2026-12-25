@@ -47,6 +47,10 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
         <p>Your settings are cleared and setup runs again.{isWindows ? "" : " macOS keeps the permissions you already gave."}</p>
         <ul className="reset-list">
           <li className="reset-always">Settings, the processing queue and logs are cleared.</li>
+          {(preview?.folder_count ?? 0) > 0 && (
+            <li className="reset-always">{deleteMeetings ? "Your folders go, with their Claude accounts and rules." : "Your folders stay, but they lose their Claude accounts and rules. You choose them again."}</li>
+          )}
+          {!deleteMeetings && <li className="reset-always">Recordings with no meeting yet move to <span className="path">failed-captures</span> in your meetings folder, each with its title and notes.</li>}
           <li>
             <label className="check">
               <input type="checkbox" checked={!deleteMeetings} onChange={(e) => setDeleteMeetings(!e.target.checked)} />

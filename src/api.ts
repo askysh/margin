@@ -414,6 +414,7 @@ export interface ResetPreview {
   meeting_count: number;
   models_bytes: number;
   voice_count: number;
+  folder_count: number;
   upstream_app_installed: boolean;
 }
 
@@ -647,11 +648,11 @@ export const api = {
   setDraftNotes: (text: string) => invoke<void>("set_draft_notes", { text }),
   setRecordingTitle: (title: string) => invoke<void>("set_recording_title", { title }),
   discardOrphanedDraft: () => invoke<void>("discard_orphaned_draft"),
-  listJobs: () => invoke<Job[]>("list_jobs"),
   homeNotes: () => invoke<HomeNotes>("home_notes"),
   /** `path` is an audio file, or null for the message about the folder. */
   dismissHomeNote: (path: string | null) => invoke<void>("dismiss_home_note", { path }),
   keptAudioToMeeting: (path: string) => invoke<FirstCopy>("kept_audio_to_meeting", { path }),
+  listJobs: () => invoke<Job[]>("list_jobs"),
   /** The live transcript lines kept with a job, shown as a draft until the meeting opens. */
   liveDraft: (jobId: string) => invoke<LiveLine[]>("live_draft", { jobId }),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
