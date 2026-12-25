@@ -7,6 +7,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+**Before you go back to 0.0.12:** an older version does not know folders, *Hidden* or restricted
+meetings. The limits for Claude do not exist there. Ask and summaries can send every meeting,
+also a hidden one, to the one Claude account that the older version uses. Do not use Ask or
+summaries there, and turn automatic summaries off before you record. Your meeting files stay as
+they are.
+
 ### Added
 
 - Margin Notes for Windows records a call: your microphone and the other people, with no
@@ -186,7 +192,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - On Windows, notifications, short messages and errors say *Margin Notes*, the name of the app
   there. Before, most of them said *Margin* (D61).
 - The Windows uninstaller deletes your calendar links from the Credential Manager. An update keeps
-  them. The Microsoft Store version cannot do this, so do a Reset first there (D134).
+  them. The Microsoft Store version cannot do this, so do a Reset first there (D135).
 - Settings: when you change two switches in quick succession, such as *Sounds* and *Keyboard
   shortcut in every app*, both changes stay. Before, one switch could go back.
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
@@ -254,6 +260,17 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - You can hide a meeting at once, also while Margin writes its summary or works on another
   meeting. No Claude account gets any part of it after the click. Before, the first *Hide* and the
   first folder were refused until all work was done (D133).
+- When the disk is full at *Stop*, the message names the place where the audio really is. The
+  start page shows each recording that has no meeting, with *Make a meeting* (D134).
+- When your meetings folder is not there, such as on a disk that is not connected, the start
+  page says so, with *Choose the folder…*. Margin made a new, empty folder before. It now does
+  that only for a recording, and says where the recording went (D134).
+- After a change of the meetings folder, Margin asks you to choose the Claude account of each
+  folder again. They were off before, with no message (D134).
+- A job that failed because of a missing speech model says what to click in Margin (D134).
+- *Reset Margin…* with *Keep my meetings* keeps the title, the notes and the live transcript of
+  a recording that is no meeting yet, beside its audio in `failed-captures`. The dialog says that
+  your folders lose their Claude accounts and rules (D134).
 
 ## [0.0.12] - 2026-11-30
 

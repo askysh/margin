@@ -601,7 +601,7 @@ removes `%LOCALAPPDATA%\com.akashmishra.margin` and the key
 and models), the meetings folder or `%USERPROFILE%\.minutes`.
 
 Before that, `src-tauri/installer.nsh` runs `margin.exe --forget-calendar-links`, which deletes
-the entries of Margin in the Credential Manager (D134). An update keeps them, and so does a new
+the entries of Margin in the Credential Manager (D135). An update keeps them, and so does a new
 setup exe that removes the old version first. An uninstall of the Store package runs no code of
 Margin, so there the entries stay. Do a Reset first, or remove the entries that end in
 `com.akashmishra.margin.calendar` by hand (Credential Manager, *Windows Credentials*).

@@ -6,9 +6,9 @@
 //! Meetings are moved to the Trash, never unlinked. Only files Margin recognises as meetings
 //! are moved, so a meetings folder that is also an Obsidian vault keeps its other notes.
 
-use crate::{library, paths, recorder::Recorder, speakers};
+use crate::{library, paths, processing, recorder::Recorder, speakers};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ResetOptions {
@@ -23,6 +23,8 @@ pub struct ResetPreview {
     pub meeting_count: usize,
     pub models_bytes: u64,
     pub voice_count: usize,
+    /// The folders, which lose their Claude accounts and rules.
+    pub folder_count: usize,
     pub upstream_app_installed: bool,
 }
 
@@ -41,6 +43,7 @@ pub fn preview() -> ResetPreview {
         meeting_count: library::list().len(),
         models_bytes: dir_size(&paths::models_dir()),
         voice_count: speakers::list_voices().len(),
+        folder_count: crate::folders::load().folders.len(),
         upstream_app_installed: PathBuf::from("/Applications/Minutes.app").exists(),
     }
 }
@@ -60,19 +63,27 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
 
     // Audio of failed jobs, or a capture left by a crash, lives in state/. It is meeting
     // audio, so it follows the "keep my meetings" choice instead of being wiped with state.
-    crate::recorder::recover_leftover_capture(&cfg);
+    let interrupted = match crate::recorder::recover_leftover_capture(&cfg) {
+        Ok(moved) => moved,
+        Err(_) if opts.delete_meetings => None,
+        Err(still) => return Err(format!("Couldn't save the audio of an interrupted recording. It is in {}. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
+    };
     let orphaned_audio = job_audio();
-    if !opts.delete_meetings && !orphaned_audio.is_empty() {
+    if !opts.delete_meetings {
+        // Notes typed while a summary ran go into their meetings.
+        crate::summaries::recover_notes_drafts();
         let dir = root.join("failed-captures");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save unprocessed audio: {e}"))?;
+        let failed = |e: std::io::Error| format!("Couldn't save unprocessed audio and its notes: {e}");
+        let mut saved = Vec::new();
         for src in &orphaned_audio {
-            // A Reset before this one can have left a file with the same name.
-            let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
-            let dest = (1..).map(|n| dir.join(if n == 1 { name.clone() } else { format!("{n} {name}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(&name));
+            std::fs::create_dir_all(&dir).map_err(failed)?;
+            let dest = free_name(&dir, &src.file_name().unwrap_or_default().to_string_lossy());
             if std::fs::rename(src, &dest).is_err() {
-                std::fs::copy(src, &dest).map_err(|e| format!("Couldn't save unprocessed audio: {e}"))?;
+                std::fs::copy(src, &dest).map_err(failed)?;
             }
+            saved.push((src.clone(), dest));
         }
+        save_typed(&dir, &saved, interrupted.as_deref()).map_err(failed)?;
     }
 
     if opts.delete_meetings {
@@ -150,6 +161,33 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
     // The text size of the window is a preference too (D126).
     crate::events::emit("app-prefs", crate::prefs::load().app());
     Ok(report)
+}
+
+/// A Reset before this one can have left a file with the same name.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    (1..).map(|n| dir.join(if n == 1 { name.to_string() } else { format!("{n} {name}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name))
+}
+
+/// The drafts of the jobs that made no meeting, as one Markdown file beside the audio of each:
+/// the title, the typed notes and the live transcript. `saved` is where the audio was and where
+/// it is now, and `interrupted` the audio of a recording that a crash ended.
+fn save_typed(dir: &Path, saved: &[(PathBuf, PathBuf)], interrupted: Option<&Path>) -> std::io::Result<()> {
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for id in processing::jobs_with_drafts() {
+        let Some(text) = processing::draft_as_text(&id) else { continue };
+        let own = |src: &Path| src.file_stem().is_some_and(|stem| stem.to_string_lossy() == id);
+        let stem = saved.iter().find(|(src, _)| own(src)).and_then(|(_, dest)| dest.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        texts.push((stem.unwrap_or(id), text));
+    }
+    if let Some(notes) = crate::recorder::orphaned_draft() {
+        let stem = interrupted.and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned());
+        texts.push((stem.unwrap_or_else(|| "interrupted recording".into()), format!("# Interrupted recording\n\n## Notes\n\n{}\n", notes.trim())));
+    }
+    for (stem, text) in texts {
+        std::fs::create_dir_all(dir)?;
+        crate::fsutil::write_atomic(&free_name(dir, &format!("{stem}.md")), text.as_bytes(), Some(0o600))?;
+    }
+    Ok(())
 }
 
 /// Audio files under state/jobs (recursively): captures whose processing failed.

@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_stem_with_almost_no_sound_is_found_without_a_warning() {
         let fm = frontmatter("recording_health:\n  voice_stem_active_ratio: 0.4\n  system_stem_active_ratio: 0.005\n");
-        assert!(of(&fm).unwrap().starts_with("Margin heard almost nothing"));
+        assert!(of(&fm).unwrap().starts_with(concat!(app_name!(), " heard almost nothing")));
         let quiet = frontmatter("recording_health:\n  voice_stem_active_ratio: 0.01\n  system_stem_active_ratio: 0.005\n");
         assert_eq!(of(&quiet), None);
     }

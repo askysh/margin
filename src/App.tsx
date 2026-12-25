@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { FirstCopy } from "./added";
-import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Tick } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Settings, type Tick } from "./api";
 import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
 import { FoldersProvider } from "./components/Folders";
@@ -282,6 +282,10 @@ export default function App() {
     blurSettingsField();
     setSettings(null);
   }, [select, followJob]);
+  const onSettings = useCallback((settings: Settings) => {
+    setBoot((b) => b && { ...b, settings });
+    refreshMeetings();
+  }, [refreshMeetings]);
   const adder = useAddRecordings({
     enabled: !!boot?.onboarded && !resetting,
     notify,
@@ -372,7 +376,7 @@ export default function App() {
 
   return (
     <OneColumnContext.Provider value={oneColumn}>
-    <FoldersProvider meetings={meetings} refresh={refreshMeetings} notify={notify}>
+    <FoldersProvider root={boot.settings.output_dir} meetings={meetings} refresh={refreshMeetings} notify={notify}>
     <div className={shellClass}>
       {!settings && (
         <button
@@ -471,7 +475,7 @@ export default function App() {
                 boot={boot}
                 section={settings}
                 onBack={closeSettings}
-                onSaved={(s) => { setBoot((b) => b && { ...b, settings: s }); refreshMeetings(); }}
+                onSaved={onSettings}
                 onResetBusy={setResetting}
                 onReset={() => { setResetting(false); lastSection.current = "general"; setSettings(null); setAskOpen(false); setSelection({ type: "home" }); lastList.current = ""; setMeetings([]); reboot(); }}
                 notify={notify}
@@ -489,6 +493,7 @@ export default function App() {
               notes={selection.notes || jobs.find((j) => j.id === selection.jobId)?.draft || ""}
               title={selection.title}
               onOpen={(path) => setSelection({ type: "meeting", path })}
+              onSettings={openSettings}
               onRetry={(id) => api.retryJob(id).catch((e) => notify(errorText(e), "error"))}
               onDismiss={(id) =>
                 api
@@ -519,9 +524,10 @@ export default function App() {
               meetings={meetings}
               jobs={jobs}
               onOpen={select}
-              outputDir={boot.settings.output_dir}
-              orphanedDraft={boot.orphaned_draft}
-              onDismissDraft={() => { api.discardOrphanedDraft(); setBoot({ ...boot, orphaned_draft: null }); }}
+              settings={boot.settings}
+              onSettings={onSettings}
+              onMade={openCopy}
+              notify={notify}
               onStart={start}
               offers={offers}
               onAdd={adder.choose}

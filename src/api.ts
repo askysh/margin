@@ -197,9 +197,22 @@ export interface Boot {
   settings: Settings;
   prefs: AppPrefs;
   recorder: RecorderView;
-  orphaned_draft: string | null;
   upstream_tag: string;
   version: string;
+}
+
+/** What the start page says at its top until the person did something about it (D134). */
+export interface HomeNotes {
+  /** The meetings folder that is not there. */
+  folder_gone: string | null;
+  /** The meetings folder that Margin made again for a recording. */
+  folder_made: string | null;
+  /** Audio with no meeting. `dismiss` is false while it is where the recorder writes. */
+  audio: { path: string; dismiss: boolean }[];
+  /** The folders whose Claude account must be chosen again. */
+  accounts: { id: string; name: string }[];
+  /** The notes of a recording that a crash ended. */
+  draft: string | null;
 }
 
 export interface MeetingSummary {
@@ -401,6 +414,7 @@ export interface ResetPreview {
   meeting_count: number;
   models_bytes: number;
   voice_count: number;
+  folder_count: number;
   upstream_app_installed: boolean;
 }
 
@@ -634,6 +648,10 @@ export const api = {
   setDraftNotes: (text: string) => invoke<void>("set_draft_notes", { text }),
   setRecordingTitle: (title: string) => invoke<void>("set_recording_title", { title }),
   discardOrphanedDraft: () => invoke<void>("discard_orphaned_draft"),
+  homeNotes: () => invoke<HomeNotes>("home_notes"),
+  /** `path` is an audio file, or null for the message about the folder. */
+  dismissHomeNote: (path: string | null) => invoke<void>("dismiss_home_note", { path }),
+  keptAudioToMeeting: (path: string) => invoke<FirstCopy>("kept_audio_to_meeting", { path }),
   listJobs: () => invoke<Job[]>("list_jobs"),
   /** The live transcript lines kept with a job, shown as a draft until the meeting opens. */
   liveDraft: (jobId: string) => invoke<LiveLine[]>("live_draft", { jobId }),

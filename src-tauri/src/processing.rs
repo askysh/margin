@@ -88,6 +88,7 @@ pub fn run_worker_mode() -> i32 {
     // The transcription model, while core may have it in memory (modellock.rs).
     let mut model = None;
     let state = paths::state_dir();
+    let (folder, gone) = (cfg.output_dir.clone(), crate::homenotes::is_gone(&cfg.output_dir));
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
         ran.insert(job.id.clone());
@@ -107,6 +108,9 @@ pub fn run_worker_mode() -> i32 {
         }
     };
     drop(model);
+    if gone && folder.is_dir() {
+        crate::homenotes::made_again(&folder);
+    }
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
     // The one line that says the worker ended on its own. A worker that has no such line
@@ -398,6 +402,40 @@ pub fn save_live_draft(job_id: &str, lines: &[LiveLine]) {
     }
 }
 
+/// The jobs that the person typed something for, or that have live lines, and no meeting yet.
+pub fn jobs_with_drafts() -> Vec<String> {
+    let mut ids: Vec<String> = left_behind(&paths::drafts_dir()).into_iter().filter(|(_, ends)| ends.iter().any(|end| [".md", ".title", ".live.json"].contains(end))).map(|(id, _)| id).collect();
+    ids.sort();
+    ids
+}
+
+/// The drafts of a job as one text, for a Reset that keeps the meetings (reset.rs).
+pub fn draft_as_text(job_id: &str) -> Option<String> {
+    let job = jobs::load_job(job_id);
+    let typed = saved_title_in(&paths::drafts_dir(), job_id);
+    let notes = std::fs::read_to_string(notes_draft_path(job_id)).ok().filter(|n| !n.trim().is_empty());
+    let lines = live_draft(job_id);
+    if typed.is_none() && notes.is_none() && lines.is_empty() {
+        return None;
+    }
+    let title = typed.or_else(|| job.as_ref()?.title.clone()).unwrap_or_else(|| "Untitled recording".into());
+    let mut text = format!("# {title}\n");
+    if let Some(at) = job.as_ref().and_then(|j| j.recording_started_at) {
+        text += &format!("\nRecorded on {}.\n", at.format("%Y-%m-%d at %H:%M"));
+    }
+    if let Some(notes) = notes {
+        text += &format!("\n## Notes\n\n{}\n", notes.trim());
+    }
+    if !lines.is_empty() {
+        text += "\n## Live transcript\n\n";
+        for line in lines {
+            let (secs, who) = (line.offset_ms / 1000, line.speaker.map_or(String::new(), |s| format!("{s} ")));
+            text += &format!("[{who}{}:{:02}] {}\n", secs / 60, secs % 60, line.text.trim());
+        }
+    }
+    Some(text)
+}
+
 fn lost_path(job_id: &str) -> PathBuf {
     paths::drafts_dir().join(format!("{job_id}.lost.json"))
 }
@@ -578,7 +616,7 @@ fn views_of(some: Vec<jobs::ProcessingJob>) -> Vec<JobView> {
             stage: j.stage,
             output_path: j.output_path,
             created_at: j.created_at.to_rfc3339(),
-            error: j.error,
+            error: j.error.map(crate::jobfacts::plain_error),
             dismissed: j.notice_dismissed_at.is_some(),
         })
         .collect()

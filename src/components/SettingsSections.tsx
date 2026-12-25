@@ -22,9 +22,11 @@ const LIVE_CHOICES: Choice<string>[] = [
 ];
 
 export function GeneralSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+  const [again, setAgain] = useState<string[]>([]);
   const changeFolder = async () => {
     const chosen = await open({ directory: true, multiple: false, title: "Choose where to save meetings", defaultPath: s.output_dir });
-    if (typeof chosen === "string") save({ output_dir: chosen });
+    if (typeof chosen !== "string" || (await save({ output_dir: chosen }))) return;
+    setAgain((await api.homeNotes().catch(() => null))?.accounts.map((a) => a.name) ?? []);
   };
   return (
     <>
@@ -41,7 +43,7 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
         />
       </Card>
       <Card title="Meetings" note="Changing the folder affects new meetings. Meetings already saved stay where they are.">
-        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" /></>}>
+        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" />{again.length > 0 && <span className="set-help" role="status">Choose the Claude account again for {again.join(", ")}. An account counts only for the place where you chose it. The start page has a button for each folder.</span>}</>}>
           <button className="btn btn-quiet" onClick={() => api.reveal(s.output_dir)}>{SHOW_IN_FILES}</button>
           <button className="btn btn-quiet" onClick={changeFolder}>Change…</button>
         </Row>

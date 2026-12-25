@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, on, type CalendarOffer, type Job, type Kind, type MeetingSummary } from "../api";
+import { api, on, type CalendarOffer, type Job, type Kind, type MeetingSummary, type Settings } from "../api";
+import type { FirstCopy } from "../added";
 import type { Selection } from "../App";
 import { homeList, type HomeRow } from "../home";
 import { eventTime } from "../times";
-import { copyText, rowTime, shortTime, tildify } from "../util";
+import { rowTime, shortTime, tildify } from "../util";
 import { placeName } from "../folders";
 import { Dot, useFolders } from "./Folders";
+import { HomeNotes, useHomeNotes } from "./HomeNotes";
 import { Logo } from "./Logo";
 import { DownloadProgress } from "./Models";
 import { TRAY } from "../platform";
@@ -13,9 +15,11 @@ import { TRAY } from "../platform";
 interface Props {
   meetings: MeetingSummary[];
   jobs: Job[];
-  outputDir: string;
-  orphanedDraft: string | null;
-  onDismissDraft: () => void;
+  settings: Settings;
+  onSettings: (s: Settings) => void;
+  /** A meeting is being made from kept audio. */
+  onMade: (copy: FirstCopy) => void;
+  notify: (t: string, tone?: "info" | "error") => void;
   onStart: (k: Kind, offer?: CalendarOffer) => void;
   /** The meetings that the banner offers now. */
   offers: CalendarOffer[];
@@ -28,33 +32,27 @@ interface Props {
 const EVENTS = 3;
 
 /** The start page: what you need today (D123). With no meeting yet, it says what Margin does. */
-export function Home({ meetings, jobs, outputDir, orphanedDraft, onDismissDraft, onStart, offers, onAdd, onOpen, busy }: Props) {
+export function Home({ meetings, jobs, settings, onSettings, onMade, notify, onStart, offers, onAdd, onOpen, busy }: Props) {
   // The banner above has Record call for these. One meeting shows once.
   const events = useToday().filter((e) => !offers.some((o) => o.title === e.title && o.start === e.start));
-  const first = meetings.length === 0 && jobs.length === 0;
+  const { folders } = useFolders();
+  const { notes, read } = useHomeNotes(JSON.stringify([settings.output_dir, meetings.length, jobs.map((j) => [j.id, j.state]), folders]));
+  // With the meetings folder gone the list is empty too, and the meetings are not lost.
+  const first = meetings.length === 0 && jobs.length === 0 && !notes?.folder_gone;
   const now = new Date();
   const list = homeList(meetings, jobs, now);
 
   return (
     <div className="page page-home">
       <div className="home-inner">
-        {orphanedDraft && (
-          <div className="callout">
-            <p><strong>Notes from an interrupted recording.</strong> Margin closed before the meeting was saved. Here's what you typed:</p>
-            <pre className="notes notes-static">{orphanedDraft}</pre>
-            <div className="row-actions">
-              <button className="btn btn-quiet" onClick={() => copyText(orphanedDraft)}>Copy</button>
-              <button className="btn btn-quiet" onClick={onDismissDraft}>Discard</button>
-            </div>
-          </div>
-        )}
+        {notes && <HomeNotes notes={notes} read={read} settings={settings} onSettings={onSettings} onMade={onMade} notify={notify} busy={busy} />}
         {first ? (
           <>
             <div className="home-logo"><Logo size={48} /></div>
             <h1 className="home-title">Your first meeting starts here.</h1>
             <p className="home-body">
               Start recording when the meeting begins and type notes in your own words. Margin writes the transcript,
-              tells speakers apart and saves everything to <span className="path">{tildify(outputDir)}</span>.
+              tells speakers apart and saves everything to <span className="path">{tildify(settings.output_dir)}</span>.
             </p>
           </>
         ) : (

@@ -306,7 +306,7 @@ mod tests {
         assert!((0..5).all(|_| new_offers(&all, NOW, &mut offered).is_empty()));
         let offers: Vec<_> = first.into_iter().map(offer).collect();
         let notice = notice_for(&offers).unwrap();
-        assert_eq!((notice.title.as_str(), notice.body.as_str(), notice.calendar.is_none()), ("3 meetings start now", "m390, m391, m392. Open Margin to choose one.", true));
+        assert_eq!((notice.title.as_str(), notice.body.as_str(), notice.calendar.is_none()), ("3 meetings start now", concat!("m390, m391, m392. Open ", app_name!(), " to choose one."), true));
         assert_eq!(notice_for(&offers[..1]).unwrap().calendar.unwrap().title, "m390");
         // The next day, the old ones are gone from the list, by their time.
         new_offers(&[event("next", REMEMBER + 1, None, 2)], NOW + REMEMBER + 1, &mut offered);

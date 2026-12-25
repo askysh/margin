@@ -1352,7 +1352,7 @@ mod tests {
         (watch.alert().as_deref() == Some(MIC_TEXT)).then_some("low mic")
     }
 
-    const MINE: &str = "Your side is not recorded since 0:40. Check your microphone or headset, and that it is not muted. Margin keeps trying.";
+    const MINE: &str = concat!("Your side is not recorded since 0:40. Check your microphone or headset, and that it is not muted. ", app_name!(), " keeps trying.");
 
     #[test]
     fn a_microphone_that_dies_at_forty_seconds_is_said_after_five_seconds() {
@@ -1411,7 +1411,7 @@ mod tests {
         let mut watch = Watch::new(true, clock.at(0));
         sides(&mut watch, &mut clock, 1..41, true, Some(true));
         let notes = sides(&mut watch, &mut clock, 41..100, false, Some(false));
-        let text = "Your side is not recorded since 0:40, and no sound comes from the call. Check your microphone or headset, and the sound of the call. Margin keeps trying.";
+        let text = concat!("Your side is not recorded since 0:40, and no sound comes from the call. Check your microphone or headset, and the sound of the call. ", app_name!(), " keeps trying.");
         assert_eq!(notes, vec![(45, "Your side is not recorded", text.to_string())]);
         assert_eq!(watch.alert().as_deref(), Some(text));
         // The other side speaks again: only your side is left in the message.
@@ -1438,7 +1438,7 @@ mod tests {
         let (at, title, body) = &notes[0];
         assert!((45..=47).contains(at), "{at}");
         assert_eq!(*title, "Both sides are not recorded");
-        assert_eq!(body, "Your side is not recorded since 0:40, and the other side since 0:42. Check your microphone or headset, and the sound of the call. Margin keeps trying.");
+        assert_eq!(body, concat!("Your side is not recorded since 0:40, and the other side since 0:42. Check your microphone or headset, and the sound of the call. ", app_name!(), " keeps trying."));
     }
 
     #[test]
@@ -1464,7 +1464,7 @@ mod tests {
         // Lost for good at 1:00.
         side_tick(&mut watch, &mut clock, 60, true, Some(false), Some(CallCapture::Lost));
         let notes = sides(&mut watch, &mut clock, 61..90, true, Some(false));
-        let text = "The other side is not recorded since 1:00. Check the speaker or headset of the call. Margin keeps trying.";
+        let text = concat!("The other side is not recorded since 1:00. Check the speaker or headset of the call. ", app_name!(), " keeps trying.");
         assert_eq!(notes, vec![(65, "The other side is not recorded", text.to_string())]);
         assert_eq!(watch.alert().as_deref(), Some(text));
         assert_eq!(watch.lost_call_parts(), vec![lost(60_000, u64::MAX)]);
@@ -1550,7 +1550,7 @@ mod tests {
         let mut watch = Watch::new(false, clock.at(0));
         sides(&mut watch, &mut clock, 1..41, true, None);
         let notes = sides(&mut watch, &mut clock, 41..60, false, None);
-        let text = "Margin records no sound since 0:40. Check your microphone or headset, and that it is not muted. Margin keeps trying.";
+        let text = concat!(app_name!(), " records no sound since 0:40. Check your microphone or headset, and that it is not muted. ", app_name!(), " keeps trying.");
         assert_eq!(notes, vec![(45, "No sound is recorded", text.to_string())]);
         assert_eq!(watch.alert().as_deref(), Some(text));
         sides(&mut watch, &mut clock, 60..61, true, None);
@@ -1686,7 +1686,7 @@ mod tests {
         let events = side_tick(&mut watch, &mut clock, 41, true, Some(true), Some(CallCapture::StandIn));
         assert!(events.iter().any(|e| matches!(e, Event::NotRecorded { title: "The other side may be missing", .. })), "{events:?}");
         sides(&mut watch, &mut clock, 42..70, true, Some(true));
-        assert_eq!(watch.alert().as_deref(), Some("The other side may be missing since 0:40. Margin records another speaker, because the usual one does not work. Check the speaker or headset of the call."));
+        assert_eq!(watch.alert().as_deref(), Some(concat!("The other side may be missing since 0:40. ", app_name!(), " records another speaker, because the usual one does not work. Check the speaker or headset of the call.")));
         assert!(watch.sides().unwrap().them_lost);
         side_tick(&mut watch, &mut clock, 70, true, Some(true), Some(CallCapture::Back));
         assert_eq!(watch.alert(), None);

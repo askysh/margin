@@ -75,7 +75,6 @@ fn forty_jobs_that_end_together_all_get_their_notes() {
 }
 
 #[test]
-#[ignore = "fails: Reset saves the audio of a failed job in failed-captures and deletes the notes that the person typed"]
 fn reset_that_keeps_the_meetings_keeps_the_notes_of_a_failed_job() {
     let s = Sandbox::new("whole-reset", "claude_attack.rs");
     let audio = s.base.join("margin/state/jobs/job-failed.wav");
@@ -83,12 +82,20 @@ fn reset_that_keeps_the_meetings_keeps_the_notes_of_a_failed_job() {
     std::fs::write(&audio, "audio of the call").unwrap();
     record(&s, "job-failed", "failed", "", &audio);
     typed(&s, "job-failed", "- words that only the person has");
+    let drafts = s.base.join("margin/drafts");
+    std::fs::write(drafts.join("job-failed.title"), "A title of the person").unwrap();
+    std::fs::write(drafts.join("job-failed.live.json"), json!([{ "line": 1, "offset_ms": 65000, "text": "a line that was heard", "speaker": "you" }]).to_string()).unwrap();
+    typed(&s, "current", "- typed before a crash");
 
     s.margin.call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } }));
 
     let kept = all_text(&s.root());
     assert!(kept.contains("audio of the call"), "the audio is gone");
     assert!(kept.contains("words that only the person has"), "the audio is kept and the typed notes are gone");
+    let beside = std::fs::read_to_string(s.root().join("failed-captures/job-failed.md")).unwrap();
+    assert!(beside.starts_with("# A title of the person\n") && beside.contains("[you 1:05] a line that was heard"), "{beside}");
+    assert!(kept.contains("typed before a crash"));
+    assert!(s.margin.call("list_meetings", json!({})).as_array().unwrap().is_empty(), "the notes are no meeting");
 }
 
 /// A slow add holds the list of added recordings. Move to Trash waits for it, and no other
@@ -157,8 +164,10 @@ fn a_meeting_that_ends_while_margin_is_closed_gets_its_summary() {
         }
     });
     let text = |path: &str| std::fs::read_to_string(path).unwrap();
-    wait_for("the summaries", || [&marked, &fresh].iter().all(|p| text(p).contains("## Summary")).then_some(()));
-    wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| text(p).contains("typed words")).then_some(()));
+    // While Margin writes a file, Windows lets nobody else read it.
+    let has = |path: &&String, word: &str| std::fs::read_to_string(path).is_ok_and(|t| t.contains(word));
+    wait_for("the summaries", || [&marked, &fresh].iter().all(|p| has(p, "## Summary")).then_some(()));
+    wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| has(p, "typed words")).then_some(()));
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!text(&old).contains("## Summary") && text(&done).contains("Mine."));
     for account in [DEFAULT, WORK, HOME] {
@@ -227,4 +236,54 @@ fn the_worker_asks_claude_for_names_only_until_the_first_folder() {
     let out = relay(&s, "three zebrathree").wait_with_output().unwrap();
     assert!(!out.status.success(), "it ran after the first folder");
     assert_eq!(s.calls().len(), 2);
+}
+
+fn home(s: &Sandbox) -> serde_json::Value {
+    s.margin.call("home_notes", json!({}))
+}
+
+/// The meetings folder is on a disk that is not connected, or another program moved it.
+#[test]
+fn a_meetings_folder_that_is_gone_is_not_made_again_without_a_click() {
+    let s = Sandbox::new("whole-gone", "claude_attack.rs");
+    s.two_folders();
+    let settings = || s.margin.call("boot", json!({}))["settings"].clone();
+    // The sandbox did no setup, and before the end of setup each save makes the folder.
+    s.margin.call("complete_onboarding", json!({}));
+    assert_eq!((home(&s)["folder_gone"].clone(), home(&s)["accounts"].clone()), (json!(null), json!([])));
+    std::fs::rename(s.root(), s.base.join("moved")).unwrap();
+    assert_eq!(home(&s)["folder_gone"], json!(s.root()));
+    let _ = s.margin.call("list_meetings", json!({}));
+    let mut changed = settings();
+    changed["user_name"] = json!("Maya");
+    s.margin.call("save_settings", json!({ "settings": changed }));
+    let refused = s.margin.try_call("create_folder", json!({ "name": "New", "color": "clay" })).unwrap_err();
+    assert!(refused.contains("is not there"), "{refused}");
+    assert!(!s.root().exists(), "Margin made an empty folder in place of the one that is gone");
+    // "Choose the folder": the same folders in another place. No account reads them until the
+    // person chooses it again.
+    let mut chosen = settings();
+    chosen["output_dir"] = json!(s.base.join("moved"));
+    s.margin.call("save_settings", json!({ "settings": chosen }));
+    let now = home(&s);
+    assert_eq!(now["folder_gone"], json!(null));
+    let names: Vec<&str> = now["accounts"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Work", "Personal"]);
+}
+
+/// Audio that a crash or a full disk left, and no meeting from it.
+#[test]
+fn the_start_page_names_audio_that_is_no_meeting() {
+    let s = Sandbox::new("whole-audio", "claude_attack.rs");
+    let wav = s.base.join("margin").join("state").join("current.wav");
+    std::fs::write(&wav, [0u8; 40]).unwrap();
+    assert_eq!(home(&s)["audio"], json!([]), "a header with no sound");
+    std::fs::write(&wav, [1u8; 4000]).unwrap();
+    assert_eq!(home(&s)["audio"], json!([{ "path": wav, "dismiss": false }]));
+    // The folder cannot be made, as on a full disk: the audio stays, and so does its message.
+    std::fs::write(s.root().join("failed-captures"), "in the way").unwrap();
+    let error = s.margin.try_call("reset_app", json!({ "options": { "delete_meetings": false, "delete_models": false, "forget_voices": false } })).unwrap_err();
+    assert!(error.contains("margin/state") || error.contains("margin\\state"), "{error}");
+    assert_eq!(std::fs::read(&wav).unwrap().len(), 4000);
+    assert_eq!(home(&s)["audio"].as_array().unwrap().len(), 1);
 }

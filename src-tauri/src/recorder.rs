@@ -322,7 +322,16 @@ impl Recorder {
         if apple_locale.is_some() {
             cfg.live_transcript.recording_sidecar = false;
         }
-        cfg.ensure_dirs().map_err(|e| format!("Couldn't create the meetings folder: {e}"))?;
+        // A recording needs a place at once. The start page then says what happened (D134).
+        let gone = crate::homenotes::is_gone(&cfg.output_dir);
+        cfg.ensure_dirs().map_err(|e| match gone {
+            true => format!("Your meetings folder, {}, is not there, and {APP_NAME} can't make it: {e}. Connect its disk, or choose another folder in Settings → General.", cfg.output_dir.display()),
+            false => format!("Couldn't create the meetings folder: {e}"),
+        })?;
+        if gone {
+            crate::homenotes::made_again(&cfg.output_dir);
+            events::emit("error-toast", format!("Your meetings folder was gone, so {APP_NAME} made it again for this recording: {}.", cfg.output_dir.display()));
+        }
         let intent = match kind {
             Kind::Call => RecordingIntent::Call,
             Kind::InPerson => RecordingIntent::Room,
@@ -353,9 +362,14 @@ impl Recorder {
         }
         // Audio left by a crash would block the new capture, and would be processed under
         // this meeting's title. Keep it, but out of the way.
-        if let Some(moved) = recover_leftover_capture(&cfg) {
-            tracing::warn!(path = %moved.display(), "moved an unfinished earlier capture aside");
-            events::emit("error-toast", format!("Audio from an interrupted recording was saved to {}.", moved.display()));
+        match recover_leftover_capture(&cfg) {
+            Ok(None) => {}
+            Ok(Some(moved)) => {
+                tracing::warn!(path = %moved.display(), "moved an unfinished earlier capture aside");
+                events::emit("error-toast", format!("Audio from an interrupted recording was saved to {}.", moved.display()));
+            }
+            // Core writes to the same file, so a start would destroy the audio.
+            Err(still) => return Err(format!("The audio of an earlier recording is in {}, and {APP_NAME} can't move it away. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
         }
         // Stale lines from the previous meeting would otherwise show until core truncates
         // the file, which happens a moment into capture.
@@ -562,13 +576,15 @@ impl Recorder {
                 checkpoint.as_ref(),
             )
             .map_err(|e| {
-                // Core moves the audio back when queueing fails. Say where it is now.
-                let saved_in = match recover_leftover_capture(&corecfg::load()) {
-                    Some(moved) => moved.parent().unwrap_or(&moved).display().to_string(),
-                    None => jobs::jobs_dir().display().to_string(),
+                // Core moves the audio back when queueing fails. Say where it is now. On a full
+                // disk that is still the place where core recorded it.
+                let place = match recover_leftover_capture(&corecfg::load()) {
+                    Ok(Some(audio)) | Err(audio) => audio.parent().map(Path::to_path_buf).unwrap_or(audio),
+                    Ok(None) => jobs::jobs_dir(),
                 };
+                let saved_in = place.display().to_string();
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
-                format!("Couldn't queue the recording for processing: {e}. The audio is in {saved_in}.")
+                format!("Couldn't queue the recording for processing: {e}. The audio is safe in {saved_in}. The start page can make a meeting from it.")
             })?;
             let cfg = corecfg::load();
             crate::hinttitle::settle(&job.id, &cfg);
@@ -758,33 +774,48 @@ fn discard_current_capture() {
     let _ = std::fs::remove_file(wav);
 }
 
-/// Move `current.wav` and its stems to `<meetings>/failed-captures/`, if any exist.
-pub fn recover_leftover_capture(cfg: &Config) -> Option<PathBuf> {
+/// More than the header of a WAV file.
+pub fn has_sound(wav: &Path) -> bool {
+    std::fs::metadata(wav).is_ok_and(|m| m.is_file() && m.len() > 128)
+}
+
+/// Move `current.wav` and its stems to `<meetings>/failed-captures/`, if any exist. The answer
+/// is where the audio is now. Err: it is still at that place, because the disk is full or the
+/// folder cannot be made.
+pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf> {
     let wav = pid::current_wav_path();
-    let stems = capture::stem_paths_for(&wav)?;
+    let Some(stems) = capture::stem_paths_for(&wav) else { return Ok(None) };
     let found: Vec<(PathBuf, &str)> = [(wav, ".wav"), (stems.voice, ".voice.wav"), (stems.system, ".system.wav")]
         .into_iter()
         .filter(|(p, _)| p.exists())
         .collect();
-    if found.is_empty() {
-        return None;
-    }
+    let Some((first, _)) = found.first().cloned() else { return Ok(None) };
     let dir = cfg.output_dir.join("failed-captures");
-    std::fs::create_dir_all(&dir).ok()?;
+    let gone = crate::homenotes::is_gone(&cfg.output_dir);
+    std::fs::create_dir_all(&dir).map_err(|_| first)?;
+    if gone {
+        crate::homenotes::made_again(&cfg.output_dir);
+    }
     let stamp = Local::now().format("%Y-%m-%d-%H%M%S");
-    let mut first = None;
+    let (mut moved, mut left) = (None, None);
     for (src, suffix) in found {
         let dest = dir.join(format!("{stamp}-interrupted{suffix}"));
         if std::fs::rename(&src, &dest).is_err() {
-            if std::fs::copy(&src, &dest).is_ok() {
-                let _ = std::fs::remove_file(&src);
-            } else {
+            if let Err(error) = std::fs::copy(&src, &dest) {
+                tracing::warn!(%error, "audio that was left cannot be moved");
+                // Only a part of it was written.
+                let _ = std::fs::remove_file(&dest);
+                left.get_or_insert(src);
                 continue;
             }
+            let _ = std::fs::remove_file(&src);
         }
-        first.get_or_insert(dest);
+        moved.get_or_insert(dest);
     }
-    first
+    if let Some(moved) = moved.as_ref().filter(|m| has_sound(m)) {
+        crate::homenotes::keep_audio(moved);
+    }
+    left.map_or(Ok(moved), Err)
 }
 
 /// The pipeline turns each notes line into a bullet, so strip the user's own list markers
@@ -1144,7 +1175,7 @@ fn simulate_capture(source: &Path, dest: &Path, stop: &AtomicBool, write_lines: 
     Ok(())
 }
 
-/// A draft left by a crash mid-recording (shown once in the UI).
+/// A draft left by a crash mid-recording. The start page shows it (homenotes.rs).
 pub fn orphaned_draft() -> Option<String> {
     std::fs::read_to_string(paths::drafts_dir().join("current.md")).ok().filter(|s| !s.trim().is_empty())
 }
@@ -1258,10 +1289,10 @@ mod tests {
     #[test]
     fn a_recording_that_ends_by_itself_says_why() {
         let (title, body) = ended_by_itself_notice(true, None, None);
-        assert_eq!(title, "Margin stopped recording");
+        assert_eq!(title, concat!(app_name!(), " stopped recording"));
         assert!(body.starts_with("The recording stopped on its own.") && body.contains("processing"), "{body}");
         let (_, body) = ended_by_itself_notice(true, Some("Device disconnected."), None);
-        assert!(body.starts_with("The recording stopped on its own: Device disconnected. Margin"), "{body}");
+        assert!(body.starts_with(concat!("The recording stopped on its own: Device disconnected. ", app_name!())), "{body}");
         let failed = "Recording failed: no device".to_string();
         let (title, body) = ended_by_itself_notice(false, None, Some(&failed));
         assert_eq!((title.as_str(), body.as_str()), ("The recording was not saved", "Recording failed: no device"));

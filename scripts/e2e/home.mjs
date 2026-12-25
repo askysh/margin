@@ -293,6 +293,39 @@ try {
     await new Promise((r) => setTimeout(r, 1500));
     check("the jobs after that are fine", (await backend("list_jobs")).every((j) => j.title !== gone.title));
   }
+
+  {
+    // What needs the person (D134). The meetings folder is in a place of its own, as on a disk.
+    const disk = path.join(base, "disk", "Team meetings");
+    fs.cpSync(meetings, disk, { recursive: true });
+    const now = (await backend("boot")).settings;
+    await backend("save_settings", { settings: { ...now, output_dir: disk } });
+    const wav = path.join(state, "current.wav");
+    fs.writeFileSync(wav, Buffer.alloc(8000, 1));
+    fs.renameSync(disk, `${disk} moved`);
+    const top = { accounts: [{ id: folders[0].id, name: "Work" }, { id: folders[1].id, name: "Personal" }] };
+    for (const scheme of ["light", "dark"]) {
+      const page = await openPage(scheme, { notes: top });
+      await page.getByText("Your meetings folder is not there.").waitFor();
+      check(`a missing folder is no first run (${scheme})`, (await page.getByText("Your first meeting starts here.").count()) === 0);
+      check(`kept audio shows its place (${scheme})`, (await page.locator(".callout").filter({ hasText: "a recording with no meeting" }).innerText()).includes("current.wav"));
+      check(`Margin made no new folder (${scheme})`, !fs.existsSync(disk));
+      await shoot(page, `home-needs-you-${scheme}`);
+      if (scheme === "dark") {
+        // The person chooses the place where the folder is now.
+        await page.evaluate((to) => { window.__E2E__.pickFolder = to; }, `${disk} moved`);
+        await page.getByRole("button", { name: "Choose the folder…" }).click();
+        await page.getByText("Your meetings folder is not there.").waitFor({ state: "detached" });
+        await until("the meetings of the chosen folder", async () => (await page.locator("[data-meeting]").count()) > 0);
+        check("the chosen folder is saved", (await backend("boot")).settings.output_dir === `${disk} moved`);
+        await page.locator(".home-accounts button").first().click();
+        await page.getByRole("dialog").waitFor();
+        check("a button opens the folder to choose its account", (await page.getByRole("dialog").locator("input").first().inputValue()) === "Work");
+      }
+      await page.context().close();
+    }
+    fs.rmSync(wav);
+  }
 } catch (e) {
   failures.push(e.stack || String(e));
   console.log(`FAIL ${e}`);
@@ -313,6 +346,7 @@ async function openPage(scheme, standIns = {}) {
     if (cmd === "list_voices" || cmd === "models_status") return answer(route, []);
     if (cmd === "today_events" && standIns.events) return answer(route, standIns.events);
     if (cmd === "list_jobs" && standIns.jobs) return answer(route, standIns.jobs);
+    if (cmd === "home_notes" && standIns.notes) return answer(route, { ...(await backend(cmd)), ...standIns.notes });
     return route.continue();
   });
   await page.addInitScript(`window.__E2E_BRIDGE__ = "${bridge}";`);

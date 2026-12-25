@@ -1,4 +1,4 @@
-; Hooks for the uninstaller of the Windows installer (tauri.windows.conf.json, D134).
+; Hooks for the uninstaller of the Windows installer (tauri.windows.conf.json, D135).
 
 ; The calendar links are in the Credential Manager of Windows, so they do not go away with the
 ; folder. Margin itself knows its entries and deletes them. An update keeps them. So does a new
