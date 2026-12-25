@@ -391,12 +391,35 @@ await check("the meeting is in the folder of its calendar", async () => {
 // ---------------------------------------------------------------- a start by hand
 
 const question = page.getByRole("group", { name: "Which meeting is this?" });
+// The answer of Start is late and older than the event with the question, as on a busy
+// computer. The question must stay.
+await page.route(`${bridge}/invoke`, async (route) => {
+  if (JSON.parse(route.request().postData() || "{}").cmd !== "start_recording") return route.fallback();
+  const response = await route.fetch();
+  await new Promise((r) => setTimeout(r, 1500));
+  // Each question that goes away from now on is counted.
+  await page.evaluate(() => {
+    window.__LOST__ = 0;
+    window.__WATCH__ = new MutationObserver((all) => {
+      for (const m of all) for (const n of m.removedNodes) if (n.nodeType === 1 && (n.matches(".meeting-question") || n.querySelector(".meeting-question"))) window.__LOST__++;
+    });
+    window.__WATCH__.observe(document.body, { childList: true, subtree: true });
+  });
+  // The backend made this answer before it read the calendars.
+  const json = await response.json();
+  if (json.ok) json.value.question = null;
+  await route.fulfill({ response, json });
+});
 /** Record by hand for some seconds. Answers with the place of the meeting when it is ready. */
 async function byHand(during) {
   const before = new Set((await backend("list_meetings")).map((m) => m.path));
   await page.keyboard.press("Escape");
   await button("Record call").click();
   await question.waitFor();
+  await page.waitForFunction(() => window.__LOST__ !== undefined);
+  await page.waitForTimeout(300);
+  assert((await page.evaluate(() => window.__LOST__)) === 0, "the late answer of Start took the question away");
+  await page.evaluate(() => { window.__WATCH__.disconnect(); delete window.__LOST__; });
   await during();
   await page.waitForTimeout(5000);
   await backend("stop_recording", { notes: null, title: null });
