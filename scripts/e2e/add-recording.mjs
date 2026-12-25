@@ -342,7 +342,7 @@ if (processing) {
     assert(path.basename(file, ".md") === day && kept[0] === `${day} (kept 1).wav`, `${path.basename(file)}, ${kept}`);
     // The links, and a second click.
     await page.locator(".made-from").getByRole("button", { name: "Garden plan" }).click();
-    await page.getByText(/^Margin made a meeting from this note/).waitFor();
+    await page.getByText(`${appName} made a meeting from this note`).waitFor();
     await shot("note-with-meeting");
     await button("More").click();
     await page.getByRole("menuitem", { name: "Turn into a meeting…" }).click();

@@ -450,7 +450,7 @@ export default function App() {
                 <button
                   className="icon-btn shrink-btn"
                   aria-label="Shrink to the recording chip"
-                  title="Shrink to the recording chip. Margin keeps recording."
+                  title={`Shrink to the recording chip. ${APP_NAME} keeps recording.`}
                   onClick={() => api.shrinkToChip().catch((e) => notify(errorText(e), "error"))}
                 >
                   <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><rect x="11" y="8.5" width="6.5" height="3.5" rx="1.75" fill="currentColor" /></svg>

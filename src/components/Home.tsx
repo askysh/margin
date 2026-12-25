@@ -10,7 +10,7 @@ import { Dot, useFolders } from "./Folders";
 import { HomeNotes, useHomeNotes } from "./HomeNotes";
 import { Logo } from "./Logo";
 import { DownloadProgress } from "./Models";
-import { TRAY } from "../platform";
+import { APP_NAME, TRAY } from "../platform";
 
 interface Props {
   meetings: MeetingSummary[];
@@ -51,7 +51,7 @@ export function Home({ meetings, jobs, settings, onSettings, onMade, notify, onS
             <div className="home-logo"><Logo size={48} /></div>
             <h1 className="home-title">Your first meeting starts here.</h1>
             <p className="home-body">
-              Start recording when the meeting begins and type notes in your own words. Margin writes the transcript,
+              Start recording when the meeting begins and type notes in your own words. {APP_NAME} writes the transcript,
               tells speakers apart and saves everything to <span className="path">{tildify(settings.output_dir)}</span>.
             </p>
           </>

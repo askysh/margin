@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText, on } from "../api";
 import { addReport, AUDIO_TYPES, reportTitle, type AddReport, type FirstCopy } from "../added";
+import { APP_NAME } from "../platform";
 
 type Notify = (t: string, tone?: "info" | "error") => void;
 
@@ -66,7 +67,7 @@ export function DropHint() {
     <div className="drop-hint" aria-hidden>
       <div className="drop-hint-card">
         <strong>Drop to add the recording</strong>
-        <span>Margin copies the file. The original stays where it is.</span>
+        <span>{APP_NAME} copies the file. The original stays where it is.</span>
       </div>
     </div>
   );

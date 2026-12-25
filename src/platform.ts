@@ -22,7 +22,7 @@ export const GLOBAL_SHORTCUT = isWindows ? "Ctrl+Alt+Shift+R" : "⌃⌥⌘R";
 /** Apple Speech is macOS only. */
 export const hasAppleSpeech = !isWindows;
 /** Windows says "sign in" where macOS says "log in". */
-export const LOGIN_TITLE = isWindows ? "Open Margin when you sign in" : "Open Margin when you log in";
+export const LOGIN_TITLE = isWindows ? `Open ${APP_NAME} when you sign in` : `Open ${APP_NAME} when you log in`;
 /** Why the switch is off and cannot be turned on in Margin: Windows turned it off. */
 export const LOGIN_BLOCKED = {
   user: "Windows has this turned off. Turn it on in Windows Settings, Apps, Startup.",

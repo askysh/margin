@@ -29,17 +29,17 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
   };
   return (
     <>
-      <SectionHead title="Voices" about="People Margin recognizes by voice and labels by name in new meetings." />
+      <SectionHead title="Voices" about={`People ${APP_NAME} recognizes by voice and labels by name in new meetings.`} />
       {voices.length === 0 ? (
         <Card>
           <p className="set-empty">
             <strong>No voices yet.</strong> Rename a speaker in a meeting and keep “Recognize this voice” checked.
-            Margin then labels that person in later meetings.
+            {APP_NAME} then labels that person in later meetings.
           </p>
         </Card>
       ) : (
-        <Card title="Voices Margin recognizes">
-          <ul className="set-list" aria-label="Voices Margin recognizes">
+        <Card title={`Voices ${APP_NAME} recognizes`}>
+          <ul className="set-list" aria-label={`Voices ${APP_NAME} recognizes`}>
             {voices.map((v) => (
               <li key={v.slug}>
                 <Row title={v.name} help={`${v.samples} sample${v.samples === 1 ? "" : "s"}`}>
@@ -57,7 +57,7 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
 export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
   return (
     <>
-      <SectionHead title="Permissions" about={`What ${OS_NAME} lets Margin hear. Margin checks again each time you come back to this window.`} />
+      <SectionHead title="Permissions" about={`What ${OS_NAME} lets ${APP_NAME} hear. ${APP_NAME} checks again each time you come back to this window.`} />
       <Card>
         <PermissionRow
           title="Microphone"
@@ -150,12 +150,12 @@ export function AboutSection({ boot, notify }: SettingsView) {
           <p>A meeting notepad for {OS_NAME}. Notes in your words, transcribed on your {DEVICE}.</p>
         </div>
       </header>
-      <Card note="Margin and minutes-core are MIT licensed.">
+      <Card note={`${APP_NAME} and minutes-core are MIT licensed.`}>
         <Row title="Version"><span className="mono set-value">{boot.version}</span></Row>
         <Row title="Built on minutes-core" help="Local transcription, speaker separation, voice recognition and the Markdown files.">
           <span className="mono set-value">{boot.upstream_tag}</span>
         </Row>
-        <Row title="Third-party notices" help="The licenses of the other software in Margin, and of the speech models.">
+        <Row title="Third-party notices" help={`The licenses of the other software in ${APP_NAME}, and of the speech models.`}>
           <button className="btn btn-quiet" onClick={() => api.openThirdPartyNotices().catch((e) => notify(errorText(e), "error"))}>Open</button>
         </Row>
       </Card>
@@ -166,10 +166,10 @@ export function AboutSection({ boot, notify }: SettingsView) {
 export function ResetSection({ openReset }: SettingsView) {
   return (
     <>
-      <SectionHead title="Start over" about="Reset Margin to a fresh install." danger />
+      <SectionHead title="Start over" about={`Reset ${APP_NAME} to a fresh install.`} danger />
       <Card danger>
-        <Row title="Reset Margin" help="Clears your settings and runs setup again. You choose what happens to your meetings, speech models and voices.">
-          <button className="btn btn-danger" onClick={(e) => openReset(e.currentTarget)}>Reset Margin…</button>
+        <Row title={`Reset ${APP_NAME}`} help="Clears your settings and runs setup again. You choose what happens to your meetings, speech models and voices.">
+          <button className="btn btn-danger" onClick={(e) => openReset(e.currentTarget)}>Reset {APP_NAME}…</button>
         </Row>
       </Card>
     </>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { singleLine } from "../util";
+import { APP_NAME } from "../platform";
 
 interface AreaProps {
   value: string;
@@ -72,7 +73,7 @@ export function TitleField({ value, onSave, disabled }: { value: string; onSave:
           requestAnimationFrame(() => el.blur());
         }
       }}
-      hint={disabled ? "You can rename it when Margin is done with it" : "Click to rename this meeting"}
+      hint={disabled ? `You can rename it when ${APP_NAME} is done with it` : "Click to rename this meeting"}
       disabled={disabled}
     />
   );

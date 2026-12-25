@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { api, errorText } from "../api";
 import { withWord, wordFrom } from "../words";
 import { keepFocusIn } from "./ResetDialog";
-import { keys } from "../platform";
+import { APP_NAME, keys } from "../platform";
 
 /** The small button under a selection in the transcript. It gives the selected word, and it
  * remembers it for the menu, which takes the selection away (D128). */
@@ -118,7 +118,7 @@ export function AddWord({ word, onClose, onSaved, notify }: {
     >
       <form className="dialog words-dialog" role="dialog" aria-modal="true" aria-labelledby="words-title" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <h1 id="words-title">Add to names and words</h1>
-        <p>Type the right spelling. Margin gives these words to the transcriber for your next meetings. It does not change this meeting.</p>
+        <p>Type the right spelling. {APP_NAME} gives these words to the transcriber for your next meetings. It does not change this meeting.</p>
         <label className="field-label" htmlFor="words-list">Names and words to spell right</label>
         <textarea id="words-list" ref={box} className="field" rows={6} value={text} onChange={(e) => setText(e.target.value)} disabled={!start} spellCheck={false} aria-describedby="words-help" />
         <p className="folder-help" id="words-help">One per line. The transcriber takes at most 8 of them as hints, so keep the list short.</p>
