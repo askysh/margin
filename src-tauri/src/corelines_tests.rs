@@ -78,12 +78,13 @@ fn play(name: &str, json: &str) -> Seen {
         let mine = tail(&recording.mine, end_ms);
         let level = |tail: Tail| Some(if tail.sound_ms.is_some() { 30 } else { 0 });
         obs.mic_tail = Some(mine);
+        let news = log.read();
+        timeline.note(clock, end_ms);
+        obs.mic_capture = news.mic;
         if recording.call {
             (obs.sizes.voice, obs.sizes.system) = (size, size);
             let theirs = tail(&recording.theirs, end_ms);
             (obs.call_tail, obs.mic_level, obs.system_level) = (Some(theirs), level(mine), level(theirs));
-            let news = log.read();
-            timeline.note(clock, end_ms);
             (obs.call_capture, obs.call_part) = (news.call, news.part.map(|part| timeline.lost(part)));
         }
         if watch.wants_mic_peak(at) {
@@ -104,7 +105,7 @@ fn play(name: &str, json: &str) -> Seen {
     // After Stop, as in the recorder: core writes the last lost part when the capture ends.
     lines.for_each(|line| writeln!(written, "{line}").unwrap());
     let mut lost = watch.lost_call_parts().to_vec();
-    lost.extend(CoreLog::at(path, 0).call_parts().into_iter().map(|part| timeline.lost(part)));
+    lost.extend(CoreLog::at(path, 0).parts().into_iter().map(|part| timeline.lost(part)));
     let audio = [folder.join("m.voice.wav"), folder.join("m.system.wav")];
     wav(&audio[0], &recording.mine, recording.ms);
     wav(&audio[1], &recording.theirs, recording.ms);

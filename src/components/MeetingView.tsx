@@ -28,6 +28,7 @@ import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, t
 import { APP_NAME, DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 import { isNote, noteParagraphs, type FirstCopy } from "../added";
 import { NoteText } from "./NoteText";
+import { useSlow } from "../useSlow";
 
 interface Props {
   path: string;
@@ -59,6 +60,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const [everyLabel, setEveryLabel] = useState(false);
   const m = useMemo(() => read && bySpeaker(read, everyLabel), [read, everyLabel]);
   const [error, setError] = useState<string | null>(null);
+  const slow = useSlow(!read && !error);
   const [notes, setNotes] = useState("");
   const [save, setSave] = useState<SaveState>("idle");
   const [showTranscript, setShowTranscript] = useState(true);
@@ -205,7 +207,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   };
 
   if (error) return <div className="page page-empty"><p className="empty-title">Couldn't open this meeting</p><p className="empty-body">{error}</p></div>;
-  if (!m) return <div className="page" />;
+  if (!m) return slow ? <div className="page page-empty" role="status"><p className="empty-title">Opening the meeting…</p><p className="empty-body">If the file is only in the cloud, it downloads first.</p></div> : <div className="page" />;
 
   // A Note shows its words in place of a transcript column (D108).
   const note = isNote(m);

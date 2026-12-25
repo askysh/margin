@@ -191,7 +191,15 @@ fn the_audio_of_a_meeting_that_moved_goes_on_its_day() {
     assert_eq!(left, ["other.wav"]);
 }
 
-/// Silence in a file that the user added is no fault of a microphone.
+/// The file that keeps what is missing from a meeting (missingaudio.rs).
+fn missing_file(s: &Sandbox, meeting: &str) -> PathBuf {
+    let path = Path::new(meeting).canonicalize().unwrap();
+    let name = path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    s.base.join(format!("margin/state/missing-audio/{name:016x}.json"))
+}
+
+/// Silence alone is no fault of a microphone (D138). Only a loss that core named is one, and
+/// never in a file that the user added.
 #[test]
 fn only_a_recording_of_margin_says_that_a_side_is_missing() {
     let s = sandbox("missing");
@@ -202,12 +210,19 @@ fn only_a_recording_of_margin_says_that_a_side_is_missing() {
         (0..16_000 * 20).for_each(|i| w.write_sample(if (80_000..240_000).contains(&i) { 0i16 } else { 90 }).unwrap());
         w.finalize().unwrap();
     };
-    for (id, stop) in [("made", json!("2026-11-10T11:00:00Z")), ("added", Value::Null)] {
+    for (id, stop) in [("made", json!("2026-11-10T11:00:00Z")), ("quiet", json!("2026-11-10T11:00:00Z")), ("added", Value::Null)] {
         let path = s.put(&format!("{id}.md"), &meeting(id, WORK_WORD, "", false));
         let audio = Path::new(&path).with_extension("wav");
         silent(&audio);
         record(&s, id, json!({ "audio_path": audio, "output_path": path, "recording_finished_at": stop }));
         let missing = |path: &str| s.margin.call("read_meeting", json!({ "path": path }))["missing"].clone();
+        if id != "quiet" {
+            let date = s.margin.call("read_meeting", json!({ "path": path }))["date"].clone();
+            let file = missing_file(&s, &path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let lost = json!([{ "from": 5_500, "to": 14_500, "maybe": false, "mine": true }]);
+            std::fs::write(file, json!({ "date": date, "audio": [], "call_lost": lost, "parts": [] }).to_string()).unwrap();
+        }
         let want = if id == "made" { json!([{ "side": "sound", "from_secs": 5, "to_secs": 15 }]) } else { json!([]) };
         assert_eq!(missing(&path), want);
         // What was found stays with the meeting when it moves and its audio is deleted.
