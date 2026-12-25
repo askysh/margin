@@ -293,7 +293,7 @@ await check("settings: a Google account shows its calendars, and only the own on
   const reply = await browserAnswers("code=SECRET-code");
   await button("Add Google account").click();
   const seen = await reply();
-  assert(seen.includes("You can close this page and go back to Margin."), seen);
+  assert(seen.includes(`You can close this page and go back to ${appName}.`), seen);
   const account = row("maya@example.com");
   await account.getByText(/Google account\. Updated just now\./).waitFor();
   assert(await account.getByRole("checkbox", { name: "House" }).isChecked(), "an own calendar has no tick");
@@ -318,7 +318,7 @@ await check("settings: a link that stopped working says so, and a new link repai
   await backend("refresh_calendars");
   await until("the notification", () => events.filter((e) => e.event === "notify").length === before + 1);
   const notice = events.filter((e) => e.event === "notify").at(-1).payload;
-  assert(notice.title === "A calendar link stopped working" && notice.body === "Margin gets no new meetings from “Team calendar”. Look at Calendar in Settings.", JSON.stringify(notice));
+  assert(notice.title === "A calendar link stopped working" && notice.body === `${appName} gets no new meetings from “Team calendar”. Look at Calendar in Settings.`, JSON.stringify(notice));
   await backend("refresh_calendars");
   await page.waitForTimeout(1500);
   assert(events.filter((e) => e.event === "notify").length === before + 1, "the notification came again");
@@ -357,7 +357,7 @@ await check("two meetings at one time are both offered, each once", async () => 
   assert(offered.length === 2 && offered.every((o) => Object.keys(o).sort().join() === "end,id,start,title"), JSON.stringify(offered));
   // The two can arrive in two rounds. Then each has a notification of its own.
   const notices = events.filter((e) => e.event === "notify" && /start/i.test(`${e.payload.title} ${e.payload.body}`)).map((e) => `${e.payload.title}: ${e.payload.body}`).sort();
-  assert(/^2 meetings start now: .*Open Margin to choose one\.$/.test(notices.join("|")) || notices.length === 2, notices.join("|"));
+  assert(/^2 meetings start now: .*Open Margin( Notes)? to choose one\.$/.test(notices.join("|")) || notices.length === 2, notices.join("|"));
   assert(!(await backend("recorder_view")).recording, "it records by itself");
   await shot("offer-1-two-meetings");
   await page.setViewportSize({ width: 520, height: 780 });

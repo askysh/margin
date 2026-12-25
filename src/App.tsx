@@ -20,7 +20,7 @@ import { useCues } from "./cues";
 import { useMenu } from "./menu";
 import type { Find } from "./find";
 import { sizeForKey } from "./textSize";
-import { hasModKey, isWindows, keys } from "./platform";
+import { APP_NAME, hasModKey, isWindows, keys } from "./platform";
 import type { SectionId } from "./components/SettingsNav";
 
 // Rarely shown, so loaded on first use instead of at startup (docs/perf.md).
@@ -337,7 +337,7 @@ export default function App() {
     }
   };
 
-  if (bootError) return <div className="fatal">Margin couldn't start: {bootError}</div>;
+  if (bootError) return <div className="fatal">{APP_NAME} couldn't start: {bootError}</div>;
   if (!boot) return <div className="splash" />;
   if (!boot.onboarded) {
     return (

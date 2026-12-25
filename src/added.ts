@@ -1,6 +1,7 @@
 // What the page says after the user adds recordings (DECISIONS.md D108). Pure functions, so
 // `bun test` covers them. The backend's part is src-tauri/src/added.rs.
 import type { Job } from "./api";
+import { APP_NAME } from "./platform";
 
 /** The audio types that the file dialog offers. The backend decides (audiofile.rs). */
 export const AUDIO_TYPES = ["m4a", "mp3", "wav", "aac", "ogg", "oga", "opus"];
@@ -43,11 +44,11 @@ export function addReport(outcomes: AddOutcome[]): AddReport {
     if (o.result === "added") return o.missing ? [{ text: `“${o.name}” ${o.missing}`, inPart: true }] : [];
     if (o.result !== "duplicate") return [{ text: `“${o.name}” ${o.reason}` }];
     const title = o.first?.title;
-    return [{ text: `“${o.name}” is in Margin already${title ? `, as “${title}”` : ""}.`, open: o.first ?? undefined }];
+    return [{ text: `“${o.name}” is in ${APP_NAME} already${title ? `, as “${title}”` : ""}.`, open: o.first ?? undefined }];
   });
   return {
     lines,
-    toast: added.length > 1 && lines.length === 0 ? `${added.length} recordings added. Margin works on them one at a time.` : null,
+    toast: added.length > 1 && lines.length === 0 ? `${added.length} recordings added. ${APP_NAME} works on them one at a time.` : null,
     follow: outcomes.length === 1 && added.length === 1 ? added[0].job_id : null,
     added: added.length,
   };

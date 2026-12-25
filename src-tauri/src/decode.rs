@@ -29,9 +29,9 @@ use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::probe::Hint;
 
-const DAMAGED: &str = "has sound that Margin cannot read. It can be damaged, or not complete.";
-const TOO_LONG: &str = "is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.";
-const TOO_SLOW: &str = "could not be read in 10 minutes, so Margin stopped. It can be damaged. Save it as a WAV or mp3 file and add that.";
+const DAMAGED: &str = concat!("has sound that ", app_name!(), " cannot read. It can be damaged, or not complete.");
+const TOO_LONG: &str = concat!("is longer than 4 hours. ", app_name!(), " cannot transcribe a file that long. Cut it into parts and add those.");
+const TOO_SLOW: &str = concat!("could not be read in 10 minutes, so ", app_name!(), " stopped. It can be damaged. Save it as a WAV or mp3 file and add that.");
 
 /// Three hours of sound take some seconds. A file that needs this long is not a recording.
 const TIME_LIMIT: Duration = Duration::from_secs(600);

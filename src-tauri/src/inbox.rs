@@ -24,6 +24,7 @@
 //! it is a print of some places in it, because a hash of a folder of recordings takes long.
 //! When Margin cannot tell, it says so in Settings.
 
+use crate::appname::APP_NAME;
 use crate::added::{self, Ledger, Outcome, Stamp};
 use crate::addedlist::{same_name, Seen};
 use crate::{audiofile, events, paths, prefs, processing};
@@ -196,7 +197,7 @@ enum Skipped {
     Unsure,
 }
 
-const UNSURE: &str = "has the size of a recording that was here before you turned this on, and Margin cannot compare them. If it is new, add it yourself.";
+const UNSURE: &str = concat!("has the size of a recording that was here before you turned this on, and ", app_name!(), " cannot compare them. If it is new, add it yourself.");
 
 /// The audio files directly in `folder`. Hidden files are partial downloads and iCloud's
 /// placeholders (`.name.m4a.icloud`). The real file comes later under its own name.
@@ -287,8 +288,8 @@ fn holds_meetings(folder: &Path, meetings: &Path) -> bool {
     real(folder).starts_with(real(meetings))
 }
 
-const IN_MEETINGS: &str = "This folder is in your meetings folder, where Margin saves its own recordings. Choose another folder.";
-const NOT_THERE: &str = "Margin cannot find this folder now. It looks again on its own, for example when the drive is back.";
+const IN_MEETINGS: &str = concat!("This folder is in your meetings folder, where ", app_name!(), " saves its own recordings. Choose another folder.");
+const NOT_THERE: &str = concat!(app_name!(), " cannot find this folder now. It looks again on its own, for example when the drive is back.");
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Status {
@@ -375,7 +376,7 @@ pub fn turn_on(folder: &Path, add_existing: Option<bool>) -> Result<Answer, Stri
     if let Some(why) = trouble(folder) {
         return Err(why.into());
     }
-    let files = listing(folder).map_err(|e| format!("Margin can't read this folder: {e}"))?;
+    let files = listing(folder).map_err(|e| format!("{APP_NAME} can't read this folder: {e}"))?;
     let known = added::desk().ledger();
     let (question, saved) = before_the_switch(&files, &known, add_existing);
     if question.is_some() {
@@ -480,7 +481,7 @@ fn look_once(folder: &Path, memory: &mut Memory, turn: u64) {
             // Damaged. Another error can pass, and the next look tries again.
             let lost = matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof);
             if lost && turn_off_after_a_loss().is_ok() {
-                added::tell("The phone folder is off", "Margin's list of the phone recordings to leave alone was damaged. Turn the phone folder on again in Settings → Phone recordings.");
+                added::tell("The phone folder is off", "The list of the phone recordings to leave alone was damaged. Turn the phone folder on again in Settings → Phone recordings.");
             }
             return;
         }

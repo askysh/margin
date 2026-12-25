@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// What the client reads when the connection gets nothing, for every reason.
-pub const NO_ACCESS: &str = "Margin gives no access on this connection now. Open Margin, then the settings of the folder, and connect Claude there.";
+pub const NO_ACCESS: &str = concat!(app_name!(), " gives no access on this connection now. Open ", app_name!(), ", then the settings of the folder, and connect Claude there.");
 /// What the client reads for every id that is not a meeting of the folder.
 pub const NO_MEETING: &str = "There is no meeting with that id here. Get the ids from list_meetings or search_meetings.";
 
@@ -131,7 +131,7 @@ pub fn doubt(store: &folders::Store, connection: &Connection) -> Option<&'static
     }
     let json = match sign_in_file(&connections::claude_json(connection.config_dir.as_deref())) {
         Ok(json) => json?,
-        Err(()) => return Some("Margin could not read who is signed in to Claude Code."),
+        Err(()) => return Some(concat!(app_name!(), " could not read who is signed in to Claude Code.")),
     };
     let account = &json["oauthAccount"];
     let email = account["emailAddress"].as_str().is_some_and(|e| !e.eq_ignore_ascii_case(&connection.email));

@@ -30,6 +30,7 @@
 //! The struct takes the time and the file facts as arguments, so a test drives it with a
 //! fake clock. The recorder's ticker reads the files and acts on the events.
 
+use crate::appname::APP_NAME;
 use crate::loudness::LOOPBACK_AUDIBLE;
 use chrono::{DateTime, FixedOffset};
 use minutes_core::remote_silence::{LevelSample, RemoteSilenceAlert, RemoteSilenceAlertKind, RemoteSilenceDetector, RemoteSilenceEvent, RemoteSilenceThresholds};
@@ -59,7 +60,7 @@ pub const GAP: Duration = Duration::from_secs(5);
 const STALL_RENOTIFY: Duration = Duration::from_secs(5 * 60);
 
 pub const STALL_TEXT: &str =
-    "Margin is receiving no audio. Check your microphone and the sound of the call. If this does not stop, stop the recording and start again.";
+    concat!(app_name!(), " is receiving no audio. Check your microphone and the sound of the call. If this does not stop, stop the recording and start again.");
 
 /// The microphone track is dead when its loudest sample in the window is below this share
 /// of full scale. A working microphone in a quiet room passes it within seconds (breath,
@@ -77,13 +78,13 @@ pub const MIC_RECHECK: Duration = Duration::from_secs(5);
 
 /// The sentence for a dead microphone. It says "almost nothing", as a peak under the limit
 /// can still hold a faint sound, and it is the same for a call and in person.
-pub const MIC_TEXT: &str = "Margin hears almost nothing from your microphone. Check that the right microphone is selected and not muted.";
+pub const MIC_TEXT: &str = concat!(app_name!(), " hears almost nothing from your microphone. Check that the right microphone is selected and not muted.");
 
 /// The call side can be exact zeros for this long before the live view says so.
 pub const NO_SOUND_AFTER: Duration = Duration::from_secs(2 * 60);
 
 /// It does not say that something is wrong: people can wait, or be muted.
-pub const NO_SOUND_TEXT: &str = "Margin has heard no sound from this PC for 2 minutes. If people are speaking, check that the call app plays on the same speaker or headset as Windows.";
+pub const NO_SOUND_TEXT: &str = concat!(app_name!(), " has heard no sound from this PC for 2 minutes. If people are speaking, check that the call app plays on the same speaker or headset as Windows.");
 
 /// A side that is exact zeros for this long is not recorded (D117).
 const LOST_AFTER_MS: u64 = 5_000;
@@ -408,7 +409,7 @@ pub fn clock(ms: u64) -> String {
 }
 
 /// The sentence for a recording without a call. It does not name the sound of a call.
-pub const STALL_TEXT_IN_PERSON: &str = "Margin is receiving no audio. Check your microphone. If this does not stop, stop the recording and start again.";
+pub const STALL_TEXT_IN_PERSON: &str = concat!(app_name!(), " is receiving no audio. Check your microphone. If this does not stop, stop the recording and start again.");
 
 /// The stall sentence for a call (`call` is true) or an in-person recording.
 pub fn stall_text(call: bool) -> &'static str {
@@ -812,16 +813,16 @@ impl Watch {
     /// The sentence for the lost sides, or `None` when none is lost. A headset with a mute
     /// button also sends zeros, so it asks about that.
     fn lost_text(&self) -> Option<String> {
-        const MIC: &str = "Check your microphone or headset, and that it is not muted. Margin keeps trying.";
-        const BOTH: &str = "Check your microphone or headset, and the sound of the call. Margin keeps trying.";
+        const MIC: &str = concat!("Check your microphone or headset, and that it is not muted. ", app_name!(), " keeps trying.");
+        const BOTH: &str = concat!("Check your microphone or headset, and the sound of the call. ", app_name!(), " keeps trying.");
         let silent_call = self.call && self.last_observed.is_some_and(|now| self.theirs.zeros(now, 0, LOST_AFTER_MS));
         Some(match (self.mine.lost.map(clock), self.theirs.lost.map(clock)) {
             (None, None) => return None,
-            (Some(at), None) if !self.call => format!("Margin records no sound since {at}. {MIC}"),
+            (Some(at), None) if !self.call => format!("{APP_NAME} records no sound since {at}. {MIC}"),
             (Some(at), None) if silent_call => format!("Your side is not recorded since {at}, and no sound comes from the call. {BOTH}"),
             (Some(at), None) => format!("Your side is not recorded since {at}. {MIC}"),
-            (None, Some(at)) if self.stand_in => format!("The other side may be missing since {at}. Margin records another speaker, because the usual one does not work. Check the speaker or headset of the call."),
-            (None, Some(at)) => format!("The other side is not recorded since {at}. Check the speaker or headset of the call. Margin keeps trying."),
+            (None, Some(at)) if self.stand_in => format!("The other side may be missing since {at}. {APP_NAME} records another speaker, because the usual one does not work. Check the speaker or headset of the call."),
+            (None, Some(at)) => format!("The other side is not recorded since {at}. Check the speaker or headset of the call. {APP_NAME} keeps trying."),
             (Some(mine), Some(theirs)) if mine == theirs => format!("Your side and the other side are not recorded since {mine}. {BOTH}"),
             (Some(mine), Some(theirs)) => format!("Your side is not recorded since {mine}, and the other side since {theirs}. {BOTH}"),
         })
@@ -890,7 +891,7 @@ fn remote_text(alert: &RemoteSilenceAlert) -> String {
     // Windows gives plain silence, and no error, when the PC is muted or the call plays on
     // an output that Windows does not use for other sound.
     let check = if cfg!(windows) { " Check that the PC is not muted, and that the call app plays on the same speaker or headset as Windows." } else { "" };
-    format!("Margin has not heard the other side of this call for {span}. If they are speaking, their audio is not being recorded.{check}")
+    format!("{APP_NAME} has not heard the other side of this call for {span}. If they are speaking, their audio is not being recorded.{check}")
 }
 
 #[cfg(test)]

@@ -39,8 +39,7 @@ const ICONS_WINDOWS: [(u32, &[u8]); 5] = [
     (32, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-32.png")),
     (48, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-48.png")),
 ];
-/// The name the app shows: Margin on macOS, Margin Notes on Windows (D61).
-pub const APP_NAME: &str = if cfg!(windows) { "Margin Notes" } else { "Margin" };
+pub use crate::appname::APP_NAME;
 /// The red dot in the menu bar: a character this many points high, raised to the middle of
 /// the digits.
 #[cfg(target_os = "macos")]

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type ResetPreview } from "../api";
 import { bytes, tildify } from "../util";
-import { isWindows } from "../platform";
+import { APP_NAME, isWindows } from "../platform";
 
 type Notify = (t: string, tone?: "info" | "error") => void;
 
@@ -24,7 +24,7 @@ export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: ()
     try {
       const r = await api.reset({ delete_meetings: deleteMeetings, delete_models: deleteModels, forget_voices: forgetVoices });
       forgetViewPrefs();
-      notify(r.meetings_trashed ? `Margin was reset. ${r.meetings_trashed} meetings moved to the Trash.` : "Margin was reset. Your meetings are untouched.");
+      notify(r.meetings_trashed ? `${APP_NAME} was reset. ${r.meetings_trashed} meetings moved to the Trash.` : `${APP_NAME} was reset. Your meetings are untouched.`);
       // The reset is done, but the Keychain kept something. This says what to do.
       if (r.calendars_left) notify(r.calendars_left, "error");
       onDone();

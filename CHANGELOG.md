@@ -183,6 +183,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   warning for a dead microphone (D104).
 - On Windows, Margin no longer transcribes many times slower while another program is busy, for
   example a browser or a call (D116).
+- On Windows, notifications, short messages and errors say *Margin Notes*, the name of the app
+  there. Before, most of them said *Margin* (D61).
 - Settings: when you change two switches in quick succession, such as *Sounds* and *Keyboard
   shortcut in every app*, both changes stay. Before, one switch could go back.
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most

@@ -14,6 +14,7 @@
 //! The old path keeps working for the parts that still hold it, such as a notification or
 //! a save of notes that is on its way (`follow`).
 
+use crate::appname::APP_NAME;
 use crate::folders::{self, Place};
 use crate::{chat, claude_job, events, fsutil, library, locks, paths, placement, processing};
 use serde::{Deserialize, Serialize};
@@ -65,12 +66,12 @@ pub struct Gate {
 /// `(from, to)` for every file, the meeting file last. All of them take the same new name
 /// when one name is in use in `dest`.
 fn plan(files: &[PathBuf], md: &Path, dest: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let stem = md.file_stem().and_then(|s| s.to_str()).ok_or("This file has a name that Margin can't move.")?;
+    let stem = md.file_stem().and_then(|s| s.to_str()).ok_or(concat!("This file has a name that ", app_name!(), " can't move."))?;
     for n in 1..1000 {
         let new_stem = if n == 1 { stem.to_string() } else { format!("{stem}-{n}") };
         let mut pairs = Vec::with_capacity(files.len());
         for file in files {
-            let name = file.file_name().and_then(|n| n.to_str()).ok_or("This meeting has a file name that Margin can't move.")?;
+            let name = file.file_name().and_then(|n| n.to_str()).ok_or(concat!("This meeting has a file name that ", app_name!(), " can't move."))?;
             // `name.wav`, `name.voice.wav`, `.name.embeddings`, `.name.md.pre-resummarize.1.bak`
             let (dot, rest) = name.strip_prefix('.').map_or(("", name), |r| (".", r));
             let rest = rest.strip_prefix(stem).ok_or_else(|| format!("“{name}” does not belong to this meeting."))?;
@@ -120,7 +121,7 @@ fn execute(journal: &Path, pairs: &[(PathBuf, PathBuf)], rename: Rename) -> Resu
         }
     }
     if stuck {
-        return Err(format!("“{}” couldn't be moved ({error}). A part of the meeting is still in the other folder. Margin puts it back at the next start.", name_of(file)));
+        return Err(format!("“{}” couldn't be moved ({error}). A part of the meeting is still in the other folder. {APP_NAME} puts it back at the next start.", name_of(file)));
     }
     let _ = std::fs::remove_file(journal);
     Err(message)
@@ -436,7 +437,7 @@ fn origin(store: &folders::Store, root: &Path, from: &Path) -> Option<String> {
 /// The files, and all that knows them. The caller holds the gate.
 fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
     if fsutil::is_link(&std::fs::symlink_metadata(from).map_err(|e| e.to_string())?) {
-        return Err("This meeting is a link to a file in another place, so Margin can't move it.".into());
+        return Err(concat!("This meeting is a link to a file in another place, so ", app_name!(), " can't move it.").into());
     }
     claude_job::stop_for_move(from)?;
     chat::stop_and_wait(chat::About::Meeting(&from.display().to_string()))?;
@@ -512,7 +513,7 @@ pub fn rename_folder(id: &str, name: &str) -> Result<(), String> {
     let files = meetings_in(&dir);
     let jobs = Jobs::read();
     if files.iter().any(|f| jobs.in_work(f).is_some()) {
-        return Err("Margin is still finishing a meeting in this folder. Try again when it's done.".into());
+        return Err(concat!(app_name!(), " is still finishing a meeting in this folder. Try again when it's done.").into());
     }
     let links: Vec<Links> = files.iter().map(|f| Links::read(&jobs, f)).collect();
     let (from, to) = folders::rename_dir(id, name)?;

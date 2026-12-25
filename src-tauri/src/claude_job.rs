@@ -77,7 +77,7 @@ struct Order {
 impl Order {
     fn go_on(&self) -> Result<(), String> {
         let ended = self.go.as_ref().is_some_and(|go| !go.exists()) || (self.account.is_none() && folders::load().started);
-        if ended { Err("Margin stopped this run.".into()) } else { Ok(()) }
+        if ended { Err(concat!(app_name!(), " stopped this run.").into()) } else { Ok(()) }
     }
 }
 
@@ -161,21 +161,21 @@ pub fn before_wall() -> Option<crate::locks::Held> {
 pub fn stop_for_wall() -> Result<(), String> {
     // A worker of an older version, or one with a program that Margin cannot hold back.
     if minutes_core::jobs::worker_active() && crate::locks::is_free(SAFE_WORKER) {
-        return Err("Margin is still finishing a meeting. Try again when it is done.".into());
+        return Err(concat!(app_name!(), " is still finishing a meeting. Try again when it is done.").into());
     }
     let all: Vec<Arc<Run>> = runs().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
     all.iter().for_each(|run| stop(run));
     let started = Instant::now();
     while !runs().lock().unwrap_or_else(|e| e.into_inner()).is_empty() || summaries::any_running() {
         if started.elapsed() > LET_GO {
-            return Err("Margin couldn't stop a summary. Try again in a moment.".into());
+            return Err(concat!(app_name!(), " couldn't stop a summary. Try again in a moment.").into());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
     if crate::locks::becomes_free(BEFORE_WALL) {
         return Ok(());
     }
-    Err("Another Margin is still writing a summary. Try again when it is done.".into())
+    Err(concat!("Another ", app_name!(), " is still writing a summary. Try again when it is done.").into())
 }
 
 fn stop(run: &Run) {
@@ -196,7 +196,7 @@ pub fn stop_for_move(path: &Path) -> Result<(), String> {
     let started = Instant::now();
     while runs().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key) || summaries::is_running_file(path) {
         if started.elapsed() > LET_GO {
-            return Err("Margin couldn't stop this meeting's summary. Try again in a moment.".into());
+            return Err(concat!(app_name!(), " couldn't stop this meeting's summary. Try again in a moment.").into());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -208,7 +208,7 @@ fn check_others(path: &Path) -> Result<(), String> {
     if crate::locks::becomes_free(&crate::locks::of_meeting(path)) {
         return Ok(());
     }
-    Err("Another Margin is working on this meeting. Try again when it's done.".into())
+    Err(concat!("Another ", app_name!(), " is working on this meeting. Try again when it's done.").into())
 }
 
 fn stop_child(run: &Run) {

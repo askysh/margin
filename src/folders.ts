@@ -1,4 +1,5 @@
 import type { Folder, MeetingSummary, MovedMeeting, MoveReport } from "./api";
+import { APP_NAME } from "./platform";
 
 /** Where the sidebar looks: every meeting, Not sorted (""), "hidden", or a folder's id. */
 export type Place = string;
@@ -49,7 +50,7 @@ const meetingsText = (n: number) => (n === 1 ? "1 meeting" : `${n} meetings`);
 export function moveText(report: MoveReport, name: string, title?: string): string {
   const parts: string[] = [];
   if (report.moved.length > 0) parts.push(`${report.moved.length === 1 ? (title ? `Moved “${title}”` : "Moved") : `Moved ${meetingsText(report.moved.length)}`} to ${name}.`);
-  if (report.waiting > 0) parts.push(`${meetingsText(report.waiting)} will move to ${name} when Margin is done with ${report.waiting === 1 ? "it" : "them"}.`);
+  if (report.waiting > 0) parts.push(`${meetingsText(report.waiting)} will move to ${name} when ${APP_NAME} is done with ${report.waiting === 1 ? "it" : "them"}.`);
   if (report.failed.length > 0) parts.push(report.failed.length === 1 ? report.failed[0].error : `${meetingsText(report.failed.length)} stayed. ${report.failed[0].error}`);
   return parts.join(" ");
 }

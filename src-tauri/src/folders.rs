@@ -15,6 +15,7 @@
 //! says the same. So a `folders.json` that is missing or cannot be read counts as started
 //! with no folders: then no Claude account can read anything.
 
+use crate::appname::APP_NAME;
 use crate::{library, paths};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -404,7 +405,7 @@ pub fn check_name(name: &str) -> Result<String, String> {
         return Err(format!("Windows can't use the name “{name}”. Choose another."));
     }
     if TAKEN.contains(&lower.as_str()) || library::SKIP_DIRS.contains(&lower.as_str()) {
-        return Err(format!("Margin uses the name “{name}” itself. Choose another."));
+        return Err(format!("{APP_NAME} uses the name “{name}” itself. Choose another."));
     }
     Ok(name.to_string())
 }
@@ -492,7 +493,7 @@ pub fn real_dir(dir: &Path) -> Result<(), String> {
     }
     if let (Ok(own), Ok(dir)) = (paths::app_root().canonicalize(), dir.canonicalize()) {
         if own.starts_with(&dir) || dir.starts_with(&own) {
-            return Err(format!("Margin keeps its own files in “{}”. Choose another name.", file_name(&dir)));
+            return Err(format!("{APP_NAME} keeps its own files in “{}”. Choose another name.", file_name(&dir)));
         }
     }
     Ok(())
@@ -536,7 +537,7 @@ fn own_directory(store: &Store, own_id: &str, root: &Path, name: &str) -> Result
     }
     let reserved = library::SKIP_DIRS.iter().copied().chain([HIDDEN_DIR, "memos"]);
     if reserved.into_iter().any(|taken| crate::fsutil::same_dir(&dir, &root.join(taken))) {
-        return Err(format!("Margin uses the name “{name}” itself. Choose another."));
+        return Err(format!("{APP_NAME} uses the name “{name}” itself. Choose another."));
     }
     let on_disk = std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten().filter(|e| crate::fsutil::same_dir(&e.path(), &dir)).find_map(|e| e.file_name().into_string().ok());
     Ok(on_disk.unwrap_or_else(|| name.to_string()))
@@ -555,7 +556,7 @@ pub fn start() -> Result<(), String> {
     crate::claude_job::stop_for_wall()?;
     crate::chat::stop_everything()?;
     if !crate::locks::is_free(&crate::locks::of_folder("")) {
-        return Err("Another Margin is still answering a question in Ask. Try again when it is done.".into());
+        return Err(concat!("Another ", app_name!(), " is still answering a question in Ask. Try again when it is done.").into());
     }
     edit(|store| {
         store.started = true;

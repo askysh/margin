@@ -11,6 +11,7 @@
 //! from the job's title, so the two must be the same. Without pieces, the job gets the
 //! title at Stop. The recorder passes each title change to the rolling session.
 
+use crate::appname::APP_NAME;
 use crate::growing::Growing;
 use crate::loudness::{self, Loudness};
 use crate::{capturewatch, corecfg, events, paths, processing};
@@ -665,16 +666,16 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
         microphone = crate::permissions::request_microphone();
     }
     if microphone == "denied" || microphone == "not-determined" {
-        return Err("Margin Notes can't use the microphone. Turn it on in Settings → Privacy & security → Microphone, then try again.".into());
+        return Err(concat!(app_name!(), " can't use the microphone. Turn it on in Settings → Privacy & security → Microphone, then try again.").into());
     }
     // A PC can have no microphone at all. Core's own error for that names VB-CABLE, a
     // program the user does not have, so say it in plain words first.
     if capture::list_devices_categorized().is_empty() {
-        return Err("Margin Notes found no microphone. Connect one, or turn it on in Settings → System → Sound, then try again.".into());
+        return Err(concat!(app_name!(), " found no microphone. Connect one, or turn it on in Settings → System → Sound, then try again.").into());
     }
     // Loopback needs an output device. Core's own text for this names its command line.
     if kind == Kind::Call && capture::detect_loopback_device().is_none() {
-        return Err("Margin Notes found no speaker or headset, so it can't record the other people on the call. Connect one, or turn it on in Settings → System → Sound, or record in person instead.".into());
+        return Err(concat!(app_name!(), " found no speaker or headset, so it can't record the other people on the call. Connect one, or turn it on in Settings → System → Sound, or record in person instead.").into());
     }
     Ok(false)
 }
@@ -691,10 +692,10 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
         other => other,
     };
     if mic == "denied" {
-        return Err("Margin can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone, then try again.".into());
+        return Err(concat!(app_name!(), " can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone, then try again.").into());
     }
     if mic != "granted" {
-        return Err("macOS didn't answer the microphone request. Check for a permission prompt, or allow Margin in System Settings → Privacy & Security → Microphone.".into());
+        return Err(concat!("macOS didn't answer the microphone request. Check for a permission prompt, or allow ", app_name!(), " in System Settings → Privacy & Security → Microphone.").into());
     }
     if kind == Kind::Call {
         let sys = match state.system_audio {
@@ -702,7 +703,7 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
             other => other,
         };
         if sys == "denied" {
-            return Err("Margin can't hear the other people on the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording (under System Audio Recording Only), or record in person instead.".into());
+            return Err(concat!(app_name!(), " can't hear the other people on the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording (under System Audio Recording Only), or record in person instead.").into());
         }
         return Ok(sys == "granted");
     }
@@ -741,7 +742,7 @@ fn available_device(device: Option<String>) -> Option<String> {
     match capture::check_input_device_availability(&name) {
         capture::DeviceAvailability::Missing => {
             tracing::warn!(device = %name, "chosen microphone not found; using the system default");
-            events::emit("error-toast", format!("{name} isn't connected, so Margin is using the default microphone."));
+            events::emit("error-toast", format!("{name} isn't connected, so {APP_NAME} is using the default microphone."));
             None
         }
         _ => Some(name),
@@ -869,10 +870,10 @@ fn ended_by_itself_notice(saved: bool, reason: Option<&str>, not_saved: Option<&
         return ("The recording was not saved".into(), not_saved.cloned().unwrap_or_default());
     }
     let body = match reason {
-        Some(reason) => format!("The recording stopped on its own: {}. Margin is processing what it recorded.", reason.trim_end_matches('.')),
-        None => "The recording stopped on its own. Margin is processing what it recorded.".into(),
+        Some(reason) => format!("The recording stopped on its own: {}. {APP_NAME} is processing what it recorded.", reason.trim_end_matches('.')),
+        None => concat!("The recording stopped on its own. ", app_name!(), " is processing what it recorded.").into(),
     };
-    ("Margin stopped recording".into(), body)
+    (concat!(app_name!(), " stopped recording").into(), body)
 }
 
 /// Read the sizes of the audio files, the last second of each track, and core's news about
@@ -925,19 +926,19 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
             Event::RemoteSilent { text, notify } => {
                 tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is not hearing the other side").into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::Stalled { notify } => {
                 tracing::warn!("no audio file grew for 15 seconds during a recording");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is receiving no audio").into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::MicSilent { notify } => {
                 tracing::warn!("the microphone track is almost silent");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is not hearing your microphone").into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             // The live view shows it. No notification: people can also just be silent.

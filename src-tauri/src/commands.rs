@@ -629,7 +629,7 @@ pub mod ops {
             _ => None,
         };
         let Some(_running) = summaries::start(&p.display().to_string()) else {
-            return Err("Margin is already writing this meeting's summary.".into());
+            return Err(concat!(app_name!(), " is already writing this meeting's summary.").into());
         };
         let registered = claude_job::register(&p);
         let _before_wall = claude_job::before_wall();
@@ -689,7 +689,7 @@ pub mod ops {
         processing::ensure_not_processing(&p)?;
         // A summary replaces the action items, so an index from before it names another item.
         if summaries::is_running(&path) {
-            return Err("Margin is writing the summary. Tick the item when it is done.".into());
+            return Err(concat!(app_name!(), " is writing the summary. Tick the item when it is done.").into());
         }
         library::set_action_item(&p, index, done, task.as_deref())
     }
@@ -1066,7 +1066,7 @@ pub mod tauri_cmds {
         use tauri::Manager;
         let file = app.path().resource_dir().map_err(|e| e.to_string())?.join("THIRD-PARTY-NOTICES.md");
         if !file.is_file() {
-            return Err("This copy of Margin does not have the file of third-party notices.".into());
+            return Err(concat!("This copy of ", app_name!(), " does not have the file of third-party notices.").into());
         }
         #[cfg(windows)]
         let opened = std::process::Command::new("notepad.exe").arg(&file).spawn();

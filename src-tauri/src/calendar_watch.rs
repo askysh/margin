@@ -14,6 +14,7 @@
 //! `state/offered.json` remembers what was offered, so a restart does not ask again. It has only
 //! a hash and a time for each.
 
+use crate::appname::APP_NAME;
 use crate::calendar::{self, Event};
 use crate::events::CalendarOffer;
 use crate::recorder::{Kind, RecorderView};
@@ -160,7 +161,7 @@ fn notice_for(offers: &[CalendarOffer]) -> Option<crate::events::Notice> {
     let (title, body, calendar) = match offers {
         [] => return None,
         [one] => (one.title.clone(), "Starts now. Record call?".into(), Some(one.clone())),
-        many => (format!("{} meetings start now", many.len()), format!("{}. Open Margin to choose one.", many.iter().map(|o| o.title.as_str()).collect::<Vec<_>>().join(", ")), None),
+        many => (format!("{} meetings start now", many.len()), format!("{}. Open {APP_NAME} to choose one.", many.iter().map(|o| o.title.as_str()).collect::<Vec<_>>().join(", ")), None),
     };
     Some(crate::events::Notice { title, body, meeting: None, call_app: None, job: None, calendar })
 }

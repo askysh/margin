@@ -21,6 +21,7 @@
 //! Until the first folder exists, the wall is off: a grant then is the whole meetings folder
 //! and the CLI's own sign-in, as in the versions before folders.
 
+use crate::appname::APP_NAME;
 use crate::folders::{self, ClaudeChoice, Place, Store};
 use crate::{chat, fsutil, library, moves, paths, summaries};
 use serde::Serialize;
@@ -76,7 +77,7 @@ pub fn for_meeting(path: &Path) -> Result<Grant, Refusal> {
 pub fn check_restricted(path: &Path) -> Result<(), Refusal> {
     let marked = header(path)?.is_some_and(|text| library::is_restricted(&text));
     if marked || crate::voicenote::waiting_for_mark().iter().any(|p| crate::processing::same_file(p, path)) {
-        return Err(Refusal::NoClaude("This meeting is marked “sensitivity: restricted”, so Margin does not give it to Claude. Ollama on this computer can write its summary. Choose it in Settings → Summaries.".into()));
+        return Err(Refusal::NoClaude(concat!("This meeting is marked “sensitivity: restricted”, so ", app_name!(), " does not give it to Claude. Ollama on this computer can write its summary. Choose it in Settings → Summaries.").into()));
     }
     Ok(())
 }
@@ -93,11 +94,11 @@ pub fn check_none_restricted(dir: &Path) -> Result<(), Refusal> {
     }
     // Core still writes a meeting that gets the mark when it is ready.
     if crate::voicenote::waiting_for_mark().iter().any(|p| p.is_file() && inside(p, dir)) {
-        return Err(Refusal::NoClaude("Margin still finishes a meeting that is marked “sensitivity: restricted”. In Ask, Claude can read every file beside it. Ask again when it is done.".into()));
+        return Err(Refusal::NoClaude(concat!(app_name!(), " still finishes a meeting that is marked “sensitivity: restricted”. In Ask, Claude can read every file beside it. Ask again when it is done.").into()));
     }
     match blind {
         // Claude runs as the same user, so it cannot read that place either.
-        Some(e) if !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound) => Err(Refusal::Problem(format!("Margin could not look for restricted meetings ({e})."))),
+        Some(e) if !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound) => Err(Refusal::Problem(format!("{APP_NAME} could not look for restricted meetings ({e})."))),
         _ => Ok(()),
     }
 }
@@ -136,7 +137,7 @@ fn header(path: &Path) -> Result<Option<String>, Refusal> {
     };
     match read() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Refusal::Problem(format!("Margin could not read “{}” to see if Claude may have it ({e}).", path.file_name().unwrap_or_default().to_string_lossy()))),
+        Err(e) => Err(Refusal::Problem(format!("{APP_NAME} could not read “{}” to see if Claude may have it ({e}).", path.file_name().unwrap_or_default().to_string_lossy()))),
         Ok(text) => Ok(text),
     }
 }
@@ -173,9 +174,9 @@ fn for_folder_in(store: &Store, root: &Path, id: &str) -> Result<Grant, Refusal>
         return Err(problem(format!("“{name}” is in another place than when you chose its Claude account. Choose the account again in the settings of the folder.")));
     }
     if let Some(twin) = store.twin_of(root, id) {
-        return Err(problem(format!("“{name}” and “{}” are the same folder on the disk. Delete one of them in Margin.", twin.name)));
+        return Err(problem(format!("“{name}” and “{}” are the same folder on the disk. Delete one of them in {APP_NAME}.", twin.name)));
     }
-    check_files(&real).map_err(|why| problem(format!("Margin did not start Claude for “{name}”. {why}")))?;
+    check_files(&real).map_err(|why| problem(format!("{APP_NAME} did not start Claude for “{name}”. {why}")))?;
     Ok(Grant { scope: format!("{id}|{}", fingerprint(choice)), dir, account: Some(choice.clone()), folder_name: name.clone() })
 }
 
@@ -261,7 +262,7 @@ pub fn engine(cfg: &minutes_core::config::Config) -> Result<Engine, Refusal> {
         "agent" => Ok(Engine::Claude),
         "ollama" => Ok(Engine::Ollama),
         other if folders::load().started => {
-            Err(Refusal::Problem(format!("Margin can't keep your folders apart with the summary engine “{other}”. Choose Claude or Ollama in Settings → Summaries.")))
+            Err(Refusal::Problem(format!("{APP_NAME} can't keep your folders apart with the summary engine “{other}”. Choose Claude or Ollama in Settings → Summaries.")))
         }
         _ => Ok(Engine::Other),
     }
@@ -367,7 +368,7 @@ fn check_cli(bin: &str) -> Result<(), String> {
     if chat::knows_the_safe_modes(bin) {
         return Ok(());
     }
-    Err("Your Claude Code is too old to keep folders apart, so Margin did not use it. Run `claude update`, then try again.".into())
+    Err(concat!("Your Claude Code is too old to keep folders apart, so ", app_name!(), " did not use it. Run `claude update`, then try again.").into())
 }
 
 impl Grant {
@@ -411,12 +412,12 @@ pub fn check_choice(bin: &str, choice: &ClaudeChoice, folder: &str) -> Result<()
     match who(bin, choice.config_dir.as_deref()) {
         Who::Account(a) if a.email.eq_ignore_ascii_case(&choice.email) && a.org_id == choice.org_id => Ok(()),
         Who::Account(a) => Err(format!(
-            "“{folder}” uses {}, but Claude is now signed in as {}. Margin did not use it. Choose the account again in the settings of the folder.",
+            "“{folder}” uses {}, but Claude is now signed in as {}. {APP_NAME} did not use it. Choose the account again in the settings of the folder.",
             label(&choice.email, choice.org_name.as_deref()),
             label(&a.email, a.org_name.as_deref())
         )),
         Who::SignedOut => Err(format!("Claude is signed out of {}, the account of “{folder}”. {}", choice.email, sign_in_hint(choice.config_dir.as_deref()))),
-        Who::Unclear(why) => Err(format!("{why} So Margin did not use Claude for “{folder}”.")),
+        Who::Unclear(why) => Err(format!("{why} So {APP_NAME} did not use Claude for “{folder}”.")),
     }
 }
 
@@ -468,7 +469,7 @@ fn read_status(json: &str, config_dir: Option<&str>) -> Who {
     }
     // A key or a cloud provider beats the sign-in, and has no person behind it to show.
     if v["authMethod"].as_str().is_some_and(|m| m != "claude.ai") || v["apiKeySource"].as_str().is_some_and(|s| s != "none") {
-        return Who::Unclear("This Claude Code config uses an API key or another provider, so Margin can't tell whose account it is.".into());
+        return Who::Unclear(concat!("This Claude Code config uses an API key or another provider, so ", app_name!(), " can't tell whose account it is.").into());
     }
     let text = |key: &str| v[key].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     match text("email") {

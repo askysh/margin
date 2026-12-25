@@ -155,7 +155,7 @@ pub fn set_system(on: bool, ask: &dyn Fn() -> Result<Access, String>) -> Result<
     if on {
         match ask()? {
             Access::Granted => {}
-            other => return Err(other.message().unwrap_or("Margin cannot read the calendar on this computer.").into()),
+            other => return Err(other.message().unwrap_or(concat!(app_name!(), " cannot read the calendar on this computer.")).into()),
         }
     }
     sources::edit(|s| {
@@ -199,7 +199,7 @@ fn link_from(text: &str) -> Result<(Secret, Url), String> {
     }
     let web = ["webcal://", "webcals://"].iter().find_map(|w| text.get(..w.len()).filter(|t| t.eq_ignore_ascii_case(w)).map(|_| format!("https://{}", &text[w.len()..])));
     let url = Url::parse(web.as_deref().unwrap_or(text)).ok().and_then(|u| super::net::checked(u).ok());
-    let url = url.ok_or("This is not a calendar link that Margin can use. It starts with https:// or webcal://.")?;
+    let url = url.ok_or(concat!("This is not a calendar link that ", app_name!(), " can use. It starts with https:// or webcal://."))?;
     if url.as_str().len() > secrets::MAX_BYTES {
         return Err("This link is too long.".into());
     }
@@ -223,7 +223,7 @@ fn provider_of(url: &Url) -> &'static str {
 
 fn refused(problem: Problem) -> String {
     match problem {
-        Problem::Offline | Problem::Busy => "Margin could not reach this calendar. Check your connection, and try again.",
+        Problem::Offline | Problem::Busy => concat!(app_name!(), " could not reach this calendar. Check your connection, and try again."),
         Problem::Gone => "This link does not work. Copy it again from your calendar.",
         Problem::NotACalendar => "This link leads to a web page and not to a calendar. Copy the private link, which often ends in .ics.",
         other => other.text(),
@@ -232,7 +232,7 @@ fn refused(problem: Problem) -> String {
 }
 
 fn not_kept() -> String {
-    if cfg!(windows) { "Margin could not keep the link in the Credential Manager. Try again." } else { "Margin could not keep the link in the Keychain. Try again." }.into()
+    if cfg!(windows) { concat!(app_name!(), " could not keep the link in the Credential Manager. Try again.") } else { concat!(app_name!(), " could not keep the link in the Keychain. Try again.") }.into()
 }
 
 /// Ask for the calendar first, so a wrong link is never saved. The link goes to the Keychain
@@ -320,7 +320,7 @@ pub fn remove(id: &str) -> Result<View, String> {
         return Err("Switch the calendars of this Mac off instead.".into());
     }
     let one = changing();
-    let not_gone = if cfg!(windows) { "Margin could not delete this from the Credential Manager. Try again." } else { "Margin could not delete this from the Keychain. Try again." };
+    let not_gone = if cfg!(windows) { concat!(app_name!(), " could not delete this from the Credential Manager. Try again.") } else { concat!(app_name!(), " could not delete this from the Keychain. Try again.") };
     secrets::forget(id).map_err(|_| not_gone)?;
     google::forget_access(id);
     sources::edit(|s| {
@@ -338,7 +338,7 @@ pub fn sign_in(again: Option<&str>, open: impl FnOnce(&str)) -> Result<View, Str
     if !sources::load().on {
         return Err("Switch on Start notes from my calendar first.".into());
     }
-    let client = google::client().ok_or("This version of Margin cannot sign in to Google. Add a calendar link instead.")?;
+    let client = google::client().ok_or(concat!("This version of ", app_name!(), " cannot sign in to Google. Add a calendar link instead."))?;
     match google::sign_in_of_the_app(&client, again, open) {
         // Cancel is not an error.
         Ok(()) | Err(google::Refusal::Cancelled) => Ok(view()),
