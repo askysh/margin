@@ -146,6 +146,7 @@ export default function App() {
         // updates, such as a title change, must not pull you back from another meeting.
         if (v.recording && !recorderRef.current?.recording) {
           setLines(v.lines);
+          setTick(NO_TICK);
           setSelection({ type: "live" });
           if (!resettingRef.current) {
             blurSettingsField();
@@ -312,10 +313,14 @@ export default function App() {
     setOffers([]);
     try {
       const v = offer ? await api.startCalendarNotes(offer) : await api.startRecording(kind);
-      recorderRef.current = v;
-      setRecorder(v);
-      setLines([]);
-      setTick(NO_TICK);
+      // The events of this recording can be here before the answer, and they know more: the
+      // question about the calendar, and the first lines.
+      if (recorderRef.current?.started_at !== v.started_at) {
+        recorderRef.current = v;
+        setRecorder(v);
+        setLines([]);
+        setTick(NO_TICK);
+      }
       setSelection({ type: "live" });
       blurSettingsField();
       setSettings(null);

@@ -127,6 +127,8 @@ struct Active {
 pub struct Recorder {
     active: Mutex<Option<Active>>,
     sessions: AtomicU64,
+    /// Held while the window gets a view, so an older view never comes after a newer one.
+    telling: Mutex<()>,
     /// Why the last capture thread ended with an error. Stop reads the thread's result, so
     /// the ticker, which needs the reason for a notification, reads it here.
     capture_error: Mutex<Option<String>>,
@@ -192,6 +194,14 @@ impl Recorder {
         self.active.lock().unwrap().as_ref().map_or((false, false), |a| (true, a.stopping))
     }
 
+    /// Tell the window what the recorder does now.
+    fn tell(&self) -> RecorderView {
+        let _one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        let view = self.view();
+        events::emit("recorder", &view);
+        view
+    }
+
     pub fn view(&self) -> RecorderView {
         let guard = self.active.lock().unwrap();
         match guard.as_ref() {
@@ -250,7 +260,7 @@ impl Recorder {
             Some(a) => a.asked = Asked::Open(question),
             None => return,
         }
-        events::emit("recorder", self.view());
+        self.tell();
     }
 
     /// The user says that the recording is of this event. The title goes to the recording, as if
@@ -274,7 +284,7 @@ impl Recorder {
         if let Some(a) = self.active.lock().unwrap().as_mut().filter(|a| matches!(a.asked, Asked::Open(_))) {
             a.asked = Asked::Dismissed;
         }
-        events::emit("recorder", self.view());
+        self.tell();
     }
 
     /// The title now. Rolling transcription uses it until its first piece starts, and
@@ -292,7 +302,7 @@ impl Recorder {
         };
         if changed {
             // The sidebar and menu bar show the title.
-            events::emit("recorder", self.view());
+            self.tell();
         }
     }
 
@@ -460,8 +470,7 @@ impl Recorder {
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
-        let view = self.view();
-        events::emit("recorder", &view);
+        let view = self.tell();
         events::refresh_tray();
         Ok(view)
     }
@@ -500,7 +509,7 @@ impl Recorder {
             }
             (a.handle.take(), a.rolling.take(), a.apple.take(), rolling_on)
         };
-        events::emit("recorder", self.view());
+        self.tell();
         let capture_result = handle
             .map(|h| h.join().unwrap_or_else(|_| Err("The recorder crashed.".into())))
             .unwrap_or(Ok(()));
@@ -643,7 +652,7 @@ impl Recorder {
                 serde_json::json!({ "job_id": stopped.job_id, "title": stopped.title, "notes": draft }),
             );
         }
-        events::emit("recorder", self.view());
+        self.tell();
         events::refresh_tray();
         result
     }
@@ -996,7 +1005,7 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
         None => false,
     };
     if changed {
-        events::emit("recorder", r.view());
+        r.tell();
     }
 }
 

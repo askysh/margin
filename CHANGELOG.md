@@ -282,6 +282,8 @@ they are.
 - *Reset Margin…* with *Keep my meetings* keeps the title, the notes and the live transcript of
   a recording that is no meeting yet, beside its audio in `failed-captures`. The dialog says that
   your folders lose their Claude accounts and rules (D134).
+- The question *Is this Weekly review?* always shows after a start by hand. Sometimes the window
+  lost it in the first moment of the recording (D118).
 
 ## [0.0.12] - 2026-11-30
 
