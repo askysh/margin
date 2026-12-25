@@ -5,6 +5,8 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
+## [0.0.14] - Unreleased
+
 ## [0.0.13] - 2026-12-25
 
 **Before you go back to 0.0.12:** an older version does not know folders, *Hidden* or restricted
