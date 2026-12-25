@@ -8,8 +8,9 @@ decision.
 A new decision that has an open risk adds a row here. When a measurement settles a row,
 change its state and name the date and the source. Do not delete the row.
 
-Decisions D67 to D94 are reserved for an open pull request. They are not in
-DECISIONS.md, so they are not in this table.
+Decisions D67 to D94 belong to pull request #25. DECISIONS.md has the ten that Margin took
+from it: D67, D68, D73, D74, D76, D77, D78, D79, D93 and D94. Their open risks stand there,
+not in this table.
 
 The state column uses only what the decisions, the issue texts and the field logs say.
 "Open" means that no later fact in the repository settles the line.

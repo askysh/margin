@@ -48,8 +48,8 @@ never touches your settings, meetings or voices. Run it for a change to the UI o
 backend commands. Add `--dark` to check dark mode.
 [docs/development.md](docs/development.md#the-end-to-end-pass) explains each option.
 
-CI type-checks and builds the UI on each push. It does not build the Rust side, so run
-`cargo test` yourself.
+On each pull request, CI type-checks, tests and builds the UI, runs `cargo test` on macOS, and
+runs the end-to-end pass on Windows. These runs take long, so run `cargo test` yourself first.
 
 ## How the code is written
 
