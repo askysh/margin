@@ -428,7 +428,7 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 .field-inline { width: auto; padding: 4px 8px; font-size: 12.5px; }
 
 .options { display: grid; gap: 8px; }
-.options-row { grid-template-columns: repeat(3, 1fr); }
+.options-row { grid-template-columns: repeat(2, 1fr); }
 .option { text-align: left; display: grid; gap: 3px; align-content: start; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--hair-strong); background: var(--sheet); position: relative; }
 .option:not(:disabled):hover { border-color: color-mix(in srgb, var(--rule) 60%, var(--hair-strong)); }
 .option:disabled { opacity: 0.55; }

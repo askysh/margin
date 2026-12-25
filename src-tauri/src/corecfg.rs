@@ -9,11 +9,16 @@ use minutes_core::config::Config;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// TheWhisper by TheStage AI, a Whisper model for meetings that mix Hindi and English (D137).
+pub const HINDI_MODEL: &str = "large-v3-turbo-hindi";
+
 pub const MODELS: &[(&str, &str, u64)] = &[
     // (id, label, approximate bytes)
     ("base", "Fast", 147_951_465),
     ("small", "Balanced", 487_601_967),
     ("large-v3-turbo", "Best", 1_624_555_275),
+    // The id starts with "large", so the live transcript uses Balanced (`live_model`).
+    (HINDI_MODEL, "Hindi and English", 874_207_906),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,6 +367,7 @@ mod tests {
         assert_eq!(live_model("base"), "base");
         assert_eq!(live_model("small"), "small");
         assert_eq!(live_model("large-v3-turbo"), "small");
+        assert_eq!(live_model(HINDI_MODEL), "small");
     }
 
     #[test]

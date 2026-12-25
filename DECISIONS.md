@@ -3630,14 +3630,29 @@ the next start of Windows, so an update fails. 7 of 50 kills around a question l
 - `src-tauri/tests/killed.rs` kills Margin at random moments. After the change, 300 kills left
   nothing, and each worker that had started finished its job.
 
-### D137. The model choice says which one to take for Hindi and mixed languages
+### D137. A speech model for Hindi and English, and setup says which model to take
 New fact: a real call of 6.5 minutes, with Hindi and English in turn, went through Balanced on
-Windows. The recording was complete, but most of the English of one person came out as Hindi script
-with no meaning. The same recording through Best gave text that can be read, with nearly all the
-words. Balanced was the choice only because Margin marks it "Recommended".
-- Options: make Best the default for everyone, find the language and offer a change, or say it in the
-  choice. Pick: **say it in the choice**. Balanced is "Recommended for English" and names Best for
-  Hindi and mixed languages, because setup shows only the text of the model that is selected.
-- Best stays a choice. It needs 2.1 GB on the disk and about 2 GB of memory while it works (D114),
-  too much for a small computer that records only English.
-- The live transcript uses Balanced also with Best. Its Hindi stays rough until the recording ends.
+Windows. The recording was complete, but most of the English of one person came out as Hindi
+letters with no meaning. The same recording went through the other models:
+
+| Model, language | English | Hindi |
+|---|---|---|
+| Balanced, Auto-detect | hard to read | hard to read |
+| Best, Auto-detect | right | mostly as English, the amounts of money lost |
+| Best, Hindi | partly with no meaning | right |
+| TheWhisper, Auto-detect | right, some of it in Hindi letters | right, with the amounts |
+
+This is one call, compared by reading. On test audio with a known text, TheWhisper had 9 to 18 % of
+the words wrong, and Best 27 to 47 %.
+- Options: Best with Hindi as the language, a model for each stretch of speech, or TheWhisper as one
+  more choice. Pick: **one more choice**, with the name *Hindi and English*. It is not the default:
+  it writes many English words in Hindi letters, and a search for "slide" does not find स्लाइड.
+- Balanced is now "Recommended for English" and names the new model, because setup shows only the
+  text of the model that is selected. Before, it said "Recommended" to everyone.
+- The model is TheWhisper large-v3-turbo by TheStage AI, CC BY 4.0. The ggml file is the upload of
+  a person, one week old. So Margin hosts its own copy on its releases page, with the credit, and
+  the app refuses a download that does not have the known SHA-256.
+- The tag of that release is `0.0.0-model-hindi-1`, and it is a prerelease. So the updater does not
+  see it, the release workflow does not start, and the Homebrew workflow skips it.
+- The live transcript uses Balanced with this model too. Its Hindi stays rough until the recording
+  ends.

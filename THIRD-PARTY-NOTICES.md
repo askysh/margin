@@ -14,6 +14,14 @@ They are not in the app. Margin downloads them at setup.
 - https://huggingface.co/ggerganov/whisper.cpp
 - https://github.com/openai/whisper/blob/main/LICENSE
 
+### TheWhisper large-v3-turbo (ggml-large-v3-turbo-hindi.bin)
+
+- License: CC-BY-4.0
+- By: TheStage AI, from Whisper by OpenAI. Changed: converted to the ggml format and quantized to 8 bits (cstr on Hugging Face). The file is a copy on the releases page of Margin.
+- https://huggingface.co/TheStageAI/thewhisper-large-v3-turbo
+- https://huggingface.co/cstr/thewhisper-large-v3-turbo-GGML
+- https://creativecommons.org/licenses/by/4.0/
+
 ### Silero voice activity detector (ggml-silero-v6.2.0.bin)
 
 - License: MIT

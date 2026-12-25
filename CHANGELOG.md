@@ -15,6 +15,9 @@ they are.
 
 ### Added
 
+- A speech model for meetings that mix Hindi and English, in setup and in Settings →
+  Transcription. It is TheWhisper by TheStage AI. Many English words come out in Hindi letters
+  (D137).
 - Margin Notes for Windows records a call: your microphone and the other people, with no
   extra driver. *Record call* is in the window, in the notification area, on Ctrl+Shift+R
   and on the shortcut for every app, which now starts a call. Ctrl+Shift+I records a meeting
@@ -123,8 +126,8 @@ they are.
 
 ### Changed
 
-- Setup and Settings now say which speech model to take: Balanced for English, Best for Hindi
-  and for meetings that mix languages (D137).
+- Setup and Settings now say which speech model to take for English, and which one for Hindi and
+  English together (D137).
 - Each person in a call has one name. Your side was often split between "You" and
   "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
   labels when it is safe, also in older meetings, and the files stay as they are. A rename
