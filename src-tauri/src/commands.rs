@@ -18,7 +18,6 @@ pub mod ops {
         settings: corecfg::AppSettings,
         prefs: prefs::AppPrefs,
         recorder: RecorderView,
-        orphaned_draft: Option<String>,
         upstream_tag: &'static str,
         version: &'static str,
     }
@@ -31,7 +30,6 @@ pub mod ops {
             settings: current_settings(),
             prefs: prefs::load().app(),
             recorder: recorder().view(),
-            orphaned_draft: crate::recorder::orphaned_draft(),
             upstream_tag: env!("MARGIN_CORE_LABEL"),
             version: env!("CARGO_PKG_VERSION"),
         })
@@ -52,7 +50,10 @@ pub mod ops {
         }
         // Onboarding saves your name before you choose a folder. Don't create the default
         // folder until it has actually been chosen.
-        if !(first_save && cfg.output_dir == paths::default_output_dir()) {
+        // After that, only a new choice makes a folder. A folder that is gone stays gone, and the
+        // start page says so (homenotes.rs).
+        let chosen = !prefs::load().onboarding_complete || before.output_dir != cfg.output_dir.display().to_string();
+        if chosen && !(first_save && cfg.output_dir == paths::default_output_dir()) {
             std::fs::create_dir_all(&cfg.output_dir).map_err(|e| format!("Can't use that folder: {e}"))?;
         }
         corecfg::save(&mut cfg)?;
@@ -410,6 +411,24 @@ pub mod ops {
     pub fn discard_orphaned_draft() -> Res<()> {
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
         Ok(())
+    }
+
+    /// What the start page says at its top (homenotes.rs).
+    pub fn home_notes() -> Res<crate::homenotes::HomeNotes> {
+        Ok(crate::homenotes::view())
+    }
+
+    /// `path` null is the message about the meetings folder.
+    pub fn dismiss_home_note(path: Option<String>) -> Res<()> {
+        crate::homenotes::dismiss(path.as_deref());
+        Ok(())
+    }
+
+    pub fn kept_audio_to_meeting(path: String) -> Res<crate::added::First> {
+        if !models::ready_to_record(&corecfg::load()) {
+            return Err("The speech models aren't downloaded yet. Open Settings → Transcription.".into());
+        }
+        crate::homenotes::make_meeting(&path)
     }
 
     pub fn list_jobs() -> Res<Vec<processing::JobView>> {
@@ -912,6 +931,9 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "set_draft_notes" => out(ops::set_draft_notes(arg(a, "text")?)),
         "set_recording_title" => out(ops::set_recording_title(arg(a, "title")?)),
         "discard_orphaned_draft" => out(ops::discard_orphaned_draft()),
+        "home_notes" => out(ops::home_notes()),
+        "dismiss_home_note" => out(ops::dismiss_home_note(arg(a, "path")?)),
+        "kept_audio_to_meeting" => out(ops::kept_audio_to_meeting(arg(a, "path")?)),
         "list_jobs" => out(ops::list_jobs()),
         "live_draft" => out(ops::live_draft(arg(a, "jobId")?)),
         "retry_job" => out(ops::retry_job(arg(a, "id")?)),
@@ -1040,6 +1062,9 @@ pub mod tauri_cmds {
     cmd!(set_draft_notes(text: String) -> ());
     cmd!(set_recording_title(title: Option<String>) -> ());
     cmd!(discard_orphaned_draft() -> ());
+    cmd!(home_notes() -> crate::homenotes::HomeNotes);
+    cmd!(dismiss_home_note(path: Option<String>) -> ());
+    cmd!(kept_audio_to_meeting(path: String) -> crate::added::First);
     cmd!(list_jobs() -> Vec<processing::JobView>);
     cmd!(live_draft(job_id: String) -> Vec<crate::recorder::LiveLine>);
     cmd!(retry_job(id: String) -> ());

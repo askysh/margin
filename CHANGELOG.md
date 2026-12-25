@@ -256,6 +256,17 @@ they are.
 - You can hide a meeting at once, also while Margin writes its summary or works on another
   meeting. No Claude account gets any part of it after the click. Before, the first *Hide* and the
   first folder were refused until all work was done (D133).
+- When the disk is full at *Stop*, the message names the place where the audio really is. The
+  start page shows each recording that has no meeting, with *Make a meeting* (D134).
+- When your meetings folder is not there, such as on a disk that is not connected, the start
+  page says so, with *Choose the folder…*. Margin made a new, empty folder before. It now does
+  that only for a recording, and says where the recording went (D134).
+- After a change of the meetings folder, Margin asks you to choose the Claude account of each
+  folder again. They were off before, with no message (D134).
+- A job that failed because of a missing speech model says what to click in Margin (D134).
+- *Reset Margin…* with *Keep my meetings* keeps the title, the notes and the live transcript of
+  a recording that is no meeting yet, beside its audio in `failed-captures`. The dialog says that
+  your folders lose their Claude accounts and rules (D134).
 
 ## [0.0.12] - 2026-11-30
 

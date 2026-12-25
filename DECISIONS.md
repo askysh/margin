@@ -3552,3 +3552,24 @@ the wall could send its next part, and the worker could ask Claude for the names
   another agent program, a `post_record` command or core's knowledge base.
 - Cost: what Claude read before the click stays read. A summary with Ollama that runs at the
   moment of the first folder starts again from its beginning.
+
+### D134. The start page says what needs the person
+New fact: after a full disk, the message named a place where the audio was not, and nothing in
+Margin showed that the audio existed. With the meetings folder gone (a disk that is not
+connected), Margin made a new, empty folder and looked as if all meetings were lost. After a
+change of the folder, each folder silently lost its Claude account.
+- **The top of the start page** has a message for each of these, until the person did something
+  (`homenotes.rs`). A notification goes away, and a log has no reader.
+- **Audio with no meeting** has *Make a meeting* and its real place. When Margin cannot move old
+  audio out of the place where core records, Start is refused. The recorder would write over it.
+- **A meetings folder that is gone** stays gone. *Choose the folder…* is the way out. Only a
+  recording makes the folder again, because a meeting must not be lost, and then the page says
+  where it went. Options for the recording were to refuse it, or to use another place. Pick:
+  **the same path**, the one that the person knows.
+- **The account of a folder** still counts for one place only (D107). The page asks for it again,
+  with a button for each folder. Margin does not take it over, because the folder in the new
+  place can hold the meetings of another person.
+- **A failed job says what to click in Margin**, not a command of the minutes CLI.
+- **Reset with *Keep my meetings*** also keeps what the person typed for a recording that is no
+  meeting: title, notes and live lines, as a Markdown file beside the audio in
+  `failed-captures`. When it cannot write them, Reset stops before it deletes anything.

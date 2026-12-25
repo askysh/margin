@@ -30,7 +30,9 @@ type Menu = { paths: string[]; from: string; at: { x: number; y: number } };
 
 /** Holds the folders for the whole window, with the parts that any view can open: the
  * dialog of a folder, the move menu, and the message with Undo (D107). */
-export function FoldersProvider({ meetings, refresh, notify, children }: {
+export function FoldersProvider({ root, meetings, refresh, notify, children }: {
+  /** The meetings folder. Another one has other accounts for the folders in it. */
+  root: string;
   meetings: MeetingSummary[];
   /** Read the list of meetings again. */
   refresh: () => Promise<void> | void;
@@ -63,7 +65,7 @@ export function FoldersProvider({ meetings, refresh, notify, children }: {
     }
     await refresh();
   }, [refresh]);
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { reload(); }, [reload, root]);
 
   useEffect(() => {
     if (!undo) return;

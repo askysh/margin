@@ -87,6 +87,7 @@ pub fn run_worker_mode() -> i32 {
     // The transcription model, while core may have it in memory (modellock.rs).
     let mut model = None;
     let state = paths::state_dir();
+    let (folder, gone) = (cfg.output_dir.clone(), crate::homenotes::is_gone(&cfg.output_dir));
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
         ran.insert(job.id.clone());
@@ -106,6 +107,9 @@ pub fn run_worker_mode() -> i32 {
         }
     };
     drop(model);
+    if gone && folder.is_dir() {
+        crate::homenotes::made_again(&folder);
+    }
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
     // The one line that says the worker ended on its own. A worker that has no such line

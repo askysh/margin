@@ -511,6 +511,9 @@ fn check_color(color: &str) -> Result<String, String> {
 /// Claude account in every case.
 pub fn create(name: &str, color: &str) -> Result<Folder, String> {
     let root = library::output_dir();
+    if crate::homenotes::is_gone(&root) {
+        return Err(format!("Your meetings folder, {}, is not there. Choose the folder on the start page first.", root.display()));
+    }
     check_name(name)?;
     start()?;
     edit(|store| {
@@ -604,6 +607,13 @@ pub fn rename_dir(id: &str, name: &str) -> Result<(PathBuf, PathBuf), String> {
         }
         Ok((from, to))
     })
+}
+
+/// The folders, as (id, name), whose Claude account was chosen for another place on the disk
+/// than `root` gives now. The wall lets no account read them (wall.rs).
+pub fn moved_accounts(root: &Path) -> Vec<(String, String)> {
+    let moved = |f: &&Folder| f.claude.as_ref().is_some_and(|c| root.join(&f.name).canonicalize().map_or(true, |dir| dir.display().to_string() != c.dir));
+    load().folders.iter().filter(moved).map(|f| (f.id.clone(), f.name.clone())).collect()
 }
 
 /// Take the folder out of the list. Its files are the caller's (moves.rs `delete_folder`).

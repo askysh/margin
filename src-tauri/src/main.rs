@@ -40,6 +40,7 @@ mod frontmatter;
 mod fsutil;
 mod growing;
 mod hinttitle;
+mod homenotes;
 mod inbox;
 mod jobfacts;
 mod jsonedit;
@@ -286,6 +287,9 @@ fn main() {
             commands::tauri_cmds::set_draft_notes,
             commands::tauri_cmds::set_recording_title,
             commands::tauri_cmds::discard_orphaned_draft,
+            commands::tauri_cmds::home_notes,
+            commands::tauri_cmds::dismiss_home_note,
+            commands::tauri_cmds::kept_audio_to_meeting,
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
