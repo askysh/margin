@@ -11,13 +11,15 @@ use minutes_core::diarize::{CaptureSource, FailureKind};
 use minutes_core::health::{LIVE_REMOTE_SILENCE_CODE, NATIVE_CALL_CAPTURE_WARNING_CODE, NATIVE_CALL_INVALID_STEM_CODE, NATIVE_CALL_MICROPHONE_RECOVERY_CODE, NATIVE_CALL_SYSTEM_RECOVERY_CODE};
 use minutes_core::markdown::{RecordingHealth, RemoteAudioStatus};
 
-const MIC_ONLY: &str = "The other side of this call was not recorded. The transcript has your microphone only.";
-const OTHER_SIDE_ONLY: &str = "Your microphone was not recorded. The transcript has the other side of this call only.";
+/// Core counts sound only. A person who listens to a whole call is silent too, so the texts do
+/// not say that a side "was not recorded" (D138).
+const MIC_ONLY: &str = "No sound came from the other side of this call. The transcript has your microphone only.";
+const OTHER_SIDE_ONLY: &str = "No sound came from your microphone. The transcript has the other side of this call only.";
 const GAPS: &str = "Some of the audio stopped coming in during this recording. The transcript may have gaps.";
 
 /// The notice beside the missing parts of the meeting (missingaudio.rs). They say when, so the
 /// general one says nothing more. For a side that they name, only what the transcript holds is
-/// left: "was not recorded" is not true for a side that is missing for a part of the time.
+/// left: "No sound came" is not true for a side that is missing for a part of the time.
 pub fn beside(notice: String, missing: &[Part]) -> Option<String> {
     let names = |side: Side| missing.iter().any(|p| p.side == side && !p.maybe);
     match notice.as_str() {
@@ -124,13 +126,14 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_system_stem_says_the_other_side_was_not_recorded() {
+    fn a_silent_system_stem_says_that_no_sound_came_from_the_other_side() {
         // The shape of core's own frontmatter test (markdown.rs, recording_health_populated).
         let fm = frontmatter(
             "recording_health:\n  voice_stem_active_ratio: 0.31\n  system_stem_active_ratio: 0.0\n  system_dominant_ratio: 0.12\n  capture_warnings:\n    - kind: silent\n      source: system\n      message: System audio was silent during capture.\n      diagnostic_confidence: inferred\n  diarization_path: ml-bleed-degraded\n",
         );
         let text = of(&fm).unwrap();
         assert_eq!(text, MIC_ONLY);
+        assert!(!text.contains("not recorded"), "silence is no proof of a fault (D138)");
         assert!(!text.contains("Minutes"));
     }
 

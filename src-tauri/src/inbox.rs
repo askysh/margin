@@ -58,7 +58,7 @@ impl Known {
 }
 
 /// The file is only in the cloud. To read it makes the service download it.
-fn is_only_in_cloud(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn is_only_in_cloud(meta: &std::fs::Metadata) -> bool {
     #[cfg(target_os = "macos")]
     {
         const SF_DATALESS: u32 = 0x4000_0000;
