@@ -43,6 +43,9 @@ pub enum Trouble {
     Locked,
 }
 
+/// Delete every entry of Margin and stop.
+pub const FORGET_FLAG: &str = "--forget-calendar-links";
+
 const SERVICE: &str = "com.akashmishra.margin.calendar";
 
 /// What was read or written since the start. The Keychain is asked once for each entry.

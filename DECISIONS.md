@@ -3555,3 +3555,16 @@ the wall could send its next part, and the worker could ask Claude for the names
   another agent program, a `post_record` command or core's knowledge base.
 - Cost: what Claude read before the click stays read. A summary with Ollama that runs at the
   moment of the first folder starts again from its beginning.
+
+### D134. The Windows uninstaller deletes the calendar links
+New fact: calendar links (D118) are in the Credential Manager, so they stayed after an uninstall.
+Whoever has such a link can read the calendar.
+- Options: only say so, let the script of the uninstaller find the entries, or let `margin.exe`
+  delete them. Pick: **`margin.exe --forget-calendar-links`**, which the uninstaller runs before
+  it deletes the exe. It is the code of Reset, so the names of the entries are in one place.
+- An update keeps the links. A new setup exe that the user starts by hand can remove the old
+  version first, and that keeps them too.
+- The settings of Margin stay after an uninstall. After a new install, a calendar without its link
+  asks for it again.
+- The Store package runs no code of Margin at an uninstall, and neither does a Mac. PRIVACY.md
+  says what to do there.
