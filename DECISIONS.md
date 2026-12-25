@@ -1265,7 +1265,7 @@ The full comparison is in `docs/parity/app.md`.
   - The pin goes back to `silverstein/minutes` when upstream has all of them.
 - **Changes to the text in the pin (2026-12-25).** New fact: two real calls, one on Windows and
   one on a Mac, had their full sound and still a bad transcript. The faults are in core, on both
-  systems, and Margin cannot work around them. The pin is now `15dc0b4d`, on the same branch,
+  systems, and Margin cannot work around them. The pin is now `3829e038`, on the same branch,
   with these changes (UPSTREAM-PATCHES.md #39 to #43):
   - A sentence no longer stands twice after core decodes a short part again.
   - Speech that Whisper jumps over is decoded again. On one track, Balanced went from 355 to
