@@ -42,10 +42,10 @@ they are.
 - *Hide* takes a meeting out of the list, the search and the menu bar.
 - A folder can take meetings by who is invited, such as `@example.com`. With new rules, Margin
   offers to sort the meetings that you already have.
-- Calendars, on macOS and Windows. Settings → Calendar takes a Google account, private calendar
-  links from Google, Outlook and others, and on a Mac the calendars of the Mac. You can add
-  several of each. When a meeting starts, Margin names it and offers *Record call*, with the title
-  filled in. It never records by itself (D118).
+- Calendars, on macOS and Windows. Settings → Calendar takes private calendar links from
+  Google, Outlook and others, and on a Mac the calendars of the Mac. You can add several of
+  each. When a meeting starts, Margin names it and offers *Record call*, with the title filled
+  in. It never records by itself (D118).
 - A meeting goes into a folder by itself only when you start it from Margin's message. When you
   start a recording yourself, Margin asks "Is this Weekly review?" in the window. One click gives
   the title, the people and the folder. With no click, the meeting stays in *Not sorted* and
@@ -54,9 +54,8 @@ they are.
   *Not sorted* (D118).
 - The same meeting in two calendars shows once. Two meetings at the same time are both offered
   (D118).
-- A calendar link and the key of an account are only in the Keychain or the Credential Manager.
-  *Remove* and *Reset Margin…* delete them on this computer. A link beside a Google account opens
-  Google's page that ends the access everywhere (D118).
+- A calendar link is only in the Keychain or the Credential Manager.
+  *Remove* and *Reset Margin…* delete it on this computer (D118).
 - Setup has a calendar step that you can skip.
 - *Add a recording*: drop audio files on the window, or choose them from Home, from the menu
   of the Record button or from the menu bar. Margin takes m4a, mp3, wav, aac, Ogg and Opus

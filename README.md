@@ -136,8 +136,8 @@ in an app of the computer.
   app. A banner offers to record when a call app such as Zoom, or a browser, starts to use
   the microphone.
 - **Your calendars.** Off until you switch on *Start notes from my calendar* in Settings →
-  Calendar, or add a calendar in setup. Add a Google account, private links from Google, Outlook
-  and others, and on a Mac the calendars of the Mac. When a call or a meeting with two or more
+  Calendar, or add a calendar in setup. Add private links from Google, Outlook and others, and
+  on a Mac the calendars of the Mac. When a call or a meeting with two or more
   people starts, a banner (and a notification, when the window is not in front) names it and
   offers *Record call*. The recording gets the title and the people, and it can go to the
   folder of its calendar. When you start a recording yourself, Margin asks "Is this…?" and one
