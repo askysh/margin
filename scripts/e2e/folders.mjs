@@ -147,7 +147,10 @@ try {
   await page.getByRole("button", { name: "Create folder" }).focus();
   await page.keyboard.press("Enter");
   await place("Personal").waitFor();
-  check("a new folder opens", (await place("Personal").getAttribute("class")).includes("selected"));
+  // It opens when the list of meetings is read again.
+  const opened = async () => (await place("Personal").getAttribute("class")).includes("selected");
+  await until("the new folder opens", opened).catch(() => {});
+  check("a new folder opens", await opened());
   await page.locator(".folder-open").first().click();
 
   // Drag one meeting, then several.
@@ -301,7 +304,8 @@ try {
   // Delete: the meetings go to Not sorted.
   await page.getByRole("button", { name: "Delete folder…" }).click();
   await until("the folder is gone", async () => !fs.existsSync(path.join(meetings, "Work")) && (await place("Work").count()) === 0);
-  await until("the list is read again", async () => (await count("Not sorted")) === "5"); // the folder goes first
+  // The list of meetings comes a moment after the list of folders.
+  await until("the new count", async () => (await count("Not sorted")) === "5").catch(() => {});
   check("a deleted folder leaves its meetings in Not sorted", files().length === 7 && (await count("Not sorted")) === "5", files().join(", "));
   const known = page.__errors.filter((e) => !/no Claude account can read it/.test(e));
   check("no command failed on the way", known.length === 0, known.join(" | "));

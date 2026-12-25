@@ -163,11 +163,10 @@ fn a_meeting_that_ends_while_margin_is_closed_gets_its_summary() {
             typed(s, id, "- typed words");
         }
     });
-    let text = |path: &str| std::fs::read_to_string(path).unwrap();
-    // While Margin writes a file, Windows lets nobody else read it.
-    let has = |path: &&String, word: &str| std::fs::read_to_string(path).is_ok_and(|t| t.contains(word));
-    wait_for("the summaries", || [&marked, &fresh].iter().all(|p| has(p, "## Summary")).then_some(()));
-    wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| has(p, "typed words")).then_some(()));
+    // On Windows a file cannot be read while the summary writes it.
+    let text = |path: &str| wait_for("a read", || std::fs::read_to_string(path).ok());
+    wait_for("the summaries", || [&marked, &fresh].iter().all(|p| text(p).contains("## Summary")).then_some(()));
+    wait_for("the notes", || [&fresh, &old, &done].iter().all(|p| text(p).contains("typed words")).then_some(()));
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!text(&old).contains("## Summary") && text(&done).contains("Mine."));
     for account in [DEFAULT, WORK, HOME] {
