@@ -139,6 +139,7 @@ async function check(name, run) {
   }
 }
 const assert = (ok, what) => { if (!ok) throw new Error(what); };
+const slashed = (file) => file.split(path.sep).join("/");
 async function backend(cmd, args = {}) {
   const r = await (await fetch(`${bridge}/invoke`, { method: "POST", body: JSON.stringify({ cmd, args }) })).json();
   if (!r.ok) throw new Error(`${cmd}: ${r.error}`);
@@ -166,7 +167,10 @@ await until("the UI", () => fetch(`http://127.0.0.1:${port.ui}/`).then((r) => r.
 })();
 
 const browser = await webkit.launch();
-const page = await browser.newPage({ viewport: { width: 1100, height: 780 }, deviceScaleFactor: 2 });
+// WebKit on Windows says that it is a Mac, so the page would show the keys and words of the Mac.
+const agent = process.platform === "win32" ? { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
+const appName = process.platform === "win32" ? "Margin Notes" : "Margin"; // APP_NAME in src/platform.ts
+const page = await browser.newPage({ viewport: { width: 1100, height: 780 }, deviceScaleFactor: 2, ...agent });
 page.setDefaultTimeout(15000);
 page.on("pageerror", (e) => wrong.push(e.message));
 await page.addInitScript(`window.__E2E_BRIDGE__ = ${JSON.stringify(bridge)};`);
@@ -271,10 +275,10 @@ await check("settings: several links from any provider", async () => {
   await button("Cancel").click();
 });
 await check("settings: a no at Google is one plain sentence", async () => {
-  await settings.getByText("Google shows a warning page first, because it has not checked Margin yet.").waitFor();
+  await settings.getByText(`Google shows a warning page first, because it has not checked ${appName} yet.`).waitFor();
   const reply = await browserAnswers("error=access_denied");
   await button("Add Google account").click();
-  await settings.getByText("Finish in your browser. If your company blocks Margin, add a calendar link.").waitFor();
+  await settings.getByText(`Finish in your browser. If your company blocks ${appName}, add a calendar link.`).waitFor();
   await shot("settings-2-sign-in-waits");
   await reply();
   await page.getByRole("alert").filter({ hasText: "Google gave no access, because you did not allow it." }).waitFor();
@@ -396,7 +400,7 @@ async function byHand(during) {
   await during();
   await page.waitForTimeout(5000);
   await backend("stop_recording", { notes: null, title: null });
-  const meeting = await until("the meeting", async () => (await backend("list_meetings")).find((m) => !before.has(m.path) && !m.path.includes("/drafts/")), 600);
+  const meeting = await until("the meeting", async () => (await backend("list_meetings")).find((m) => !before.has(m.path) && !slashed(m.path).includes("/drafts/")), 600);
   await until("the meeting has its place", () => fs.readdirSync(path.join(margin, "drafts")).every((f) => !f.endsWith(".event")), 600);
   return (await backend("list_meetings")).find((m) => !before.has(m.path)) ?? meeting;
 }
@@ -448,14 +452,18 @@ await check("by hand, with one meeting at that time: one quiet question, and one
   await page.getByRole("textbox", { name: /title/i }).or(page.locator(".title-field, .title")).first().waitFor();
 });
 await check("one click during the recording gives title, people and folder", async () => {
+  const inWork = () => fs.readdirSync(path.join(meetings, "Work")).filter((f) => f.endsWith(".md"));
+  const before = inWork();
   mine = await byHand(async () => {
     await question.getByRole("button", { name: "Yes" }).click();
     await question.waitFor({ state: "detached" });
     await until("the title", async () => (await backend("recorder_view")).title === "Weekly review");
     await shot("question-6-live-after-yes");
   });
-  const text = front(mine.path);
-  assert(mine.path.includes("/Work/") && /^title: ['"]?Weekly review/m.test(text) && text.includes("Maya Chen") && /^calendar_event: ['"]?Weekly review/m.test(text), `${mine.path} ${text}`);
+  // Margin forgets the event first, and moves the file a moment later.
+  const file = await until("the meeting in Work", () => inWork().find((f) => !before.includes(f)));
+  const text = front(path.join(meetings, "Work", file));
+  assert(/^title: ['"]?Weekly review/m.test(text) && text.includes("Maya Chen") && /^calendar_event: ['"]?Weekly review/m.test(text), `${file} ${text}`);
 });
 await check("a dismissal ends the question for good", async () => {
   mine = await byHand(async () => {
@@ -475,7 +483,7 @@ function filesWith(word) {
     for (const entry of fs.readdirSync(stack[0], { withFileTypes: true })) {
       const at = path.join(stack[0], entry.name);
       if (entry.isDirectory()) stack.push(at);
-      else if (entry.isFile() && !at.endsWith("bin/margin") && !at.includes("/state/models/")) {
+      else if (entry.isFile() && !at.endsWith("bin/margin") && !slashed(at).includes("/state/models/")) {
         files++;
         if (fs.readFileSync(at).includes(word) || at.includes(word)) found.push(path.relative(base, at));
       }

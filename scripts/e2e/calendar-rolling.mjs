@@ -19,7 +19,7 @@
 // 1. "mac": the calendars of the Mac. The fake helper answers with one event of six people, in
 //    another order at each question. Margin must ask once.
 // 2. "link": a calendar link, whose events are on the disk. The helper must not run at all. This
-//    is also the way of Windows, which has no helper.
+//    is also the way of Windows, which has no helper. On Windows the script leaves out part 1.
 // 3. "hand": the same link, and a start by hand. Core must get an event with no title and no
 //    people, take every piece, and look for no event itself. Nothing of the event is in the
 //    meeting. The first two are a click on Margin's message (`rolling-job --offer`).
@@ -42,7 +42,9 @@ const seed = opt("--seed-models");
 const speed = Number(opt("--speed", "3"));
 const pieceSecs = opt("--piece-secs", "60");
 if (!audio || !seed) throw new Error("usage: calendar-rolling.mjs --audio <call.wav> --seed-models <dir> [--speed 3] [--piece-secs 60] [--only mac|link|hand]");
-if (process.platform !== "darwin") throw new Error("the calendar helper is macOS only");
+const windows = process.platform === "win32";
+if (!windows && process.platform !== "darwin") throw new Error("this pass is for macOS and Windows");
+if (windows && opt("--only") === "mac") throw new Error("the calendar helper is macOS only");
 
 const base = path.join(process.env.E2E_DIR || "/tmp/margin-e2e", "calendar-rolling");
 const built = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug");
@@ -85,14 +87,17 @@ function scenario(name, byHand) {
   const [home, marginHome, bin] = ["home", "margin", "bin"].map((d) => path.join(dir, d));
   for (const d of [home, bin, path.join(marginHome, "state/calendars")]) fs.mkdirSync(d, { recursive: true });
   fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true });
-  for (const f of ["margin", "margin-speech"]) if (fs.existsSync(path.join(built, f))) fs.copyFileSync(path.join(built, f), path.join(bin, f));
+  // Windows finds the DLLs of the exe beside it.
+  const programs = windows ? ["margin.exe", ...fs.readdirSync(built).filter((f) => f.endsWith(".dll"))] : ["margin", "margin-speech"];
+  for (const f of programs) if (fs.existsSync(path.join(built, f))) fs.copyFileSync(path.join(built, f), path.join(bin, f));
   const start = Math.floor(Date.now() / 1000) - 300;
   fs.writeFileSync(path.join(bin, "calendar-events"), FAKE);
   for (const f of ["pgrep", "osascript"]) fs.writeFileSync(path.join(bin, f), "#!/bin/sh\nexit 1\n");
   fs.writeFileSync(path.join(bin, "plan.json"), JSON.stringify({ title: EVENT_TITLE, people: PEOPLE, start }));
   for (const f of ["margin", "margin-speech", "calendar-events", "pgrep", "osascript"]) if (fs.existsSync(path.join(bin, f))) fs.chmodSync(path.join(bin, f), 0o755);
-  const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, MARGIN_ROLLING_PIECE_SECS: pieceSecs, PATH: `${bin}:/usr/bin:/bin` };
-  const margin = (...a) => spawnSync(path.join(bin, "margin"), ["--dev", ...a], { env, encoding: "utf8", maxBuffer: 64 << 20 });
+  const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
+  const env = { ...process.env, HOME: home, ...windowsHome, MARGIN_HOME: marginHome, MARGIN_ROLLING_PIECE_SECS: pieceSecs, PATH: [bin, "/usr/bin", "/bin"].join(path.delimiter) };
+  const margin = (...a) => spawnSync(path.join(bin, windows ? "margin.exe" : "margin"), ["--dev", ...a], { env, encoding: "utf8", maxBuffer: 64 << 20 });
 
   const source = name === "mac"
     ? { id: "system", kind: "system", provider: "macOS", label: "Calendars on this Mac", on: true, calendars: [] }
@@ -148,7 +153,7 @@ const summary = (s) => {
 const only = opt("--only");
 console.log(`speed ${speed}, pieces of ${pieceSecs} s`);
 for (const [name, reads] of [["mac", 1], ["link", 0], ["hand", 0]]) {
-  if (only && only !== name) continue;
+  if ((only && only !== name) || (windows && name === "mac")) continue;
   const run = scenario(name, name === "hand");
   console.log(`${name}:`);
   summary(run);

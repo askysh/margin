@@ -237,8 +237,8 @@ The state column uses only what the decisions, the issue texts and the field log
 |---|---|---|
 | D118 | Not tested: a real link of Google, Outlook or iCloud. Not known: whether each one gives the invited people, how soon a change shows, and whether it sends an ETag. | Open. Try one of each. |
 | D118 | Not tested: the real Google sign-in, its warning page, a company account, and the ETag of the Calendar API. All tests use a stand-in. | Open. Needs the client id of the owner. |
-| D118 | Not tested: the real Keychain and the real Credential Manager. A signed update must read the entries of the version before it without a question. | Open. `cargo test the_store_of_this_system -- --ignored` writes and deletes one entry. |
-| D118 | The Windows part was not run: `secrets.rs` and `open_url`. | Open. Test it on Windows. |
+| D118 | Not tested: the real Keychain. A signed update must read the entries of the version before it without a question. | Open. `cargo test the_store_of_this_system -- --ignored` writes and deletes one entry. On Windows it passed with the real Credential Manager on 2026-12-25: save, read, a link that is too long, remove and Reset. |
+| D118 | The Windows part of `open_url` was not run. | Open. Test it on Windows. |
 | D118 | Not tested: the notification with *Record call*, in the app on both systems. On Windows a button in a notification may not work. The banner in the window does not need it. | Open. |
 | D118 | Not tested: `calendar-events --margin` with Calendars access, in a signed build. Without access it ends with code 2. | Open. |
 | D118 | The names go to the pieces through a copy of core's rule. A new core can change the rule. | Known. A test compares the copy with core at each bump. A miss makes a meeting slow and not wrong. |
