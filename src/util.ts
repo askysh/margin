@@ -205,3 +205,13 @@ export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchH
 export function fileName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 }
+
+/** Say something when `work` takes longer than a second. */
+export async function saySlow<T>(work: Promise<T>, say: () => void): Promise<T> {
+  const timer = globalThis.setTimeout(say, 1000);
+  try {
+    return await work;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}

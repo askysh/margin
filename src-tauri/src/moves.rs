@@ -228,9 +228,12 @@ pub fn at_current<T>(path: &Path, edit: impl Fn(&Path) -> Result<T, String>) -> 
 
 // ---------------------------------------------------------------- what knows a path
 
-/// Core's job records by the meeting file that they wrote, read before the files move: the
-/// meeting, the id of the job and its audio.
-struct Jobs(Vec<(PathBuf, String, PathBuf)>);
+/// Core's job records, read once before the files move. Each move changes a record, so a
+/// second look would read them all again for each meeting (D131).
+pub struct Jobs {
+    active: Vec<String>,
+    finished: std::sync::Arc<crate::records::Finished>,
+}
 
 /// A job whose meeting moves.
 struct Job {
@@ -242,15 +245,28 @@ struct Job {
 }
 
 impl Jobs {
-    fn read() -> Self {
-        let jobs = minutes_core::jobs::display_jobs(None, true);
-        Jobs(jobs.into_iter().filter_map(|j| Some((canonical(Path::new(j.output_path.as_deref()?)), j.id, PathBuf::from(j.audio_path)))).collect())
+    pub fn read() -> Self {
+        Jobs { active: minutes_core::jobs::active_jobs().into_iter().map(|j| j.id).collect(), finished: crate::records::finished() }
+    }
+
+    /// The ids and the audio of the jobs that wrote `file`. A job that was active names its
+    /// file late, so its record is read again.
+    fn records(&self, file: &Path) -> Vec<(String, PathBuf)> {
+        let wrote = |j: &minutes_core::jobs::ProcessingJob| j.output_path.as_deref().is_some_and(|out| canonical(Path::new(out)) == *file);
+        let active = self.active.iter().filter_map(|id| minutes_core::jobs::load_job(id)).filter(wrote);
+        let mut all: Vec<_> = active.map(|j| (j.id, PathBuf::from(j.audio_path))).collect();
+        all.extend(self.finished.of_file(file).into_iter().map(|j| (j.id.clone(), PathBuf::from(&j.audio_path))));
+        all
     }
 
     fn of(&self, file: &Path) -> Vec<Job> {
         let file = canonical(file);
-        let mine = self.0.iter().filter(|(out, ..)| *out == file);
-        mine.map(|(_, id, audio)| Job { id: id.clone(), audio: audio_beside(audio, &file) }).collect()
+        self.records(&file).into_iter().map(|(id, audio)| Job { audio: audio_beside(&audio, &file), id }).collect()
+    }
+
+    /// The job that core still works on, as it is at this moment.
+    pub fn in_work(&self, file: &Path) -> Option<minutes_core::jobs::ProcessingJob> {
+        processing::job_in_work(file, || self.records(&canonical(file)).iter().filter_map(|(id, _)| minutes_core::jobs::load_job(id)).collect())
     }
 }
 
@@ -317,18 +333,25 @@ pub enum Target {
 
 /// Move some meetings. Each one is a move of its own: one that fails does not stop the rest.
 pub fn move_meetings(paths: &[String], target: &Target) -> Result<Report, String> {
+    move_all(paths.iter().map(|path| (path.as_str(), target.clone())).collect())
+}
+
+fn move_all(steps: Vec<(&str, Target)>) -> Result<Report, String> {
     let store = folders::load();
-    if !store.started && *target != Target::To(Place::Hidden) {
-        return Err("Make a folder first.".into());
-    }
-    if let Target::To(Place::Folder(id)) = target {
-        store.folder(id)?;
+    for (_, target) in &steps {
+        if !store.started && *target != Target::To(Place::Hidden) {
+            return Err("Make a folder first.".into());
+        }
+        if let Target::To(Place::Folder(id)) = target {
+            store.folder(id)?;
+        }
     }
     // Hiding a meeting starts the wall too.
     folders::start()?;
     let jobs = Jobs::read();
     let mut report = Report::default();
-    for path in paths {
+    let mut progress = events::Progress::new(steps.len());
+    for (path, target) in &steps {
         let from = follow(Path::new(path));
         match move_one(&from, target, &jobs) {
             Ok(Some(moved)) => report.moved.push(moved),
@@ -338,6 +361,7 @@ pub fn move_meetings(paths: &[String], target: &Target) -> Result<Report, String
                 report.failed.push(Failed { path: from.display().to_string(), error });
             }
         }
+        progress.step();
     }
     events::refresh_tray();
     Ok(report)
@@ -346,13 +370,13 @@ pub fn move_meetings(paths: &[String], target: &Target) -> Result<Report, String
 /// `None`: core still works on the meeting, so it moves when it is ready (placement.rs).
 fn move_one(from: &Path, target: &Target, jobs: &Jobs) -> Result<Option<Moved>, String> {
     library::ensure_inside_output(from)?;
-    if let Some(job) = processing::active_job_for(from) {
+    if let Some(job) = jobs.in_work(from) {
         let place = match target {
             Target::To(place) => place.clone(),
             Target::Back => Place::NotSorted,
         };
         placement::wait(&job.id, &place)?;
-        if processing::active_job_for(from).is_some() || placement::take(&job.id).is_none() {
+        if jobs.in_work(from).is_some() || placement::take(&job.id).is_none() {
             return Ok(None);
         }
         // The job ended in between, and nobody read the marker: go on.
@@ -486,11 +510,10 @@ pub fn rename_folder(id: &str, name: &str) -> Result<(), String> {
     let dir = store.dir(&library::output_dir(), &Place::Folder(id.into()))?;
     quiet(id, &dir)?;
     let files = meetings_in(&dir);
-    let busy = files.iter().any(|f| processing::active_job_for(f).is_some());
-    if busy {
+    let jobs = Jobs::read();
+    if files.iter().any(|f| jobs.in_work(f).is_some()) {
         return Err("Margin is still finishing a meeting in this folder. Try again when it's done.".into());
     }
-    let jobs = Jobs::read();
     let links: Vec<Links> = files.iter().map(|f| Links::read(&jobs, f)).collect();
     let (from, to) = folders::rename_dir(id, name)?;
     let steps: Vec<(PathBuf, PathBuf)> = files.iter().map(|f| (f.clone(), to.join(f.strip_prefix(&from).unwrap_or(f)))).collect();
@@ -528,16 +551,8 @@ pub fn set_claude(id: &str, choice: Option<folders::ClaudeChoice>) -> Result<(),
 
 /// Undo: each meeting goes back to the place that the report names.
 pub fn undo(moved: &[Moved]) -> Result<Report, String> {
-    let mut all = Report::default();
-    for m in moved {
-        let one = move_meetings(std::slice::from_ref(&m.path), &Target::To(Place::from_id(&m.from)))?;
-        all.moved.extend(one.moved);
-        all.failed.extend(one.failed);
-        all.waiting += one.waiting;
-    }
-    Ok(all)
+    move_all(moved.iter().map(|m| (m.path.as_str(), Target::To(Place::from_id(&m.from)))).collect())
 }
-
 
 #[cfg(test)]
 mod tests {

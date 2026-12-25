@@ -237,6 +237,19 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Setup did not fit a narrow window, and its rows and bars had different widths.
 - Long lines in *Details* were cut at the right.
 - Small green labels and grey text in the light theme were too pale to read well.
+- A meeting opens at once, also after some thousand recordings. Margin read the records of all
+  recordings each time (D131).
+- Moving many meetings to a folder, *Sort them now* and *Undo* are fast. With 5,000 recordings,
+  100 meetings took a minute, and take 2 seconds now. A move that is longer than a second says
+  how far it is (D131).
+- *Move to Trash* does not hold up other moves while Margin adds a long recording.
+- When more than 30 meetings became ready together, the older ones stayed without your exact
+  notes, their title, their folder and their summary (D132).
+- A meeting that became ready while Margin was closed gets its summary and its message at the
+  next start (D132).
+- You can hide a meeting at once, also while Margin writes its summary or works on another
+  meeting. No Claude account gets any part of it after the click. Before, the first *Hide* and the
+  first folder were refused until all work was done (D133).
 
 ## [0.0.12] - 2026-11-30
 

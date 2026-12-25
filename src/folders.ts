@@ -54,6 +54,10 @@ export function moveText(report: MoveReport, name: string, title?: string): stri
   return parts.join(" ");
 }
 
+/** How far a long move is. */
+export interface MoveProgress { done: number; total: number }
+export const progressText = ({ done, total }: MoveProgress): string => `Moving meetings: ${done} of ${total}…`;
+
 /** Is the message about these moves still true after a meeting moved from `from` to `to`? The
  * event of a move can come after its report, so the move that the message tells is no news. */
 export const stillTrue = (moved: MovedMeeting[], from: string, to: string): boolean => !moved.some((m) => m.path === from && m.path !== to);

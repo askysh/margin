@@ -139,6 +139,7 @@ export default function App() {
     reboot();
     refreshMeetings();
     api.listJobs().then(setJobs).catch(() => {});
+    let moved = 0;
     const subs = [
       on<RecorderView>("recorder", (v) => {
         // A new recording (or one started from the menu bar) takes over the window. Later
@@ -174,7 +175,9 @@ export default function App() {
       }),
       on<{ from: string; to: string }>("meeting-moved", ({ from, to }) => {
         setSelection((s) => (s.type === "meeting" && s.path === from ? { ...s, path: to, view: s.view ?? s.path } : s));
-        refreshMeetings();
+        // Many meetings can move at once. The list is read when they are done.
+        window.clearTimeout(moved);
+        moved = window.setTimeout(refreshMeetings, 150);
       }),
       on<string>("error-toast", (t) => notify(t, "error")),
       on<string>("recording-ended", (t) => notify(t)),
@@ -233,6 +236,7 @@ export default function App() {
     return () => {
       subs.forEach((p) => p.then((u) => u()));
       window.removeEventListener("focus", onFocus);
+      window.clearTimeout(moved);
     };
   }, [reboot, refreshMeetings, notify]);
 

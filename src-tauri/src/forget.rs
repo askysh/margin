@@ -110,7 +110,7 @@ impl Meeting {
         // The event can be in the file and in no record: the user named it after Stop (D118).
         let mut titles: Vec<String> = title.into_iter().chain(front.get("calendar_event").and_then(text)).collect();
         let mut jobs = Vec::new();
-        for (file, record) in records(&places.jobs) {
+        for (file, record) in records(&places.jobs, &key, date.map(|d| d.timestamp())) {
             let out = record["output_path"].as_str();
             let time = |name: &str| record[name].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
             // A file that was renamed or moved by another program: the record names a path
@@ -181,8 +181,10 @@ impl Meeting {
 }
 
 /// Take what names the meeting out of everything that `places` holds. `recording` says that
-/// Margin records now. The answers are the steps that failed, with no name in them.
-pub fn forget(places: &Places, meeting: &Meeting, recording: bool) -> Vec<String> {
+/// Margin records now. `gate` is `moves::gate`. Only the step that changes the list of moves holds
+/// it. The step with the added files can wait for an add of minutes, and no move may wait with it.
+/// The answers are the steps that failed, with no name in them.
+pub fn forget<G>(places: &Places, meeting: &Meeting, recording: bool, gate: impl FnOnce() -> G) -> Vec<String> {
     let mut failed = Vec::new();
     let mut note = |what: &str, result: std::io::Result<()>| {
         if let Err(error) = result {
@@ -193,7 +195,7 @@ pub fn forget(places: &Places, meeting: &Meeting, recording: bool) -> Vec<String
         note("job record", scrub_record(&places.jobs, &job.id, &meeting.key));
         note("rolling pieces", gone(&places.jobs.join(format!("{}.checkpoint.json", job.id))));
         // The notes draft is not here: processing.rs puts it into the file before the Trash.
-        for suffix in ["live.json", "title", "untitled", "folder", "event"] {
+        for suffix in ["live.json", "title", "untitled", "folder", "event", "new"] {
             note("draft", gone(&places.drafts.join(format!("{}.{suffix}", job.id))));
         }
     }
@@ -217,7 +219,9 @@ pub fn forget(places: &Places, meeting: &Meeting, recording: bool) -> Vec<String
     if !recording {
         note("live transcript", drop_live(&places.state.join("live-transcript.jsonl"), meeting));
     }
+    let held = gate();
     note("moves", drop_moves(&places.state.join("moved.json"), meeting));
+    drop(held);
     // Core's status file has the title of the job in work. A worker that crashed leaves it.
     let status = places.state.join("processing-status.json");
     if std::fs::read_to_string(&status).is_ok_and(|text| meeting.over().any(|j| text.contains(&j.id))) {
@@ -236,19 +240,25 @@ fn gone(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Every job record, as (id, JSON): the ones in work and the ones in the archive.
-fn records(jobs: &Path) -> Vec<(String, Value)> {
-    let mut out = Vec::new();
-    for dir in [jobs.to_path_buf(), jobs.join("archive")] {
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".json").filter(|id| !id.ends_with(".checkpoint")) else { continue };
-            let Ok(bytes) = std::fs::read(entry.path()) else { continue };
-            let Ok(record) = serde_json::from_slice::<Value>(&bytes) else { continue };
-            out.push((id.to_string(), record));
-        }
-    }
-    out
+/// The records that can be about the meeting file with this key and date, as (id, JSON): the
+/// jobs in work, and those of the archive that name the file, that started at `date`, or that
+/// this Margin cannot read.
+fn records(jobs: &Path, key: &str, date: Option<i64>) -> Vec<(String, Value)> {
+    let archive = jobs.join("archive");
+    let finished = if jobs == minutes_core::jobs::jobs_dir() { crate::records::finished() } else { crate::records::finished_in(&archive) };
+    let same_start = finished.jobs.iter().filter(|j| date.is_some() && j.recording_started_at.map(|t| t.timestamp()) == date);
+    let mut ids: Vec<&str> = finished.of_file(Path::new(key)).into_iter().chain(same_start).map(|j| j.id.as_str()).collect();
+    ids.extend(finished.unreadable.iter().map(String::as_str));
+    ids.sort_unstable();
+    ids.dedup();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(jobs).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    files.extend(ids.into_iter().map(|id| archive.join(format!("{id}.json"))));
+    let read = |file: PathBuf| {
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let id = name.strip_suffix(".json").filter(|id| !id.ends_with(".checkpoint"))?;
+        Some((id.to_string(), serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?))
+    };
+    files.into_iter().filter_map(read).collect()
 }
 
 /// Take the parts that name the meeting out of a job record. Every other part stays as it is,
@@ -496,7 +506,7 @@ mod tests {
         fn trash(&self) -> Vec<String> {
             let meeting = self.read_meeting();
             std::fs::remove_file(&self.meeting).unwrap();
-            forget(&self.places, &meeting, false)
+            forget(&self.places, &meeting, false, || ())
         }
 
         /// Every file below the sandbox that holds one of the texts that must be gone.
@@ -652,12 +662,12 @@ mod tests {
         // A later recording wrote it: it stays.
         set(at("2026-12-15T12:00:00+00:00"));
         let meeting = s.read_meeting();
-        forget(&s.places, &meeting, false);
+        forget(&s.places, &meeting, false, || ());
         assert!(std::fs::metadata(&live).unwrap().len() > 0);
         set(at("2026-12-15T10:29:00+00:00"));
-        forget(&s.places, &meeting, true);
+        forget(&s.places, &meeting, true, || ());
         assert!(std::fs::metadata(&live).unwrap().len() > 0, "not while a recording runs");
-        forget(&s.places, &meeting, false);
+        forget(&s.places, &meeting, false, || ());
         assert_eq!(std::fs::metadata(&live).unwrap().len(), 0);
     }
 
@@ -677,7 +687,7 @@ mod tests {
         }
         let meeting = s.read_meeting();
         std::fs::remove_file(&s.meeting).unwrap();
-        assert_eq!(forget(&s.places, &meeting, false), Vec::<String>::new());
+        assert_eq!(forget(&s.places, &meeting, false, || ()), Vec::<String>::new());
         let kept = |m: &Path| minutes_core::overlays::load_speaker_confirmations_for_meeting_at(&s.places.overlays, m).unwrap().len();
         assert_eq!(kept(&other), 1);
         assert_eq!(std::fs::read_to_string(&trail).unwrap(), "{\"/m/a.md\":\"/m/b.md\"}");

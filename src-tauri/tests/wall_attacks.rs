@@ -515,13 +515,12 @@ fn the_first_folder_stops_a_summary_that_still_sends() {
     std::thread::scope(|t| {
         let summary = t.spawn(|| s.margin.try_call("summarize_meeting", json!({ "path": path })));
         wait_for("the first part", || (!s.calls().is_empty()).then_some(()));
-        // An answer of "try again when it is done" is fine too.
-        let started = s.margin.try_call("create_folder", json!({ "name": "Work", "color": "clay" })).is_ok();
+        s.margin.call("create_folder", json!({ "name": "Work", "color": "clay" }));
         let at = now();
         s.mark("hold", None);
         let _ = summary.join().unwrap();
         let late = s.calls().iter().filter(|c| c.got() > at && c.seen().contains(LOOSE_WORD)).count();
-        assert!(!started || late == 0, "{late} parts of a meeting in Not sorted went to Claude after the wall began");
+        assert!(late == 0, "{late} parts of a meeting in Not sorted went to Claude after the wall began");
     });
 }
 

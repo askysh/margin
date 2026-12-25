@@ -14,6 +14,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `docs/architecture.md` | The processes, who owns which file, and the life of a meeting from Start to the file. Read it before a change that moves work between processes. |
 | `src-tauri/src/` | The Rust backend, one module per area. `main.rs` registers the commands. `commands.rs` is the command surface the UI calls. |
 | `src-tauri/src/recorder.rs`, `rolling.rs`, `processing.rs` | Recording, rolling transcription, and the processing worker. |
+| `src-tauri/src/records.rs` | Core's records of the finished jobs, in memory. Use it to ask which job wrote a meeting file (D131). |
 | `src-tauri/src/chip.rs`, `src/chip/` | The recording chip: its window, and its page (`chip.html`). |
 | `src-tauri/src/applespeech.rs`, `src-tauri/speech/` | The Apple Speech live transcript and its Swift helper, `margin-speech` (D56). |
 | `src-tauri/src/added.rs`, `audiofile.rs`, `inbox.rs`, `voicenote.rs` | Add a recording, the check of its format, the folder for phone recordings, and a Note that becomes a meeting (D108). |

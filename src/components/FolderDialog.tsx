@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type ClaudeAccounts, type Folder, type MoveReport } from "../api";
-import { COLORS, colorVar, FIRST_FOLDER_TEXT, freeColor, parseRules } from "../folders";
+import { COLORS, colorVar, FIRST_FOLDER_TEXT, freeColor, parseRules, progressText, type MoveProgress } from "../folders";
 import { accountLabel, AddAccount } from "./ClaudeAccounts";
 import { ConnectClaude, OldEntries } from "./ConnectClaude";
 import { useFolders } from "./Folders";
@@ -16,6 +16,8 @@ interface Props {
   folder: Folder | null;
   /** This is the first one, so the dialog says what changes. */
   first: boolean;
+  /** How far a long move is, while "Sort them now" runs. */
+  progress: MoveProgress | null;
   onClose: () => void;
   onChanged: () => Promise<void>;
   onCreated: (id: string) => void;
@@ -24,7 +26,7 @@ interface Props {
 }
 
 /** Make a folder, or change one: name, colour, Claude account and rules. */
-export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onReport, notify }: Props) {
+export function FolderDialog({ folder, first, progress, onClose, onChanged, onCreated, onReport, notify }: Props) {
   const { folders } = useFolders();
   const [name, setName] = useState(folder?.name ?? "");
   const [color, setColor] = useState(() => folder?.color ?? freeColor(folders));
@@ -137,6 +139,7 @@ export function FolderDialog({ folder, first, onClose, onChanged, onCreated, onR
         {sort ? (
           <>
             <p>{sort.count === 1 ? "1 meeting" : `${sort.count} meetings`} in Not sorted {sort.count === 1 ? "has" : "have"} an invite that matches the rules of “{sort.name}”. You can undo this.</p>
+            {progress && <p role="status">{progressText(progress)}</p>}
             <div className="dialog-actions">
               <button type="button" className="btn btn-quiet" onClick={onClose} disabled={busy}>Not now</button>
               <button type="submit" className="btn btn-primary" disabled={busy} autoFocus>{sort.count === 1 ? "Sort 1 meeting" : `Sort ${sort.count} meetings`}</button>
