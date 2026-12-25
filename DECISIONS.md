@@ -1263,6 +1263,22 @@ The full comparison is in `docs/parity/app.md`.
     no other device stands in. Core keeps the recording then, as that silence does not say
     that the person forgot it. Its limit of 8 hours still ends the recording.
   - The pin goes back to `silverstein/minutes` when upstream has all of them.
+- **Changes to the text in the pin (2026-12-25).** New fact: two real calls, one on Windows and
+  one on a Mac, had their full sound and still a bad transcript. The faults are in core, on both
+  systems, and Margin cannot work around them. The pin is now `15dc0b4d`, on the same branch,
+  with these changes (UPSTREAM-PATCHES.md #39 to #43):
+  - A sentence no longer stands twice after core decodes a short part again.
+  - Speech that Whisper jumps over is decoded again. On one track, Balanced went from 355 to
+    427 words. A retry wins only when it adds words and Whisper is sure of them.
+  - Without headphones, the microphone hears the other person. Such a line goes away only when
+    its sound is a copy of the call side at one steady delay. A line that the user said must
+    stay, so the rule leaves some echo lines. Known limit: a short word of the user at the same
+    moment, and as loud as the echo, can go away with it.
+  - The live text cuts a word that repeats without end.
+  - A noise such as "(phone ringing)" is not a title and not a project.
+  - Not solved: Balanced takes long for Hindi. About 90 % of its work there is text that loops
+    and that Whisper starts again. No safe limit was found. The answer is another model (D137).
+  - The limits come from these two calls and from test audio.
 - How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
   and no permission. It follows the default output of Windows, and the output for calls
   when that is another one. The microphone and the call go to two files, as on macOS.

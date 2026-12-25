@@ -533,3 +533,47 @@ names.
 - **Patch:** ask only when a call has been silent for almost as long as a limit, at most once
   in 15 seconds, and on another thread.
 - **Workaround:** none. Margin pins a commit that has the patch.
+
+## 39. Do not write a sentence twice after the lost-speech retry
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/decode_groups.rs`.
+- **Why:** Whisper can write one line over two stretches of speech. The guard for lost speech saw
+  no line that starts in the second one, and decoded it again. The words then stood twice.
+- **Patch:** a line that a retry repeats goes away, and the other chunks of that line are decoded
+  alone, so no word is lost.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 40. Decode speech again that Whisper jumps over
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/decode_groups.rs`, `transcribe.rs`.
+- **Why:** Whisper can write a few words and give them the time of the whole window of 30 s. The
+  rest of the speech in that window is lost, and nothing says so.
+- **Patch:** a part with at least 6 s of speech and less than one word per second is decoded once
+  more in two halves, cut at a pause. The result wins only when it adds words that Whisper is
+  sure of, with no loop.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 41. Remove the echo of a loudspeaker by its sound
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, and the new `echo_sound.rs` and `word_match.rs`.
+- **Why:** the echo rule compares words and times. The times of Whisper are often seconds wrong, so
+  the rule removed nothing. When it fires, it can also remove a user who says the same words.
+- **Patch:** compare the sound of the microphone line with the call side at one steady delay. The
+  sound decides in both directions.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 42. Cut a repetition loop in the live transcript
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/live_transcript.rs`, `streaming_whisper.rs`, `crates/whisper-guard`.
+- **Why:** the live path decodes one time and has no check for a loop. One word could fill the line.
+- **Patch:** cut the loop to one copy. Decode a finished line once more when a language is set. Give
+  a short piece of audio a limit of tokens.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 43. Do not name a meeting after a noise
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`.
+- **Why:** the first line gives the title. With "(phone ringing)" as the first line, the meeting and
+  a project got that name.
+- **Patch:** a line that is only in round or square brackets gives no title and no project.
+- **Workaround:** none. Margin pins a commit that has the patch.

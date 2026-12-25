@@ -210,6 +210,13 @@ they are.
   the recording chip.
 - Settings: when you change two switches in quick succession, such as *Sounds* and *Keyboard
   shortcut in every app*, both changes stay. Before, one switch could go back.
+- A sentence no longer stands twice in the transcript, a few seconds apart (D104).
+- Margin looks again at speech that the model jumped over. Before, up to half a minute of a call
+  could be missing from the transcript, with no sign of it (D104).
+- Without headphones, the words of the other person no longer stand under your name as often.
+  Margin compares the sound, so a sentence that you repeat stays yours (D104).
+- The live transcript no longer fills with one word that repeats (D104).
+- A meeting no longer gets a name such as "Phone Ringing" from a sound at its start (D104).
 - A call in Hindi and English keeps its Hindi lines. Before, Margin removed them when most
   lines were in English, and showed no sign of it (D104).
 - On the Mac, *Stop after silence* ended a call that was still going, when both sides were
