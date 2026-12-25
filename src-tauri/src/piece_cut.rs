@@ -1,4 +1,5 @@
-//! Where a rolling piece ends (DECISIONS.md D49).
+//! Where a rolling piece ends (DECISIONS.md D49). `cut` says where a batch of about two
+//! minutes ends, and `split` makes one piece of each decode group in it (D114).
 //!
 //! Core accepts a rolling piece at Stop only when its decode groups are exactly the groups
 //! of the whole stem (`DecodePlan::matches_span`). A group gets a cut only when the next
@@ -105,7 +106,27 @@ fn quiet_cut(samples: &[f32]) -> usize {
     (begin..=samples.len()).step_by(window).min_by(|&a, &b| energy(a).total_cmp(&energy(b))).unwrap_or(samples.len())
 }
 
-/// The pieces that the rolling thread cuts `samples` into, when the source grows by `step`
+/// The lengths of the pieces that `batch` is transcribed in, one for each decode group.
+/// `batch` starts and ends at cuts, as `cut` gives them. A piece of one group is short
+/// enough to wait for at Stop, and core accepts it, because its groups are the groups of the
+/// whole stem. Whisper decodes each group on its own, so the words are the same as for the
+/// batch as one piece (DECISIONS.md D114).
+pub fn split(batch: &[f32]) -> Vec<usize> {
+    let mut start = 0;
+    DecodePlan::for_source(batch, group_target())
+        .cuts()
+        .iter()
+        .filter(|&&cut| cut <= batch.len())
+        .map(|&cut| {
+            let len = cut - start;
+            start = cut;
+            len
+        })
+        .filter(|&len| len > 0)
+        .collect()
+}
+
+/// The batches that the rolling thread cuts `samples` into, when the source grows by `step`
 /// samples at a time. The window is capped at `max_window`, as the worker caps it. The
 /// last piece is the audio after the last cut, which the final pass transcribes.
 pub fn pieces(samples: &[f32], piece: usize, step: usize, max_window: usize) -> Vec<(usize, usize)> {

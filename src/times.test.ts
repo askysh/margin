@@ -1,12 +1,29 @@
 // Run with `bun test`. The zone is fixed, so the results do not depend on the Mac.
 import { describe, expect, test } from "bun:test";
-import { durationSecs, durationText, eventTime, playerSecs, readyNote, readyText, span, stoppedText, whenParts } from "./times";
+import { daysText, durationSecs, durationText, eventTime, playerSecs, readyNote, readyText, span, stoppedText, whenParts } from "./times";
 
 const zone = { locale: "en-GB", timeZone: "Asia/Kolkata" };
 const times = (started: string | null, stopped: string | null, ready: string | null) => ({
   recording_started_at: started,
   recording_finished_at: stopped,
   ready_at: ready,
+});
+
+describe("daysText", () => {
+  const now = new Date(2026, 11, 24);
+
+  test("names one day, a range and a whole month", () => {
+    expect(daysText("2026-12-15", "2026-12-15", now, zone)).toBe("on Tue 15 Dec");
+    expect(daysText("2026-12-14", "2026-12-20", now, zone)).toBe("from 14 Dec to 20 Dec");
+    expect(daysText("2026-05-01", "2026-05-31", now, zone)).toBe("in May");
+    // Part of a month is a range, also when it starts on the first.
+    expect(daysText("2026-12-01", "2026-12-24", now, zone)).toBe("from 1 Dec to 24 Dec");
+  });
+
+  test("says the year when it is not this one", () => {
+    expect(daysText("2025-12-30", "2025-12-30", now, zone)).toContain("2025");
+    expect(daysText("2025-12-01", "2025-12-31", now, zone)).toBe("in December 2025");
+  });
 });
 
 describe("span", () => {

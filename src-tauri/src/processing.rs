@@ -2,6 +2,7 @@
 //! a child process, as in both upstream frontends: whisper and ONNX get their own address
 //! space, and processing keeps going if the window is closed.
 
+use crate::appname::APP_NAME;
 use crate::recorder::LiveLine;
 use crate::{corecfg, events, library, paths};
 use minutes_core::jobs::{self, JobState};
@@ -30,6 +31,15 @@ pub struct JobView {
     /// When the recording started and stopped, and when processing ended (D58).
     #[serde(flatten)]
     pub times: JobTimes,
+    /// Set for a recording that the user added (added.rs), not for one that Margin made.
+    pub added: Option<AddedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AddedView {
+    /// The file name of the source. It stands in for the title until there is one.
+    pub name: String,
+    pub note: bool,
 }
 
 /// The times in core's job record that Margin shows (D58). RFC 3339, or None when the
@@ -66,21 +76,32 @@ pub fn install_panic_hook() {
 
 pub fn run_worker_mode() -> i32 {
     install_panic_hook();
-    let mut cfg = corecfg::load();
-    // The meeting opens as soon as the transcript and speakers are done; Margin writes the
-    // summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits
-    // minutes for its summary before you can read it.
-    cfg.summarization.engine = "none".into();
+    // When this worker is killed, what core started for it ends too (D136).
+    #[cfg(windows)]
+    if let Err(error) = crate::win::take_children_along() {
+        tracing::warn!(%error, "the worker does not hold its children");
+    }
+    let cfg = worker_config(corecfg::load());
+    // The first folder and the first Hide do not wait for this worker (D133).
+    let _safe = crate::claude_job::safe_worker(&cfg);
     // Held until the queue is empty and the worker returns. A refused request does not stop
     // the transcript (D97).
     let _awake = crate::power::KeepAwake::new("Margin is transcribing a meeting");
     let facts = crate::jobfacts::Worker::start(Some(cfg.transcription.model.clone()), Some(cfg.transcription.engine.clone()));
     // The jobs this worker ran: the ids that core reported, each one once.
     let mut ran: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The transcription model, while core may have it in memory (modellock.rs).
+    let mut model = None;
+    let state = paths::state_dir();
+    let (folder, gone) = (cfg.output_dir.clone(), crate::homenotes::is_gone(&cfg.output_dir));
     let code = match jobs::process_pending_jobs(&cfg, |job| {
         tracing::info!(id = %job.id, state = ?job.state, "job update");
         ran.insert(job.id.clone());
         facts.update(job);
+        follow_model(&mut model, job.state, &state);
+        if let Err(error) = crate::nooverwrite::guard(job) {
+            stop_before_overwriting(job, &error);
+        }
         if job.state == JobState::Diarizing {
             hold_for_tests();
         }
@@ -91,15 +112,100 @@ pub fn run_worker_mode() -> i32 {
             1
         }
     };
+    drop(model);
+    if gone && folder.is_dir() {
+        crate::homenotes::made_again(&folder);
+    }
     facts.finish();
     minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
+    // A hook of the user can start a program that goes on.
+    #[cfg(windows)]
+    if let Err(error) = crate::win::let_children_go() {
+        tracing::warn!(%error, "a program that a hook started ends with the worker");
+    }
     // The one line that says the worker ended on its own. A worker that has no such line
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
     code
 }
 
+/// Takes the transcription model before core loads it, and gives it back after (D114). Core
+/// calls the worker when a job starts to transcribe, before it loads the model, and again
+/// when the transcript is done or the job failed. Core's model is out of memory by then. So
+/// the worker may wait here while the app finishes its last piece, and never holds a second
+/// copy of the model.
+fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir: &Path) {
+    if state != JobState::Transcribing {
+        *hold = None;
+    } else if hold.is_none() {
+        let asked = std::time::Instant::now();
+        *hold = Some(crate::modellock::acquire_worker(dir));
+        let waited = asked.elapsed().as_secs_f64();
+        if waited >= 0.1 {
+            tracing::info!(waited, "waited for the app to release the model");
+        }
+    }
+}
+
+/// The config of the worker.
+///
+/// The meeting opens as soon as the transcript and speakers are done; Margin writes the
+/// summary afterwards, in the app (DECISIONS.md D40). A long meeting no longer waits minutes
+/// for its summary before you can read it.
+///
+/// With the engine "none", core still runs the agent CLI for one thing: it sends the first
+/// 3000 characters of the transcript and the attendees to `claude`, to match speakers to
+/// names (`run_speaker_mapping_via_agent`). In the worker the meeting has no folder yet, so
+/// with folders no account may see it (D107). Without folders, this stays only for a user who
+/// chose Claude for summaries: "No summaries" and Ollama promise that nothing goes to Claude.
+///
+/// Every caller of core's queue uses this, also the developer CLI.
+pub fn worker_config(cfg: minutes_core::config::Config) -> minutes_core::config::Config {
+    let folders = crate::folders::load().started;
+    let mut cfg = worker_config_with(cfg, folders);
+    // Claude, only while there is no folder: the script stops at the first one (claude_job.rs).
+    if let Some(script) = crate::claude_job::script_in_worker().filter(|_| cfg.summarization.agent_command != no_claude()) {
+        cfg.summarization.agent_command = script.display().to_string();
+    }
+    cfg
+}
+
+/// A full path that does not exist: core looks for nothing else, and the start fails.
+pub fn no_claude() -> String {
+    paths::state_dir().join("no-claude-here").join("none").display().to_string()
+}
+
+fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> minutes_core::config::Config {
+    if folders || cfg.summarization.engine != "agent" {
+        cfg.summarization.agent_command = no_claude();
+    }
+    cfg.summarization.engine = "none".into();
+    if folders {
+        // Core runs the user's own `post_record` command with the path of each new meeting, and
+        // its knowledge base can run an agent. At that moment the meeting is in no folder.
+        if cfg.hooks.post_record.take().is_some() {
+            tracing::warn!("the post_record hook did not run: with folders, a new meeting goes to no other program (D107)");
+        }
+        cfg.knowledge.enabled = false;
+    }
+    cfg
+}
+
+/// Core would write over a file of the user now, and it asks nobody. The one way to stop it is
+/// to end this process. The job is a failed one with its audio, and Retry tries again. The
+/// job watcher starts another worker for the jobs that wait.
+fn stop_before_overwriting(job: &jobs::ProcessingJob, error: &std::io::Error) -> ! {
+    tracing::error!(%error, id = %job.id, "a file with the name of this meeting cannot be moved");
+    let _ = jobs::update_job_state(&job.id, |j| {
+        (j.state, j.stage, j.owner_pid) = (JobState::Failed, JobState::Failed.default_stage(), None);
+        j.finished_at = Some(chrono::Local::now());
+        j.error = Some(format!("A file with the name of this meeting is there already, and {APP_NAME} cannot move it or copy it: {error}"));
+    });
+    std::process::exit(1)
+}
+
 pub fn spawn_worker() {
+    mark_new();
     if jobs::worker_active() {
         return;
     }
@@ -116,20 +222,22 @@ pub fn spawn_worker() {
     let mut cmd = std::process::Command::new(exe);
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
-    if let Ok(log) = log {
-        if let Ok(clone) = log.try_clone() {
-            cmd.stdout(clone);
-        }
-        cmd.stderr(log);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    crate::claude_job::order_for_worker(&mut cmd);
     #[cfg(windows)]
-    crate::win::detach(&mut cmd);
-    match minutes_core::spawn_reaped(&mut cmd) {
+    let started = crate::win::start_worker(&cmd, log.ok());
+    #[cfg(unix)]
+    let started = {
+        use std::os::unix::process::CommandExt;
+        if let Ok(log) = log {
+            if let Ok(clone) = log.try_clone() {
+                cmd.stdout(clone);
+            }
+            cmd.stderr(log);
+        }
+        cmd.process_group(0);
+        minutes_core::spawn_reaped(&mut cmd)
+    };
+    match started {
         Ok(_) => tracing::info!("processing worker started"),
         Err(error) => tracing::error!(%error, "could not start processing worker"),
     }
@@ -147,6 +255,37 @@ fn hold_for_tests() {
     while marker.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// What Margin keeps in the drafts folder for a job, by the end of the file name.
+const LEFT: [&str; 9] = [".md", ".live.json", ".title", ".untitled", ".folder", ".event", ".lost.json", ".restricted", NEW];
+
+/// The job is not over for Margin: its meeting has no summary and no notice yet. The mark is
+/// there from the queue until `finish` is done, so a job that ends while Margin is closed is
+/// finished at the next start (D132).
+const NEW: &str = ".new";
+
+/// Every job in the queue gets its mark. All the ways into the queue start the worker.
+fn mark_new() {
+    for job in jobs::active_jobs() {
+        let mark = paths::drafts_dir().join(format!("{}{NEW}", job.id));
+        if !mark.exists() {
+            let _ = std::fs::write(mark, b"");
+        }
+    }
+}
+
+/// The jobs that have something in the drafts folder, with the ends of those names.
+fn left_behind(drafts: &Path) -> HashMap<String, Vec<&'static str>> {
+    let mut out: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for entry in std::fs::read_dir(drafts).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if let Some((id, end)) = LEFT.iter().find_map(|end| Some((name.strip_suffix(end)?, *end))).filter(|(id, _)| *id != "current") {
+            out.entry(id.to_string()).or_default().push(end);
+        }
+    }
+    out.values_mut().for_each(|ends| ends.sort_unstable());
+    out
 }
 
 fn notes_draft_path(job_id: &str) -> PathBuf {
@@ -197,6 +336,17 @@ fn saved_title_in(dir: &Path, job_id: &str) -> Option<String> {
 /// exists, else the job's own.
 fn shown_title(dir: &Path, job_id: &str, job_title: Option<String>) -> Option<String> {
     saved_title_in(dir, job_id).or(job_title)
+}
+
+/// Write the title of `out` with whole words, when core cut it (titles.rs). The file keeps
+/// its name.
+fn tidy_file_title(out: &Path, set: impl Fn(&Path, &str) -> Result<(), String>) {
+    let Ok(content) = crate::fsutil::read_meeting(out) else { return };
+    let title = library::frontmatter(&content).0.get("title").and_then(|t| t.as_str()).and_then(crate::titles::tidied);
+    let Some(title) = title else { return };
+    if let Err(error) = set(out, &title) {
+        tracing::warn!(%error, "a cut title stays as core wrote it");
+    }
 }
 
 /// Put the saved title into the frontmatter of a meeting that is ready, and drop the
@@ -263,6 +413,68 @@ pub fn save_live_draft(job_id: &str, lines: &[LiveLine]) {
     }
 }
 
+/// The jobs that the person typed something for, or that have live lines, and no meeting yet.
+pub fn jobs_with_drafts() -> Vec<String> {
+    let mut ids: Vec<String> = left_behind(&paths::drafts_dir()).into_iter().filter(|(_, ends)| ends.iter().any(|end| [".md", ".title", ".live.json"].contains(end))).map(|(id, _)| id).collect();
+    ids.sort();
+    ids
+}
+
+/// The drafts of a job as one text, for a Reset that keeps the meetings (reset.rs).
+pub fn draft_as_text(job_id: &str) -> Option<String> {
+    let job = jobs::load_job(job_id);
+    let typed = saved_title_in(&paths::drafts_dir(), job_id);
+    let notes = std::fs::read_to_string(notes_draft_path(job_id)).ok().filter(|n| !n.trim().is_empty());
+    let lines = live_draft(job_id);
+    if typed.is_none() && notes.is_none() && lines.is_empty() {
+        return None;
+    }
+    let title = typed.or_else(|| job.as_ref()?.title.clone()).unwrap_or_else(|| "Untitled recording".into());
+    let mut text = format!("# {title}\n");
+    if let Some(at) = job.as_ref().and_then(|j| j.recording_started_at) {
+        text += &format!("\nRecorded on {}.\n", at.format("%Y-%m-%d at %H:%M"));
+    }
+    if let Some(notes) = notes {
+        text += &format!("\n## Notes\n\n{}\n", notes.trim());
+    }
+    if !lines.is_empty() {
+        text += "\n## Live transcript\n\n";
+        for line in lines {
+            let (secs, who) = (line.offset_ms / 1000, line.speaker.map_or(String::new(), |s| format!("{s} ")));
+            text += &format!("[{who}{}:{:02}] {}\n", secs / 60, secs % 60, line.text.trim());
+        }
+    }
+    Some(text)
+}
+
+fn lost_path(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.lost.json"))
+}
+
+/// The times at which the recording lost the call output (capturewatch.rs, D117). The
+/// meeting does not exist yet, so they wait with the job.
+pub fn save_call_lost(job_id: &str, parts: &[crate::capturewatch::Lost]) {
+    if parts.is_empty() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_vec(parts) {
+        let _ = crate::fsutil::write_atomic(&lost_path(job_id), &json, Some(0o600));
+    }
+}
+
+/// Look for the missing parts of the meeting of a finished job. An old job of the archive
+/// has nothing to add, and its audio is read when the meeting is opened.
+fn record_missing(job_id: &str, output: &Path, announce: bool) {
+    let saved: Option<Vec<crate::capturewatch::Lost>> = std::fs::read(lost_path(job_id)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    if (!announce && saved.is_none()) || !jobs::load_job(job_id).as_ref().is_some_and(made_here) {
+        return;
+    }
+    if let Ok(meeting) = library::read_summary_date(output) {
+        crate::missingaudio::record(output, &meeting, saved.as_deref().unwrap_or_default());
+        let _ = std::fs::remove_file(lost_path(job_id));
+    }
+}
+
 pub fn live_draft(job_id: &str) -> Vec<LiveLine> {
     std::fs::read(live_draft_path(job_id))
         .ok()
@@ -274,18 +486,39 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
-/// The job that core may still write `path` for, if any.
-fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
-    jobs::active_jobs()
-        .into_iter()
-        .find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)))
+/// The job that core may still write `path` for, if any, or whose audio core still brings.
+pub(crate) fn active_job_for(path: &Path) -> Option<jobs::ProcessingJob> {
+    job_in_work(path, || job_for(path).into_iter().collect())
+}
+
+/// `active_job_for`, when the caller knows the jobs of the file (moves.rs). `jobs_of` gives
+/// their records of this moment.
+pub(crate) fn job_in_work(path: &Path, jobs_of: impl FnOnce() -> Vec<jobs::ProcessingJob>) -> Option<jobs::ProcessingJob> {
+    let active = jobs::active_jobs().into_iter().find(|j| j.output_path.as_deref().is_some_and(|o| same_file(Path::new(o), path)));
+    // Only a worker that runs brings audio, so most times no record is read.
+    active.or_else(|| jobs::worker_active().then(jobs_of)?.into_iter().find(|j| audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)))
+}
+
+/// Core says that a job is complete, and moves its audio beside the meeting after that. A
+/// meeting that moves to its folder in between leaves its audio behind, where nothing finds
+/// it. Two minutes are enough for a copy to another disk, and an error of core then holds up
+/// nothing for longer.
+fn audio_on_its_way(job: &jobs::ProcessingJob, jobs_dir: &Path, worker: impl Fn() -> bool) -> bool {
+    let just_ended = job.finished_at.is_some_and(|at| (chrono::Local::now() - at).num_seconds() < 120);
+    if job.state != JobState::Complete || !just_ended || !worker() {
+        return false;
+    }
+    let anchor = jobs_dir.join(format!("{}.md", job.id));
+    let mut files = minutes_core::capture::meeting_audio_artifact_paths(&anchor);
+    files.extend(crate::audiofile::STORED.iter().map(|ext| anchor.with_extension(ext)));
+    files.iter().any(|f| f.exists())
 }
 
 /// Edits that rewrite the meeting file (title, speakers, action items, summary, Trash)
 /// wait until core is done with it. A write in between makes core's last rewrite fail.
 pub fn ensure_not_processing(path: &Path) -> Result<(), String> {
     match active_job_for(path) {
-        Some(_) => Err("Margin is still finishing this meeting. Try again when it's done.".into()),
+        Some(_) => Err(concat!(app_name!(), " is still finishing this meeting. Try again when it's done.").into()),
         None => Ok(()),
     }
 }
@@ -353,7 +586,7 @@ pub fn confirm_quit(app: &tauri::AppHandle) -> bool {
     let keep = app
         .dialog()
         .message(quit_message(&active.iter().map(|j| j.title.clone()).collect::<Vec<_>>()))
-        .title("Margin is still transcribing")
+        .title(concat!(app_name!(), " is still transcribing"))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Keep Running".into(), "Quit Anyway".into()))
         .blocking_show();
@@ -367,22 +600,34 @@ fn quit_message(titles: &[Option<String>]) -> String {
         2 => format!("{first} and 1 more meeting are not ready yet."),
         n => format!("{first} and {} more meetings are not ready yet.", n - 1),
     };
-    format!("{what} If you quit now, transcription can stop and start again from the beginning when you open Margin.")
+    format!("{what} If you quit now, transcription can stop and start again from the beginning when you open {APP_NAME}.")
 }
 
+/// The window shows this many jobs. The watcher has a list of its own (`spawn_watcher`).
+const SHOWN: usize = 30;
+
 pub fn job_views() -> Vec<JobView> {
-    jobs::display_jobs(Some(30), true)
-        .into_iter()
+    let mut newest = jobs::active_jobs();
+    let finished = crate::records::finished();
+    newest.extend(finished.jobs.iter().take(SHOWN).map(|j| jobs::ProcessingJob::clone(j)));
+    newest.truncate(SHOWN);
+    views_of(newest)
+}
+
+fn views_of(some: Vec<jobs::ProcessingJob>) -> Vec<JobView> {
+    let added = crate::added::desk().ledger();
+    some.into_iter()
         .map(|j| JobView {
             times: JobTimes::of(&j),
+            added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
-            title: shown_title(&paths::drafts_dir(), &j.id, j.title),
+            title: shown_title(&paths::drafts_dir(), &j.id, j.title).map(crate::titles::shown),
             id: j.id,
             state: j.state,
             stage: j.stage,
             output_path: j.output_path,
             created_at: j.created_at.to_rfc3339(),
-            error: j.error,
+            error: j.error.map(crate::jobfacts::plain_error),
             dismissed: j.notice_dismissed_at.is_some(),
         })
         .collect()
@@ -395,28 +640,29 @@ pub fn times_for(path: &Path) -> Option<JobTimes> {
     job_for(path).as_ref().map(JobTimes::of)
 }
 
-/// The newest job that wrote the meeting file at `path`, active or archived.
+/// Margin recorded this itself. An added file and a meeting from a Note have no moment of
+/// Stop (added.rs).
+pub fn made_here(job: &jobs::ProcessingJob) -> bool {
+    job.recording_finished_at.is_some()
+}
+
+/// The newest job that wrote the meeting file at `path`, active or archived. A file can have
+/// more than one job when it was processed again.
 pub fn job_for(path: &Path) -> Option<jobs::ProcessingJob> {
     let key = path_key(&path.to_string_lossy());
     if let Some(found) = newest_job(&jobs::list_jobs(), &key) {
         return Some(found.clone());
     }
-    // The archive listing reads one file per finished job. Keep it until the archive
-    // folder changes, as the jobs watcher does (D32).
-    static ARCHIVE: Mutex<Option<(Option<std::time::SystemTime>, Vec<jobs::ProcessingJob>)>> = Mutex::new(None);
-    let stamp = std::fs::metadata(jobs::archive_dir()).and_then(|m| m.modified()).ok();
-    let mut cache = ARCHIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.as_ref().map(|(s, _)| s) != Some(&stamp) {
-        let finished = jobs::display_jobs(None, true).into_iter().filter(|j| j.state.is_terminal()).collect();
-        *cache = Some((stamp, finished));
-    }
-    cache.as_ref().and_then(|(_, all)| newest_job(all, &key)).cloned()
+    let finished = crate::records::finished();
+    let newest = finished.of_file(path).into_iter().filter(|j| j.state.is_terminal()).max_by_key(|j| j.created_at);
+    newest.map(|j| jobs::ProcessingJob::clone(j))
 }
 
-/// Of the jobs that wrote `key`, the newest. A file can have more than one job when it was
-/// processed again.
+/// Of the jobs that wrote `key`, the newest. A file that came back from the Trash is found by
+/// its mark (forget.rs).
 fn newest_job<'a>(all: &'a [jobs::ProcessingJob], key: &str) -> Option<&'a jobs::ProcessingJob> {
-    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| path_key(p) == key)).max_by_key(|j| j.created_at)
+    let mark = crate::forget::mark(key);
+    all.iter().filter(|j| j.output_path.as_deref().is_some_and(|p| p == mark || path_key(p) == key)).max_by_key(|j| j.created_at)
 }
 
 #[cfg(test)]
@@ -425,7 +671,7 @@ fn newest_for(all: &[jobs::ProcessingJob], key: &str) -> Option<JobTimes> {
 }
 
 /// One spelling per file: /tmp and /private/tmp, or a symlinked folder, name the same file.
-fn path_key(path: &str) -> String {
+pub(crate) fn path_key(path: &str) -> String {
     std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string())
 }
 
@@ -433,8 +679,8 @@ fn path_key(path: &str) -> String {
 /// finished meeting file.
 ///
 /// Each second it reads only the active job files (usually none) and the timestamps of the
-/// archive and drafts folders. The full listing, which reads every archived job, runs only
-/// when one of those changed (docs/perf.md).
+/// archive and drafts folders. It looks at the finished jobs only when one of those changed
+/// (docs/perf.md).
 pub fn spawn_watcher() {
     // Resume anything left from a previous run (crash, quit mid-processing).
     if !jobs::active_jobs().is_empty() {
@@ -443,9 +689,8 @@ pub fn spawn_watcher() {
     std::thread::Builder::new()
         .name("margin-jobs".into())
         .spawn(move || {
-            let mut last: HashMap<String, JobView> = HashMap::new();
+            let mut watch = Watch::default();
             let mut last_key = None;
-            let mut first = true;
             let mut idle_polls = 0u32;
             loop {
                 // list_jobs also re-queues jobs whose worker died, so it runs every poll.
@@ -453,25 +698,10 @@ pub fn spawn_watcher() {
                 let key = change_key(&active);
                 if last_key.as_ref() != Some(&key) {
                     last_key = Some(key);
-                    let views = job_views();
-                    let mut changed = false;
-                    for view in &views {
-                        let before = last.get(&view.id);
-                        if before != Some(view) {
-                            changed = true;
-                            if view.state.is_terminal() {
-                                // Announce a job once, when it ends. A later change of its view
-                                // (a draft or a title marker that `finish` removed) runs
-                                // `finish` again, with no second notice.
-                                let ended = before.map_or(true, |old| old.state != view.state);
-                                finish(view, !first && ended);
-                            }
-                        }
-                    }
-                    first = false;
-                    if changed || views.len() != last.len() {
-                        events::emit("jobs", &views);
-                        last = views.into_iter().map(|v| (v.id.clone(), v)).collect();
+                    if !watch.look(&active) {
+                        last_key = None;
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
                     }
                 }
                 // A job queued just as the worker finished its loop would wait forever.
@@ -485,6 +715,70 @@ pub fn spawn_watcher() {
             }
         })
         .expect("spawn job watcher");
+}
+
+/// What the watcher knows from its last look.
+#[derive(Default)]
+struct Watch {
+    /// The state of every job. None before the first look.
+    states: Option<HashMap<String, JobState>>,
+    /// The jobs that have something left in the drafts folder, as they were when `finish` ran.
+    /// It runs again only when something changed, or a failed job would keep it busy.
+    done: HashMap<String, (JobView, Vec<&'static str>)>,
+    /// What the window has.
+    shown: Vec<JobView>,
+}
+
+impl Watch {
+    /// Finish each job that ended since the last look, and each ended job that still has
+    /// something in the drafts folder. The list of the window has only the newest jobs, and
+    /// more can end together or while Margin is closed (D132). False: core still brings the
+    /// audio of a job, so look again soon.
+    fn look(&mut self, active: &[jobs::ProcessingJob]) -> bool {
+        let finished = crate::records::finished();
+        let mut left = left_behind(&paths::drafts_dir());
+        let ended = |job: &jobs::ProcessingJob| self.states.as_ref().is_some_and(|all| all.get(&job.id) != Some(&job.state));
+        // The oldest first, so the notices come in the order of the meetings.
+        let over = finished.jobs.iter().rev().filter(|j| j.state.is_terminal() && !active.iter().any(|a| a.id == j.id));
+        let todo: Vec<_> = over.filter(|j| ended(j) || left.contains_key(&j.id)).map(|j| (jobs::ProcessingJob::clone(j), ended(j))).collect();
+        if todo.iter().any(|(j, _)| !self.done.contains_key(&j.id) && audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)) {
+            return false;
+        }
+        let views = job_views();
+        let mut done = HashMap::new();
+        for (job, ended) in todo {
+            let ends = left.remove(&job.id).unwrap_or_default();
+            let announce = ended || ends.contains(&NEW) || (self.states.is_none() && ended_while_closed(&job, &ends));
+            let Some(view) = views_of(vec![job]).pop() else { continue };
+            let now = (view, ends);
+            // A job is announced once, when it ends. A later change of what it left (notes that
+            // were typed in a failed job) runs `finish` again, with no second notice.
+            if (ended || self.done.get(&now.0.id) != Some(&now)) && finish(&now.0, announce) {
+                let _ = std::fs::remove_file(paths::drafts_dir().join(format!("{}{NEW}", now.0.id)));
+            }
+            if !now.1.is_empty() {
+                done.insert(now.0.id.clone(), now);
+            }
+        }
+        self.done = done;
+        // A job can end between the two lists. Then the next look sees the change.
+        self.states = Some(finished.jobs.iter().map(|j| (j.id.clone(), j.state)).chain(active.iter().map(|j| (j.id.clone(), j.state))).collect());
+        if self.shown != views {
+            events::emit("jobs", &views);
+            self.shown = views;
+        }
+        true
+    }
+}
+
+/// A job of a version that made no mark (`NEW`): it ended in the last day, it left something
+/// behind, and its meeting has no summary. An older job gets its notes and its folder, and no
+/// summary: an update must not send old meetings to Claude.
+fn ended_while_closed(job: &jobs::ProcessingJob, ends: &[&str]) -> bool {
+    let today = job.finished_at.is_some_and(|at| (0..24 * 3600).contains(&(chrono::Local::now() - at).num_seconds()));
+    let produced = matches!(job.state, JobState::Complete | JobState::NeedsReview);
+    let no_summary = || job.output_path.as_deref().is_some_and(|out| !library::has_summary(Path::new(out)));
+    today && produced && !ends.is_empty() && no_summary()
 }
 
 /// Changes whenever a job view can change: an active job file, a job moved into or out of
@@ -504,7 +798,7 @@ fn change_key(active: &[jobs::ProcessingJob]) -> String {
 fn failure_notice(job_id: &str) -> events::Notice {
     events::Notice {
         title: "A meeting couldn't be processed".into(),
-        body: "Open Margin to see why and try again.".into(),
+        body: concat!("Open ", app_name!(), " to see why and try again.").into(),
         meeting: None,
         call_app: None,
         job: Some(job_id.to_string()),
@@ -512,26 +806,44 @@ fn failure_notice(job_id: &str) -> events::Notice {
     }
 }
 
-/// `announce` is false on the first poll, so old jobs from the archive don't each fire
-/// "meeting-ready". Their leftover drafts are still restored.
-fn finish(job: &JobView, announce: bool) {
+/// Everything that Margin does with a job that ended. `announce` is false for a job that had
+/// its notice before, or that is old: what it left behind is still put right. False when the
+/// next start must do all of it again.
+fn finish(job: &JobView, announce: bool) -> bool {
     if announce && job.state == JobState::Failed {
         events::notify(failure_notice(&job.id));
     }
-    let Some(output) = job.output_path.as_deref() else {
-        return;
-    };
+    let Some(output) = job.output_path.as_deref() else { return true };
     settle_title(&paths::drafts_dir(), &job.id, job.state, Path::new(output), library::set_title);
+    // Without its mark, the meeting goes to no folder and gets no summary. The next launch
+    // tries again.
+    if job.state.is_terminal() && Path::new(output).is_file() {
+        if let Err(error) = crate::voicenote::settle_mark(&job.id, job.state, Path::new(output)) {
+            tracing::error!(%error, job = %job.id, "a meeting from a restricted note has no mark");
+            events::emit("error-toast", concat!(app_name!(), " could not mark a new meeting “sensitivity: restricted”, as its note is. No Claude account reads it until the next start of ", app_name!(), "."));
+            return false;
+        }
+    }
     // A failed job may be retried, and a retry rewrites the file. Keep the drafts until a
     // run succeeds, and put a copy of the notes in the file it wrote, if any.
     if job.state == JobState::Failed {
         copy_notes_to_failed(job, Path::new(output));
-        return;
+        return true;
     }
     if !matches!(job.state, JobState::Complete | JobState::NeedsReview) {
-        return;
+        return true;
     }
-    restore_notes(job, Path::new(output));
+    restore_notes(&job.id, Path::new(output));
+    // Core cut a long title in the middle of a word. The file of a new meeting gets the
+    // title with its whole words (D124). This comes before the summary, which can name it.
+    if announce {
+        tidy_file_title(Path::new(output), library::set_title);
+    }
+    // The folder comes before the summary: it decides which Claude account may see the
+    // meeting (D107).
+    let output = &crate::placement::place(&job.id, Path::new(output)).display().to_string();
+    // After the move, because what is found is kept under the path of the meeting (D117).
+    record_missing(&job.id, Path::new(output), announce);
     let _ = std::fs::remove_file(live_draft_path(&job.id));
     let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
     if announce {
@@ -540,7 +852,7 @@ fn finish(job: &JobView, announce: bool) {
         // Settings → "Keep audio": a good moment to drop audio that is now too old.
         std::thread::spawn(|| corecfg::audio_cleanup(&corecfg::load()));
         events::notify(events::Notice {
-            title: "Meeting ready".into(),
+            title: if job.added.as_ref().is_some_and(|a| a.note) { "Note ready" } else { "Meeting ready" }.into(),
             body: format!("“{}” is transcribed and saved.", job.title.as_deref().unwrap_or("Your meeting")),
             meeting: Some(output.to_string()),
             call_app: None,
@@ -550,46 +862,70 @@ fn finish(job: &JobView, announce: bool) {
         // A new meeting for the menu bar's recent list.
         events::refresh_tray();
     }
+    true
+}
+
+/// Before a meeting goes to the Trash: notes that still wait in a draft go into its file, so
+/// they are there when the user puts it back. The job of a failed run keeps its draft.
+pub fn settle_notes(path: &Path) {
+    if let Some(job) = job_for(path).filter(|j| matches!(j.state, JobState::Complete | JobState::NeedsReview)) {
+        restore_notes(&job.id, path);
+    }
+    crate::summaries::settle_notes_draft(&path.display().to_string());
 }
 
 /// Put the notes draft (the exact notes, with edits made during processing) into the
 /// finished file, then drop the draft.
-fn restore_notes(job: &JobView, out: &Path) {
+fn restore_notes(job_id: &str, out: &Path) {
     let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let draft = notes_draft_path(&job.id);
+    let draft = notes_draft_path(job_id);
     let Ok(notes) = std::fs::read_to_string(&draft) else {
         return;
     };
-    // Core wrote the notes sent with Stop, as cleaned bullets. If the section differs from
-    // that, someone (Obsidian, say, while Margin was closed) edited it since: theirs wins.
-    let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
-    if !core_wrote_these_notes(&library::notes_section(out).unwrap_or_default(), queued.as_deref()) {
-        tracing::info!(job = %job.id, "notes changed since processing; keeping them");
-        let _ = std::fs::remove_file(&draft);
-        return;
-    }
+    let queued = jobs::load_job(job_id).and_then(|j| j.user_notes);
+    let notes = with_notes_of_the_file(&library::notes_section(out).unwrap_or_default(), queued.as_deref(), notes);
     match library::replace_notes(out, &notes) {
         Ok(()) => {
             let _ = std::fs::remove_file(&draft);
         }
-        Err(error) => tracing::warn!(%error, job = %job.id, "could not restore notes"),
+        Err(error) => tracing::warn!(%error, job = %job_id, "could not restore notes"),
     }
 }
 
 /// A job that failed after it wrote the meeting file: copy its notes draft into the file,
-/// and keep the draft for a retry. Notes edited in the file since (Obsidian) win, as in
-/// `restore_notes`.
+/// and keep the draft for a retry. Notes edited in the file since (Obsidian) stay, as in
+/// `restore_notes`. The draft gets them too, because the retry writes the file again.
 fn copy_notes_to_failed(job: &JobView, out: &Path) {
     let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(notes) = std::fs::read_to_string(notes_draft_path(&job.id)) else { return };
+    let draft = notes_draft_path(&job.id);
+    let Ok(typed) = std::fs::read_to_string(&draft) else { return };
     let Some(written) = library::notes_section(out) else { return };
     let queued = jobs::load_job(&job.id).and_then(|j| j.user_notes);
-    if !core_wrote_these_notes(&written, queued.as_deref()) {
-        return;
+    let notes = with_notes_of_the_file(&written, queued.as_deref(), typed.clone());
+    if notes != typed {
+        let _ = crate::fsutil::write_atomic(&draft, notes.as_bytes(), Some(0o600));
     }
     if let Err(error) = library::replace_notes(out, &notes) {
         tracing::warn!(%error, job = %job.id, "could not copy notes into the file of a failed job");
     }
+}
+
+/// The notes for a file whose draft is `typed`. Core wrote the notes sent with Stop, as cleaned
+/// bullets. If the section of the file differs from that, someone (Obsidian, say, while Margin
+/// was closed) edited it since. Then both stay: the file's notes, and at the end the lines of
+/// the draft that they do not have.
+fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) -> String {
+    if core_wrote_these_notes(written, queued) || written.trim() == typed.trim() {
+        return typed;
+    }
+    let plain = |line: &str| line.trim().trim_start_matches(['-', '*', '•', '#']).trim().to_string();
+    let there: std::collections::HashSet<String> = written.lines().map(plain).collect();
+    let new: Vec<&str> = typed.lines().filter(|l| !plain(l).is_empty() && !there.contains(&plain(l))).collect();
+    if new.is_empty() {
+        return written.trim().to_string();
+    }
+    tracing::info!(lines = new.len(), "the notes changed in the file and in Margin; both stay");
+    format!("{}\n{}", written.trim(), new.join("\n"))
 }
 
 /// True when `written` (the file's notes section) is what core renders for the notes it
@@ -621,6 +957,122 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Core runs `claude` for speaker names although the engine is "none". The worker's
+    /// config must make that start fail, and core must then find no names.
+    #[test]
+    fn the_worker_never_sends_a_transcript_to_claude_behind_the_wall() {
+        let mut cfg = minutes_core::config::Config::default();
+        cfg.summarization.engine = "agent".into();
+        cfg.summarization.agent_command = "/usr/local/bin/claude".into();
+        cfg.hooks.post_record = Some("upload.sh".into());
+        cfg.knowledge.enabled = true;
+        let open = worker_config_with(cfg.clone(), false);
+        assert!(open.hooks.post_record.is_some() && open.knowledge.enabled, "as before folders");
+        let wall = worker_config_with(cfg.clone(), true);
+        assert!(wall.hooks.post_record.is_none() && !wall.knowledge.enabled);
+        assert_eq!((open.summarization.engine.as_str(), open.summarization.agent_command.as_str()), ("none", "/usr/local/bin/claude"), "as before folders");
+        let mut off = cfg.clone();
+        off.summarization.engine = "none".into();
+        let mut ollama = cfg.clone();
+        ollama.summarization.engine = "ollama".into();
+        for closed in [worker_config_with(cfg, true), worker_config_with(off, false), worker_config_with(ollama, false)] {
+            assert_eq!(closed.summarization.engine, "none");
+            let program = Path::new(&closed.summarization.agent_command);
+            assert!(program.is_absolute() && !program.exists(), "{program:?}");
+            let names = minutes_core::summarize::map_speakers("[SPEAKER_1 0:00] hi, Daniel here", &["Daniel Okafor".into()], &closed, None);
+            assert!(names.is_empty());
+        }
+    }
+
+    /// Whoever runs core's queue takes the config of the worker. The developer CLI did not.
+    #[test]
+    fn every_run_of_the_queue_has_the_config_of_the_worker() {
+        for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten().filter(|e| e.path().is_file()) {
+            let text = std::fs::read_to_string(entry.path()).unwrap().replace("\r\n", "\n");
+            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+            let runs = code.lines().filter(|l| l.contains("process_pending_jobs(") && !l.trim_start().starts_with("//")).count();
+            let configs = code.matches("worker_config(").count() - code.matches("fn worker_config(").count();
+            // One closure can give the config to more than one run.
+            assert!(configs >= runs || (configs > 0 && code.matches("process_pending_jobs(&cfg(),").count() == runs), "{:?} runs the queue with another config", entry.file_name());
+        }
+    }
+
+    /// The user typed in Margin while the job ran, and wrote in the file in Obsidian. Both stay.
+    #[test]
+    fn notes_of_the_file_and_of_margin_both_stay() {
+        let merged = |written: &str, typed: &str| with_notes_of_the_file(written, Some("ask about price\ncall Sam"), typed.into());
+        let core = "- ask about price\n- call Sam";
+        assert_eq!(merged(core, "ask about price\n**call Sam** today"), "ask about price\n**call Sam** today", "nobody changed the file");
+        assert_eq!(merged("", "typed"), "typed");
+        let edited = "- ask about price\n- call Sam\n- from Obsidian\n";
+        let both = merged(edited, "ask about price\ncall Sam\n\n- typed in Margin\n");
+        assert_eq!(both, "- ask about price\n- call Sam\n- from Obsidian\n- typed in Margin");
+        assert_eq!(merged(&both, &both), both, "a second time adds nothing");
+        assert_eq!(merged(edited, "call Sam"), edited.trim(), "the draft has nothing new");
+        // A heading that `splice_notes` made smaller is the same line.
+        assert_eq!(merged("### Plan\n- x", "## Plan\ny"), "### Plan\n- x\ny");
+    }
+
+    /// Core writes "complete" first and moves the audio after it. A meeting that goes to its
+    /// folder in between would leave its audio behind.
+    #[test]
+    fn a_meeting_waits_for_its_audio() {
+        let dir = temp_dir("audio-on-its-way");
+        let ended = |state: &str, secs: i64| {
+            job(serde_json::json!({ "id": "j1", "mode": "meeting", "content_type": "meeting", "title": null, "audio_path": dir.join("j1.wav"), "state": state,
+                "created_at": chrono::Local::now(), "finished_at": chrono::Local::now() - chrono::Duration::seconds(secs) }))
+        };
+        assert!(!audio_on_its_way(&ended("complete", 0), &dir, || true), "the audio is there already");
+        // Core changes the record first and moves the two sides of a call last.
+        for file in ["j1.wav", "j1.system.wav", "j1.m4a"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+            assert!(audio_on_its_way(&ended("complete", 0), &dir, || true), "{file}");
+            assert!(!audio_on_its_way(&ended("complete", 0), &dir, || false), "no worker brings it");
+            assert!(!audio_on_its_way(&ended("complete", 300), &dir, || true), "it does not wait for ever");
+            assert!(!audio_on_its_way(&ended("needs-review", 0), &dir, || true), "core leaves this audio where it is");
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_worker_has_the_model_only_while_a_job_transcribes() {
+        let dir = temp_dir("model");
+        let mut hold = None;
+        follow_model(&mut hold, JobState::Transcribing, &dir);
+        assert!(crate::modellock::worker_wants(&dir));
+        // A second call for the same job must not wait for itself.
+        follow_model(&mut hold, JobState::Transcribing, &dir);
+        assert!(hold.is_some());
+        for state in [JobState::TranscriptOnly, JobState::Diarizing, JobState::Complete, JobState::NeedsReview, JobState::Failed] {
+            follow_model(&mut hold, JobState::Transcribing, &dir);
+            follow_model(&mut hold, state, &dir);
+            assert!(!crate::modellock::worker_wants(&dir), "{state:?} keeps the model");
+            assert!(crate::modellock::try_rolling(&dir).is_some());
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_new_meeting_with_a_cut_title_gets_whole_words_in_its_file() {
+        let dir = temp_dir("tidy");
+        let out = dir.join("2026-01-01-we-should-move-the-beta-to-thursday-because-the-import.md");
+        let cut = "We Should Move the Beta to Thursday Because the Import Fi...";
+        std::fs::write(&out, format!("---\ntitle: {cut}\ntype: meeting\n---\n")).unwrap();
+        let set = std::cell::RefCell::new(Vec::new());
+        let record = |path: &Path, title: &str| {
+            set.borrow_mut().push((path.to_path_buf(), title.to_string()));
+            Ok(())
+        };
+        tidy_file_title(&out, record);
+        assert_eq!(*set.borrow(), vec![(out.clone(), "We Should Move the Beta to Thursday Because the Import…".to_string())]);
+        // A title that core did not cut is not written again.
+        std::fs::write(&out, "---\ntitle: Weekly sync\ntype: meeting\n---\n").unwrap();
+        tidy_file_title(&out, record);
+        assert_eq!(set.borrow().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

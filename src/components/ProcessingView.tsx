@@ -4,7 +4,10 @@ import { awakeLine, waitLines } from "../facts";
 import { LiveTranscript, Rule } from "./LiveView";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { readyText, stoppedText } from "../times";
-import { DEVICE, TRAY } from "../platform";
+import { APP_NAME, DEVICE, TRAY } from "../platform";
+import { jobTitle } from "../added";
+import { settingsOf } from "../jobs";
+import type { SectionId } from "./SettingsNav";
 
 const STEPS: { state: Job["state"][]; label: string }[] = [
   { state: ["queued"], label: "Queued" },
@@ -20,14 +23,18 @@ interface Props {
   notes: string;
   title: string | null;
   onOpen: (path: string) => void;
+  onSettings: (section: SectionId) => void;
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
 }
 
-export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDismiss }: Props) {
-  const current = job ? STEPS.findIndex((s) => s.state.includes(job.state)) : 0;
+export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, onRetry, onDismiss }: Props) {
+  // A Note has no speakers, so it has no such step.
+  const steps = job?.added?.note ? STEPS.filter((s) => !s.state.includes("diarizing")) : STEPS;
+  const current = job ? steps.findIndex((s) => s.state.includes(job.state)) : 0;
   const done = job && ["complete", "needs-review"].includes(job.state);
   const failed = job?.state === "failed";
+  const place = settingsOf(job?.error);
   const lines = useLiveDraft(jobId);
   const working = !failed && !done;
   const facts = useJobFacts(jobId, job?.state);
@@ -40,24 +47,25 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDi
     <div className={`page page-processing ${lines.length ? "has-draft" : ""}${split ? " page-compact" : ""}`}>
       {split && <SideSwitch side={side} onSide={setSide} transcriptLabel="Draft transcript" />}
       <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`}>
-        <h1 className="title">{title || job?.title || "New meeting"}</h1>
+        <h1 className="title">{title || (job ? jobTitle(job) : "New meeting")}</h1>
         {job && <SinceStop job={job} />}
         {failed ? (
           <div className="callout callout-error">
             <p><strong>Processing failed.</strong> {job?.error ?? "The recording is kept, so nothing is lost."}</p>
             <div className="callout-actions">
               <button className="btn btn-primary" onClick={() => job && onRetry(job.id)}>Try again</button>
+              {place && <button className="btn btn-quiet" onClick={() => onSettings(place)}>Open Settings</button>}
               <button className="btn btn-quiet" onClick={() => job && onDismiss(job.id)}>Dismiss</button>
             </div>
           </div>
         ) : done && job?.output_path ? (
           <div className="callout">
-            <p>{job.state === "needs-review" ? "Saved, but something needs a look. Open the meeting to see what happened." : "Your meeting is ready."}</p>
-            <button className="btn btn-primary" onClick={() => onOpen(job.output_path!)}>Open meeting</button>
+            <p>{job.state === "needs-review" ? "Saved, but something needs a look. Open the meeting to see what happened." : job.added?.note ? "Your note is ready." : "Your meeting is ready."}</p>
+            <button className="btn btn-primary" onClick={() => onOpen(job.output_path!)}>{job.added?.note ? "Open note" : "Open meeting"}</button>
           </div>
         ) : (
           <ol className="steps" aria-label="Processing progress">
-            {STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <li key={s.label} className={i < current ? "done" : i === current ? "now" : ""}>
                 {s.label}
                 {i === current && <span className="spinner" aria-hidden />}
@@ -73,8 +81,8 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDi
         )}
         {working && (
           <p className="quiet-note">
-            Everything runs on this {DEVICE}. The meeting opens here when its transcript is ready. You can close the window.
-            Margin keeps working from the {TRAY}.
+            Everything runs on this {DEVICE}. The {job?.added?.note ? "note" : "meeting"} opens here when its transcript is ready. You can close the window.
+            {APP_NAME} keeps working from the {TRAY}.
           </p>
         )}
         {notes.trim() && (

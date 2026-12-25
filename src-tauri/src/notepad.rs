@@ -36,6 +36,12 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let item = MenuItem::with_id(app, MENU_ID, "Enter Notepad View", true, Some("CmdOrCtrl+Shift+N"))?;
     for entry in menu.items()? {
         if let MenuItemKind::Submenu(sub) = entry {
+            // The menu bar item has the same id, and its handler (tray.rs) gets every menu
+            // event of the app. So there is no second handler here.
+            if sub.text()? == "File" {
+                sub.insert(&MenuItem::with_id(app, crate::events::ADD_RECORDING, "Add a Recording…", true, Some("CmdOrCtrl+O"))?, 0)?;
+                sub.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+            }
             if sub.text()? == "View" {
                 sub.insert(&item, 0)?;
                 sub.insert(&PredefinedMenuItem::separator(app)?, 1)?;
@@ -51,6 +57,12 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     });
     sync_menu(app);
     Ok(())
+}
+
+/// `NARROW_BELOW` is in the points of the page. A larger text size zooms the window, so the
+/// page is narrow at a larger window.
+fn narrow_below() -> f64 {
+    NARROW_BELOW * crate::prefs::load().zoom()
 }
 
 /// Enter the notepad view from a wide window, or leave it.
@@ -74,7 +86,7 @@ fn switch(app: &AppHandle, want: Option<bool>) {
         }
         let Some(w) = ns(&window) else { return };
         let frame = w.frame();
-        let narrow = frame.size.width < NARROW_BELOW;
+        let narrow = frame.size.width < narrow_below();
         if want == Some(narrow) {
             return;
         }
@@ -121,7 +133,7 @@ fn fit(f: NSRect, visible: NSRect) -> NSRect {
 pub fn sync_menu(app: &AppHandle) {
     let (Some(window), Some(item)) = (app.get_webview_window("main"), app.try_state::<ViewItem>()) else { return };
     let narrow = match (window.inner_size(), window.scale_factor()) {
-        (Ok(size), Ok(scale)) => (size.width as f64 / scale) < NARROW_BELOW,
+        (Ok(size), Ok(scale)) => (size.width as f64 / scale) < narrow_below(),
         _ => return,
     };
     let _ = item.0.set_text(if narrow { "Leave Notepad View" } else { "Enter Notepad View" });

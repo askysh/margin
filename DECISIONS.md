@@ -1052,12 +1052,12 @@ The full comparison is in `docs/parity/app.md`.
   into its sandbox and stops when a real one exists (UPSTREAM-PATCHES.md #1).
 - The global shortcut is Ctrl+Alt+Shift+R. Windows keeps the shortcuts with the Windows
   key for itself.
-- Off on Windows, and hidden in the UI:
+- Off on Windows, and hidden in the UI (**changed by D104:** Record call works):
   - Record call. Core's call capture is for macOS only. Upstream tracks capture with
     WASAPI loopback in silverstein/minutes issue 253. Margin offered to contribute it
     there on 2026-11-17.
   - The recording chip. It needs a window above full-screen apps on every desktop.
-    Start does not hide the window on Windows.
+    Start does not hide the window on Windows (**changed by D119:** Windows has the chip).
   - The Apple Speech live transcript (D56). The live transcript is Whisper.
   - The updater (D38) and open at login (D16). The Store updates the app. Open at login
     needs a startup task in the package.
@@ -1226,6 +1226,91 @@ The full comparison is in `docs/parity/app.md`.
 - The installer has no code signing certificate. SmartScreen warns at the first install,
   not at an update.
 - Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner.
+
+### D104. Record call on Windows, on a pinned copy of minutes-core with two changes
+- New fact: on 2026-12-24 the owner put call recording on Windows in release 0.0.13, and
+  approved that Margin does not wait for upstream. Core v0.34.2 cannot record what a PC
+  plays (upstream issue 253).
+- New fact: core deletes every line in Hindi script when 70 % or more of the lines are in
+  Latin script. A call in Hindi and English lost its Hindi with no sign of it.
+- Where core comes from:
+  - (a) Wait until upstream has both changes.
+  - (b) Copy core into this repository.
+  - (c) Pin a commit of `askysh/minutes` that is `v0.34.2` plus the two changes.
+  - Pick: **(c)**. This is an exception to "Margin keeps no fork" (D48), for these two
+    changes only: the Windows call capture and the fix for Hindi lines
+    (UPSTREAM-PATCHES.md #26 and #27). Both go to upstream. The pin goes back to
+    `silverstein/minutes` when upstream has both.
+  - Cost: `scripts/bump-upstream.sh` and the weekly workflow (D64) move the pin to
+    upstream, and a ref without the two changes takes both away. The pull request of the
+    workflow says that the new ref does not contain the old pin. Check for the two changes
+    before you merge it.
+- **More changes in the pin (2026-12-25).** New fact: in a real call a headset went off, and
+  core did not open the microphone again. The rest of the meeting had no sound (D117). An
+  in-person recording ended. This is in core, and Margin cannot work around it. The pin is now
+  `16cbb465`, the branch `margin/v0.34.2-patches` of `askysh/minutes`. It has the two changes
+  and these, for both systems:
+  - A microphone or a call side that goes away does not end or empty a recording. Core
+    records another device, or silence, until the wanted one works. It also holds in person
+    (UPSTREAM-PATCHES.md #37).
+  - Core writes to its log when a side goes, when it is back, and which part is missing
+    (UPSTREAM-PATCHES.md #29).
+  - The two sides of a call stay in step when the call side starts late, as it does on
+    macOS when nothing plays.
+  - The recording loop does not look for a call app on each pass. It started a process 10 to
+    20 times per second (UPSTREAM-PATCHES.md #38).
+  - Cost: *Stop after silence* does not count while a microphone or the call side is away and
+    no other device stands in. Core keeps the recording then, as that silence does not say
+    that the person forgot it. Its limit of 8 hours still ends the recording.
+  - The pin goes back to `silverstein/minutes` when upstream has all of them.
+- How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
+  and no permission. It follows the default output of Windows, and the output for calls
+  when that is another one. The microphone and the call go to two files, as on macOS.
+- Loopback records all sound of the PC, not only the call. A video in another window is in
+  the recording too. The process tap on macOS does the same.
+- Loudness: on many devices loopback records after the volume control, and a muted PC gives
+  plain silence. Margin compared the two stems on one scale. At a low volume that gave
+  "You" for the words of the other side, and a false warning.
+  - You / Them on a live line (`loudness.rs`): Windows compares each stem with its own loud
+    seconds of the last two minutes. When both stems have sound and Margin does not know
+    their levels yet, the line gets no name. macOS keeps its rule.
+  - The warning that the other side is silent (D99): on Windows each real signal counts as
+    sound, down to -80 dBFS. Loopback has no noise of its own, so only silence raises the
+    warning. It still needs a minute, with 15 seconds of your speech in it.
+  - A person who only listens gets no warning from D99, as it needs your speech. So on
+    Windows the live view also says when the call side is exact zeros for 2 minutes. That is
+    a line in the window and no notification, because people can wait or be muted. A call
+    that is only quiet is never exact zeros.
+  - The text on Windows names the two causes that give silence with no error: the PC is
+    muted, or the call plays on another output than Windows.
+- New fact: a real recording on Windows never had rolling transcription, live names on the
+  lines or the checks of D68 and D99. Core locks each audio file while it records, and
+  Windows then refuses every other read (error 33), also for an in-person recording. The
+  tests did not see it, because a simulated recording has no lock. Margin now reads through
+  a mapped view (`growing.rs`), which Windows documents as free of such locks. The better
+  fix is in core (UPSTREAM-PATCHES.md #28), and it is not one of the two approved changes.
+- New fact: core locks a meeting file too, for a moment, while it writes it. A list that was
+  read then lost the meeting until the next start of Margin. Margin now tries again for up
+  to a second, and it never keeps a failed read in the list.
+- When a recording stops on its own, the window now gives the reason of core, as the
+  notification does already.
+- Suggest recording when a call starts stays off on Windows, and Settings does not show the
+  switch (**changed by D119:** it is on, by the third way below). Three ways were looked at:
+  - A list of processes. Zoom and Teams stay open all day, so it says nothing about a call.
+    Core's own check runs `ps`, which Windows does not have.
+  - The record that Windows keeps of which app used the microphone, in the registry. On the
+    owner's PC (Windows 11 build 26300) it had no entry after 18 October for a desktop app,
+    and desktop apps used the microphone after that.
+  - The audio sessions of the microphone, which name the process that records. Not tried.
+    This is the way to look at next.
+- Core keeps a recording through a long silence while a call app is open. It finds no call
+  app on Windows. So *Stop after silence* counts in a call there, and Settings says so
+  (**changed by D119**, which also found that core does not keep it on macOS).
+- The end-to-end pass runs on Windows, against the Windows page, and
+  `.github/workflows/windows-e2e.yml` runs it on each pull request. A runner has no real
+  `%USERPROFILE%\.minutes`, so the pass can link that folder into its sandbox there (D62).
+- Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real
+  speech.
 
 Decisions D67 to D94 belong to pull request #25. Release 0.0.12 ports some of its features
 by hand, and keeps their numbers: D67, D68, D73, D74, D76, D77, D78, D79, D93 and D94. They
@@ -1728,6 +1813,8 @@ come after D102, in their own section. The other numbers stay reserved for pull 
 ## The wait after Stop (0.0.13)
 
 ### D105. The calendar is read once for each recording, and the job gets that event
+- **Changed by D118:** the hints come from a copy of core's rule, compared with core by a test, and
+  not from a replay through the helper. The one read is at Start.
 - New fact against D67: on 26 real meetings of December 2026 (Margin 0.0.12, core v0.34.2,
   large-v3-turbo), core refused every rolling piece in 14 and transcribed the whole call
   again. The median processing time was 1885 s, against 219 s when core took the pieces. The
@@ -1769,6 +1856,21 @@ come after D102, in their own section. The other numbers stay reserved for pull 
   answer when the helper runs longer than 3 s.
 - A recording with no pieces is queued with no event, and core reads the calendar as before.
 - Details already shows how many pieces core refused, and why (D98). Nothing changes there.
+- With the model Fast, the title of the meeting is not in the hints (`hinttitle.rs`).
+  - New fact: core gives Whisper the hints as a sentence, and Fast can write that sentence as
+    speech. On a call of 55 s with a title, the transcript had 31 words of the other side, with
+    "time." in place of the first 27 s. Without the title in the hints it had 98. Balanced has
+    101 with the title. Core v0.35 has a fix (upstream #1430).
+  - The pieces and the final pass must agree here too. The job record of core has a title for
+    decoding, `decode_inputs`, apart from the title that names the meeting. Margin sets the
+    first to none after it queues the job, and makes the pieces with no title. The meeting and
+    its file keep the title, also in a retry.
+  - The title still chooses the calendar event. Only then it leaves the hints.
+  - Not changed: the people and the title of a calendar event, and the words in Settings. Core
+    takes them from the job's event and the vocabulary file, and Margin cannot take them out
+    of the final pass alone. So Fast can still lose words with those.
+  - Not changed: with the calendar on, a recording with no pieces keeps the title in the hints,
+    because core uses it to choose the event.
 - Costs:
   - The meeting takes its title and people from the calendar as it was at the first piece, about
     2 minutes after Start. An event or an attendee that is added after that is not in the
@@ -1798,6 +1900,8 @@ ported the feature by hand onto the code of 0.0.12, not with a merge. The first 
 decision says what differs from the pull request.
 
 ### D67. Calendar lookup comes back as an opt-in, with a banner that starts notes
+- **Changed by D118:** the switch is in Settings → Calendar, on both systems, with links and
+  accounts beside the calendars of the Mac. The offer says *Record call*.
 - **Changed by D105:** Margin looks up the event once and gives it to the job. A calendar that
   changes no longer makes core refuse the pieces.
 - Ported from pull request 25. Differs:
@@ -2178,3 +2282,1350 @@ decision says what differs from the pull request.
   that name, until you forget that voice in Settings. A very small voice keeps its place when
   its lines show as *Them*, so a colour can be skipped, and two people six places apart share
   a colour.
+
+## Folders and Claude accounts (0.0.13)
+
+### D107. Folders for meetings, and a wall between Claude accounts
+- New fact: the owner keeps work and personal meetings in one Margin, and has a Claude
+  account for each. Margin ran `claude` with one sign-in for every meeting, and Ask could
+  read the whole meetings folder. There was also no way to organize or hide a meeting.
+- **Storage.** Options: (a) real subfolders of the meetings folder, (b) a key in the
+  frontmatter of each meeting, (c) a list in Margin's own settings.
+  - Pick: **(a)**. The place of the file is the one answer to "which folder". Obsidian
+    shows the same folders. The working directory of a `claude` run is then the folder, so
+    a list cannot disagree with what a run can open. (b) changes the meeting format, and
+    (c) leaves all files in one directory, so Claude would have to be told what to skip.
+  - Everything below a folder belongs to that folder, at any depth. Margin lists it there.
+  - A meeting in the meetings folder itself, or in a subfolder that Margin does not know,
+    is in *Not sorted*. A meeting in the subfolder `Hidden` is hidden. Hidden has its own
+    directory, because a mark on a meeting in a folder would leave it readable there.
+  - The name of the folder is the name of the directory. Margin refuses a name that macOS
+    or Windows cannot store. A directory that is there already is used, with No Claude.
+    Two names can be one directory (another case, another Unicode form). Margin compares
+    the directories, and refuses a second folder for one directory.
+  - The colour, the rules and the account are in `folders.json` in Margin's own folder.
+    `state/wall` says a second time that the wall started. So a `folders.json` that is gone
+    closes the wall and does not open it.
+- **Moves** (`moves.rs`). A move takes the meeting file, the audio, the stems, the voice
+  data and the hidden backups (D10), or nothing. Margin writes a journal, reserves each
+  name, and renames file by file. An error puts back what moved. After a crash, the next
+  launch does. A name that is in use gives all files of the meeting the same new number.
+  - Core's job records, the speaker confirmations and the Ask conversation follow. An old
+    path still opens the meeting, so a notification or a late save of notes works.
+  - While core still finishes a meeting, core writes to its path. The move then waits in
+    `drafts/<job>.folder` until the job ends.
+- **The wall** (`wall.rs`). Each start of `claude` needs a grant: one directory and one
+  account, made from the place of the file at that moment. *Not sorted* and *Hidden* give
+  none.
+  - A run is refused when Margin cannot check a directory of the folder, when a link leads
+    out of the folder, and when a file has a second name (a hard link).
+  - An account is a `CLAUDE_CONFIG_DIR` of the CLI. Claude Code documents it for more than
+    one account. The CLI keeps one sign-in for each directory, on macOS in a Keychain entry
+    for that directory. Margin starts the CLI without every `ANTHROPIC*` and `CLAUDE*`
+    variable, because a key there wins over the sign-in.
+  - The user picks an account by the email that `claude auth status --json` reports. Margin
+    asks again before each run. Another email, another organization, an API key, or no
+    answer stops the run with a message. Nothing falls back to another account.
+  - Claude Code puts the content of a file in the prompt when the text has `@/path/to/file`,
+    also with no tools. A meeting can hold such text. Three guards: the restricted mode
+    (`CLAUDE_CODE_RESTRICTED`) holds a run to its directory,
+    `CLAUDE_CODE_DISABLE_ATTACHMENTS` turns the feature off, and Margin breaks each `@path`
+    in the text. The safe mode (`CLAUDE_CODE_SAFE_MODE`) keeps hooks, plugins and CLAUDE.md
+    of the account out. All three names are in the documentation of Claude Code. A CLI from
+    before 2.1.248 has no restricted mode, and Margin does not use it with folders.
+  - Ask runs in the directory of the folder with the flags of D27 and `--restricted`. A
+    conversation belongs to one folder and one account. After a change, Claude gets no
+    session and no earlier turn, and the window says so. The same happens to every
+    conversation of a folder when a meeting leaves it, because `--resume` sends again what
+    Claude read before.
+  - With folders there is no Ask about all meetings. The user picks a folder. Options were
+    a run for each account and one merged answer. That needs a third account to merge.
+  - Core starts `claude` for a summary itself, from the environment of the process. Options:
+    a wrapper script (quoting differs on each system), a change of the environment of the
+    app (it reaches every thread), or a second process. Pick: the Margin binary starts
+    again with `--claude-job`, with the account in its environment. Its directory holds only
+    the summary instructions. A move or a new account stops it, and the summary starts
+    again with the folder of that moment.
+  - Core sends a long meeting in parts, with one start of `claude` for each. The account can
+    change between two parts. Options: a change in core, a watch on the sign-in while the
+    run goes on, or a step between core and `claude`. Pick: the step. The agent command in
+    that process is a script named `claude` that starts Margin with `--claude-relay`. It
+    asks who is signed in, breaks each `@path`, and starts the real `claude` with Margin's
+    own arguments. So each part has its own check. A watch would see a change too late.
+- **The other engines.** Core knows more engines than Settings offers. "auto", and a config
+  with no engine, let core look for any agent CLI. With folders, Margin runs only Claude,
+  with a grant, and Ollama. It refuses the rest with a message.
+  - Ollama has no account. *Not sorted*, *Hidden* and a folder with *No Claude* may use it
+    only when it runs on this computer (a loopback address, no proxy) and the model is not a
+    cloud model of Ollama. Ollama itself says which models are remote. A folder with an
+    account may use any Ollama that the user set.
+- **Hooks of core.** `[hooks] post_record` starts a program of the user with the path of each
+  new meeting. At that moment the meeting is in no folder. Options: run it after the
+  meeting has its folder, or not at all. Pick: not at all with folders. Margin does not know
+  what the program does with a meeting, and Settings does not offer hooks. The log says so.
+  Core's knowledge base is off with folders for the same reason. Without folders, both work
+  as before.
+- **More than one Margin.** The app takes a lock on its data folder at launch. A second start
+  shows the first window and ends. `margin --dev` and the worker do not take it. So moves
+  and runs also use file locks: a move is refused while another process uses the meeting.
+- **A hidden start of `claude`.** With the engine "none", core still sends the first 3000
+  characters of a transcript and the attendees to `claude`, to match speakers to names
+  (`run_speaker_mapping_via_agent`). The worker always runs with "none" (D40). So a meeting
+  with a calendar event went to Claude although the user chose *No summaries*. The worker
+  now does this only when the user chose Claude for summaries and has no folders.
+- **Rules.** A folder can list domains and addresses. When a meeting is ready, Margin looks
+  at the people invited to its calendar event. One folder matches: the meeting goes there.
+  **Changed by D118 on 25 December 2026:** this happens only after a click. You start the
+  recording from Margin's message, or you say yes to "Is this…?". A recording that you start
+  yourself stays in *Not sorted*. The reason is in D118.
+  None or two match: *Not sorted*. A second event at the same time that belongs to another
+  folder also gives *Not sorted*, because core picks between two events by time alone.
+  Core gives only names, so Margin reads the addresses itself (`calendar-people.swift`).
+- **The event of a meeting.** The third review found an event that took the place of one that was
+  gone, and an event long after the start. D118 then ended the search for the event of a new
+  meeting: the click names it.
+  - *Sort them now* still finds the event of an old meeting in the calendar. It is the event with
+    the title in the file and the nearest start. It must be on when the recording starts, or start
+    in the next 10 minutes. When it is gone, or has another title, the meeting stays.
+  - The job record keeps the title and the people of the event, also after a move. It is in
+    Margin's own folder, and no run of `claude` can read that. So Margin refuses a folder that
+    holds its own files. Before, a meetings folder above that place made this possible.
+- **The names of the speakers.** Ask gives Claude the list of D106. It comes from the file of
+  the one meeting. It goes through the same guard for `@path` as the text of the meeting. A
+  question about a folder has no list. A rename offers only the people of that meeting.
+- **The search** is for the user, so it looks in every folder but *Hidden*. The correction of
+  a typo uses only the words of those meetings. No part of a search goes to Claude.
+- **The look.** The folder of a meeting is one part of the line with the facts (D109): a small
+  square in the colour of the folder, and its name in the text colour of the line. Options:
+  a chip in a row of its own, or a chip beside the people. A chip looks like a speaker, and
+  coloured text means a speaker (D112). So a folder never has coloured text.
+- **Upgrade.** Options: (a) put every old meeting behind the wall at the update, (b) give
+  every folder the old account, (c) change nothing until the user makes a folder.
+  - Pick: **(c)**. A user with no folders keeps today's behaviour, byte for byte in the
+    command and its environment. The first folder, or the first hidden meeting, starts the
+    wall, and a dialog says what changes. The wall then stays, also when the last folder is
+    deleted: a delete must not open meetings to an account. A Reset that keeps the meetings
+    keeps the folders, with no account and no rule. A `folders.json` that cannot be read
+    counts as "wall on, no accounts".
+  - The first folder is refused while the worker runs, while a job waits, and while a
+    summary is written. Each of them started without the wall and can still send text.
+- Cost: with folders, core does not guess speaker names with Claude. A name that a voice
+  match or a two-person invite gives still works.
+- Not done on purpose: tags, folders in folders, and an MCP setup in one click. The MCP
+  snippet in Settings is for one folder when folders exist. D113 replaces the snippet with a
+  server of Margin.
+- An independent review attacked the first version of the wall and found these holes: the
+  engine "auto", a missing `folders.json`, `@path` in a meeting, Unhide by file name, files
+  below a folder, the parts of a long summary, and more. Its tests are
+  `src-tauri/tests/wall_attacks.rs`.
+- A second review found five more holes. All are closed:
+  - A Reset with a lost `folders.json` opened everything, also *Hidden*, because it removed
+    `state/wall` before it looked. The folders now come first, and a Reset that keeps the
+    meetings never removes the marker.
+  - A second name of a meeting was not found when the name ended in `.wav`. Core makes a
+    second name for a recording while it saves it, so audio must stay allowed. The first bytes
+    of the file decide now, for WAV, MOV, m4a, MP3, AAC and Ogg.
+  - *Unhide* matched two meetings with one file name and no date. No date is now no match.
+  - Rust counts U+0085 as a space, and the CLI does not. So `@x`, U+0085 and a path went
+    through the guard for `@path`.
+  - `margin --dev process` and `rolling-job` ran core's queue with their own config. They now
+    take the config of the worker.
+- A third review found an event that took the place of one that was gone, an event long after
+  the recording, and a Reset that deleted the meetings but left some in deep folders and opened
+  the wall. The marker now stays while a subfolder of the meetings folder has a note in it.
+  Its tests are `src-tauri/tests/wall_attacks_3.rs` and in `placement.rs`.
+- The tests of the second review are `src-tauri/tests/wall_attacks_2.rs`. `the_relay_sends_nothing_after_the_stop`
+  sets the order of the steps itself, so it does not need luck to meet a race.
+- Tests: `src-tauri/tests/wall.rs` runs the real binary with a stand-in `claude` that
+  records its account, arguments, directory and prompt, and reads all that it could read.
+  `scripts/e2e/folders.mjs` drives the window. Not tested: a real sign-in, and the calendar
+  part on a Mac ([open-risks.md](docs/open-risks.md)).
+- **A move and the audio** (new fact: D108 deletes only a file that a job record names).
+  - A move takes the files of the meeting with it, and writes the new place of the audio into
+    the job record. Before, *Keep audio* did not find the audio of a meeting that had moved.
+  - Core says that a job is complete, and moves the audio beside the meeting after that. A move
+    to a folder in that moment left the audio behind. Margin now waits until core has moved the
+    audio, for 2 minutes at most. After that, an error of core holds up nothing.
+- **Notes that changed in two places** (new fact: Margin removed the draft when the notes in
+  the file had changed too). Options: the draft wins, the file wins, or both stay. Pick: **both
+  stay**. The lines of the draft that are not in the file go to the end of the notes. The same
+  holds for a job that failed. Cost: a line that you deleted in the other app can come back.
+
+### D113. Claude reads one folder through an MCP server inside Margin
+- New fact: the owner copies meetings into Claude by hand. Claude must read them itself. One
+  Margin holds work and personal meetings, and a meeting of one folder must never reach the
+  account of the other. The MCP snippet of D107 was a manual step, and the server that it
+  started has no wall.
+- **Which server.** Options: (a) the server of the minutes project (`npx minutes-mcp`) with
+  `MEETINGS_DIR` set to one folder, (b) a server inside Margin, (c) a helper program or a
+  desktop extension of its own.
+  - Pick: **(b)**, `margin --mcp --connection <id>`. (a) needs Node. It has tools that Margin
+    cannot limit, it does not know the folders or the accounts, and one entry is the same for
+    every account. (c) is a second program to build, sign and update.
+  - The server reads only. It opens no window and no port, starts no program, takes no lock
+    of the app and writes no meeting file. It writes the time of the last read in
+    `mcp-reads/` in Margin's folder.
+  - It has three tools: `list_meetings`, `search_meetings` and `read_meeting`. Search is the
+    search of the app (D93). A long meeting comes in parts of 20,000 characters, because
+    Claude Code limits the answer of a tool.
+- **Protocol.** MCP 2026-07-28 has no handshake: each request names its version. Claude
+  programs from before that revision start with `initialize`. The server answers both.
+  Options: the `rmcp` crate, or the small JSON-RPC part by hand. Pick: by hand, because a
+  crate adds packages to `Cargo.lock`. Tested with the MCP Inspector 2.18.0 in both forms.
+- **A connection** is one folder and one Claude program, with a random id. Its record is in
+  `folders.json`, with the account that the folder had at that moment. The record is the
+  permission, not the entry in Claude's settings. Each call checks:
+  - The record is there, and the folder still has that account. Another account, *No Claude*,
+    *Delete folder* and *Disconnect* end the connection, and it does not come back.
+  - The wall gives a grant for the folder (`wall::for_folder`), so its link and hard-link
+    checks apply.
+  - The id is not in another Claude config that Margin knows. These are the config folders in
+    the list of accounts, and each place where Claude Desktop can keep its settings. A copied
+    config folder, an import from Claude Desktop, or one settings file that two accounts share
+    would give the folder to another account. Margin looks for the id in the text of the file,
+    so the form of the entry does not matter.
+  - For Claude Code: `.claude.json` of the config folder does not name another person. The
+    field is not documented, so it can only refuse. A file that cannot be read refuses too.
+  - Each meeting is a normal file below the folder with one name. A meeting that waits to move
+    out counts as gone. A meeting with `sensitivity: restricted` is left out (below).
+  - An id from Claude is never made into a path. It is compared with the names of the files
+    that passed, letter for letter.
+  - A refusal is one sentence that names no folder, file or title.
+- **Claude Code.** Margin runs `claude mcp add --scope user` with the config folder of the
+  folder's account, and checks the sign-in first.
+- **Claude Desktop.** Options: (a) a desktop extension (`.mcpb`), (b) its config file. Pick:
+  **(b)**. Margin can remove its entry again. It changes one member and keeps every other
+  byte, writes the file in one step and keeps a copy. It refuses a file that is not valid
+  JSON.
+  - Margin cannot see which account Claude Desktop uses. The window says so, and the user
+    confirms.
+  - Claude Desktop has one sign-in at a time. So Margin refuses a second folder there that has
+    another account. Two folders with one account are fine.
+  - Claude Desktop writes the same file. Margin writes its new file first, looks if the old
+    one is still the same, and then renames. When it changed, Margin starts again. It waits
+    50 ms before the look, so that a save on its way lands first. A short window stays
+    between the look and the rename. The file has no lock that both programs know.
+- **Dead ids.** The list of ids that ended is in `mcp-dead/`, not in `folders.json`. An old
+  `folders.json` from a backup or a sync then gives no id its access back. Options for a
+  Reset: delete the list, or keep it. Pick: keep it, with one more line that ends every
+  connection from before the Reset. A Reset can meet a lost `folders.json`, and then Margin
+  does not know the ids. The Reset also adds each id that it finds in the text of the file,
+  because the time alone is not sure when the clock changed. *Disconnect* adds the id before it
+  looks for the record.
+- **Restricted meetings.** `sensitivity: restricted` in the frontmatter is core's mark for a
+  meeting that agent programs must not get. Options: only the server respects it, or every
+  way to Claude does. Pick: every way, with folders and without.
+  - No summary, no title and no answer in Ask from Claude. *Summarize* says why. Ollama on
+    this computer is allowed, and a cloud model or another computer is not.
+  - Ask gives Claude a whole directory, and Margin cannot hold back one file of it. So one
+    restricted meeting stops Ask for its folder, or for all meetings when there are no folders.
+    Claude can also read hidden files, such as the `.trash` of Obsidian, so Margin looks there
+    too. A rule for the CLI that denies hidden directories was not used, because no test with
+    the stand-in can show that the real CLI keeps to it.
+    The message names the meeting. The other option was a copy of the folder without it.
+    That is a second place with meeting text, which a move must then follow.
+  - A value that nobody knows counts as restricted. So does a header that Margin cannot
+    read and that has the word in it.
+- **The old `minutes` entry** reads every meeting with no checks. Margin names it and removes
+  it only on a yes. The snippet in Settings → Integrations is gone.
+- **Windows.** The installer build uses the path of `margin.exe`. A program from outside
+  cannot start a Store package by its path, so the Store build shows no button. It needs an
+  app execution alias in the package manifest, which leaves the package identity as it is:
+
+  ```xml
+  <!-- On <Package>: xmlns:uap3=".../uap/windows10/3" and xmlns:desktop=".../desktop/windows10" -->
+  <Extensions>  <!-- inside <Application> -->
+    <uap3:Extension Category="windows.appExecutionAlias" Executable="margin.exe"
+                    EntryPoint="Windows.FullTrustApplication">
+      <uap3:AppExecutionAlias>
+        <desktop:ExecutionAlias Alias="marginnotes.exe" />
+      </uap3:AppExecutionAlias>
+    </uap3:Extension>
+  </Extensions>
+  ```
+
+  The entry would then start `%LOCALAPPDATA%\Microsoft\WindowsApps\marginnotes.exe`. Not
+  tested: that a program of the windowed subsystem gets the input and output of Claude
+  through an alias.
+- **Not done.** claude.ai on the web and on the phone cannot reach a server on this computer.
+- Cost: the folders limit this server, not the computer. A program that runs as the user, such
+  as a Claude Code session that may run commands, can still read the meeting files.
+- An independent review attacked this: two accounts in one Claude Desktop, ids that came back,
+  copies of the entry that Margin did not see, and a lost save of Claude Desktop. Its tests are
+  `src-tauri/tests/mcp_attacks.rs`. A third review found a config folder that only one of two
+  lists had, and ids that a Reset and *Disconnect* did not end. Its tests are
+  `src-tauri/tests/mcp_attacks_3.rs`.
+- Tests: `src-tauri/tests/mcp.rs` (the server and its wall), `src-tauri/tests/mcp_connect.rs`
+  (the entries, with a stand-in `claude`) and `scripts/e2e/connect.mjs` (the window). Not
+  tested: a real Claude Code and a real Claude Desktop ([open-risks.md](docs/open-risks.md)).
+
+## One model in memory (0.0.13)
+
+### D114. One copy of the model at a time: one piece for each decode group, and the worker goes first
+- New fact against D102: the model is in the app from the first rolling piece until Stop, about
+  2 GB for large-v3-turbo. Stop waited 20 s for the piece in progress, and then queued the
+  job. The worker loaded the model while the app still held it. A recording that started
+  while the worker ran did the same. In 12 of 26 real meetings the worker started 20 s or
+  more after Stop, which fits the first case. A person with a 16 GB MacBook Air complained
+  about memory.
+- A smaller model is not the answer now. Its results on Hindi are not clear.
+- Core v0.34.2 has no way to stop a call that runs. It installs its own abort callback in
+  whisper for its watchdog, and no public function takes one. To kill a thread is not safe.
+  But Whisper decodes each group of up to 30 s on its own, with no state from the group
+  before (`decode_groups_reporting`).
+- Options at Stop:
+  - (a) Keep the wait of 20 s and then start the worker. Two copies.
+  - (b) Wait for the whole piece of about 2 minutes, however long. One copy. The person waits
+    at Stop, and the work is the same as in the worker.
+  - (c) Stop the piece and drop it. It needs a change in core, and it loses finished work.
+  - (d) Make each piece one decode group, and stop after the group that runs. One copy, and
+    no finished work is lost. The words are the same, because core accepts a span only when
+    its groups are the groups of the whole stem.
+- Pick: **(d)**. The thread still waits for about 2 minutes of audio, and then gives core one
+  span for each group (`piece_cut::split`). D102's cuts and its acceptance rule do not
+  change. D105 does not change.
+- The order at Stop: the thread makes no new piece from the click. It finishes its piece,
+  drops the model and releases the lock. Then the job is queued and the worker starts. The
+  app says "Finishing the last minutes" while it waits.
+- The limit stays at 20 s, and it now applies to one group. The worker cannot load the model
+  before the app releases it, so a wait for the group costs no time. A job that goes on
+  without the group must do the group again. In one run of 16 pieces on the M4 (synthetic
+  speech, large-v3-turbo), a piece took 3.5 to 8.8 s of compute, 4.4 s at the median. So 20 s
+  is more than twice the longest one. The limit only ends a wait for a call that hangs or
+  runs very slowly. Then the job is queued without that piece, and the worker waits for the
+  lock. Core's watchdog ends a call with no progress after 20 minutes. The worker waits 25
+  minutes at most. After that the app hangs where no watchdog helps, so the worker goes on
+  without the lock: a second copy of the model is better than a meeting that never comes.
+- The lock: `state/model.lock` and `state/model.want` (`modellock.rs`), advisory file locks.
+  The system frees them when a process ends, so a crash or a Quit needs no cleanup.
+- Who goes first: the worker. The person waits for it, and rolling transcription only saves
+  time later. Rolling gives up the model between two pieces and waits. So a new recording
+  during a long transcription falls behind with its rolling text and catches up after. The
+  recording never waits and loses no audio. The other choice, the worker waits for the end of
+  the new recording, would hold the last meeting back for as long as the meeting runs.
+- A crash or a Quit while Stop waits: the audio is still the current capture, as before. The
+  next Start moves it to `failed-captures`. The wait is now shorter.
+- The live transcript model (small) has no lock. Core frees it when the capture ends, before
+  the worker starts.
+- Also: `margin --version` and `margin --help` started a second full copy of the app on the
+  real data. They now print and end before Margin touches a file (`launch.rs`). An unknown
+  option starts the app, as before. macOS, Windows, an updater or a debugger can pass
+  arguments of their own, and no list of them is complete. An app that does not start is
+  worse than an option with no effect. A new mode that reads its own arguments goes into
+  `launch::MODES`.
+- Measured on 2026-12-24 on a MacBook Air M4 (16 GB): `margin --dev serve` in a sandbox, with
+  synthetic calls in English and Hindi, large-v3-turbo, and the small live model from core's
+  sidecar (a change for this measurement only, because a simulated capture has no sidecar).
+  Release builds with debug assertions. The memory is the physical footprint of the app and
+  the worker together, sampled each 0.5 s from Start to ready. The window and its web views
+  are not in it. Stop was clicked 2 s after rolling transcription started to load the model.
+
+  | Case | Peak memory, before → after | Stop returns, before → after | Transcript ready after Stop, before → after |
+  |---|---|---|---|
+  | 2-minute batch, the old piece ends within 20 s (2 runs each) | 2.1 to 2.2 → 2.1 GB | 15 s → 3 to 5 s | 26 and 28 s → 20 and 34 s |
+  | 2-minute batch, the old piece runs past 20 s (1 run each, busy Mac) | 3.75 → 2.28 GB | 20 s → 4 s | 64 → 21 s |
+  | 7-minute batch (2 runs each) | 3.8 → 2.2 to 2.3 GB | 20 s → 4 to 6 s | 149 and 169 s → 68 and 95 s |
+
+  - Before is `ui-final` (a04eae6). After is this change.
+  - In the old build, the worker loaded the model while the app held it, and the app's work
+    on that piece (37 to 129 s of compute) was lost: core was offered 0 pieces.
+  - In the new build, core was offered 1 piece in each run and accepted 1.
+  - The batch of 7 minutes is a setting of debug builds (`MARGIN_ROLLING_PIECE_SECS`). It
+    stands for a piece on a sparse stem or on a slow Mac.
+  - Another build ran on the Mac during a part of some runs, so the times move. The memory
+    did not. Where the old piece ended in time, the two builds did not differ in the time to
+    the transcript in these runs.
+- Not measured: a real call, a signed build, the memory with the window open, and Apple
+  Speech as the live transcript.
+- Checked: `cargo test` (257 passed, 4 ignored). The order tests use a fake transcriber and
+  the real locks: a piece that ends in time, one that does not, Stop during the first load,
+  Stop with no piece, a recording that starts while the worker runs, a worker that asks while
+  a piece runs, an idle thread, a dropped session, and a process that dies with the lock.
+  The end-to-end pass: 100 of 100, and the meeting with rolling pieces had the same 183
+  words as a normal run of the same call.
+
+### D116. Whisper on Windows waits for its threads with OpenMP
+- New fact: on a GitHub Windows runner (four cores, no graphics card), a Whisper call in the
+  processing worker took about 15 times longer than one in the app. The worker has no
+  handicap of its own: `processing.rs` and `win.rs` set no priority, no power mode and no
+  limit on threads for it.
+- The cause: whisper.cpp splits each step over 8 threads, or one for each core on a smaller
+  PC. The threads wait for each other after each step. `whisper-rs-sys` builds whisper.cpp
+  without OpenMP, and then a thread that waits spins and never gives up its core
+  (`ggml_barrier`). When every core has a Whisper thread, one other busy program takes the
+  core of one thread, and all the others spin until it comes back.
+- The voice detector (Silero) runs on the CPU with the same threads, also when Whisper uses
+  the graphics card.
+- Options:
+  - (a) A higher priority for the worker. It takes the time from the call or the browser that
+    the person uses.
+  - (b) Fewer threads. The number is in core. The voice detector has its own number, so it
+    keeps the fault on a PC with four cores.
+  - (c) The OpenMP feature of `whisper-rs`. A thread that waits sleeps after a short time.
+- Pick: **(c)**, on Windows only. `Cargo.toml` turns on the feature. The app ships Microsoft's
+  OpenMP runtime, `vcomp140.dll`, beside `margin.exe`.
+- Measured on 2026-12-25 on the owner's laptop, on 8 of its 16 logical cores, with the model
+  `base`, no graphics card and 6 s of speech. One run each. Whisper seconds:
+
+  | Other busy threads | Before, 8 threads | (b), 4 threads | (c), 8 threads |
+  |---|---|---|---|
+  | 0 | 1.95 | 2.32 | 2.05 |
+  | 1 | over 17 | 2.9 | 2.3 |
+  | 2 | over 17 | 2.8 | 2.7 |
+  | 4 | not measured | not measured | 3.5 |
+
+  "Over 17" is a run that a limit of 20 s ended. An earlier run of the same case took 17.2 s
+  with one busy thread.
+- On the GitHub runner, the same end-to-end pass: 6.3 s of audio in the worker took 43.7 s
+  before and 4.3 s after. What kept the runner busy after Stop is not known.
+- With the graphics card and `large-v3-turbo`, the 6 s took 0.79 s in both builds, and 1.1 to
+  1.2 s with four busy threads. So the change costs nothing there.
+- What stays: with a busy thread on every core, Whisper is still many times slower. A run of
+  the same 6 s did not end in 25 s.
+- The first call on the graphics card is a different fault. An NVIDIA driver compiles the
+  Whisper shaders at the first call, on the CPU, and writes them to its cache only when the
+  process ends. The app stays open, so the first worker compiles them again. With
+  `large-v3-turbo` and 6 s of speech, the first call took 13 to 17 s with an empty cache, also
+  while another process that had compiled them was open. It took 0.7 to 1.4 s after one
+  process had ended. A clip that needed other shaders took 3.4 s for 2.5 s of audio.
+- A short process that warms up the shaders after a model download was considered, and it is
+  not built. It is not a small change:
+  - The voice detector of core drops silence before Whisper decodes it. So the process must
+    call Whisper on its own, with a copy of core's settings. A copy that differs can compile
+    other shaders.
+  - It needs a record of the driver, the model and the Margin version, to know when to run.
+  - It needs its own order with the model lock (D114), and it must end when a recording starts.
+    An end before the last step writes no cache.
+  - It does not remove the wait for a clip that needs other shaders.
+- The wait comes back only when the driver drops its cache, for example after a driver update.
+- macOS, by reading: the worker has the normal priority there too, with no `nice` and no QoS
+  class. Only the rolling thread has the utility class. The same barrier is in the Mac build,
+  but Whisper runs on the graphics chip through Metal, and only the voice detector uses it. The
+  Mac build does not change. Not measured on a Mac with every core busy.
+
+## Recordings from outside Margin
+
+### D108. Add a recording, Notes, and a folder for phone recordings
+- New fact: Margin cannot open an audio file. The owner wants to record on an iPhone or an
+  Android phone and have the recording in Margin, before there is a phone app. minutes-core
+  can process a file, and its `watch.rs` watches a folder.
+
+**Add a recording**
+- Pick: drop files on the window, or choose *Add a recording* on Home, in the menu of the
+  Record button, in the menu bar (the notification area on Windows) and in the File menu
+  (⌘O). `added.rs` copies each file and queues a normal job, so progress, failure, retry and
+  the meeting file are the ones that exist.
+- The original is opened for reading only. Core has `enqueue_preserved_capture_job`, which
+  makes a hard link where it can. A link is the same file: core then sets its mode, and a
+  later change through one name changes both. So Margin makes a real copy.
+- What decodes without ffmpeg, which a clean computer does not have. Measured on 2026-12-24
+  with core's own decoder in the debug build, on a Windows 11 PC with no ffmpeg, from 35 s
+  of made speech:
+
+  | Works | Does not work |
+  |---|---|
+  | m4a with AAC-LC (header at the end, at the start, and in parts), mp3, raw AAC, WAV | Opus (`.opus`, `.ogg`, `.oga`: the voice notes of messaging apps), Apple Lossless in m4a |
+
+  The decoder is Rust code (Symphonia) in core, and it is the same on macOS. That is from the
+  source and not measured on a Mac. The ADPCM and mu-law kinds of WAV do not work, also with
+  ffmpeg, because core reads every WAV itself.
+- `audiofile.rs` reads the header before the copy. A file that cannot work gets a sentence
+  with the reason and a way out, not a failed job some minutes later. Opus is the
+  exception: Margin reads it itself (below), because voice notes are common.
+- The copy is stored as a WAV (see *Compressed files* below). Only a codec that needs ffmpeg
+  keeps its own type, `.m4a` or `.ogg`, for core to read.
+- The date: the metadata of the file (`mvhd` in m4a, `bext` in WAV), then a date in the file
+  name, then the time of the file. The name comes before the time of the file, because a
+  download or a sync can change that time. With a day and no time in the name, the date is
+  noon of that day.
+- The title: the file name when it has a word that no recorder writes. "New Recording 12"
+  and "PTT-20261224-WA0003" have none, so the content gives the title, as in D59. The
+  words are a list. A recorder in a language that is not in the list gives its name as the
+  title. An iPhone names a memo after a street, which looks like a title too.
+- The same recording again: the list `state/added/added.json` has the SHA-256 of each copy. Margin
+  says so and opens the first one. When the user deleted that meeting, it is added again.
+  `sha2` is a new direct dependency. It was in the lock already, for minutes-core. The
+  standard library has no hash that is safe to keep in a file.
+- Quit in the middle: the entry in that file comes before the job, and it has the id of the
+  job already. At launch, `recover` finishes an add that has its complete copy, and forgets
+  the others.
+- Limits: over 4 hours is refused, because core refuses it. Over 2 hours has no speaker
+  separation, which is core's limit too.
+- *Keep audio*: core deletes WAV and MOV only, and counts from the date of the recording.
+  `keepaudio.rs` adds the other types, and counts from the later of that date and the day
+  that the file came to Margin. Without it, a recording of last month would lose its audio
+  when its transcript is ready. *After the review* below says which files stay.
+
+**Compressed files** (new fact, measured on a Mac on 2026-12-24)
+- The table above measured core's decoder, not the app. Without ffmpeg, core decodes m4a,
+  mp3, AAC and Vorbis in a worker process. It starts that worker only from a binary that is
+  named `minutes` or `minutes-app`. Margin's binary is `margin`, so on a computer with no
+  ffmpeg each of these files failed: "no Minutes binary was found next to this process".
+- Options: put a second binary with that name in the app, ask upstream and wait, or decode in
+  Margin. Pick: decode in Margin, before the job, as for Opus. Upstream also gets the request
+  (UPSTREAM-PATCHES.md #33).
+- On macOS `decode.rs` uses `afconvert`, which is part of macOS. So Apple Lossless works on a
+  Mac, and ffmpeg is not needed for it. `--mix` is necessary: `-c 1` alone drops the second
+  channel.
+- Windows, and a file that `afconvert` refuses or gives only a part of, use Symphonia. It is in the lock for
+  minutes-core, and it is now a direct dependency.
+- Apple Lossless on Windows (new fact, 2026-12-25): Symphonia has a decoder for it, which core
+  leaves out. Its feature `alac` adds one crate, `symphonia-codec-alac`, with the same license
+  (MPL-2.0) as the other parts. An iPhone records Voice Memos in this format when its setting
+  *Audio Quality* is *Lossless*. So Margin reads it on both systems, with no ffmpeg. The
+  decoder asks for the memory of one packet at the start, and the file says how large that is.
+  Margin checks the number first.
+- Costs: the stored copy is a WAV, about 115 MB for each hour. *Keep audio* deletes it like
+  other WAV files. Symphonia keeps the 0.3 s of silence that an AAC encoder adds.
+- When ffmpeg is installed, core uses it to resample each WAV, also the recordings that
+  Margin makes. Not changed.
+
+**Opus voice notes**
+- Options to read them: ship ffmpeg (large, and it has its own license terms), say that the
+  user must install it, or add an Opus decoder. Pick: a decoder. `opusfile.rs` turns the
+  copy into a 16 kHz mono 16-bit WAV, the form of Margin's own recordings, before the job.
+  The original stays. The identity of the recording stays the content of the original.
+- The decoder, compared on 2026-12-24 on speech of Windows that libopus encoded in six ways
+  (speech, hybrid and music modes, mono and stereo), with 60,000 damaged packets for each:
+
+  | Decoder | For | Against |
+  |---|---|---|
+  | `ropus` 0.14 (Rust port of libopus, BSD-3) | Same sound as libopus. No damaged packet stopped it. Fast. Little `unsafe` code. New release on 2026-12-22. | Young (April 2026), one author. |
+  | `opus-rs` 0.1.42 (Rust, BSD-3) | Fast, many releases. | Much `unsafe` code. Its own issue list has a test vector of the Opus standard that fails. |
+  | `opus-decoder` 0.1.1 (Rust, MIT or Apache 2.0) | No `unsafe` code. | A panic on 2 damaged packets. At least 50 times slower in hybrid and music modes. No release since March. |
+  | `opusic-sys` 0.7.9 with `opus` (libopus in C, BSD-3) | The reference code, well tested. | A second CMake build. Its build failed in a folder with a long path. |
+
+  Pick: `ropus`. It needs no tool but Rust, so it builds the same on Windows and macOS. It
+  adds `ropus`, `wide` and `safe_arch` to the lock. A panic in it loses one packet and not
+  the app. If it stops being kept up, `opusic-sys` is the fall back: the change is small.
+- Margin reads the Ogg pages itself, about 100 lines. The `ogg` crate was not used, because
+  it stops at a chained file that reuses a stream number, and Margin must keep the good part
+  of a damaged file.
+- What it does: it removes the samples that the encoder adds at the start and at the end,
+  applies the output gain of the header, mixes stereo to mono, and reads each stream of a
+  chained file. The decoder gives 16 kHz by itself, so there is no resampling step. A page
+  that is cut or damaged is left out, and up to 60 s of silence keeps the later words at
+  their times. A file with more than two channels is refused.
+- Measured on 2026-12-24 on the Windows PC, in release builds. The program grows by about
+  430 KB. A voice note of 30 minutes takes 3 s and 5 MB of memory. On 19 s of speech the
+  WAV agrees with the decode of libopus (correlation 1.000) and has the length of the
+  source to the sample.
+- Costs: a WAV is about 115 MB for each hour, more than the voice note. *Keep audio*
+  deletes it like other WAV files. BSD-3 asks for its copyright text with the program. The
+  file of third-party notices has it (D115).
+- Ogg Vorbis: core's own decoder reads it, with no ffmpeg. Checked with one file of speech.
+
+**Notes**
+- Pick: an added recording under 3 minutes becomes core's memo type, and the app calls it a
+  Note. It has no speaker separation. The page shows the words with no times and no
+  speakers, and the action items. The summary is closed. The list says "Note".
+- Why the length decides and not the number of voices: only speaker separation counts
+  voices. It is the step that finds people who are not there, and a memo is where that
+  hurts. Core's watcher has the same rule, with 2 minutes. Two people in a talk of 2 minutes
+  become a Note by mistake.
+- So *More → Turn into a meeting* makes a new meeting from a copy of the audio, with the title
+  of the Note. The Note is never touched: its text, its notes and its audio stay. The first
+  design ran the job of the Note again, so core wrote the same file, and Margin put the text of
+  the user back. New fact: two reviews lost text that way, in a run that failed, in one with no
+  speech, and in text written during the run. Core decides when it writes, so no code around
+  it closes each gap.
+- The two pages have a link to each other. The page of the meeting says *Made from your note*
+  and has one action, *Move the note to the Trash*. A second click opens the meeting that is
+  there, or its job. The link is the id of the job (`from-<job of the Note>`), so no file
+  format changes. Costs: the notes of the Note are not in the meeting, there are two files
+  until the user moves one, and a Reset or a rename of a file ends the link.
+- The audio is a real copy, not a link. Core sets the mode of the file, and *Keep audio*
+  counts from its time. On APFS a copy takes no space.
+- A recording that Margin makes itself is a meeting, also when it is short. Not changed.
+- The file format is core's. A Note is in the `memos` folder, where core puts a memo.
+
+**Phone recordings**
+- Pick: Settings → *Phone recordings*, off by default. The user chooses a folder. Margin
+  looks at it every 10 seconds while it runs and is not recording. It adds a file when two
+  looks find the same size and time.
+- Options: core's watcher, or a small one in Margin. Core's moves each file to `processed/`
+  or `failed/`, and in a cloud folder it moves on the phone too. It runs the pipeline next
+  to the job queue, with no progress and no retry. It cannot be stopped. It adds the files
+  that were there before. Pick: `inbox.rs`, which only reads. Core did not change.
+- Files from before the switch: nothing turns on until the user answers a question that has
+  their number. The backend asks, so no page can skip it.
+- Once only: by name, size and time together, which needs no reading, then by content. A meeting that
+  the user deleted does not come back from the folder.
+- A file that is only in the cloud: reading it makes the service download it. Margin reads
+  only the files that it will add. When that fails, it tries again after 5 minutes. New fact
+  (2026-12-25, a folder of the Windows Cloud Files API with no service behind it): the first
+  read is the one of the header, and its error counted as a refusal. A download changes no
+  time and no size, so the file was never added. An error of the disk is now never a refusal.
+- A folder inside the meetings folder is refused, because Margin would add its own audio.
+- Setup text: the iPhone steps are from Apple's guide ("Export a Voice Memos recording to
+  Files on iPhone"), and the Android steps are from Google's help ("Upload files & folders to
+  Google Drive"), both read on 2026-12-24. No official page shows *Share → Drive* on Android,
+  so the text says only that many recorders can do it.
+- Tested on a Mac on 2026-12-24 with made speech: `scripts/e2e/add-recording.mjs` to the end,
+  and m4a, mp3, WAV, Ogg Opus and Apple Lossless with no ffmpeg.
+- Tested on the Windows PC on 2026-12-25, debug build, with speech of the Windows voices and no
+  ffmpeg: m4a, mp3, WAV, Ogg Opus, Apple Lossless and raw AAC of 35 s, and AAC and Apple
+  Lossless of 193 s. Each one had all the words, the right date and title, and the original
+  kept its bytes and its times. A meetings folder and a source with Hindi names, and with a
+  path over 260 characters, work too.
+- Not tested: a real phone, a real cloud service with files that are not downloaded, and the
+  drop in the real window.
+
+**After the review** (new fact: an independent review of 2026-12-24 made each of these happen)
+- The rule for each choice: when Margin is not sure, it keeps the file. It never deletes what
+  it did not make, and it never loses a recording silently.
+- *Keep audio* deleted files that it had to keep. Now only the audio file that the record of a
+  complete job names goes, with its two stems. A move in Margin updates the record (D107). A
+  file of another program stays, also one with the name of the meeting, and a `.mov` always
+  stays. The audio of a job that is not complete stays, and everything stays while the list of
+  added recordings cannot be read. The days count from the date of the meeting only when the
+  record has a moment of Stop, else from the later of that date and the time of the file. Cost:
+  a meeting that was renamed or moved in another app, another meetings folder, and the meetings
+  from before a Reset keep their audio for ever, because no record names it.
+- Core wrote over a sound file: it looks for a free name for the `.md` only. When a note was
+  deleted in Obsidian and its sound stayed, the next meeting with that name took its place.
+  This was so for Margin's own recordings too. Now `nooverwrite.rs` runs in the worker before
+  core moves the audio, and the old file becomes "name (kept 1).wav". When that fails, the job
+  fails and nothing is written over. Upstream gets the request (UPSTREAM-PATCHES.md #34).
+- A run that writes a meeting file again, after a failure or a crash, first leaves a hidden
+  copy beside it, because the user can have written in the file. The copy goes to the Trash
+  with the meeting.
+- A job record that a power cut damaged: when the audio still waits in `state/jobs/`, Margin
+  queues it again at launch and says so.
+- In a debug build with `MARGIN_HOME`, the Trash is a folder in the sandbox (`trashcan.rs`).
+- A damaged spot dropped the rest of the recording: `afconvert` stops there and reports no
+  error, and Margin's loop over Symphonia stopped too. Now Symphonia goes on, and silence
+  takes the place of a packet that cannot be read. On macOS Symphonia runs when the result
+  of `afconvert` is shorter than the file says, and the longer one is kept. When more than
+  5 s are missing (or more than a tenth of a short recording), Margin adds what there is and
+  says how much is missing: in the window, in a notification for a phone recording, and in
+  the meeting.
+  Options: refuse such a file, or add it and say so. Pick: add it. It can be the only copy.
+- Limits: normal files only, because a named pipe blocked every add and Reset. 8 GB for a
+  source, 10 minutes for each decoder, and the 4 hours count for what a decoder writes, not
+  only for what the header says. The system stops `afconvert` at the limit (`RLIMIT_FSIZE`).
+  An Ogg file can hold false pages for twice its size at most. The Opus and the Symphonia
+  path are the same on both systems.
+- A panic in a decoder is a refusal of that file. The thread of the phone folder goes on. The
+  table sizes in the header of an m4a are checked before Symphonia asks for memory, because
+  a program that gets no memory ends, and no guard helps.
+- A WAV: Margin counts the sound that is there (`wavfile.rs`) and writes true lengths into its
+  own copy. So a WAV with no length in its header works, also when the header says too little,
+  and a WAV that was cut is added with the same message. Then the reader of core must open the
+  copy, or the file is refused. An mp3 with one bit rate says its length by its size, and an
+  m4a in parts by a box in its header, when it has one. Raw AAC: Margin reads the frames itself (`adts.rs`), because Symphonia's
+  reader takes the MPEG-4 header only.
+- The phone folder did not see a new file with the size and time of another one, or with the
+  name and size of one that the user did not want. Now a file is known by its name, size and
+  time together, and content decides when one differs. A file that was refused is tried again
+  when it changed. For the files that the user did not want, Margin keeps a print of 16 places
+  in each file, because a full hash of a folder reads all of it. A file that is only in the
+  cloud at that moment gets no print, because reading makes the service download it. When such
+  a file has a new time later, Margin cannot compare. Settings then names it, and Margin does
+  not add it.
+- The list of added recordings has a copy, `state/added-copy.json`. A damaged list is set
+  aside and the copy takes its place. With both damaged, Margin starts a new list, turns the
+  phone folder off and says so. The switch then asks about the files that are there. The
+  meeting files cannot give the list back, because they do not have the hash of the source,
+  and the file format does not change for this.
+- Two Margin processes: a file lock for the list, `state/added.lock`. Reset holds it and does
+  not delete it. The app lock of D107 keeps a second app out. The developer CLI and the QA
+  bridge do not take that one, so the list needs its own.
+- Core's `enqueue_capture_job` makes the id itself, so a crash after it left a job that the
+  list did not know. Margin writes the same job record with an id from the list. A test
+  compares the record with core's.
+- A time in a file name with `Z` or an offset (`20261201T103122Z`) is read in that zone.
+
+**With folders** (D107)
+- An added file, a Note and a phone recording start in *Not sorted*, so no Claude account
+  reads them. Their job has an empty calendar event. Without it, core looks up an event at the
+  date of the file, which can be a guess, and a rule could then send the file to an account.
+- *Turn into a meeting* puts the new meeting in the folder of the Note, also when the Note is
+  in *Not sorted* or *Hidden*, or moves while the job runs. No rule decides.
+- A Note with `sensitivity: restricted` gives a meeting with the same mark, because it has the
+  same words. Until the mark is in the file, Claude does not get the meeting, and Ask refuses
+  the folder where it is. When the mark cannot be written, the meeting stays in *Not sorted*
+  with no summary.
+
+## Calendars (0.0.13)
+
+### D118. Calendars from any provider, on both systems, and a calendar can choose the folder
+- New facts: the owner wants the offer to record on Windows too, where Margin had no calendar.
+  The owner uses several calendars, accounts and providers at the same time. D67 read only the
+  calendars of the Mac, through core.
+- **A source** (`src-tauri/src/calendar/`) is one place with calendars: the calendars of this Mac,
+  a private calendar link, or a Google account. Each source gives the same thing, a list of
+  events. The offer, the title and the folder do not know where an event comes from. Microsoft
+  sign-in comes later as one more kind.
+- **How to read a calendar.** Options: (a) private links (ICS), (b) sign-in with each provider,
+  (c) CalDAV, (d) a server of the publisher in between.
+  - Pick: **(a) and (b)**. A link works with every provider and needs no permission from
+    Google. A sign-in is easier, says who declined, and works in some companies that switch links
+    off. (c) needs an app password at most providers. (d) breaks the rule that the
+    publisher never sees user data.
+- **The switch** *Start notes from my calendar* moved to its own page, Settings → Calendar. While
+  it is off, Margin asks nobody and keeps no events. The switch no longer asks macOS. Adding the
+  calendars of the Mac asks. A user who had the switch on keeps those calendars.
+- **Secrets.** A link and the refresh key of an account are only in the Keychain or the Credential
+  Manager. `keyring` 4 tells an app to use `keyring-core` with the store of each system, so
+  Margin does that. The `keyring` crate itself adds a D-Bus client to `Cargo.lock`.
+  - The type `Secret` cannot print itself and cannot become JSON. No error of the network or of
+    the store goes to a log, because it can hold the secret. The HTTP library never writes to the
+    log, whatever `MARGIN_LOG` says.
+  - A feed can name its own address in a title or a UID. Margin blanks each text that holds a
+    secret part of the link before it saves an event.
+  - On Windows an entry is for this PC only. The default would copy it to the other PCs of a
+    company account.
+  - A sandbox, the developer CLI and the tests keep secrets in memory.
+- **Requests** (`net.rs`). Only `https` and only public addresses, checked for the first address,
+  for each of at most 3 redirects, and for the address that the name leads to. That last check
+  uses the same addresses as the connection. No proxy, 40 s and 25 MB for a feed.
+  - Every 5 minutes, after a wake and when Settings opens. After an error 10, 20, 40 and 60
+    minutes. A provider that asks for fewer requests decides itself, and Settings does not bring
+    that forward.
+  - One wrong answer is no news: the notification for a link comes after the second. An account
+    that ended says so at once. Each comes once, also over a restart.
+- **The cache** has yesterday and the next 7 days, in `state/calendars/`. A file is read again on a
+  new day, because the 7 days moved. It is private to the user (mode 0600).
+- **ICS** (`ics.rs`). `calcard` 0.3.14 reads the properties, the time zones with their Windows
+  names, and the repeat rules. Two things are Margin's own, because `calcard` gives wrong days
+  for real feeds: it compares UNTIL (UTC) with a local time, so a zone east of London loses the
+  last day, and it finds an exception by SEQUENCE and not by UID. So Margin expands each rule in
+  local time and applies EXDATE, RECURRENCE-ID and RDATE itself. `rrule` was not needed.
+  - The file is cut in events before the parser sees it. An old event costs nothing, and a broken
+    one hides no other. Each event is read behind a panic guard, with limits.
+  - A rule for each minute or second is ignored. A meeting does not repeat like that.
+- **Google sign-in** (`google.rs`) follows Google's page for desktop apps: the browser of the
+  system, `127.0.0.1` with a free port, PKCE with S256, a random `state`, 5 minutes.
+  - Scopes: `calendar.events.readonly` and `calendar.calendarlist.readonly`. Google also has
+    `calendar.events.owned.readonly`, which is narrower. It cannot read a calendar that somebody
+    shared, such as a team calendar, so the choice of a calendar would be empty for those.
+  - No profile scope. The id of the main calendar is the address of the account. It is the label,
+    and it finds an account that is there already.
+  - Events: a full list for 9 days and not `syncToken`. A token cannot go with a time limit, and
+    with `updatedMin` an event that moved out of the 7 days would stay. The two times are whole
+    days, so the ETag of Google can answer "nothing changed".
+  - A tick is on for the calendars that the user owns. A calendar of a colleague would offer the
+    meetings of the colleague.
+  - The client id and secret come from the build. A repository that is public must not have them,
+    also when Google says that the secret of a desktop app is not one.
+  - *Remove* deletes the key and the events on this computer. It does not revoke. Google revokes
+    the whole app, so a revoke would also sign out Margin on the user's other computer. Beside
+    *Remove* is a link to Google's page of connected apps, which ends the access everywhere.
+    Margin revokes nothing in any other case either: not after a half sign-in, not after a second
+    sign-in to one account, and not at a Reset.
+- **One meeting in two calendars** has the same start and end, and the same UID, call link or
+  title. It shows once and is offered once. The copies add up their people and calendars.
+- **Only a click sorts a meeting.** Three reviews found recordings by hand that took the folder of
+  an event nearby: a private call at the time of a work meeting, an event that Margin could not
+  read, a link that had stopped working, and an invitation from a stranger. Each fix closed one
+  case. A guess from the time cannot know what the user records, and a wrong folder gives a
+  private meeting to a work account. Options: (a) more checks on the guess, (b) no folder from a
+  calendar at all, (c) a folder only after a click that names the event.
+  - Pick: **(c)**. The user clicks *Record call* in the message for an event, within the time of that
+    event. Then the choice of its calendar decides, or the invited people. Any doubt gives *Not
+    sorted*.
+  - A start by hand never sorts itself. The recording takes no title and no people from an event,
+    and nothing of an event goes to Claude.
+  - The live view and the finished meeting ask one quiet question: "Is this Weekly review? Record
+    it as this meeting, in Work." One click gives the title, the people and the folder. With two
+    or three events, each is a choice. With no click, nothing happens. The question ends with an
+    answer, a dismissal, a move into a folder, or after a week.
+  - Margin asks only when every calendar gave its whole answer in the last hour, and the event is
+    on or starts within 10 minutes. An invitation that the user did not answer, and a time that
+    shows as free, are choices beside a sure meeting. They are never the only one.
+  - A title that the user typed stays. A yes then gives the people and the folder.
+  - The question names the folder. When the folder of the calendar changed since, a yes does
+    nothing and says so.
+  - *Sort them now* in the dialog of a folder still sorts old meetings by who was invited. It is a
+    click, and the message has *Undo*.
+- **The folder.** For each calendar: a folder, *By who is invited* (D107) or *No folder*. The
+  folder decides which Claude account reads a meeting. After the click, these still give *Not
+  sorted*: two calendars that say different things, a calendar and the invited people that
+  disagree, a folder that is gone, an event that is over, and a calendar that gave no whole answer,
+  because it can have the same meeting with another folder.
+  - An answer is not whole when an event could not be read, a feed was cut at a limit, a calendar
+    of an account gave an error, or the last answer is older than an hour. Then Margin asks no
+    question. A question with "maybe" was the other option, and none is better.
+  - Margin keeps what the calendars said at Start in `drafts/<job>.event` until the meeting has
+    its folder. Options were to ask the calendars again at the end. A link has only 7 days, and an
+    event can change during the meeting.
+  - An open question keeps its events in `state/meeting-questions.json` for a week at most.
+- **Changed from D105:** Margin reads all calendars once, at Start and beside the recording. The
+  job always gets an event, also with no pieces, so core reads no calendar any more
+  (`calendar.enabled` is off in core's config).
+  - After a start by hand, the event of the job has no title and no people. Core then uses none and
+    looks for none. A yes during the recording cannot change the hints of pieces that are made
+    already, and core refuses a piece with other hints. So the title and the people of a yes go
+    into the file and decide the folder, and the decoder does not get the names. The title follows
+    D96: it goes to core when no piece is made yet.
+  - Fast gets no title in its hints (the fix of D105 in `hinttitle.rs`), and core makes hints from
+    the title of the event too. So with Fast, the event of a clicked offer goes to core with its
+    people and no title. The title goes into the file when the meeting is ready.
+  - An added recording and a Note that becomes a meeting (D108) get the same empty event as a
+    start by hand, from one function (`no_event`). They also follow the rule for Fast.
+  - The hints of the pieces come from a copy of core's rule in place of the replay through the
+    helper. New fact: core's lookup exists only on macOS and only for the calendars of the Mac. So
+    the replay gives no names for a link, and nothing on Windows.
+  - D105 refused a copy because it can drift. A test now compares it with core's own function for
+    90 events with difficult names and titles, with and without a word list, and fails when a new
+    core changes the rule. A miss makes a meeting slow and not wrong.
+- **The offer** says the title and the time and has *Record call*. It never records by itself. The
+  window gets the title, the time and an id. The people and the call link stay in the backend.
+  A click records a call, on both systems (D104).
+  - At most three offers at one time, with one notification. An offer ends with its event. A click
+    after that starts a recording by hand.
+  - `state/offered.json` has a hash of each offer for a day, so a restart does not offer it again.
+- **Limits.** A feed can be broken or hostile. It has 10 s to be read, 5,000 events after the
+  repeat rules, and 500 changes for one time zone, which all events of the zone share. Copies are
+  found by key, so no event is compared with all the others.
+- **Remove, Reset, Add and a new key** take one lock and check that the source is still there. So
+  a request that ends late cannot bring back a link. A Reset says so when the Keychain refuses.
+- **A calendar that is missing from one answer** keeps its tick and its folder, and is a doubt for
+  a day.
+- Costs:
+  - A meeting that you record by hand needs one click for its folder.
+  - After a yes during the recording, the transcript can spell a name of the event wrong.
+  - The event is the one at Start. Before, it was the one at the first piece, about 2 minutes later.
+  - A change in a calendar shows after 5 minutes, and later when the provider updates its feed
+    slowly.
+  - An Outlook link does not say who the owner is, so a declined meeting can still be offered.
+- Tests: the unit tests of `src-tauri/src/calendar/`, with the attacks of the review in
+  `attack_tests.rs`, and the passes `scripts/e2e/calendar.mjs` and `calendar-attack.mjs`. The first pass and each
+  test with a secret look for the secret in every file of the sandbox and in the log at its most
+  talkative level. Not tested: a real provider, the real Keychain and Credential Manager, and
+  Windows ([open-risks.md](docs/open-risks.md)).
+
+## Licenses
+
+### D115. One file of third-party notices, made by a script
+- New fact: the app ships code of other people, and its repository had only Margin's own
+  LICENSE. BSD-3 (`ropus`), MIT, Apache-2.0 and others ask that their text goes with the
+  program.
+- Options: `cargo-about`, or a small script on `cargo metadata`. `cargo-about` reads Rust
+  only, and Margin also ships JavaScript, fonts and native files. Pick:
+  `scripts/third-party-notices.mjs`. It writes THIRD-PARTY-NOTICES.md for both systems, and
+  the app has it as a resource. *Settings → About* opens it in a text editor.
+- The script fails for a license outside its list: MIT, MIT-0, Apache-2.0, BSD-2-Clause,
+  BSD-3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0, BSL-1.0, Unicode-3.0, MPL-2.0,
+  CDLA-Permissive-2.0 and OFL-1.1. MPL-2.0 (Symphonia and others) covers its own files only,
+  and Margin changes none of them. A model can also be CC-BY-4.0.
+- Two files of the Windows package are not open source: `DirectML.dll` and the Visual C++
+  runtime. Microsoft lets an application ship them. The script names each one, so a new file
+  with such terms does not pass by itself. DirectML's terms say that the software can collect
+  information and send it to Microsoft. Not measured.
+- `licenses/` holds the texts that no package has. A new version of ONNX Runtime, of NSIS or
+  of the Vulkan loader needs its text there again. The script does not check that.
+- The models are not in the app. Their names, licenses and links are in the file. The
+  speaker embedding model (WeSpeaker, VoxCeleb) is CC BY 4.0.
+
+## Warnings about lost audio (0.0.13)
+
+### D117. Margin always says when a side is not recorded
+- New fact: in a real call the headset went off, and core could not open the microphone
+  again. For the last 96 of 136 seconds the microphone was dead, and most of the other side
+  too. The level stopped moving and the live transcript stopped. Margin said nothing,
+  during the call or in the finished meeting.
+- Why it was quiet: D68 reads the microphone once, at 30 s. The stall rule of D99 sees no
+  stall, because core now fills a dead side with silence, so the files grow. The line of
+  D104 for a silent call side waits two minutes.
+- The proof for your side is exact zeros. A working microphone in a quiet room is never
+  exact zeros. Options: a low level (it cannot tell a quiet person from a dead device), or
+  exact zeros. Pick: **exact zeros**, for 5 s, in the voice stem (in person, in the
+  recording), for the whole recording. Before the first sound of the microphone it is
+  10 s, as a Bluetooth microphone that connects sends zeros for some seconds. The check
+  reads the last second of the file, which the level check reads already. A gap of more
+  than 5 s (sleep) starts the count again. D68 stays for a very low microphone.
+- The other side is exact zeros when nobody speaks, on Windows and on macOS. So zeros are
+  no proof there. The proof is core's log: on Windows it says that the call output was
+  interrupted, lost or has no device, and that capture follows a device again. Margin reads
+  those lines. It needs no change of core. On macOS core v0.34.2 writes no such line. The pin
+  since 2026-12-25 does (D104), so Margin says it on both systems (UPSTREAM-PATCHES.md #29).
+- That core also writes
+  `recording_part_lost` with the side, the start and the end of each part. Margin reads the
+  lines of the call side when they are there, during the recording and once more after
+  Stop. A part of less than 5 s is a switch of the output and is left out. In the finished
+  meeting it still counts only where the system stem is exact zeros, but for a `stand_in`. An
+  end that is within 2 s of an end of the zeros is that end. For your side, exact zeros stay
+  the proof.
+- Words. The sentence names the side and the time, asks to check the device, and says that
+  Margin keeps trying. It is true for a mute button too. When your side is zeros and the
+  call is silent at the same time, one sentence says both. When a side is back, the live
+  view says from which time, for a minute. It shows in the window and in the recording
+  chip, if the system has one. The chip has no room for the sentence: it says "Audio
+  problem" and has the sentence in its tooltip.
+- Notifications: one for each loss, and not more than one a minute. A loss that starts in
+  that minute gets its notification after it, if it still holds.
+- The level: the rule in the middle is the level of the mixed recording, so it moves while
+  one side is dead. A call now also has a small meter for each side in the line under the
+  title. A meter and the rule show nothing when no audio file grows for 3 s, as core keeps
+  its last level then.
+- The finished meeting. Options: write the missing parts into the meeting file, keep them
+  from the live check, or read them from the audio. Pick: **read them from the audio**
+  (`missingaudio.rs`). The file format does not change, the times are exact, and a meeting
+  that was recorded before this version gets them too. Your side: runs of exact zeros of
+  5 s or more. The other side: only inside a time that the live check saw as lost. The
+  result is kept in `state/missing-audio/`, so it stays when old audio is deleted. The
+  meeting page has one line at the top and one in the transcript at that place.
+- Not picked: core's `recording_health` for this. It has ratios and kinds, and no times.
+  Its notice stays (D99). The notice for gaps with no side is left out when the parts say
+  more. The notice for a side that the parts name keeps only what the transcript holds, because
+  "was not recorded" is not true for a side that is missing for a part of the time.
+- Cost: a microphone with a noise gate can give exact zeros while you are silent. It then
+  gets a warning that is not needed. A meeting that was not opened before its audio was
+  deleted has no parts.
+- Only a recording that Margin made gets the line (new fact: D108 adds files of other
+  programs, and digital silence in them is no fault of a microphone). The moment of Stop in
+  the job record is the proof. Cost: a meeting with no job record, such as one from before a
+  Reset, gets no new line.
+- The start and the end in `recording_part_lost` are clock times, and the audio does not have
+  the time that the computer slept. Margin keeps a list of where the clock is in the audio,
+  and changes each into a time of the recording. This also holds for a sleep before the loss.
+  Core writes a loss that goes on over a sleep as two parts, and Margin says it as one.
+- `stand_in` in that line means that core recorded another output in place of the one that it
+  lost. Then there is sound, and the call can still be missing. Margin says "may be missing"
+  and does not ask for zeros in the stem. Core writes it on Windows only.
+- Tested with the lines that the pinned core writes. `corelines_tests.rs` plays eight
+  recordings that core made with its fake devices: a lost microphone, call side and both, on
+  a call and in person, with a return and without.
+- Not tested on a real device or a real call.
+
+## Home, search and the Trash (0.0.13)
+
+### D120. Dates in the search box, and search in the chosen folder
+- New fact: the owner remembers when a meeting was, more often than its words. "pricing last
+  week" found nothing.
+- **Where the words are read.** Options: in the window, or in the backend. Pick: the backend
+  (`datewords.rs`), because it has the dates of the meetings and it is one place to test.
+- **Words.** "today", "yesterday", a weekday, "last" and a weekday, "this week", "last week",
+  "this month", "last month", "dec 15", "15 dec", a month name, a month with a year, "15/12"
+  and "2025-12-15". Numbers are day first.
+- A date is today or in the past, so "dec 30" before 30 December is in the year before.
+- A weekday is the newest one, today included. "last monday" is before today.
+- A short month name alone ("dec", "mar") is not a date. It is too often something else.
+- **What a date does.** The meetings of those days match the other words. A line above the
+  results says which days, as the typo correction does (D93).
+- **Nothing gets lost.** A meeting with the date words in its title is found too. "may" and
+  "march" alone are also words, so a meeting that has the word is found too. When no meeting
+  of those days matches, Margin searches the words as typed and says that the days had none.
+- The other option was to search the words first and read a date only when they find
+  nothing. Transcripts say "yesterday" and "last week" often, so the date would almost never
+  work.
+- The MCP server (D113) reads no dates. Claude can give it words only, as before.
+- **Folder.** A search looks in the folder that the list shows, and one click searches
+  everywhere. Before, it always looked everywhere. Hidden is searched only when Hidden is
+  chosen.
+
+### D121. A search result opens at its line
+- New fact: a result showed the line, and a click opened the top of the meeting.
+- The search gives the section and the line with each hit, and in the transcript the number
+  of the line. The window scrolls there and marks it for about 2 seconds.
+- In your notes, the notepad is one text box. Options: (a) select the line, (b) a band
+  behind it. Pick: (b). A selection moves the caret, and the next key would replace the line.
+- A hit in the title or the people only has no line. The meeting opens at the top, as before.
+- Not done: the line stays where it was when the summary or the notes change in the meantime.
+
+### D122. A meeting in the Trash leaves no name in Margin's folder
+- New fact: a review found that core never deletes its job records, and a record keeps the
+  title and the people of the calendar event.
+- **Records.** Options: (a) delete the record, (b) take the parts that name the meeting out of
+  it. Pick: (b). The record still says when the job ran, so a meeting that you put back has
+  its times and its facts again. The parts are the title, the calendar event, the notes, the
+  other text that went to core, the error and the two paths.
+- In place of the path of the meeting file, the record has a mark that is made from the path
+  and does not show it. A file that comes back at the same place finds its record. A file
+  that comes back at another place opens with no times.
+- A record of a failed job stays as it is. *Try again* needs it. So does its draft.
+- A meeting that another program renamed is matched to its record by the second at which
+  its recording started.
+- **The rest.** Drafts, rolling pieces and the live transcript of that recording go. Ask
+  removes each answer that used the meeting or named it, and each question that named it,
+  and starts a new Claude session for that conversation. The other option was to delete whole
+  conversations.
+- The logs and core's event log get `-` in place of the names. The length of the file stays,
+  so a log that Margin writes at that moment is not harmed.
+- Core keeps speaker corrections in `overlays.db`, with the path and the names. It has no
+  function to remove them. Margin removes the rows with `rusqlite`, which core already
+  brings. `Cargo.lock` gets no new package.
+- Notes that wait in a draft go into the file first, so they are in the Trash with it.
+- **Added recordings (D108).** The entry in the list of added files stays, with the hash of the
+  content, so the phone folder does not add the file again. Its title goes. The name of the file
+  becomes a mark, as the path does. The copy of the list and a list that was damaged lose the
+  name too. The same file added by hand is wanted again, as before.
+- **A Note and its meeting** know each other by the ids of their jobs. Those stay, so the link is
+  there again when the file comes back to the same place.
+- **The calendar (D118).** The open question about the meeting and the event in its draft go. The
+  list of offers has only hashes. The events that Margin keeps for the calendar stay until the day
+  after, because the calendar would bring them back in 5 minutes.
+- **What stays.** The record of a failed job. The audio of a recording with no speech, which
+  core keeps with the job. Voice samples, which are saved under a person's name and not under
+  a meeting. Claude's own history of an Ask session, outside Margin. Meetings that an older
+  Margin put in the Trash, and files that you delete outside Margin.
+
+### D123. The start page shows today
+- New fact: the owner reads the same explanation each day.
+- With no meeting yet, the page is as it was. After that it has the day, the two ways to
+  record, the next events of your calendar, and the meetings of today. A day with none shows
+  one line and the last 4 meetings. A hidden meeting never shows here.
+- **Events.** They come from the calendars of D118, on both systems. Margin reads what it has
+  already, and asks no provider for this. An event that is in two calendars shows once. The page
+  shows the events that look like a meeting, with the rule of the offers, and no time that shows
+  as free. When a calendar gave no whole answer, the page shows no events: the next one could be
+  missing.
+- *Record call* is beside the next event, and beside each one that starts at the same time. The
+  click names the event, so it is the click that D118 asks for: title, people, folder and the call
+  link. That holds from 10 minutes before the start until the end of the event, as for a yes to
+  the question.
+- **A click before that time.** Options: (a) take the event anyway, (b) refuse, (c) record with
+  the title only. Pick: (c). An hour before the meeting, the talk can be a private one, and the
+  folder decides which Claude account reads it. When the recording runs until the time of the
+  event, Margin asks "Is this…?" after *Stop*. When it ended before, it asks nothing.
+
+## Small polish (0.0.13)
+
+### D124. A long title ends at a whole word
+- New fact: core cuts a title after 57 characters and adds "...", often in the middle of a
+  word (issue #37). It does this to the first words of a transcript and to a long calendar
+  title.
+- **Which titles.** Exactly 60 characters that end in "...", which is the shape of core's cut.
+  Another title stays as it is, also when it ends in dots. A test reads core's source, so a
+  change of the cut fails the build.
+- **The cut.** After the last whole word, then one "…". No comma, dash, "and", "the" or their
+  like, in English or Hindi, stays before it. Core does not say where its cut fell, so the
+  last word goes even when it was whole.
+- **Files.** Options: (a) change the title in every old file, (b) show it cut at a word and
+  leave the file, (c) both for new meetings. Pick: (c). The list shows an old meeting with
+  whole words and its file stays. A new meeting gets the title in its file when it is ready.
+  No file gets a new name.
+- The menu bar cuts its recent meetings at a word too. A row of the list and of the start
+  page can take two lines, because a single line was cut inside a word by the style.
+- Not done: the rest of #37, where a summary names a meeting that has a fallback title.
+  Margin does that for a meeting with no title at Stop (D59).
+
+### D125. Copy gives formatted text and Markdown
+- New fact: Markdown pasted into mail and documents shows its marks.
+- Options: a second button or a second menu, or both forms in one copy. Pick: **both forms**.
+  The clipboard gets HTML and the Markdown as plain text, and each program takes what it
+  can use. The menu of *Copy* stays as it was.
+- A checkbox is the character ☐ or ☑, because mail and document programs drop a checkbox
+  input. A link stays only when it goes to the web or to a mail address.
+- Margin makes the HTML from the Markdown that it writes, with no new library.
+
+### D126. The text size is a zoom of the main window
+- New fact: the smallest text was hard to read, and there was no way to make it larger.
+- Options: (a) scale the font sizes in the styles, (b) zoom the window, as a browser does.
+  Pick: **(b)**. The whole page wraps as in a narrow window, so nothing is cut.
+- 90, 100, 110, 125 and 150 percent. Settings → General, and ⌘ or Ctrl with plus, minus and 0.
+  Margin keeps the size in its own prefs.
+- The recording chip is another window and keeps its size. The notepad view counts the size,
+  so a zoomed window that is narrow for the page counts as narrow.
+- The smallest text is now 12 px. It was 10.5 to 11.5 px in 23 places.
+
+### D127. The player has speed, skip and keys
+- Speed 1×, 1.25×, 1.5× and 2× on one button that steps through them. Margin remembers it.
+  Back and forward 10 seconds.
+- **Keys.** Space plays and pauses, and Left and Right go 10 seconds, when no text field, menu
+  or dialog has the focus. A button or link that the keyboard is on keeps Space, because Space
+  presses it. A button that you clicked does not, so Space plays after a click on a time.
+
+### D128. A word of the transcript can go to "Names and words"
+- New fact: the fix for a wrong word was in Settings, far from where you see it.
+- A selection of one to five words in a line shows *Add to names and words*. *More* has the
+  same item for the keyboard. The box shows the whole list of Settings with the word in it
+  and selected, so you type the right spelling. It says that the next meetings get it and
+  this one does not change.
+- Core gives the transcriber at most 8 hints: first the people of the meeting, then words of
+  the list in alphabetical order. So a word at the end of a long list can miss. The box says
+  to keep the list short.
+- Not done: core can also replace a known misspelling in each new transcript. Margin does not
+  record the wrong spelling for that yet.
+
+### D129. At most two lines above a meeting
+- New fact: the question of the calendar (D118), a missing side (D117), "Made from your note"
+  (D108), "No speech was detected" and a job that still runs each put a line above the meeting.
+  Together they push the summary off the page.
+- Options: (a) all of them, (b) one box with a list, (c) two, in a fixed order, and one click for
+  the rest. Pick: **(c)**. The order is what the user must do: a job that runs, no speech, the
+  question, what is missing, where it came from.
+- What is missing and what the transcript holds are one subject, so they are one text.
+- In a recording the order is: a side that is not recorded now, the question, a side that works
+  again, how far the transcription is. There is no click for the rest, because each line goes
+  away or comes back by itself.
+- A summary that failed is a message and not a line. *Summarize* is then the main button.
+## Windows gets what the Mac has (0.0.13)
+
+### D119. Open at login, the call suggestion and the recording chip are on Windows too
+The call suggestion and the silent call recording below now apply to macOS too. The new facts
+are under *Both systems*.
+- New fact against D62: the owner's rule is that each feature exists on both systems.
+- **Open at login, two builds.** The installer and the Store package need different ways to
+  start at sign-in.
+  - The installer: options were a shortcut in the Startup folder, a scheduled task, or a
+    value of the `Run` key of the user. Pick: **the `Run` key**. It needs no administrator,
+    Task Manager lists it, and the uninstaller of the installer already deletes a value
+    with the name of the product. The path is in quotes.
+  - The Store package: a `Run` value in a package stays in the package. Pick: **the startup
+    task** of the manifest (`windows.startupTask`, with the parameter `--at-login`) and the
+    `StartupTask` API. It is off until the person turns it on. The identity of the package
+    does not change.
+- **The person's own switch wins.** Windows lets the person turn a startup entry off in Task
+  Manager and in Settings. A program cannot turn it on again. Margin shows the switch off
+  there and says where to turn it on. For a `Run` value, Windows keeps that answer under
+  `StartupApproved`, which Microsoft does not document. The package API says it in its
+  state.
+- The main window of the Windows build is now made hidden, and Margin shows it unless
+  Windows started it at sign-in. Before, it would show for a moment at each sign-in.
+- Checked on 2026-12-25. With a test package of another identity, made from the manifest,
+  the switch was off, then on, then off. With the state that Task Manager writes, Margin
+  showed it off and could not turn it on. A start with `--at-login` showed no window. Not
+  tried: a real sign-in, for both builds.
+- **Call suggestion: the open microphone, not the open program.** New fact against D104: the
+  audio sessions of the capture devices give the process and the state of each open stream,
+  to a program with no administrator rights. A call program with an active session is in a
+  call.
+  - Who counts: call programs by file name, and browsers. New Teams records in a WebView2
+    process, so Margin takes its parent. Margin, dictation, Voice Access and recorder
+    programs are not in the list, so they never count. A file name in
+    `call_detection.apps` of core's config counts too.
+  - A browser holds the microphone also for pages that are no call. So the words are *Your
+    browser is using the microphone*, and they do not claim a call.
+  - Looks or notifications: Windows can tell a program of a new session. Those messages come
+    on threads that Windows owns, and COM work there caused a serious fault in core before.
+    Pick: **one look every 5 s** on one thread of Margin, with its own apartment. No callback
+    is registered.
+  - Margin asks on the second look, so a test sound does not ask. One question for each
+    call. None while Margin records, and none after Stop for that call. How long a call lasts
+    with no stream is under *Both systems*.
+  - A muted microphone counts. The session stays active, and only its level is zero. Measured on
+    2026-12-25 with a microphone that gave level 0 and with one that Windows muted. A call program
+    whose microphone goes away has no session until it opens another one, so the question waits.
+- CPU, measured on 2026-12-25 with a debug build: one look takes less than 1 ms of one core,
+  and about 12 ms when a new program has the microphone, because Margin then reads the list
+  of processes. It keeps the names, so it reads the list one time. The audio service of
+  Windows does about 0.4 ms of work more for each look. One look every 5 s is about 0.02 %
+  of one core.
+- Tried on 2026-12-25 with a test program that opens the microphone and takes no sound. The
+  banner came after about 9 s, and Windows kept the notification. In the test of the app,
+  the notification went to the notification centre with no banner on screen.
+- **Both systems (2026-12-25).** The owner's rule is that a fault goes to both systems, not
+  only a feature. Two facts about macOS:
+  - The sentence of *Stop after silence*, "A call that is still going keeps recording", was
+    false there. Core's `RecordingSafetyGuard` keeps a silent recording only when its intent
+    is Call and a call app runs. `record_to_wav_dual_source` sets that intent only with
+    `recording.auto_call_intent`, which is off by default, and Margin never sets it. So a
+    call with 30 quiet minutes ended after a one-minute warning.
+  - The suggestion used a list of open programs. Zoom and Teams stay open all day on a Mac
+    too, and a call in a browser was never found.
+- **macOS reads the process objects of Core Audio.** `kAudioHardwarePropertyProcessObjectList`
+  gives one object for each program that talks to Core Audio, with its process id, its bundle
+  id and `kAudioProcessPropertyIsRunningInput` (macOS 14.2 and later). The rules of Windows
+  are now in `calldetect.rs` for both systems. `micwatch.rs` and `micwatch_mac.rs` only read.
+  - Permission: Apple's documentation names none for these properties. It names a prompt for
+    a microphone and for a tap. On 2026-12-25 one read by a developer build saw 32 processes.
+    The privacy log of macOS showed only silent checks (`preflight=true`) by `coreaudiod`,
+    and no prompt.
+  - Names are bundle ids, and an id also covers the ids below it, such as
+    `com.google.Chrome.helper`. A helper with an id of its own belongs to the process that
+    macOS holds responsible for it: Safari records in `com.apple.WebKit.GPU`. The function
+    for that (`responsibility_get_pid_responsible_for_pid`) is not public, so Margin looks it
+    up at run time. Without it, a WebKit process counts as a browser.
+  - Margin's own capture is an open microphone, so Margin leaves out its own process and its
+    bundle id. Dictation, Siri, Voice Memos and other recorders are not in the list. A name
+    in core's `call_detection.apps` counts: a bundle id, an app name or a file name.
+  - The list of open programs is gone. A call program that Margin does not know, and that the
+    config does not list, gets no question. Before, the three default names of core got one.
+- **A program that closes the microphone on mute.** What is known: a study of 2022 (Yang and
+  others, *Are You Really Muted?*, PoPETs 2022) found that each native meeting app it tested
+  could read the microphone while muted. Nobody checked today's versions of the programs in
+  the list. A browser page can close the microphone or keep it open.
+  - Options: 30 s, as before. 2 minutes. 10 minutes or more. Also count a program that plays
+    sound as in a call.
+  - Pick: **2 minutes**, and while a call records, **sound on the call side** also says that
+    the call goes on. A person who only listens is then not cut, however long the mute.
+  - 30 s asked again after a short mute. A much longer time would miss the next call of a day
+    with calls back to back. A program that plays sound is not used: it can keep an output
+    open with no call, and then a call never ends.
+  - Cost: with no recording, a program that closes the microphone for more than 2 minutes
+    asks again. A new call in the same program within 2 minutes gets no question.
+- **A silent call recording.** Options for macOS: set `auto_call_intent` (core then keeps
+  each recording while Zoom is open, which is all day, and it never finds a browser), change
+  core, or send the same extend signal as on Windows. Pick: **the signal**. `Stop after
+  silence` keeps one sentence for both systems, and it is now true on both.
+  - A browser tab or a call window can hold the microphone after the call. **Margin stops
+    the signal after 1 hour with no sound on either side.** Core's limit then counts again,
+    so such a recording ends about an hour and the chosen limit after the last sound. Core's
+    longest recording of 8 hours stays. A room with noise is sound, for core and for Margin,
+    so there only the 8 hours end it, as before.
+- **CPU on macOS**, measured on 2026-12-25 on a MacBook Air M4 with 32 processes, debug
+  build, looks back to back: one look takes 0.2 to 0.5 ms of one core in Margin and 1.5 to
+  3 ms in `coreaudiod`. One look every 5 s is less than 0.1 % of one core. The old check ran
+  `ps`, about 26 ms, every 15 s.
+- Checked on macOS: unit tests with a fake list of programs, and the end-to-end pass with a
+  file in place of the system (`MARGIN_SIMULATE_CALLS`), so that it needs no microphone.
+  Not tried: a real call, and a real program with an open microphone.
+- **The recording chip.** New fact against D62: a window that is topmost, a tool window and
+  never active shows above a full-screen window on Windows 11, and takes no key from it. So
+  the reason of D62 does not stop a chip.
+  - It is the chip of D53, with the same page, words and default (on). As on macOS, a Start
+    hides the main window, and the chip shows while the window is not visible. Options were
+    to keep the window as before, or to do as macOS does. Pick: **as macOS does**, because
+    the chip is now there to bring the window back.
+  - The window has no frame, is always on top, is not in the taskbar or Alt+Tab, and is
+    never active (`WS_EX_NOACTIVATE`). A click on it leaves the keys with the call.
+  - It sits at the right edge of the work area of the monitor of the main window. The place
+    is a fraction of the height, as on macOS.
+  - *Hide Margin from screen sharing* hides it too.
+  - The rules for when it shows and where it sits moved from `chip.rs` to `chip_rules.rs`,
+    which both systems use.
+  - Cost: a window that is never active takes no keyboard. Tab, the arrow keys and Escape
+    do not reach the chip. Ctrl+Alt+Shift+R still stops the recording.
+  - Checked on 2026-12-25 (a debug build in a sandbox, one monitor at 100 %, a full-screen
+    test window in place of a call): Record call hides the window and shows the chip. The
+    test window keeps the keyboard, also after a click on the chip. Stop asks two times. A
+    drag moves the chip and keeps the place. *Open notes* and Minimize hide and show it. A
+    screen capture does not see it when *Hide Margin from screen sharing* is on.
+  - Not tried: a second monitor, another scale, virtual desktops, a real call program,
+    Narrator, and a program that takes the screen in exclusive mode.
+
+### D130. One question for a call that is in the calendar, and what counts as sound
+New fact: the calendar offer (D118), the call suggestion (D119) and the warning for a lost side
+(D117) are now in one version, on both systems.
+- **The calendar offer wins.** A meeting in Zoom gave two messages in the same minute. The offer
+  has the title, the people and the folder. The suggestion has none of them.
+  - Margin says nothing about a call when a meeting was offered and started less than 10 minutes
+    ago, or when the calendar has one that it offers now. This is also so after the person closed
+    the offer: it is the same meeting.
+  - An offer that comes after the suggestion takes its place in the window. A notification that
+    is on the screen stays, because Margin does not take notifications back.
+  - After the 10 minutes, a call is a new question. Cost: a different call in that time gets no
+    suggestion.
+- **A click on the suggestion is a start by hand.** The recording has no title and no folder,
+  and the question "Is this ...?" can follow (D118).
+- **The suggestion ends** when a recording starts in any way, and when the call is over. Before,
+  it stayed in the window until a click.
+- **A lost side is not sound.** Its file stops, and its last second stays. When that second was
+  loud, the hour of D119 never started, and a browser tab with the microphone kept the recording
+  for 8 hours. Now only a file that grew counts.
+- **When a recording ends by itself**, with a call program that still has the microphone: after
+  an hour with no sound on either side, and then the limit of *Stop after silence*. A lost call
+  side does not change this. Options were to wait longer while a side is lost, or to keep the
+  hour. Pick: **the hour**. The warning shows from the start, one word into the microphone starts
+  the hour again, and a recording with no sound on both sides has nothing to lose.
+- **The microphone of Margin** is never a call. The list has only call programs and browsers, and
+  a microphone that core opens in place of a lost one is in the same process.
+- **On Windows the window hides at Start**, as on macOS. Each warning about a side has a
+  notification, and the chip shows *Audio problem*. The calendar question waits: it is in the
+  window during the recording, and on the finished meeting.
+
+### D131. The records of the finished jobs stay in memory
+New fact: core keeps one record for each job for ever, and with 5,000 of them Margin was slow.
+Many questions ask which job wrote a meeting file. Each answer asked the disk for the real path
+of every record. Opening one meeting did that about eight times. Each move of a meeting changed
+one record, and after it Margin read all the records again, two times for each meeting.
+- Options: delete old records, keep a list of our own on the disk, or keep the records in memory.
+  Pick: **in memory** (`records.rs`). Old records have the times of each meeting (D58), and a
+  second list on the disk can say something else than the records.
+- A record is found by the file name of its meeting, and only then by the real path. When the
+  folder of the records changes, Margin reads the records that changed, and no other.
+- A move of many meetings, *Sort them now* and *Move to Trash* look at the records once.
+- After one second, a move says how far it is. *Move to Trash* says that it works.
+- Measured on 2026-12-25 (M4, debug build, a sandbox with 1,000 meetings and 5,000 records):
+
+| | Before | After |
+|---|---|---|
+| Open a meeting, first time | 0.43 s | 0.02 s |
+| Open a meeting, second time | 0.23 s | 0.01 s |
+| Move 100 meetings | 58.4 s | 2.1 s |
+| Move one meeting to the Trash | 0.73 s | 0.12 s |
+
+- Cost: about 1 kB of memory for each record.
+
+### D132. Each job that ended is finished, also with many jobs or a closed Margin
+New fact: Margin finished only the 30 jobs that the window shows. With more jobs, a meeting kept
+no notes, no title, no folder and no summary. A meeting that became ready while Margin was
+closed got its notes at the next start, and no summary and no message.
+- **The watcher has a list of its own**: the jobs that ended since its last look, and each ended
+  job that still has a file in the drafts folder. The window still shows 30.
+- **A mark says that a job is not over for Margin.** Each job in the queue has
+  `drafts/<job>.new`. Margin removes it when the meeting has its notes and its folder and the
+  summary has started. So a job with a mark at the start ended while Margin was closed. It gets
+  its summary and its message then.
+- **An update sends no old meeting to Claude.** An older version made no marks. For its jobs,
+  Margin writes a summary only when the job ended in the last day, left something in the drafts
+  folder, and the meeting has no summary. Every older job gets its notes and its folder only.
+- Options for a job with no mark were the time of the last Quit, or every job that left
+  something. Pick: **the last day**. The time of a Quit is not there after a crash.
+- Cost: when Margin ends while it writes a summary, that summary does not start again by itself.
+  *Summarize* in the meeting still writes it.
+
+### D133. The first folder and the first Hide do not wait
+New fact: the first Hide was refused while a job or a summary ran. That is the moment in which a
+person wants to hide a private call. The refusal protected the wall (D107): a summary from before
+the wall could send its next part, and the worker could ask Claude for the names of the speakers.
+- **Each summary has a process of its own**, also before the first folder and with Ollama. So
+  Margin can stop it. The first folder and the first Hide stop every summary that runs. A meeting
+  that Claude may still read gets its summary again, and a hidden one does not.
+- **The worker goes on**, because a stop loses the transcript. Before the wall it starts Claude
+  only through Margin's own small program. That one looks for the wall before each start, and
+  every 50 ms while Claude runs. When the wall is on, it ends Claude and sends nothing.
+- Options for the worker were to stop it, or to take the names of speakers from Claude away for
+  everyone. Pick: **the small program**. The first loses up to an hour of work, and the second
+  takes a function away.
+- **Margin still refuses** in two rare cases, because it cannot hold back what runs: a worker of
+  an older version that still runs after an update, and a config that the user edited, with
+  another agent program, a `post_record` command or core's knowledge base.
+- Cost: what Claude read before the click stays read. A summary with Ollama that runs at the
+  moment of the first folder starts again from its beginning.
+
+### D134. The start page says what needs the person
+New fact: after a full disk, the message named a place where the audio was not, and nothing in
+Margin showed that the audio existed. With the meetings folder gone (a disk that is not
+connected), Margin made a new, empty folder and looked as if all meetings were lost. After a
+change of the folder, each folder silently lost its Claude account.
+- **The top of the start page** has a message for each of these, until the person did something
+  (`homenotes.rs`). A notification goes away, and a log has no reader.
+- **Audio with no meeting** has *Make a meeting* and its real place. When Margin cannot move old
+  audio out of the place where core records, Start is refused. The recorder would write over it.
+- **A meetings folder that is gone** stays gone. *Choose the folder…* is the way out. Only a
+  recording makes the folder again, because a meeting must not be lost, and then the page says
+  where it went. Options for the recording were to refuse it, or to use another place. Pick:
+  **the same path**, the one that the person knows.
+- **The account of a folder** still counts for one place only (D107). The page asks for it again,
+  with a button for each folder. Margin does not take it over, because the folder in the new
+  place can hold the meetings of another person.
+- **A failed job says what to click in Margin**, not a command of the minutes CLI.
+- **Reset with *Keep my meetings*** also keeps what the person typed for a recording that is no
+  meeting: title, notes and live lines, as a Markdown file beside the audio in
+  `failed-captures`. When it cannot write them, Reset stops before it deletes anything.
+
+### D135. The Windows uninstaller deletes the calendar links
+New fact: calendar links (D118) are in the Credential Manager, so they stayed after an uninstall.
+Whoever has such a link can read the calendar.
+- Options: only say so, let the script of the uninstaller find the entries, or let `margin.exe`
+  delete them. Pick: **`margin.exe --forget-calendar-links`**, which the uninstaller runs before
+  it deletes the exe. It is the code of Reset, so the names of the entries are in one place.
+- An update keeps the links. A new setup exe that the user starts by hand can remove the old
+  version first, and that keeps them too.
+- The settings of Margin stay after an uninstall. After a new install, a calendar without its link
+  asks for it again.
+- The Store package runs no code of Margin at an uninstall, and neither does a Mac. PRIVACY.md
+  says what to do there.
+
+### D136. A helper on Windows is in its job from its first moment
+New fact: a helper for Claude started asleep, and Margin then put it in its Job Object and woke it.
+A Margin that was killed in between left a process that never woke up. It locks `margin.exe` until
+the next start of Windows, so an update fails. 7 of 50 kills around a question left one.
+- Options: a shorter moment, a cleanup at the next start, or `CreateProcessW` with the job in the
+  attributes (`PROC_THREAD_ATTRIBUTE_JOB_LIST`). Pick: **the attributes**. There is no such moment
+  then. When Windows refuses, nothing starts and the message says so, because the wall between two
+  accounts (D107) needs a run that Margin can stop.
+- The standard library cannot do this in stable Rust, and it has the safe rules for the arguments of
+  a `claude.cmd`. So only `margin.exe` starts this way. For a question, `margin.exe --claude-hold`
+  starts `claude` with the standard library, and `claude` is in the same job.
+- The processing worker lives on after Margin by design. Windows makes each process asleep, also in
+  a plain start. So the worker is born in such a job too, and the job lets it go when it runs. What
+  core starts for the worker ends with the worker.
+- Not in a job: `claude --help`, `claude auth status` and `claude mcp add`. They are short and get no
+  text of a meeting, and `mcp add` must finish its write.
+- `src-tauri/tests/killed.rs` kills Margin at random moments. After the change, 300 kills left
+  nothing, and each worker that had started finished its job.

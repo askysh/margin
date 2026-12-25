@@ -71,7 +71,7 @@ fn switch(app: &AppHandle, want: Option<bool>) {
         }
         let (Ok(pos), Ok(size), Ok(scale)) = (window.outer_position(), window.inner_size(), window.scale_factor()) else { return };
         let frame = Frame { x: pos.x as f64, y: pos.y as f64, w: size.width as f64, h: size.height as f64 };
-        let narrow = frame.w / scale < NARROW_BELOW;
+        let narrow = frame.w / scale < narrow_below();
         if want == Some(narrow) {
             return;
         }
@@ -93,6 +93,12 @@ fn switch(app: &AppHandle, want: Option<bool>) {
         let _ = window.set_size(PhysicalSize::new(target.w.round() as u32, target.h.round() as u32));
         let _ = window.set_position(PhysicalPosition::new(target.x.round() as i32, target.y.round() as i32));
     });
+}
+
+/// `NARROW_BELOW` is in the pixels of the page. A larger text size zooms the window, so
+/// the page is narrow at a larger window.
+fn narrow_below() -> f64 {
+    NARROW_BELOW * crate::prefs::load().zoom()
 }
 
 /// The first notepad frame: the same top, height and right edge as the wide window.

@@ -16,9 +16,9 @@ pub const RECORD_SHORTCUT: &str = "Control+Alt+Super+R";
 #[cfg(windows)]
 pub const RECORD_SHORTCUT: &str = "Control+Alt+Shift+R";
 #[cfg(not(windows))]
-const SHORTCUT_TAKEN: &str = "Another app already uses ⌃⌥⌘R, so Margin couldn't take it.";
+const SHORTCUT_TAKEN: &str = concat!("Another app already uses ⌃⌥⌘R, so ", app_name!(), " couldn't take it.");
 #[cfg(windows)]
-const SHORTCUT_TAKEN: &str = "Another app already uses Ctrl+Alt+Shift+R, so Margin Notes couldn't take it.";
+const SHORTCUT_TAKEN: &str = concat!("Another app already uses Ctrl+Alt+Shift+R, so ", app_name!(), " couldn't take it.");
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
     tauri_plugin_global_shortcut::Builder::new()
@@ -52,8 +52,6 @@ fn toggle(app: &AppHandle) {
         // The notepad, or the recording chip when it is on, is where a meeting starts.
         let kind = match prefs::load().default_kind.as_deref() {
             Some("in-person") => Kind::InPerson,
-            // Windows cannot record a call yet (D61).
-            _ if cfg!(windows) => Kind::InPerson,
             _ => Kind::Call,
         };
         tray::start_outside(app, kind);

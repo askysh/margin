@@ -1,7 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod appname;
+mod added;
+mod addedlist;
+mod adts;
 mod applespeech;
 mod audio;
+mod audiofile;
+mod calendar;
 mod calendar_access;
 mod calendar_lookup;
 mod calendar_watch;
@@ -11,39 +18,69 @@ mod capturewatch;
 mod chat;
 #[cfg(target_os = "macos")]
 mod chip;
-// No recording chip on Windows yet (D61): the same calls, and each one does nothing.
-#[cfg(not(target_os = "macos"))]
-#[path = "chip_off.rs"]
+// The same calls on Windows (D119).
+#[cfg(windows)]
+#[path = "chip_win.rs"]
 mod chip;
+mod chip_rules;
+mod claude_job;
 mod commands;
+mod connect;
+mod connections;
 mod corecfg;
+mod decode;
 #[cfg(test)]
 mod coresrc;
+mod datewords;
 mod devcli;
 mod devserve;
 mod events;
 mod extras;
+mod folders;
+mod forget;
 mod frontmatter;
 mod fsutil;
+mod growing;
+mod hinttitle;
+mod homenotes;
+mod inbox;
 mod jobfacts;
+mod jsonedit;
+mod keepaudio;
+mod launch;
 mod library;
+mod locks;
 mod logs;
+mod loudness;
+mod micwatch;
+mod micwatch_mac;
+mod missingaudio;
+mod modellock;
+mod mcp;
+mod mcp_guard;
+mod mcp_tools;
 mod models;
+mod moves;
 #[cfg(target_os = "macos")]
 mod notepad;
 // The notepad view with Tauri's own window calls, in place of AppKit.
 #[cfg(not(target_os = "macos"))]
 #[path = "notepad_plain.rs"]
 mod notepad;
+mod nooverwrite;
 mod notify;
+mod opusfile;
 mod paths;
 mod people;
 mod permissions;
 mod piece_cut;
+mod placement;
 mod power;
 mod prefs;
 mod processing;
 mod recorder;
+mod recordingname;
+mod records;
 mod reset;
 mod rolling;
 mod screenshare;
@@ -51,14 +88,50 @@ mod shortcut;
 mod speakers;
 mod summaries;
 mod syncfolder;
+mod titles;
 mod tray;
+mod trashcan;
 mod updater;
+mod voicenote;
+mod wall;
+mod wavfile;
 #[cfg(windows)]
 mod win;
 
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 fn main() {
+    // Before anything reads or writes the user's data: `margin --version` must not start
+    // a second copy of the app (launch.rs).
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if let launch::Launch::Print(text) = launch::launch(&args) {
+        println!("{text}");
+        return;
+    }
+    // minutes-core re-executes this binary for a few sandboxed worker roles, with arguments
+    // of its own. It marks them in the environment, and they inherit the parent's folders.
+    if let Some(code) = minutes_core::graph_worker::maybe_run_policy_projection_worker() {
+        std::process::exit(code);
+    }
+    if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
+        std::process::exit(code);
+    }
+    // The MCP server for a Claude program (mcp.rs, D113). Before anything that makes a
+    // folder, writes a log or starts the app: it only reads, and its output is the protocol.
+    if args.first().map(String::as_str) == Some(mcp::FLAG) {
+        paths::point_core();
+        minutes_core::exit_without_cxx_teardown(mcp::run(&args));
+    }
+    // The uninstaller of the Windows installer asks for this (installer.nsh). The settings and
+    // the meetings stay.
+    if args.first().map(String::as_str) == Some(calendar::secrets::FORGET_FLAG) {
+        std::process::exit(i32::from(calendar::secrets::forget_all().is_err()));
+    }
+    // A question to Claude (claude_job.rs). Its environment is ready, so nothing changes it.
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(claude_job::HOLD_FLAG) {
+        std::process::exit(claude_job::hold());
+    }
     // Isolate minutes-core from any other Minutes install before anything reads its env.
     paths::install_env();
     // Before any thread starts, and before Whisper looks for a graphics card.
@@ -67,18 +140,19 @@ fn main() {
         win::whisper_on_cpu();
     }
 
-    // minutes-core re-executes this binary for a few sandboxed worker roles.
-    if let Some(code) = minutes_core::graph_worker::maybe_run_policy_projection_worker() {
-        std::process::exit(code);
-    }
-    if let Some(code) = minutes_core::audio_decode_worker::maybe_run_audio_decode_worker() {
-        std::process::exit(code);
-    }
     minutes_core::install_whisper_logging_hooks();
     init_logging();
     extend_path();
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
     let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    // One summary, as one Claude account (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::child());
+    }
+    // One part of a summary, on its way from core to `claude` (claude_job.rs).
+    if std::env::args().nth(1).as_deref() == Some(claude_job::RELAY_FLAG) {
+        minutes_core::exit_without_cxx_teardown(claude_job::relay());
+    }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         core = env!("MARGIN_CORE_LABEL"),
@@ -91,13 +165,17 @@ fn main() {
         extras::use_state_cwd();
         minutes_core::exit_without_cxx_teardown(processing::run_worker_mode());
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--dev") {
         minutes_core::exit_without_cxx_teardown(devcli::run(&args[1..]));
     }
     extras::use_state_cwd();
     // Opened by "Open at login": start in the menu bar only.
     let at_login = args.iter().any(|a| a == extras::LOGIN_ARG);
+    // Two apps with one data folder would each know only their own runs and drafts (D107).
+    let Some(_one_app) = locks::one_app(at_login) else {
+        tracing::info!("Margin runs already; asked it to show its window");
+        return;
+    };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -108,6 +186,7 @@ fn main() {
             let handle = app.handle().clone();
             let sink = handle.clone();
             events::set_sink(Box::new(move |name, payload| route(&sink, name, payload)));
+            apply_text_size(&handle);
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
@@ -129,8 +208,12 @@ fn main() {
             tray::init(&handle)?;
             notify::init(&handle);
             shortcut::refresh(&handle);
+            locks::watch_show_requests();
+            moves::recover();
             summaries::recover_notes_drafts();
+            added::recover();
             processing::spawn_watcher();
+            inbox::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {
@@ -138,11 +221,9 @@ fn main() {
                     tracing::warn!(%error, "could not start the model download");
                 }
             }
-            // Windows cannot record a call yet (D61), so it does not suggest one.
-            if cfg!(target_os = "macos") {
-                calldetect::spawn();
-                calendar_watch::spawn();
-            }
+            calldetect::spawn();
+            calendar::start();
+            calendar_watch::spawn();
             updater::spawn(&handle);
             Ok(())
         })
@@ -171,6 +252,7 @@ fn main() {
             commands::tauri_cmds::boot,
             commands::tauri_cmds::save_settings,
             commands::tauri_cmds::settings_options,
+            commands::tauri_cmds::login_state,
             commands::tauri_cmds::save_app_prefs,
             commands::tauri_cmds::folder_choices,
             commands::tauri_cmds::folder_sync_service,
@@ -181,6 +263,8 @@ fn main() {
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::vocabulary,
+            commands::tauri_cmds::save_vocabulary,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,
@@ -189,6 +273,22 @@ fn main() {
             commands::tauri_cmds::chip_open_notes,
             commands::tauri_cmds::chip_stop,
             commands::tauri_cmds::start_calendar_notes,
+            commands::tauri_cmds::calendar_state,
+            commands::tauri_cmds::refresh_calendars,
+            commands::tauri_cmds::set_calendar_on,
+            commands::tauri_cmds::set_system_calendars,
+            commands::tauri_cmds::add_calendar_link,
+            commands::tauri_cmds::replace_calendar_link,
+            commands::tauri_cmds::remove_calendar_source,
+            commands::tauri_cmds::open_google_connections,
+            commands::tauri_cmds::pick_live_meeting,
+            commands::tauri_cmds::dismiss_live_question,
+            commands::tauri_cmds::meeting_question,
+            commands::tauri_cmds::answer_question,
+            commands::tauri_cmds::dismiss_question,
+            commands::tauri_cmds::set_calendar,
+            commands::tauri_cmds::google_sign_in,
+            commands::tauri_cmds::cancel_sign_in,
             chip::chip_hello,
             chip::chip_width,
             chip::chip_drag_start,
@@ -199,20 +299,30 @@ fn main() {
             commands::tauri_cmds::set_draft_notes,
             commands::tauri_cmds::set_recording_title,
             commands::tauri_cmds::discard_orphaned_draft,
+            commands::tauri_cmds::home_notes,
+            commands::tauri_cmds::dismiss_home_note,
+            commands::tauri_cmds::kept_audio_to_meeting,
             commands::tauri_cmds::list_jobs,
             commands::tauri_cmds::live_draft,
             commands::tauri_cmds::retry_job,
+            commands::tauri_cmds::today_events,
             commands::tauri_cmds::dismiss_job,
             commands::tauri_cmds::job_facts,
             commands::tauri_cmds::meeting_facts,
             commands::tauri_cmds::diagnostics_text,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
+            commands::tauri_cmds::add_recordings,
+            commands::tauri_cmds::note_to_meeting,
+            commands::tauri_cmds::phone_inbox,
+            commands::tauri_cmds::phone_inbox_on,
+            commands::tauri_cmds::phone_inbox_off,
             commands::tauri_cmds::save_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
             commands::tauri_cmds::reveal_in_finder,
+            commands::tauri_cmds::open_third_party_notices,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,
             commands::tauri_cmds::summarize_meeting,
@@ -222,12 +332,30 @@ fn main() {
             commands::tauri_cmds::forget_voice,
             commands::tauri_cmds::reset_preview,
             commands::tauri_cmds::reset_app,
-            commands::tauri_cmds::mcp_snippet,
             commands::tauri_cmds::chat_status,
             commands::tauri_cmds::chat_thread,
             commands::tauri_cmds::chat_send,
             commands::tauri_cmds::chat_stop,
             commands::tauri_cmds::chat_clear,
+            commands::tauri_cmds::folders_state,
+            commands::tauri_cmds::create_folder,
+            commands::tauri_cmds::rename_folder,
+            commands::tauri_cmds::set_folder_color,
+            commands::tauri_cmds::set_folder_rules,
+            commands::tauri_cmds::set_folder_claude,
+            commands::tauri_cmds::connect_state,
+            commands::tauri_cmds::connect_plan,
+            commands::tauri_cmds::connect_claude,
+            commands::tauri_cmds::disconnect_claude,
+            commands::tauri_cmds::old_claude_entries,
+            commands::tauri_cmds::remove_old_claude_entry,
+            commands::tauri_cmds::delete_folder,
+            commands::tauri_cmds::move_meetings,
+            commands::tauri_cmds::undo_moves,
+            commands::tauri_cmds::folder_matches,
+            commands::tauri_cmds::sort_into_folder,
+            commands::tauri_cmds::claude_accounts,
+            commands::tauri_cmds::add_claude_dir,
             update_status,
             check_updates,
             install_update,
@@ -268,6 +396,16 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || updater::install_and_restart(&app)).await.map_err(|e| e.to_string())?
 }
 
+/// The text size of Settings → General, as a zoom of the main window (D126). The recording
+/// chip is another window and keeps its size.
+fn apply_text_size(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.set_zoom(prefs::load().zoom()) {
+            tracing::warn!(%error, "the text size was not applied");
+        }
+    }
+}
+
 /// Where a backend event goes in the app: host actions (menu bar, shortcut, system
 /// notifications) are handled here; everything else goes to the window.
 fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
@@ -283,6 +421,8 @@ fn route(app: &tauri::AppHandle, name: &str, payload: serde_json::Value) {
         }
         _ => {
             match name {
+                // A new text size, from Settings or from its keys.
+                "app-prefs" => apply_text_size(app),
                 events::SHRINK_TO_CHIP => chip::shrink(app),
                 events::NOTEPAD_TOGGLE => notepad::toggle(app),
                 events::OPEN_LIVE => tray::show_main(app),
@@ -302,11 +442,10 @@ fn init_logging() {
     use tracing_subscriber::EnvFilter;
     let dir = paths::state_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
-    let filter = EnvFilter::try_from_env("MARGIN_LOG")
-        .unwrap_or_else(|_| EnvFilter::new("info,whisper_rs=warn,ggml=warn,ort=warn"));
+    let filter = EnvFilter::try_new(logs::filter(std::env::var("MARGIN_LOG").ok())).unwrap_or_else(|_| EnvFilter::new(logs::filter(None)));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
-    let dev = std::env::args().nth(1).as_deref() == Some("--dev");
+    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG);
     // Only the app rotates the log, as it starts. A worker or a dev command that starts
     // later would rotate the file under a running app.
     if !worker && !dev {

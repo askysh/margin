@@ -1,4 +1,4 @@
-import type { Job, MeetingDetail, SearchHit, SearchResponse, Speaker } from "./api";
+import type { Job, MeetingDetail, SearchDates, SearchHit, SearchResponse, Speaker } from "./api";
 import { useEffect, useRef } from "react";
 
 export function clock(secs: number): string {
@@ -196,7 +196,22 @@ export function withoutPatch<T extends object>(current: T, patch: Partial<T>, ba
 
 /** The answer of `search_meetings` in one shape. An older backend answers with the bare list
  * of hits, and a missing or null `corrected` means that the query was used as typed. */
-export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchHit[]; corrected: string | null } {
+export function searchResponse(r: SearchHit[] | SearchResponse): { hits: SearchHit[]; corrected: string | null; dates?: SearchDates } {
   if (Array.isArray(r)) return { hits: r, corrected: null };
-  return { hits: r.hits, corrected: r.corrected || null };
+  return { hits: r.hits, corrected: r.corrected || null, dates: r.dates };
+}
+
+/** The last part of a path, with either separator: Windows paths have a backslash. */
+export function fileName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+/** Say something when `work` takes longer than a second. */
+export async function saySlow<T>(work: Promise<T>, say: () => void): Promise<T> {
+  const timer = globalThis.setTimeout(say, 1000);
+  try {
+    return await work;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }

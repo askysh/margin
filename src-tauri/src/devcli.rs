@@ -8,9 +8,13 @@
 //!   margin --dev rolling <wav> [segment-secs] [out.md]   the rolling-transcription prototype
 //!   margin --dev rolling-job <wav> [speed] [--off] [--untitled]   a recording with rolling
 //!                                  transcription, from Start to Complete, with the time after Stop
+//!   margin --dev audio <file> ...  what "Add a recording" says about each file. It adds nothing.
 //!   margin --dev list              list meetings as JSON
 //!   margin --dev rename <md> <label> <name> [--no-voice]
 //!   margin --dev permissions       print permission state
+//!   margin --dev login [on|off]    open at login: change it, and print what the switch shows
+//!   margin --dev calls [--measure N]   Windows: the programs that use a microphone now, or
+//!                                  the CPU time of N looks
 //!   margin --dev ask [--meeting <md>] <question> [<follow-up> ...]   chat with Claude
 
 use crate::{corecfg, library, models, permissions, speakers};
@@ -77,14 +81,27 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
             eprintln!("queued job {}", job.id);
+            crate::hinttitle::settle(&job.id, &cfg);
             let t = std::time::Instant::now();
-            minutes_core::jobs::process_pending_jobs(&cfg, |j| {
+            minutes_core::jobs::process_pending_jobs(&crate::processing::worker_config(cfg), |j| {
                 eprintln!("  {:>7.1}s {:?} {:?}", t.elapsed().as_secs_f32(), j.state, j.stage)
             })
             .map_err(|e| e.to_string())?;
             let done = minutes_core::jobs::load_job(&job.id);
             eprintln!("finished in {:.1}s", t.elapsed().as_secs_f32());
             println!("{}", serde_json::to_string_pretty(&done.map(|j| (j.state, j.output_path, j.error))).unwrap());
+            Ok(())
+        }
+        Some("audio") => {
+            let ffmpeg = minutes_core::ffmpeg::resolve_launchable_ffmpeg().is_ok();
+            println!("ffmpeg: {ffmpeg}");
+            for file in args[1..].iter().map(PathBuf::from) {
+                let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                match crate::audiofile::check(&file, &|| ffmpeg) {
+                    Ok(p) => println!("{name}: ok, stored as {}, {:?} s, recorded {:?}", p.stored_as, p.secs, p.recorded_at.map(|t| t.to_rfc3339())),
+                    Err(why) => println!("“{name}” {why}"),
+                }
+            }
             Ok(())
         }
         Some("live-replay") => live_replay(&mut cfg, &args[1..]),
@@ -119,6 +136,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
                 None,
             )
             .map_err(|e| e.to_string())?;
+            crate::hinttitle::settle(&job.id, &cfg);
             if job.title.is_none() {
                 crate::processing::mark_untitled(&job.id);
             }
@@ -134,8 +152,6 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if let Some(engine) = args.get(2) {
                 let mut s = corecfg::settings(&cfg);
                 s.summary_engine = engine.clone();
-                // The CLI never asks for Calendars access, so it leaves the calendar alone.
-                s.calendar = None;
                 corecfg::apply(&mut cfg, &s)?;
                 corecfg::save(&mut cfg)?;
             }
@@ -192,6 +208,19 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&p).unwrap());
             Ok(())
         }
+        Some("login") => {
+            // With MARGIN_HOME set, Windows gets a `Run` value of its own (win.rs).
+            match args.get(1).map(String::as_str) {
+                Some("on") => crate::extras::set_open_at_login(true)?,
+                Some("off") => crate::extras::set_open_at_login(false)?,
+                None => {}
+                Some(other) => return Err(format!("usage: login [on|off], not {other}")),
+            }
+            println!("{}", serde_json::to_string_pretty(&crate::extras::login_state()).unwrap());
+            Ok(())
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        Some("calls") => calls(&args[1..], &cfg.call_detection.apps),
         Some("ask") => ask(&args[1..]),
         Some("permissions") => {
             println!("{}", serde_json::to_string_pretty(&permissions::state()).unwrap());
@@ -283,16 +312,16 @@ fn ask(args: &[String]) -> Result<(), String> {
             _ => {}
         }
     }));
-    eprintln!("{}", serde_json::to_string(&crate::chat::readiness()).unwrap());
+    eprintln!("{}", serde_json::to_string(&crate::chat::readiness(crate::chat::About::of(meeting.as_deref(), None))).unwrap());
     for q in questions {
         *shown.lock().unwrap() = (0, None, 0);
         eprintln!("\n> {q}");
         let start = std::time::Instant::now();
-        crate::chat::send(meeting.as_deref(), q)?;
-        while crate::chat::load(meeting.as_deref()).running {
+        crate::chat::send(crate::chat::About::of(meeting.as_deref(), None), q)?;
+        while crate::chat::load(crate::chat::About::of(meeting.as_deref(), None)).running {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let thread = crate::chat::load(meeting.as_deref());
+        let thread = crate::chat::load(crate::chat::About::of(meeting.as_deref(), None));
         let last = thread.messages.last().ok_or("no answer")?;
         let (_, first, updates) = *shown.lock().unwrap();
         let first_text = first.map(|t| (t - start).as_secs_f32());
@@ -302,4 +331,66 @@ fn ask(args: &[String]) -> Result<(), String> {
         })).unwrap());
     }
     Ok(())
+}
+
+/// What the call detector sees (calldetect.rs), or what its looks cost. On macOS, `--all`
+/// lists each process that Core Audio knows.
+#[cfg(any(windows, target_os = "macos"))]
+fn calls(args: &[String], more: &[String]) -> Result<(), String> {
+    #[cfg(windows)]
+    use crate::micwatch::{look, Reader};
+    #[cfg(target_os = "macos")]
+    use crate::micwatch_mac::{look, Reader};
+    #[cfg(target_os = "macos")]
+    if args.first().map(String::as_str) == Some("--all") {
+        for process in crate::micwatch_mac::every_process()? {
+            println!("{process}");
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("--measure") {
+        let looks: u32 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000);
+        // As the watcher looks, and as it does the first time a program has a microphone.
+        let measure = |keep: bool| -> Result<f64, String> {
+            let mut reader = Reader::default();
+            let before = cpu_time();
+            for _ in 0..looks {
+                if !keep {
+                    reader = Reader::default();
+                }
+                look(more, &mut reader)?;
+            }
+            Ok((cpu_time() - before).as_secs_f64() * 1000.0 / f64::from(looks))
+        };
+        let (each, new) = (measure(true)?, measure(false)?);
+        println!("{}", serde_json::json!({ "looks": looks, "cpu_ms_each": each, "cpu_ms_new_program": new }));
+        return Ok(());
+    }
+    let found = look(more, &mut Reader::default())?;
+    let using: Vec<&str> = found.users.iter().map(|user| user.name()).collect();
+    let read = if cfg!(windows) { "microphones" } else { "processes" };
+    println!("{}", serde_json::json!({ read: found.read, "using": using }));
+    Ok(())
+}
+
+/// The CPU time that this process used.
+#[cfg(target_os = "macos")]
+fn cpu_time() -> std::time::Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: the value is written here.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time) };
+    std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
+/// The CPU time that this process used.
+#[cfg(windows)]
+fn cpu_time() -> std::time::Duration {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: the four values are written here, and the handle of this process needs no close.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let ticks = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
 }

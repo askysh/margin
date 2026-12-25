@@ -39,8 +39,7 @@ const ICONS_WINDOWS: [(u32, &[u8]); 5] = [
     (32, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-32.png")),
     (48, include_bytes!("../../windows/msix/Assets/Square44x44Logo.targetsize-48.png")),
 ];
-/// The name the app shows: Margin on macOS, Margin Notes on Windows (D61).
-pub const APP_NAME: &str = if cfg!(windows) { "Margin Notes" } else { "Margin" };
+pub use crate::appname::APP_NAME;
 /// The red dot in the menu bar: a character this many points high, raised to the middle of
 /// the digits.
 #[cfg(target_os = "macos")]
@@ -71,7 +70,7 @@ fn gather() -> MenuState {
     let view = recorder().view();
     let onboarded = crate::prefs::load().onboarding_complete;
     let recent = if onboarded {
-        crate::library::list().into_iter().take(RECENT).map(|m| (m.path, recent_label(&m.title, m.date.as_deref()))).collect()
+        crate::library::list_shown().into_iter().take(RECENT).map(|m| (m.path, recent_label(&m.title, m.date.as_deref()))).collect()
     } else {
         vec![]
     };
@@ -79,7 +78,7 @@ fn gather() -> MenuState {
 }
 
 fn recent_label(title: &str, date: Option<&str>) -> String {
-    let title: String = if title.chars().count() > 40 { format!("{}…", title.chars().take(39).collect::<String>()) } else { title.to_string() };
+    let title = crate::titles::within(title, 40);
     match date.and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok()) {
         Some(d) => format!("{title}  ·  {}", d.with_timezone(&chrono::Local).format("%-d %b")),
         None => title,
@@ -94,12 +93,10 @@ fn menu(app: &AppHandle, state: &MenuState) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, "now", label, false, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "stop", "Stop recording", true, None::<&str>)?)?;
     } else {
-        // Windows cannot record a call yet (D61), so the menu does not offer it.
-        if !cfg!(windows) {
-            menu.append(&MenuItem::with_id(app, "start-call", "Record call (mic + system audio)", can_start, None::<&str>)?)?;
-        }
+        menu.append(&MenuItem::with_id(app, "start-call", "Record call (mic + system audio)", can_start, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "start-in-person", "Record in-person meeting", can_start, None::<&str>)?)?;
     }
+    menu.append(&MenuItem::with_id(app, "add-recording", "Add a recording…", state.onboarded, None::<&str>)?)?;
     if !state.recent.is_empty() {
         let recent = Submenu::with_id(app, "recent", "Recent meetings", true)?;
         for (i, (_, label)) in state.recent.iter().enumerate() {
@@ -336,6 +333,10 @@ fn handle(app: &AppHandle, id: &str) {
         "open-notepad" => {
             show_main(app);
             crate::notepad::set(app, true);
+        }
+        "add-recording" => {
+            show_main(app);
+            events::emit(events::ADD_RECORDING, ());
         }
         "settings" => {
             show_main(app);

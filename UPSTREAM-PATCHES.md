@@ -2,7 +2,8 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. Line numbers are for the commit that the entry
+found no change. Margin did not check the rest. #26, #27, #29, #37 and #38 are in the core that Margin pins
+now (DECISIONS.md D104). Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -374,6 +375,161 @@ names.
   `queue_live_capture_with_transcript_checkpoint`, which takes one already. The job also needs a
   way to say "the lookup found no event", because `None` makes core look again. Apart from
   that, sort the attendees in `scripts/calendar-events.swift`.
-- **Workaround:** `src-tauri/src/calendar_lookup.rs` looks up the event, gives it to the job, and
-  gives it to core's public function through the helper that Margin builds
-  (`calendar/calendar-replay.swift`). For "no event" the job gets an event with no title.
+- **Also for a host with its own calendars** (D118): make
+  `queued_meeting_decode_hints_for_event(title, pre_context, event, config, vocabulary)` public.
+  Core's lookup is macOS only and knows only EventKit. A host that reads a calendar link, or runs
+  on Windows, has the event and can give it to the job. It has no way to get the hints that the
+  final pass will make from it.
+- **Workaround:** `hints_of` in `src-tauri/src/calendar_lookup.rs` is a copy of that rule. A test
+  compares it with core. For "no event" the job gets an event with no title.
+
+## 26. Windows: record what the PC plays, for a call
+- **Status:** in Margin's pinned core, not sent yet. Upstream gave issue 253 to Margin's
+  owner.
+- **Where:** a new module `crates/core/src/wasapi_loopback/`, and the backend
+  `wasapi-loopback` in `system_audio_backend.rs` and `capture.rs`.
+- **Why:** core records the other people on a call on macOS only. On Windows a user must
+  install a virtual cable.
+- **Patch:** WASAPI loopback as a call source. It follows the default output and the output
+  for calls, fills idle time with silence, and opens the stream again when a device goes.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 27. Keep Hindi lines in a call that is mostly English
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/whisper-guard/src/segments.rs` `strip_foreign_script`.
+- **Why:** the function removes the lines in another script when 70 % or more of the lines
+  are in one script, as Whisper invents such lines on silence. It counts Devanagari as
+  foreign to Latin. So a call in Hindi and English loses every Hindi line, and the reader
+  sees no sign of it.
+- **Patch:** Latin and the Indic scripts are never foreign to each other. The other scripts
+  are removed as before.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 28. Windows: let the host read the recording while it grows
+- **Where:** `crates/core/src/capture.rs` (~line 1360 at `1eeef6d`), where the capture locks
+  the new WAV file with `fs2::FileExt::try_lock_exclusive`.
+- **Why:** on Windows the lock covers the whole file and is mandatory. A read from any other
+  handle fails with error 33, also inside the same process. A host cannot read the stems
+  while core records. `pid.rs` has a note about the same problem for the PID file.
+- **Patch:** on Windows, lock one byte far past the end of the file (`LockFileEx` with an
+  offset). It still tells a second recorder that the file is in use, and reads work.
+- **Workaround:** `src-tauri/src/growing.rs` reads through a mapped view, which such a lock
+  does not stop.
+## 29. Tell the host when a capture source is lost and when it is back
+- **Where:** `crates/core/src/capture.rs` `record_to_wav_dual_source` and
+  `record_to_wav_with_lifecycle`, and `events.rs`.
+- **Why:** a host must tell the person during the meeting that a side is not recorded. On
+  Windows core writes log lines that name the steps (`wasapi_loopback/notices.rs`). On macOS
+  it writes nothing when the Core Audio tap is lost, and a silent tap is the same exact
+  zeros as a call where nobody speaks. A dead source is filled with silence, so the file
+  does not show it either.
+- **Patch:** an event for each source (voice, call) that is lost and that is back, on every
+  platform, with the position in the recording in samples. A callback or a public channel is
+  better than a line of a log.
+- **Status:** in Margin's pinned core as lines of the log, for both systems, not sent yet:
+  `microphone_lost`, `microphone_opened`, the `system_audio_*` steps and `recording_part_lost`
+  with the side, the start and the end. The event or the callback is still open.
+- **Workaround:** `capturewatch.rs` takes exact zeros as the proof for the microphone, and
+  reads the steps of `minutes.log` for the call side, and `recording_part_lost` (D117).
+
+## 30. The engine "none" still sends the transcript to the agent CLI
+
+- **Where:** `map_speakers_with_pre_egress` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** with `summarization.engine = "none"`, core calls
+  `run_speaker_mapping_via_agent`. It starts `agent_command` (default `claude`) with the
+  attendees and the first 3000 characters of the transcript. A user who turned summaries
+  off does not expect that.
+- **Patch:** return no mapping when the engine is "none", or add
+  `speaker_mapping = "off" | "engine" | "agent"` to `[summarization]`, with "engine" as the
+  default.
+- **Workaround:** `worker_config` in `src-tauri/src/processing.rs` sets `agent_command` to a
+  path that does not exist (D107).
+
+## 31. The addresses of the invited people
+
+- **Where:** `scripts/calendar-events.swift` and `CalendarEvent` in
+  `crates/core/src/calendar.rs`.
+- **Problem:** the helper gives the names of the attendees, not their email addresses. A
+  rule such as "`@example.com` goes to Work" needs the address.
+- **Patch:** add `attendee_emails: Vec<String>` to the event, from `EKParticipant.url` when
+  it is a `mailto:` link, with the organizer.
+- **Workaround:** `src-tauri/calendar/calendar-margin.swift` is a part of Margin before core's
+  script. It also gives the id of the calendar and the answer of the owner (D118).
+
+## 32. Check the caller's authority before each agent call
+
+- **Where:** `summarize_agent_with_runner` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** a long transcript goes to the agent CLI in parts. A caller that must know who
+  is signed in can check only before the first part.
+- **Patch:** a `pre_egress` callback before each call, as `map_speakers_with_pre_egress` has.
+- **Workaround:** a script stands in for the CLI and checks each time (`claude_job.rs`, D107).
+
+## 33. Let a host say that it handles the audio decode worker
+- **Where:** `crates/core/src/audio_decode_worker.rs`, `WORKER_CAPABLE_EXECUTABLES` and
+  `resolve_worker_executable` (~lines 265 and 290 at v0.34.2).
+- **Why:** without ffmpeg, core decodes m4a, mp3, AAC and Vorbis in a child process. It runs
+  the current binary again only when the binary is named `minutes` or `minutes-app`. A host
+  that calls `maybe_run_audio_decode_worker` at the top of `main` can do the work too, but
+  core fails with "no Minutes binary was found next to this process".
+- **Patch:** a public function that the host calls to say that its own binary handles the
+  role, for example `audio_decode_worker::host_handles_worker()`. It is safe: the host says it
+  in its own process, and a test harness does not say it.
+- **Workaround:** `src-tauri/src/decode.rs` makes a WAV before the job is queued (D108).
+
+## 34. Do not write over a sound file when the audio goes beside the meeting
+- **Where:** `crates/core/src/jobs.rs`, `preserve_audio_alongside_output` (~line 1517 at
+  v0.34.2), for the audio, the stems and the group of a native call. The name comes from
+  `resolve_collision` and `collision_filename` in `markdown.rs` (~lines 2171 and 2402).
+- **Why:** the name of a new meeting is free when no `.md` has it. The user can delete the
+  note in Obsidian and keep the sound. The next meeting with that date and title takes the
+  name, and `fs::rename` or `fs::copy` writes over the sound, which can be the only copy.
+- **Patch:** choose a name that is free for the `.md` and for each path of
+  `meeting_audio_artifact_paths`. In `preserve_audio_alongside_output`, use a rename that does
+  not replace, and take the next free name when the place is taken.
+- **Workaround:** `src-tauri/src/nooverwrite.rs` runs in the callback of
+  `process_pending_jobs` and gives the old files a free name first.
+
+## 35. Windows: a busy program makes Whisper on the CPU many times slower
+- **Where:** `crates/core/Cargo.toml`, which uses `whisper-rs` without its `openmp` feature.
+  The cause is `ggml_barrier` in whisper.cpp 1.8.3 (`ggml/src/ggml-cpu/ggml-cpu.c`).
+- **Why:** without OpenMP, a thread that waits for the others spins and never gives up its
+  core. With MSVC the loop has no pause instruction, because it tests `__x86_64__`, which
+  MSVC does not define. `whisper_guard::params::num_cpus` starts one thread for each core, up
+  to 8. So on a PC with 8 logical cores or fewer, one busy program stops all threads again
+  and again. A 2 s call took 17 s.
+- **Patch:** turn on `whisper-rs/openmp` for Windows, and say that the app must ship
+  `vcomp140.dll`.
+- **Workaround:** `src-tauri/Cargo.toml` turns on the feature for Windows (D116).
+
+## 36. Keep a silent call recording for a host that knows about the call
+- **Where:** `crates/core/src/capture.rs`, `RecordingSafetyGuard` (~line 296), and the two
+  places that give it an intent (~lines 2052 and 2572).
+- **Why:** the guard keeps a silent recording only when its intent is Call and a call app
+  runs. A dual-source recording gets that intent only with `recording.auto_call_intent`, which
+  is off by default. The check of the call app reads the list of processes, so Zoom counts all
+  day and a call in a browser never counts.
+- **Patch:** give a dual-source recording the intent Call, and let a host say "the call goes
+  on" with a function in place of `detect_active_call_app`.
+- **Workaround:** `src-tauri/src/calldetect.rs` writes the extend signal once a minute while a
+  call program uses the microphone (D119).
+
+## 37. Go on when a microphone or the call side goes away
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, and the new `microphone_recovery.rs`,
+  `background_open.rs`, `stream_pace.rs` and `microphone_clock.rs`.
+- **Why:** a Bluetooth headset that goes off takes its microphone with it. Core opened it again
+  once, or not at all. A call then had no microphone until the end, and an in-person recording
+  stopped.
+- **Patch:** core opens devices on another thread and tries again until one works. Another
+  microphone stands in, and the wanted one comes back when it has sent audio for a moment. The
+  file gets silence for the lost time, so both sides stay in step.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 38. Look for a call app only when the answer matters
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, the two recording loops and `RecordingSafetyGuard`.
+- **Why:** both loops looked for a call app on each pass. That started `ps` 10 to 20 times per
+  second for the whole recording, and on Windows a program that is not there.
+- **Patch:** ask only when a call has been silent for almost as long as a limit, at most once
+  in 15 seconds, and on another thread.
+- **Workaround:** none. Margin pins a commit that has the patch.

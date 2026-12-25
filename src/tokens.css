@@ -27,6 +27,14 @@
   --sidebar: rgba(226, 233, 222, 0.72);
   --shadow: 0 1px 2px rgba(28, 36, 48, 0.06), 0 8px 28px rgba(28, 36, 48, 0.1);
 
+  /* The colours of the user's folders (D107). None is the red of a recording. */
+  --folder-clay: #c4744a;
+  --folder-blue: #4c86b8;
+  --folder-green: #5e9466;
+  --folder-plum: #8f79b8;
+  --folder-gold: #b08a2e;
+  --folder-slate: #78848f;
+
   --f-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --f-note: "Recursive Variable", ui-rounded, -apple-system, sans-serif;
   --line: 28px;
@@ -59,5 +67,12 @@
     --danger: #e07a64;
     --sidebar: rgba(24, 30, 35, 0.66);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 32px rgba(0, 0, 0, 0.4);
+
+    --folder-clay: #e08a5b;
+    --folder-blue: #6fa8dc;
+    --folder-green: #84b98c;
+    --folder-plum: #b7a6d9;
+    --folder-gold: #d3ad52;
+    --folder-slate: #9aa7b0;
   }
 }

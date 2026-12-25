@@ -3,12 +3,12 @@
 // real settings, meetings or voices, and no macOS permission prompt can appear.
 //
 //   bun run build && (cd src-tauri && cargo build)
-//   scripts/e2e/make-fixtures.sh /tmp/margin-fixtures
+//   scripts/e2e/make-fixtures.sh /tmp/margin-fixtures    (on Windows, in Git Bash)
 //   node scripts/e2e/run.mjs --audio /tmp/margin-fixtures/meeting.wav \
 //     --seed-models /tmp/margin-fixtures/models --summaries fake-ollama \
 //     --simulate /tmp/margin-fixtures/call.wav [--dark] [--download]
 //
-// make-fixtures.sh makes the audio this pass expects with the macOS voices: meeting.wav
+// make-fixtures.sh makes the audio this pass expects with the voices of the system: meeting.wav
 // (two voices, says "legal review" for the search check) and call.wav with its stems and
 // live transcript (long enough that the test, not the file, stops the call). It also links
 // the small models from your Margin install into models/.
@@ -17,6 +17,8 @@
 // summary flow is tested without a real model. "claude" needs your real HOME, so it is not
 // offered here; use `margin --dev summarize` for that.
 // --dark runs the whole pass in dark mode (for screenshots).
+// --fast picks the Fast model (`base`) in setup, for a PC that does not keep up with Balanced,
+// such as a CI runner with no graphics card. --seed-models then needs ggml-base.bin.
 // --download also tests a real model switch + download (Fast model, ~148 MB).
 // Ask (chat) runs against a stand-in claude (scripts/e2e/fake-claude.py), never the real one.
 // Screenshots and report.json go to $E2E_OUT (default /tmp/margin-e2e/out).
@@ -30,20 +32,30 @@
 // nothing. With `--status` it says the access is denied. The calendar is off in this pass,
 // so a check asserts that the log is empty at the end.
 //
-// On Windows the pass runs as far as the Windows build goes (DECISIONS.md D61):
+// On Windows (DECISIONS.md D61, D104):
 // - The sandbox is in the temp folder, and it sets USERPROFILE, APPDATA and LOCALAPPDATA too.
 // - minutes-core keeps voices.db in the real profile folder on Windows, whatever the
 //   environment says (UPSTREAM-PATCHES.md). So the pass links %USERPROFILE%.minutes to a
 //   folder in the sandbox while it runs. It stops if a real .minutes folder is there.
-// - The page shows its macOS text and keys by default, because the checks look for them.
-//   Set E2E_UI=windows to see the Windows text. Many checks then fail on the wording.
-// - The checks that need python3, plutil, /bin/sleep or a shell script as `claude` fail.
+//   A CI runner has none (.github/workflows/windows-e2e.yml).
+// - The page is the Windows one: its names, its keys and its features. `ON` holds the
+//   differences that the checks look for.
+// - `macOnly` leaves out the checks of what the Windows app does not have: the calendar,
+//   Apple Speech and, in a build folder, Updates. The pass prints them as skipped.
+// - The call suggestion check opens the real default microphone with a stand-in program
+//   (mic-user.rs), which gets no sound. It is skipped on a PC with no microphone, such as
+//   a CI runner. On macOS the pass opens no microphone: a file lists the programs that have
+//   one (MARGIN_SIMULATE_CALLS), so it needs no permission and your own calls do not count.
+// - Open at login writes a value of the real Run key, with the test name
+//   "Margin Notes (test)" (MARGIN_HOME is set). The pass deletes it at the end.
+// - It needs Python 3 on the PATH, and rustc for the stand-in `claude` (fake-claude.rs).
 import { webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildFakeClaude, compileStandIn, findPython } from "./fake-claude.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -57,7 +69,23 @@ const summaries = opt("--summaries", "none");
 const simulate = opt("--simulate");
 if (!audio) throw new Error("--audio <wav> is required");
 
+const fast = flag("--fast");
 const windows = process.platform === "win32";
+if (windows) {
+  // Windows refuses a read while core has the file locked, which is for a moment. Try again
+  // for up to 5 s, as Margin does (fsutil.rs).
+  const read = fs.readFileSync;
+  fs.readFileSync = (...args) => {
+    for (let tries = 0; ; tries++) {
+      try {
+        return read(...args);
+      } catch (e) {
+        if (e.code !== "EBUSY" || tries === 100) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+  };
+}
 const base = process.env.E2E_DIR || (windows ? path.join(os.tmpdir(), "margin-e2e") : "/tmp/margin-e2e");
 const out = process.env.E2E_OUT || path.join(base, "out");
 const home = path.join(base, "home");
@@ -74,9 +102,15 @@ if (seed) {
 const meetingsDir = path.join(home, "Documents/Meetings");
 // With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
 // core closes a decode group (about 30 s of speech), so each stem of the call gets one piece.
+// macOS: the programs with an open microphone, one on each line. Debug builds read this file
+// in place of the system (calldetect.rs).
+const callList = path.join(base, "calls.txt");
+fs.rmSync(callList, { force: true });
+const inCall = (program) => fs.writeFileSync(callList, `${program}\n`);
+const noCall = () => fs.rmSync(callList, { force: true });
 // Windows programs find the profile and the data folders through these three.
 const windowsHome = windows ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : {};
-const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
+const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome, ...windowsHome, ...(windows ? {} : { MARGIN_SIMULATE_CALLS: callList }), ...(simulate ? { MARGIN_SIMULATE_CAPTURE: path.resolve(simulate), MARGIN_ROLLING_PIECE_SECS: "8" } : {}) };
 const builtDir = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug");
 let bin = path.join(builtDir, windows ? "margin.exe" : "margin");
 // macOS: run a copy with a fake calendar helper beside it (see the header).
@@ -111,10 +145,29 @@ if (realMinutes) {
   // Ctrl-C and a kill from a script end the process without the exit event.
   for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(130));
 }
+// Windows: Open at login is in the registry, which does not follow the sandbox. With
+// MARGIN_HOME set, Margin uses a value of its own.
+const RUN = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+const RUN_VALUE = "Margin Notes (test)";
+const reg = (...args) => {
+  try {
+    return execFileSync("reg.exe", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+};
+const forgetLoginValue = () => [RUN, APPROVED].forEach((key) => reg("delete", key, "/v", RUN_VALUE, "/f"));
+if (windows) {
+  forgetLoginValue();
+  process.on("exit", forgetLoginValue);
+}
 // Ports can be moved so several runs (one per checkout) don't collide.
 const port = { bridge: process.env.E2E_BRIDGE_PORT || "4545", ui: process.env.E2E_UI_PORT || "4174", ollama: process.env.E2E_OLLAMA_PORT || "11435" };
 
 const procs = [];
+// A pass that crashes must not leave the bridge or the stand-ins running.
+process.on("exit", () => procs.forEach((p) => p.kill()));
 const start = (cmd, args, extra = {}) => {
   const p = spawn(cmd, args, { env, cwd: root, stdio: ["ignore", "pipe", "pipe"], ...extra });
   const log = fs.createWriteStream(path.join(out, `${path.basename(cmd)}.log`));
@@ -124,15 +177,26 @@ const start = (cmd, args, extra = {}) => {
   return p;
 };
 start(bin, ["--dev", "serve", port.bridge]);
-if (summaries === "fake-ollama") start("/usr/bin/python3", ["-I", path.join(root, "scripts/e2e/fake-ollama.py"), port.ollama, path.join(out, "ollama-requests.log")]);
-start("bunx", ["vite", "preview", "--port", port.ui, "--strictPort"]);
+if (summaries === "fake-ollama") start(findPython(), ["-I", path.join(root, "scripts/e2e/fake-ollama.py"), port.ollama, path.join(out, "ollama-requests.log")]);
+// Vite runs in this Node, not through bunx: on Windows, stopping bunx leaves Vite running.
+start(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "preview", "--port", port.ui, "--strictPort"]);
 await new Promise((r) => setTimeout(r, 2500));
 
 const results = [];
 let step = 0;
+// Why the next checks cannot run, or null. A check that needs a meeting which an earlier check
+// did not get says so, and does not wait for it. It does not count as passed.
+const nothing = () => null;
+let missing = nothing;
 async function check(name, fn) {
   step++;
   const id = String(step).padStart(2, "0");
+  const reason = missing();
+  if (reason) {
+    results.push({ id, name, ok: false, notRun: reason });
+    console.log(`---- ${id} ${name}: not run, ${reason}`);
+    return;
+  }
   try {
     await fn();
     results.push({ id, name, ok: true });
@@ -143,6 +207,30 @@ async function check(name, fn) {
   }
   await page.screenshot({ path: path.join(out, `${id}-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`), animations: "disabled" }).catch(() => {});
 }
+// Core's speaker model puts turns of the two Windows voices under one speaker. Core names a
+// voice only when every part of that speaker matches, so it names nobody in this audio.
+const voicesDiffer = !windows;
+// What the Windows app does not have (see the header).
+const skipped = [];
+const macOnly = windows
+  ? async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name}`);
+    }
+  : check;
+// WebKit loads no recording on a Windows PC with no sound device, such as a CI runner: the
+// player gets no length and no error.
+const hasSound = !windows || execFileSync("powershell", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_SoundDevice).Count"], { encoding: "utf8" }).trim() !== "0";
+const withSound = hasSound
+  ? check
+  : async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name}: this PC has no sound device`);
+    };
+// The names and keys that src/platform.ts gives the page.
+const ON = windows
+  ? { app: "Margin Notes", device: "PC", tray: "notification area", mod: "Control", recordKeys: /Ctrl\+Shift\+R/, login: /Open Margin Notes when you sign in/ }
+  : { app: "Margin", device: "Mac", tray: "menu bar", mod: "Meta", recordKeys: /⌘⇧R/, login: /Open Margin when you log in/ };
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -150,7 +238,8 @@ const dev = (...a) => execFileSync(bin, ["--dev", ...a], { env, encoding: "utf8"
 const meetingFiles = () => (fs.existsSync(meetingsDir) ? fs.readdirSync(meetingsDir).filter((f) => f.endsWith(".md")) : []);
 // D96: a title typed after the first piece started does not name the file. It reaches the
 // frontmatter when the meeting is ready, so look for the file by the title in it.
-const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(fs.readFileSync(path.join(meetingsDir, f), "utf8")));
+const fileTitled = (title) => meetingFiles().find((f) => new RegExp(`^title: ["']?${title}["']?$`, "m").test(readMeeting(f)));
+const readMeeting = (f) => fs.readFileSync(path.join(meetingsDir, f), "utf8");
 
 // Margin does not save a recording of less than one second. The simulated microphone reads its
 // WAV files before it gives audio, which takes seconds in a debug build on a busy machine. So a
@@ -166,14 +255,22 @@ const audioRecorded = async (secs = 2) => {
 };
 
 const browser = await webkit.launch();
-// src/platform.ts reads the user agent. The checks look for the macOS text and keys.
-const macUi = windows && process.env.E2E_UI !== "windows" ? { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
-const ctx = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, colorScheme: flag("--dark") ? "dark" : "light", ...macUi });
+// src/platform.ts looks for "Windows" in the user agent, as WebView2 has it.
+// Headless WebKit on Windows draws in software. One spinner takes 1.3 cores there, and none
+// with reduced motion. A runner has two cores, and Whisper needs them while a spinner shows.
+const agent = windows ? { reducedMotion: "reduce", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15" } : {};
+const ctx = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, colorScheme: flag("--dark") ? "dark" : "light", ...agent });
 const page = await ctx.newPage();
 if (process.env.E2E_TIMEOUT) page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT));
 const consoleErrors = [];
 page.on("pageerror", (e) => consoleErrors.push(e.message));
-page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+page.on("console", (m) => {
+  if (m.type() !== "error") return;
+  const { url } = m.location();
+  // With no sound device the player never reads its recording, and that load can time out.
+  if (!hasSound && url.includes("/asset?")) return;
+  consoleErrors.push(url && !m.text().includes(url) ? `${m.text()} (${url})` : m.text());
+});
 await page.addInitScript(`window.__E2E_BRIDGE__ = "http://127.0.0.1:${port.bridge}";`);
 await page.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
 // The notepad button asks the app to resize its window. Here the page is resized instead:
@@ -187,10 +284,11 @@ await page.addInitScript(() => (window.__E2E__.onNotepad = () => window.__e2eNot
 await page.addInitScript(() => {
   window.__copied = [];
   window.__plays = [];
-  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.__copied.push(t) }, configurable: true });
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.__copied.push(t), write: async ([item]) => void window.__copied.push(await (await item.getType("text/plain")).text()) }, configurable: true });
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     window.__plays.push(this.currentSrc || this.src);
+    this.muted = true; // the pass makes no sound
     return play.call(this);
   };
 });
@@ -210,7 +308,7 @@ const settingsPage = () => page.getByRole("region", { name: "Settings" });
 const settingsNav = () => page.getByRole("navigation", { name: "Settings sections" });
 const goSection = async (label) => {
   await settingsNav().getByRole("button", { name: label, exact: true }).click();
-  await settingsPage().getByRole("heading", { level: 1, name: label === "About" ? "Margin" : label, exact: true }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: label === "About" ? ON.app : label, exact: true }).waitFor();
 };
 const openSettings = async (section = "General") => {
   if (!(await settingsPage().isVisible())) await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -241,45 +339,55 @@ await check("setup step: Documents and Balanced preselected, saved, download sta
   assert((await page.getByRole("radio", { name: /Documents/ }).getAttribute("aria-checked")) === "true", "Documents not preselected");
   assert((await page.getByRole("radio", { name: /Balanced/ }).getAttribute("aria-checked")) === "true", "Balanced not preselected");
   assert(!fs.existsSync(meetingsDir), "default folder created before Continue");
+  if (fast) await page.getByRole("radio", { name: /Fast/ }).click();
   await button("Continue").click();
-  await page.getByText("Let Margin hear the meeting.").waitFor();
+  await page.getByText(`Let ${ON.app} hear the meeting.`).waitFor();
   assert(fs.existsSync(meetingsDir), "meetings folder not created");
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   // TOML writes a path with backslashes in single quotes.
   assert(cfg.includes(`output_dir = "${meetingsDir}"`) || cfg.includes(`output_dir = '${meetingsDir}'`), "output_dir not saved");
-  assert(/\[transcription\][^[]*model = "small"/s.test(cfg), "model not saved as small");
+  const model = fast ? "base" : "small";
+  assert(new RegExp(`\\[transcription\\][^[]*model = "${model}"`, "s").test(cfg), `model not saved as ${model}`);
   await page.getByText(/Speech models ready|Downloading speech models/).waitFor({ timeout: 10000 });
   assert((await page.evaluate(() => window.__E2E__.calls)).includes("download_models"), "download not started on setup");
 });
 await check("permissions step explains and never prompts", async () => {
-  // A given permission adds an "Allowed" badge to the title, so match its start.
-  await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
-  await page.getByText(/Margin never records your screen/).waitFor();
+  if (windows) {
+    await page.getByText(/records the sound that this PC plays, and Windows does not ask for that/).waitFor();
+    assert((await page.getByText("System audio", { exact: true }).count()) === 0, "Windows has no System audio permission");
+  } else {
+    // A given permission adds an "Allowed" badge to the title, so match its start.
+    await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
+    await page.getByText(`${ON.app} never records your screen`).waitFor();
+  }
   await page.keyboard.press("Enter");
   await page.getByText("Want summaries too?").waitFor();
 });
 await check("summaries step: none preselected and saved", async () => {
   assert((await page.getByRole("radio", { name: /No summaries/ }).getAttribute("aria-checked")) === "true", "No summaries not preselected");
   await button("Continue").click();
-  await page.getByText("You're ready.").waitFor();
+  await page.getByText("Add your calendar?").waitFor();
   const cfg = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   assert(/\[summarization\][^[]*engine = "none"/s.test(cfg), "summaries choice not saved");
 });
-await check("ready step: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
-  const calendar = page.getByRole("switch", { name: "Start notes from my calendar" });
-  await calendar.waitFor();
-  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
-  await page.getByText(/asks to read your calendar when you switch this on/).waitFor();
-  // The bridge never asks for Calendars access. The save is refused and the switch stays off.
-  await calendar.click();
-  const refusal = await page.locator(".ob-error").waitFor({ timeout: 15000 }).then(() => page.locator(".ob-error").innerText());
-  assert(refusal.includes("The QA bridge cannot ask for Calendars access. Turn this on in the Margin app."), `refusal: ${refusal}`);
-  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
-  assert(/\[calendar\][^[]*enabled = false/s.test(fs.readFileSync(path.join(marginHome, "config.toml"), "utf8")), "calendar was turned on without access");
+await check("calendar step: nothing is added, the QA bridge refuses the calendars of the Mac, and Return goes on (D67, D118)", async () => {
+  await page.getByText(/It never records by itself/).waitFor();
+  const rows = await page.locator(".ob-steps li").evaluateAll((all) => new Set(all.map((li) => li.offsetTop)).size);
+  assert(rows === 1, `the names of the steps take ${rows} lines`);
+  if (!windows) {
+    // The bridge never asks for Calendars access.
+    await button("Add from this Mac").click();
+    await page.getByRole("alert").filter({ hasText: "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app." }).waitFor({ timeout: 15000 });
+  }
+  const calendars = JSON.parse(fs.readFileSync(path.join(marginHome, "calendars.json"), "utf8"));
+  assert(calendars.sources.length === 0, "a calendar was added without access");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Enter");
+  await page.getByText("You're ready.").waitFor();
 });
 await check("ready step shows how to record, then setup finishes", async () => {
-  await page.getByText("From the menu bar.").waitFor();
-  await page.getByText(/⌘⇧R/).first().waitFor();
+  await page.getByText(`From the ${ON.tray}.`).waitFor();
+  await page.getByText(ON.recordKeys).first().waitFor();
   await page.getByText("Speech models ready").waitFor({ timeout: seed ? 15000 : 600000 });
   await button("Start using Margin").click();
   await page.getByText(/Your first meeting starts here/).waitFor({ timeout: 8000 });
@@ -293,6 +401,16 @@ if (simulate) {
     await page.getByLabel("Meeting title").waitFor({ timeout: 10000 });
     await page.locator(".rule-live").waitFor();
     await page.locator(".row-live").waitFor();
+  });
+  await macOnly("a call recording is kept while a call program has the microphone", async () => {
+    const sentinel = path.join(marginHome, "state/extend.sentinel");
+    fs.rmSync(sentinel, { force: true });
+    inCall("us.zoom.xos");
+    // The call detector looks every 5 s. The simulated capture does not take the signal away.
+    const until = Date.now() + 15000;
+    while (!fs.existsSync(sentinel) && Date.now() < until) await page.waitForTimeout(500);
+    assert(fs.existsSync(sentinel), "core's silence timers were not reset");
+    fs.rmSync(sentinel, { force: true });
   });
   await check("live transcript streams with You / Them", async () => {
     await page.getByLabel("Meeting title").fill("QA live call");
@@ -337,6 +455,7 @@ if (simulate) {
     assert((await pieces()) >= 2, `pieces before Stop: ${await pieces()}`);
   });
   await check("typing right up to Stop keeps every word", async () => {
+    assert(await page.locator(".page-live").isVisible(), "the call ended by itself before Stop: its pieces took longer than its audio");
     fs.writeFileSync(hold, "");
     await page.keyboard.press("Enter");
     await page.keyboard.type("last words before stop");
@@ -344,6 +463,7 @@ if (simulate) {
     stoppedAt = Date.now();
     await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
   });
+  missing = () => (stoppedAt ? null : "the test did not stop the call");
   await check("right after Stop, the live transcript shows as a draft", async () => {
     await page.locator(".draft-transcript .live-line").nth(3).waitFor({ timeout: 3000 });
     const waited = Date.now() - stoppedAt;
@@ -388,6 +508,7 @@ if (simulate) {
       window.__e2eScroll = i >= 0 && { i, text: rows[i].querySelector(".turn-text").textContent, at: rows[i].getBoundingClientRect().top - top };
     });
   });
+  missing = () => (liveFile ? null : "the call has no meeting file");
   await check("notes typed while it finishes go to the draft, not the file", async () => {
     const before = fs.readFileSync(liveFile, "utf8");
     await page.getByLabel("Your notes").click();
@@ -424,6 +545,7 @@ if (simulate) {
     assert(notes === "## Notes\n\n- risk: download size\n- last words before stop\n- typed while finishing (just typed)\n\n", "notes not exact:\n" + notes);
     assert(draftFiles().every((f) => f === "current.md"), `drafts left: ${draftFiles().join(", ")}`);
   });
+  missing = () => (liveMd ? null : "the meeting of the call did not get ready");
   await check("the meeting shows its Start and Stop times and when it was ready", async () => {
     // The test call is under a minute, so its start and Stop show as one time (D58).
     const when = await page.locator(".meta-parts").first().innerText();
@@ -477,6 +599,8 @@ if (simulate) {
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
     fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
+    // This run has its own config. It must use the same model.
+    if (fast) fs.writeFileSync(path.join(sb, "margin/config.toml"), fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").replace(meetingsDir, path.join(sb, "home/Documents/Meetings")));
     // The final pass of the meeting used the title when the first piece started (D96). This run has none.
     execFileSync(bin, ["--dev", "process", recorded], { env: benv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const dir = path.join(sb, "home/Documents/Meetings");
@@ -496,9 +620,17 @@ if (simulate) {
   });
 }
 
+missing = nothing;
 // ---------------------------------------------------------------- a meeting arrives
 const notesFile = path.join(base, "notes.md");
 fs.writeFileSync(notesFile, "- download size is the #1 risk\n- offer Fast model, upgrade later\n## Follow-ups\n- [ ] ask legal about pricing\n");
+if (simulate) {
+  await macOnly("no question after Stop about the call that Margin recorded", async () => {
+    await page.waitForTimeout(12000);
+    assert((await page.locator(".call-banner").count()) === 0, "the recorded call is offered again");
+    noCall();
+  });
+}
 await check("stopped recording is processed while the app is open", async () => {
   dev("queue", audio, "QA launch sync", notesFile);
   await page.locator(".row-job").first().waitFor({ timeout: 10000 });
@@ -521,6 +653,9 @@ await check("meeting file has the exact notes and a transcript", async () => {
   assert(md.includes("## Transcript"), "no transcript");
   assert(/\[SPEAKER_\d+ \d+:\d\d\]/.test(md), "no speaker labels");
 });
+const noLaunchSync = () => (mdPath ? null : "there is no meeting QA launch sync");
+const noFollowUp = () => noLaunchSync() ?? (meetingFiles().some((f) => f.includes("qa-follow-up")) ? null : "there is no meeting QA follow-up");
+missing = noLaunchSync;
 await check("open the meeting from the sidebar", async () => {
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
   await page.locator(".turn").first().waitFor();
@@ -554,7 +689,7 @@ await check("list continuation: Enter after a bullet starts a new bullet", async
 });
 
 // ---------------------------------------------------------------- playback and copy
-await check("play the recording and jump from a transcript time", async () => {
+await withSound("play the recording and jump from a transcript time", async () => {
   await page.locator(".player").waitFor({ timeout: 5000 });
   await page.waitForFunction(() => (document.querySelector(".player audio")?.duration ?? 0) > 1, null, { timeout: 10000 });
   const turn = page.locator(".turn").nth(2);
@@ -567,7 +702,10 @@ await check("play the recording and jump from a transcript time", async () => {
   await page.locator(".turn.playing").first().waitFor({ timeout: 3000 });
   await page.getByRole("button", { name: "Pause recording" }).click();
   assert(await page.evaluate(() => document.querySelector(".player audio").paused), "pause did nothing");
+});
+await check("the player gets byte ranges of the recording, and nothing outside the folder", async () => {
   // The bridge, like the asset protocol, serves byte ranges and nothing outside the folder.
+  await page.locator(".player audio").waitFor({ state: "attached", timeout: 5000 });
   const wav = await page.evaluate(() => document.querySelector(".player audio").src);
   const r = await fetch(wav, { headers: { Range: "bytes=0-99" } });
   assert(r.status === 206 && (await r.arrayBuffer()).byteLength === 100, `range: ${r.status}`);
@@ -602,7 +740,7 @@ await check("rename a speaker everywhere and remember the voice", async () => {
 });
 await check("the saved voice shows in Settings", async () => {
   await openSettings("Voices");
-  await page.getByRole("list", { name: "Voices Margin recognizes" }).getByText("Priya", { exact: true }).waitFor();
+  await page.getByRole("list", { name: `Voices ${ON.app} recognizes` }).getByText("Priya", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Forget Priya" }).waitFor();
   await closeSettings();
 });
@@ -612,8 +750,9 @@ await check("a second meeting with the same voice is labelled automatically", as
   await page.locator(".row-job").waitFor({ state: "detached", timeout: 120000 });
   const f = meetingFiles().find((x) => x.includes("qa-follow-up"));
   const md = fs.readFileSync(path.join(meetingsDir, f), "utf8");
-  assert(/\[Priya \d+:\d\d\]/.test(md), "Priya not recognised in the second meeting");
   await page.locator(".row").filter({ hasText: "QA follow-up" }).first().click();
+  if (!voicesDiffer) return assert(md.includes("## Transcript"), "no transcript");
+  assert(/\[Priya \d+:\d\d\]/.test(md), "Priya not recognised in the second meeting");
   await page.locator(".chip", { hasText: "Priya" }).waitFor();
 });
 
@@ -622,7 +761,7 @@ await check("click a person to see only their meetings", async () => {
   await page.locator(".person-btn", { hasText: "Priya" }).first().click();
   await page.locator(".filter-pill", { hasText: "Priya" }).waitFor();
   const rows = await page.locator(".list .row-title").allInnerTexts();
-  assert(rows.some((r) => r.includes("QA follow-up")) && rows.some((r) => r.includes("QA launch sync")), `rows: ${rows.join(" | ")}`);
+  assert((!voicesDiffer || rows.some((r) => r.includes("QA follow-up"))) && rows.some((r) => r.includes("QA launch sync")), `rows: ${rows.join(" | ")}`);
   assert(!rows.some((r) => r.includes("QA live call")), `a meeting without Priya is listed: ${rows.join(" | ")}`);
   await page.getByRole("button", { name: "Show all meetings" }).click();
   await page.locator(".filter-pill").waitFor({ state: "detached" });
@@ -738,7 +877,7 @@ await check("a calendar meeting: names from addresses, a long title, the length 
   const title = page.getByLabel("Meeting title");
   const rest = await height();
   await page.locator(".title-field").hover();
-  assert((await page.locator(".title-field").getAttribute("title")).startsWith(long), "a cut title is not in the tooltip");
+  await page.waitForFunction((t) => document.querySelector(".title-field").title.startsWith(t), long, { timeout: 5000 }).catch(() => assert(false, "a cut title is not in the tooltip"));
   await title.click();
   assert((await height()) > rest, `title height: ${rest} at rest, ${await height()} while editing`);
   await page.keyboard.press("Escape");
@@ -819,6 +958,9 @@ await check("a silent recording explains itself", async () => {
   await page.locator(".row").filter({ hasText: "QA silent" }).first().waitFor({ timeout: 60000 });
   await page.locator(".row-job").waitFor({ state: "detached", timeout: 60000 });
   await page.locator(".row").filter({ hasText: "QA silent" }).first().click();
+  // Fast can write a few words of its own prompt for silence (fixed in core v0.35, #1430).
+  const f = meetingFiles().find((x) => x.includes("qa-silent"));
+  if (fast && !/^status: no-speech$/m.test(readMeeting(f))) return console.log("     Fast wrote words for silence, so the notice is not checked");
   await page.getByText("No speech was detected in this recording.").waitFor({ timeout: 5000 });
 });
 
@@ -851,6 +993,65 @@ if (simulate) {
     for (let i = 0; i < 240 && !fileTitled("QA in person"); i++) await page.waitForTimeout(500); // the title lands when the job is ready
     const f = fileTitled("QA in person");
     assert(f && fs.readFileSync(path.join(meetingsDir, f), "utf8").includes("- kept across navigation"), "notes missing in saved file");
+  });
+}
+
+// ---------------------------------------------------------------- a side that is not recorded (D117)
+/** A 16 kHz mono WAV of these samples. */
+function writeWav(file, samples) {
+  const wav = Buffer.alloc(44 + samples.length * 2);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length * 2, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((s, i) => wav.writeInt16LE(s, 44 + i * 2));
+  fs.writeFileSync(file, wav);
+}
+/** A call of `secs` seconds. The other side speaks. Your side is a quiet room, which is never
+ * exact zeros, but for the seconds in `dead`, where the microphone gives exact zeros. */
+function writeCallWithSilentPart(file, speech, secs, [from, to]) {
+  const src = fs.readFileSync(speech);
+  const data = src.indexOf("data") + 8;
+  const spoken = Math.floor((src.length - data) / 2);
+  const system = Array.from({ length: secs * 16000 }, (_, i) => (i < spoken ? src.readInt16LE(data + i * 2) : 0));
+  const voice = system.map((_, i) => (i >= from * 16000 && i < to * 16000 ? 0 : i % 2 ? 1 : -1));
+  writeWav(file, system.map((s, i) => Math.max(-32768, Math.min(32767, s + voice[i]))));
+  writeWav(file.replace(/\.wav$/, ".voice.wav"), voice);
+  writeWav(file.replace(/\.wav$/, ".system.wav"), system);
+}
+if (simulate) {
+  await check("a silent part of your side is said while recording and on the meeting (D117)", async () => {
+    const source = path.join(base, "silent-part.wav");
+    writeCallWithSilentPart(source, audio, 60, [8, 24]);
+    const marker = path.join(marginHome, "e2e-capture-source");
+    fs.writeFileSync(marker, source);
+    try {
+      const since = Math.max(0, ...(await bridgeEvents()).map((e) => e.seq));
+      await page.keyboard.press(`${ON.mod}+Shift+R`);
+      await page.locator(".page-live").waitFor({ timeout: 10000 });
+      await page.getByLabel("Meeting title").fill("QA silent part");
+      const warning = page.locator(".page-live .callout-error");
+      await warning.filter({ hasText: /Your side is not recorded since 0:0[78]\./ }).waitFor({ timeout: 45000 });
+      await page.locator(".side-level.is-lost", { hasText: "You" }).waitFor();
+      await page.screenshot({ path: path.join(out, "warning-live.png"), animations: "disabled" });
+      await page.locator(".capture-note", { hasText: /Your side is recorded again from 0:2[34]\./ }).waitFor({ timeout: 45000 });
+      await warning.waitFor({ state: "detached" });
+      const notes = (await bridgeEvents()).filter((e) => e.seq > since && e.event === "notify" && /not recorded/.test(e.payload.title));
+      assert(notes.length === 1, `${notes.length} notifications: ${notes.map((e) => e.payload.body).join(" | ")}`);
+      await page.getByRole("button", { name: "Stop" }).click();
+      const deadline = Date.now() + 180000;
+      while (!fileTitled("QA silent part") || (await page.locator(".row-job").count()) > 0) {
+        assert(Date.now() < deadline, "the meeting with a silent part did not finish");
+        await page.waitForTimeout(500);
+      }
+      await page.locator(".row").filter({ hasText: "QA silent part" }).first().click();
+      await page.locator(".missing-line", { hasText: /^Your side is missing from 0:0[78] to 0:2[345]\.$/ }).waitFor({ timeout: 10000 });
+      await page.locator(".turn-missing", { hasText: "Your side is missing" }).waitFor();
+      // What is missing and what the transcript holds are one text, and it shows once (D129).
+      const notice = (await page.locator(".callout, .quiet-note.missing-line").allInnerTexts()).join(" | ").trim();
+      assert(/^Your side is missing from 0:0[78] to 0:2[345]\. The transcript has the other side of this call only\.$/.test(notice), `the top of the meeting says: ${notice}`);
+    } finally {
+      fs.rmSync(marker, { force: true });
+    }
   });
 }
 
@@ -887,7 +1088,7 @@ if (summaries !== "none") {
       fs.writeFileSync(cfgPath, fs.readFileSync(cfgPath, "utf8").replace(/^ollama_url = .*$/m, `ollama_url = "http://127.0.0.1:${port.ollama}"`));
     }
     await openSettings("Summaries");
-    const label = /Ollama, on this Mac/;
+    const label = new RegExp(`Ollama, on this ${ON.device}`);
     await page.getByRole("radio", { name: label }).click();
     await page.waitForTimeout(500);
     await closeSettings();
@@ -980,7 +1181,8 @@ const inSection = (section, line) => new RegExp(`^\\[${section}\\]\\n(?:[^\\[].*
 const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.login.plist");
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
-const SECTIONS = ["General", "Recording", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"];
+// A Windows build folder does not update itself, so it has no Updates section (D66).
+const SECTIONS = ["General", "Recording", "Calendar", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -1002,7 +1204,7 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().click();
   await page.getByLabel("Meeting title").waitFor();
   openTitle = await page.getByLabel("Meeting title").inputValue();
-  await page.keyboard.press("Meta+Comma");
+  await page.keyboard.press(`${ON.mod}+Comma`);
   await settingsPage().waitFor();
   // It reopens the section used last (Summaries, if the summary checks ran), as System Settings does.
   assert((await current()) === (summaries === "none" ? "General" : "Summaries"), `current section: ${await current()}`);
@@ -1015,10 +1217,10 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
 await check("settings: arrow keys move through the sections, Return opens one", async () => {
   await settingsNav().getByRole("button", { name: "Recording", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert((await focusedText()) === "Transcription", `ArrowDown moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === "Calendar", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
   await page.keyboard.press("Enter");
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await page.keyboard.press("End");
   assert((await focusedText()) === "Start over", `End moved focus to ${await focusedText()}`);
 });
@@ -1027,10 +1229,11 @@ await check("settings: Back returns to the meeting you had open", async () => {
   assert((await page.getByLabel("Meeting title").inputValue()) === openTitle, "the meeting is not open after Back");
   assert(await page.locator(".row.selected").filter({ hasText: openTitle }).isVisible(), "sidebar selection lost");
   // ⌘, again opens the section you were on.
-  await page.keyboard.press("Meta+Comma");
-  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  await page.keyboard.press(`${ON.mod}+Comma`);
+  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
   await closeSettings();
 });
+missing = nothing;
 await check("settings: Esc leaves, and a name typed just before is saved", async () => {
   await openSettings("General");
   await page.getByLabel("Name in transcripts").fill("Maya Escape");
@@ -1053,7 +1256,7 @@ await check("a permission error links to Settings → Permissions", async () => 
   assert((await current()) === "Permissions", "nav not on Permissions");
   // The title holds the state badge too ("Allowed") when macOS already allows the host.
   await settingsPage().locator(".perm-title", { hasText: "Microphone" }).waitFor();
-  await settingsPage().locator(".perm-title", { hasText: "System audio" }).waitFor();
+  if (!windows) await settingsPage().locator(".perm-title", { hasText: "System audio" }).waitFor();
   await closeSettings();
 });
 await check("the menu bar's open-settings event opens Settings", async () => {
@@ -1073,7 +1276,7 @@ await check("settings: new choices start at calm defaults", async () => {
   const value = (label) => page.getByLabel(label, { exact: true }).inputValue();
   await openSettings("General");
   assert((await value("Keep audio")) === "0", "audio is not kept forever");
-  assert(!(await toggle(/Open Margin when you log in/).isChecked()), "open at login on");
+  assert(!(await toggle(ON.login).isChecked()), "open at login on");
   await goSection("Recording");
   assert((await value("Microphone")) === "", "microphone is not the system default");
   assert((await value("Stop after silence")) === "30", "silence limit is not 30 minutes");
@@ -1107,7 +1310,8 @@ await check("settings: language, microphone and silence limit are saved for core
   await settled();
   assert(inSection("transcription", 'language = "en"'), "transcription.language not written");
   assert(inSection("recording", "silence_auto_stop_secs = 900"), "silence limit not written");
-  if (mic) assert(inSection("recording", `device = "${mic}"`), "microphone not written");
+  // The name can have characters with a meaning in a pattern, such as "Headset (USB)".
+  if (mic) assert(inSection("recording", `device = "${mic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), "microphone not written");
   await closeSettings();
   await openSettings("Transcription");
   assert((await page.getByLabel("Language spoken in meetings").inputValue()) === "en", "language not kept");
@@ -1129,25 +1333,46 @@ await check("settings: names to spell right go to core's vocabulary", async () =
   assert(voc.match(/Priya Raman/gi).length === 1, "duplicate term kept");
   assert(voc.includes('source = "manual"'), "terms not marked as yours");
 });
+const loginItemThere = () => (windows ? reg("query", RUN, "/v", RUN_VALUE) !== "" : fs.existsSync(loginPlist));
 await check("settings: open at login adds and removes a login item", async () => {
   await goSection("General");
-  const sw = toggle(/Open Margin when you log in/);
+  const sw = toggle(ON.login);
   await sw.check();
   await settled();
-  assert(fs.existsSync(loginPlist), "no LaunchAgent written");
-  execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
-  assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  assert(loginItemThere(), "no login item written");
+  if (windows) {
+    const value = reg("query", RUN, "/v", RUN_VALUE);
+    assert(value.toLowerCase().includes(`"${bin.toLowerCase()}" --at-login`), `the Run value is ${value.trim()}`);
+  } else {
+    execFileSync("/usr/bin/plutil", ["-lint", loginPlist]);
+    assert(fs.readFileSync(loginPlist, "utf8").includes("<string>--at-login</string>"), "LaunchAgent lacks --at-login");
+  }
   await sw.uncheck();
   await settled();
-  assert(!fs.existsSync(loginPlist), "LaunchAgent not removed");
+  assert(!loginItemThere(), "login item not removed");
   await sw.check(); // left on: Reset must turn it off
   await settled();
 });
+if (windows) {
+  await check("settings: open at login shows that Windows has it turned off", async () => {
+    // What Task Manager writes when the person turns the entry off.
+    reg("add", APPROVED, "/v", RUN_VALUE, "/t", "REG_BINARY", "/d", "030000000000000000000000", "/f");
+    const sw = toggle(ON.login);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ timeout: 5000 });
+    assert(!(await sw.isChecked()), "the switch is on");
+    assert(await sw.isDisabled(), "the switch is not disabled");
+    reg("delete", APPROVED, "/v", RUN_VALUE, "/f");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Windows has this turned off.").waitFor({ state: "detached", timeout: 5000 });
+    assert(await sw.isChecked(), "the switch did not come back");
+  });
+}
 await check("settings: hiding from screen sharing is off, and the switch reaches the windows", async () => {
   // The bridge has no windows. It queues the request that the app sends to its windows.
   const asked = async () => (await bridgeEvents()).filter((e) => e.event === "__screen-share-refresh").map((e) => e.payload);
   await goSection("General");
-  const sw = toggle(/Hide Margin from screen sharing/);
+  const sw = toggle(new RegExp(`Hide ${ON.app} from screen sharing`));
   assert(!(await sw.isChecked()), "switch is on by default");
   assert(inSection("privacy", "hide_from_screen_share = false"), "privacy.hide_from_screen_share not false by default");
   const before = (await asked()).length;
@@ -1156,8 +1381,8 @@ await check("settings: hiding from screen sharing is off, and the switch reaches
   assert(inSection("privacy", "hide_from_screen_share = true"), "privacy.hide_from_screen_share not true");
   await closeSettings();
   await openSettings("General");
-  assert(await toggle(/Hide Margin from screen sharing/).isChecked(), "switch on not kept");
-  await toggle(/Hide Margin from screen sharing/).uncheck();
+  assert(await toggle(new RegExp(`Hide ${ON.app} from screen sharing`)).isChecked(), "switch on not kept");
+  await toggle(new RegExp(`Hide ${ON.app} from screen sharing`)).uncheck();
   await settled();
   assert(inSection("privacy", "hide_from_screen_share = false"), "privacy.hide_from_screen_share not false again");
   const sent = (await asked()).slice(before);
@@ -1187,49 +1412,83 @@ await check("settings: a refused text box keeps its text and says why (D111)", a
   assert((await box.getAttribute("aria-invalid")) === null, "the mark stays after an edit");
   await box.blur();
 });
-await check("settings: the calendar switch is off, says macOS asks, and the QA bridge refuses it (D67)", async () => {
-  await openSettings("Recording");
+await check("settings: the calendar has its own page, and the switch works without the calendars of the Mac (D118)", async () => {
+  await openSettings("Calendar");
   const calendar = toggle(/Start notes from my calendar/);
-  assert(!(await calendar.isChecked()), "the calendar switch is on by default");
-  await settingsPage().getByText(/asks to read your calendar when you switch this on/).waitFor();
+  await calendar.waitFor();
+  if (await calendar.isChecked()) await calendar.click();
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor({ state: "detached" });
   await calendar.click();
-  await page.locator(".toast").filter({ hasText: "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app." }).waitFor({ timeout: 15000 });
-  await settled();
-  assert(!(await calendar.isChecked()), "the calendar switch stayed on after the refusal");
-  assert(inSection("calendar", "enabled = false"), "calendar was turned on without access");
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor();
+  assert(inSection("calendar", "enabled = false") && inSection("calendar", "use_event_title_for_meeting_title = true"), "core reads the calendar itself, or does not take the title");
+  await calendar.click();
+  await settingsPage().getByText("Add a calendar", { exact: true }).waitFor({ state: "detached" });
 });
-await check("settings: call suggestions follow the switch", async () => {
-  // A stand-in process for a call app. (A copy of /bin/sleep is killed by macOS; a symlink
-  // keeps its own name in `ps`.) It has a name that only the sandbox config lists. With
-  // Zoom's name, a Margin that the owner has open sees it too, and tells them that Zoom
-  // looks active.
-  const callApp = "margin-e2e-call";
-  const zoom = path.join(base, "bin", callApp);
-  fs.mkdirSync(path.dirname(zoom), { recursive: true });
-  fs.rmSync(zoom, { force: true });
-  fs.symlinkSync("/bin/sleep", zoom);
+// A stand-in for a call app, with a name that only the sandbox config lists. With Zoom's
+// name, a Margin that the owner has open sees it too, and tells them that Zoom looks
+// active.
+const callApp = "margin-e2e-call";
+const callProgram = path.join(base, "bin", windows ? `${callApp}.exe` : callApp);
+// Windows finds it by its open microphone. macOS reads it from the list, by its file name.
+const startCallApp = () => {
+  if (!windows) {
+    inCall(callProgram);
+    return { kill: noCall };
+  }
+  // One minute is more than the check needs.
+  const fake = spawn(callProgram, ["60"], { stdio: ["ignore", "ignore", "pipe"] });
+  fake.stderr.on("data", (d) => (fake.why = `${fake.why ?? ""}${d}`.trim()));
+  procs.push(fake);
+  return fake;
+};
+const noMicrophone = windows && JSON.parse(dev("calls")).microphones === 0;
+const callCheck = noMicrophone
+  ? async (name) => {
+      skipped.push(name);
+      console.log(`skip    ${name} (no microphone)`);
+    }
+  : check;
+await callCheck("settings: call suggestions follow the switch", async () => {
+  fs.mkdirSync(path.dirname(callProgram), { recursive: true });
+  fs.rmSync(callProgram, { force: true });
+  if (windows) compileStandIn(callProgram, "mic-user.rs");
   await goSection("Recording");
   await toggle(/Suggest recording when a call starts/).uncheck();
   await settled();
   assert(inSection("call_detection", "enabled = false"), "call_detection.enabled not false");
   await closeSettings();
   const cfgPath = path.join(marginHome, "config.toml");
-  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${callApp}"]`);
-  assert(withApp.includes(`apps = ["${callApp}"]`), "no call_detection.apps line in the config");
+  const listed = path.basename(callProgram);
+  const withApp = cfgText().replace(/(\[call_detection\][^[]*?)^apps = \[[^\]]*\]$/m, `$1apps = ["${listed}"]`);
+  assert(withApp.includes(`apps = ["${listed}"]`), "no call_detection.apps line in the config");
   fs.writeFileSync(cfgPath, withApp);
-  const fake = spawn(zoom, ["300"], { stdio: "ignore" });
-  procs.push(fake);
-  await page.waitForTimeout(17000); // the detector polls every 15 s
+  const fake = startCallApp();
+  await page.waitForTimeout(12000); // the call detector looks every 5 s
   assert((await page.locator(".call-banner").count()) === 0, "banner shown while switched off");
   await openSettings("Recording");
   await toggle(/Suggest recording when a call starts/).check();
   await settled();
   await closeSettings();
-  await page.locator(".call-banner", { hasText: `${callApp} looks active` }).waitFor({ timeout: 20000 });
+  const banner = page.locator(".call-banner", { hasText: `${callApp} looks active` });
+  await banner.waitFor({ timeout: 20000 }).catch((e) => {
+    fake.kill();
+    // Another program can take the microphone away, for example a test with a headset.
+    throw new Error(fake.why ? `the stand-in for a call: ${fake.why}` : e.message);
+  });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  await page.waitForTimeout(12000);
+  assert((await banner.count()) === 0, "the same call is offered again after Dismiss");
   fake.kill();
-  await page.locator(".call-banner").getByRole("button", { name: "Dismiss" }).click();
+});
+await macOnly("settings: a browser with the microphone is not called a call", async () => {
+  inCall("com.google.Chrome.helper");
+  const banner = page.locator(".call-banner", { hasText: "Your browser is using the microphone." });
+  await banner.waitFor({ timeout: 20000 });
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  noCall();
 });
 if (summaries === "fake-ollama") {
+  missing = noFollowUp;
   await check("settings: summary language and instructions reach the summarizer", async () => {
     await openSettings("Summaries");
     await page.getByLabel("Summary language").selectOption("French");
@@ -1253,6 +1512,7 @@ if (summaries === "fake-ollama") {
     assert(/^template: meeting$/m.test(md), "meeting not tagged with the template");
   });
 }
+missing = nothing;
 await check("settings: with speaker separation off, a meeting has no speaker labels", async () => {
   await openSettings("Transcription");
   await toggle(/Tell speakers apart/).uncheck();
@@ -1272,6 +1532,7 @@ await check("settings: with speaker separation off, a meeting has no speaker lab
   assert(inSection("diarization", 'engine = "auto"'), "diarization not back on");
   await closeSettings();
 });
+missing = noLaunchSync;
 await check("settings: keep audio for 7 days deletes only older audio", async () => {
   const recent = meetingFiles().find((x) => x.includes("qa-launch-sync"));
   const recentWav = path.join(meetingsDir, recent.replace(/\.md$/, ".wav"));
@@ -1280,6 +1541,16 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   const longAgo = new Date(Date.now() - 40 * 86400e3).toISOString();
   fs.writeFileSync(oldMd, fs.readFileSync(path.join(meetingsDir, recent), "utf8").replace(/^date: .*$/m, `date: ${longAgo}`).replace(/^title: .*$/m, "title: QA old meeting"));
   fs.copyFileSync(recentWav, oldWav);
+  // The record of core names the audio that Margin made. The other old meeting has none (D108).
+  fs.writeFileSync(path.join(marginHome, "state/jobs/archive/qa-old.json"), JSON.stringify({
+    id: "qa-old", mode: "meeting", content_type: "meeting", title: "QA old meeting", audio_path: oldWav, output_path: oldMd,
+    state: "complete", created_at: longAgo, recording_started_at: longAgo, recording_finished_at: longAgo, finished_at: longAgo,
+  }));
+  const noRecord = path.join(meetingsDir, "2026-09-02-qa-no-record.md");
+  const noRecordWav = noRecord.replace(/\.md$/, ".wav");
+  fs.copyFileSync(oldMd, noRecord);
+  fs.copyFileSync(recentWav, noRecordWav);
+  fs.utimesSync(noRecordWav, new Date(longAgo), new Date(longAgo));
   await openSettings("General");
   await page.getByLabel("Keep audio").selectOption("7");
   await settled();
@@ -1287,6 +1558,9 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
   assert(!fs.existsSync(oldWav), "old audio kept");
   assert(fs.existsSync(oldMd), "old meeting file removed");
   assert(fs.existsSync(recentWav), "recent audio removed");
+  assert(fs.existsSync(noRecordWav), "audio that no record names removed");
+  fs.rmSync(noRecord);
+  fs.rmSync(noRecordWav);
   await page.getByLabel("Keep audio").selectOption("0");
   await settled();
   assert(inSection("retention", "auto_cleanup = false"), "forever not restored");
@@ -1295,7 +1569,7 @@ await check("settings: keep audio for 7 days deletes only older audio", async ()
 
 // ---------------------------------------------------------------- ask (stand-in claude)
 const claudeDir = path.join(base, "fake-claude");
-const claudeBin = path.join(claudeDir, "claude");
+const claudeBin = path.join(claudeDir, windows ? "claude.exe" : "claude");
 const claudeCalls = () => {
   const f = path.join(claudeDir, "calls.jsonl");
   return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
@@ -1304,22 +1578,22 @@ const argAfter = (call, flag) => call.args[call.args.indexOf(flag) + 1];
 const chatFile = (name) => path.join(marginHome, "state/chat", name);
 const useFakeClaude = () => {
   const cfgPath = path.join(marginHome, "config.toml");
-  const cfg = fs.readFileSync(cfgPath, "utf8").replace(/(\[summarization\][^[]*?)agent_command = "[^"]*"/s, `$1agent_command = "${claudeBin}"`);
+  const cfg = fs.readFileSync(cfgPath, "utf8").replace(/(\[summarization\][^[]*?)agent_command = (?:"[^"]*"|'[^']*')/s, (_, before) => `${before}agent_command = ${windows ? `'${claudeBin}'` : `"${claudeBin}"`}`);
   assert(cfg.includes(claudeBin), "could not point agent_command at the stand-in claude");
   fs.writeFileSync(cfgPath, cfg);
 };
 const answered = () => page.locator(".ask-a:not(.ask-pending)").last();
 
+missing = noFollowUp;
 await check("ask: not signed in says how to fix it", async () => {
   fs.rmSync(claudeDir, { recursive: true, force: true });
   fs.mkdirSync(claudeDir, { recursive: true });
-  fs.copyFileSync(path.join(root, "scripts/e2e/fake-claude.py"), claudeBin);
-  fs.chmodSync(claudeBin, 0o755);
+  buildFakeClaude(claudeBin);
   fs.writeFileSync(path.join(claudeDir, "logged-out"), "");
   useFakeClaude();
   await page.locator(".row").filter({ hasText: "QA follow-up" }).first().click();
   await page.getByLabel("Meeting title").waitFor();
-  await page.keyboard.press("Meta+j");
+  await page.keyboard.press(`${ON.mod}+j`);
   await page.locator(".ask").waitFor({ timeout: 5000 });
   try {
     await page.locator(".ask-setup", { hasText: /isn't signed in.*run claude/ }).waitFor({ timeout: 8000 });
@@ -1432,13 +1706,14 @@ await check("a narrow window shows one column and the sidebar as a drawer", asyn
   } finally {
     await page.setViewportSize({ width: 1180, height: 760 });
   }
-  // ⌘\ hides and shows the docked sidebar.
-  await page.keyboard.press("Meta+\\");
+  // ⌘\ (Ctrl+\ on Windows) hides and shows the docked sidebar.
+  await page.keyboard.press(`${ON.mod}+\\`);
   await page.locator(".sidebar").first().waitFor({ state: "hidden" });
-  await page.keyboard.press("Meta+\\");
+  await page.keyboard.press(`${ON.mod}+\\`);
   await page.locator(".sidebar").first().waitFor();
 });
 
+missing = nothing;
 await check("the notepad button narrows the window and brings it back (D57)", async () => {
   const toggle = page.getByRole("button", { name: "Notepad view" });
   assert((await toggle.getAttribute("aria-pressed")) === "false", "pressed in a wide window");
@@ -1484,7 +1759,7 @@ await check("settings: sounds and the global shortcut are saved", async () => {
   await page.waitForTimeout(400);
   await closeSettings();
 });
-await check("settings: automatic updates switch is saved", async () => {
+await macOnly("settings: automatic updates switch is saved", async () => {
   await openSettings("Updates");
   const sw = toggle(/Update automatically/);
   const was = await sw.isChecked();
@@ -1507,10 +1782,15 @@ const openChip = async () => {
   await p.addInitScript(`window.__E2E_BRIDGE__ = "http://127.0.0.1:${port.bridge}";`);
   await p.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
   await p.setViewportSize({ width: 260, height: 52 });
+  // The page asks for the state once at its start. An answer that comes after the events of a
+  // check hides the chip again, because the backend records nothing.
+  const asked = ["chip_hello", "recorder_view"].map((cmd) => p.waitForResponse((r) => r.request().postData()?.includes(`"cmd":"${cmd}"`)));
   await p.goto(`http://localhost:${port.ui}/chip.html`);
   // The window is transparent. A backdrop makes the screenshots readable.
   await p.addStyleTag({ content: `html { background: ${flag("--dark") ? "#05070a" : "#c7d9e8"} }` });
   await p.locator(".chip").waitFor({ state: "attached" });
+  for (const answer of await Promise.all(asked)) await answer.finished();
+  await p.waitForTimeout(100);
   return p;
 };
 const chipCalls = (p) => p.evaluate(() => window.__E2E__.calls);
@@ -1548,7 +1828,7 @@ await check("chip: draws the time, the level and silence from the recorder event
   await emit("recorder-tick", { elapsed_secs: 754, level: 30 });
   await c.locator(".chip:not(.off)").waitFor();
   assert((await c.locator(".time").innerText()) === "12:34", `time: ${await c.locator(".time").innerText()}`);
-  await c.getByRole("button", { name: /^Margin is recording, 12 minutes\. Open notes$/ }).waitFor();
+  await c.getByRole("button", { name: `${ON.app} is recording, 12 minutes. Open notes`, exact: true }).waitFor();
   const face = c.locator(".face");
   assert(Number(await c.locator(".chip").evaluate((el) => el.style.getPropertyValue("--lv"))) > 0.5, "no level halo");
   await c.waitForTimeout(500);
@@ -1566,7 +1846,7 @@ await check("chip: draws the time, the level and silence from the recorder event
   await emit("recorder-tick", { elapsed_secs: 791, level: 12 });
   await c.locator(".chip:not(.silent)").waitFor();
   // VoiceOver hears the time once a minute, not each second.
-  await c.getByRole("button", { name: /^Margin is recording, 13 minutes\. Open notes$/ }).waitFor();
+  await c.getByRole("button", { name: `${ON.app} is recording, 13 minutes. Open notes`, exact: true }).waitFor();
   // Hover: Stop and Notes slide out. The window grows first.
   await face.hover();
   await c.locator(".chip.open").waitFor();
@@ -1599,9 +1879,13 @@ await check("chip: draws the time, the level and silence from the recorder event
   // A drag moves the window and saves the place. It is not a click.
   const box = await face.boundingBox();
   await c.mouse.move(box.x + 20, box.y + 10);
+  // The headless WebKit of Windows gives 0 for each place on the screen, and a drag is measured
+  // there. This window does not move, so the place in the window stands in for it.
+  if (windows) await c.evaluate(() => Object.defineProperty(MouseEvent.prototype, "screenY", { get() { return this.clientY; } }));
   await c.mouse.down();
   await c.mouse.move(box.x + 20, box.y + 30, { steps: 5 });
-  assert(await c.locator(".chip.dragging").count(), "no drag state");
+  // A slow computer draws the state later than the move.
+  await c.locator(".chip.dragging").waitFor({ timeout: 3000 });
   await shootChip(c, "drag");
   await c.mouse.up();
   await c.waitForTimeout(200);
@@ -1622,7 +1906,7 @@ await check("chip: draws the time, the level and silence from the recorder event
 if (simulate) {
 await check("chip: Start hides the window, and the live view can shrink to the chip", async () => {
   const since = await latestSeq();
-  await page.keyboard.press("Meta+Shift+I");
+  await page.keyboard.press(`${ON.mod}+Shift+I`);
   await page.locator(".page-live").waitFor({ timeout: 10000 });
   await eventSince("shrink-to-chip", since);
   const again = await latestSeq();
@@ -1676,7 +1960,7 @@ await check("chip: Stop needs two clicks, says Saving, and keeps the notes", asy
 if (simulate) {
   await check("a recording started from Settings takes over the window", async () => {
     await openSettings("Recording");
-    await page.keyboard.press("Meta+Shift+I");
+    await page.keyboard.press(`${ON.mod}+Shift+I`);
     await page.locator(".page-live").waitFor({ timeout: 10000 });
     await settingsPage().waitFor({ state: "detached" });
     await page.getByLabel("Meeting title").fill("QA from settings");
@@ -1694,7 +1978,7 @@ if (simulate) {
 }
 
 // ---------------------------------------------------------------- Apple Speech live transcript (D56)
-await check("settings: the live transcript is Whisper by default, and Apple Speech is saved", async () => {
+await macOnly("settings: the live transcript is Whisper by default, and Apple Speech is saved", async () => {
   await openSettings("Recording");
   const sel = page.locator("#live-transcript");
   assert((await sel.inputValue()) === "whisper", `default: ${await sel.inputValue()}`);
@@ -1704,14 +1988,14 @@ await check("settings: the live transcript is Whisper by default, and Apple Spee
   assert(prefs.live_transcript === "en-US", `not saved: ${JSON.stringify(prefs)}`);
 });
 if (simulate) {
-  await check("Apple Speech writes the live transcript, with You and Them from the stems", async () => {
+  await macOnly("Apple Speech writes the live transcript, with You and Them from the stems", async () => {
     const helper = path.join(root, "src-tauri/target/debug/margin-speech");
     const ready = (await import("node:child_process")).spawnSync(helper, ["check", "en-US"]).status === 0;
     if (!ready) {
       console.log("     skipped: Apple Speech is not ready on this Mac (macOS 26 and the en-US assets)");
       return;
     }
-    await page.keyboard.press("Meta+Shift+R");
+    await page.keyboard.press(`${ON.mod}+Shift+R`);
     await page.locator(".page-live").waitFor({ timeout: 10000 });
     await page.getByLabel("Meeting title").fill("QA apple speech");
     try {
@@ -1735,7 +2019,7 @@ if (simulate) {
     }
   });
 }
-await check("settings: back to the Whisper live transcript", async () => {
+await macOnly("settings: back to the Whisper live transcript", async () => {
   await openSettings("Recording");
   await page.locator("#live-transcript").selectOption("whisper");
   await page.waitForTimeout(400);
@@ -1770,42 +2054,46 @@ await check("a long meeting's transcript and notes scroll", async () => {
 });
 
 await check("reset keeps meetings and models, then runs setup again", async () => {
+  // Reset removes the logs. Keep them with the report.
+  fs.cpSync(path.join(marginHome, "state/logs"), path.join(out, "logs"), { recursive: true });
   const before = meetingFiles().length;
   await openSettings("Start over");
-  await button("Reset Margin…").click();
+  await button(`Reset ${ON.app}…`).click();
   // Esc closes the dialog and keeps Settings open; focus goes back to the button.
   await page.keyboard.press("Escape");
   await page.getByRole("alertdialog").waitFor({ state: "detached" });
   assert(await settingsPage().isVisible(), "Esc in the Reset dialog left Settings");
-  assert((await focusedText()) === "Reset Margin…", `focus on ${await focusedText()}, not Reset Margin…`);
-  await button("Reset Margin…").click();
-  await page.getByText("Reset Margin?").waitFor();
+  assert((await focusedText()) === `Reset ${ON.app}…`, `focus on ${await focusedText()}, not Reset ${ON.app}…`);
+  await button(`Reset ${ON.app}…`).click();
+  await page.getByText(`Reset ${ON.app}?`).waitFor();
   await page.getByText(/Keep my meetings \(\d+ in/).waitFor();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Reset Margin" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: `Reset ${ON.app}` }).click();
   await page.getByText("Notes in your words.").waitFor({ timeout: 10000 });
   assert(!fs.existsSync(path.join(marginHome, "config.toml")), "config not removed");
   assert(!fs.existsSync(path.join(marginHome, "prefs.json")), "prefs not removed");
   assert(fs.existsSync(path.join(marginHome, "state/models")), "models removed");
-  assert(!fs.existsSync(loginPlist), "open at login not turned off");
+  assert(!loginItemThere(), "open at login not turned off");
   assert(meetingFiles().length === before, `meetings changed: ${before} -> ${meetingFiles().length}`);
 });
 await check("reset also clears Ask history", async () => {
   assert(!fs.existsSync(path.join(marginHome, "state/chat")), "state/chat survived reset");
 });
+missing = noLaunchSync;
 await check("after re-onboarding the kept meetings are back", async () => {
   // Keyboard only: Return takes each step with its default.
-  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "You're ready."]) {
+  for (const heading of ["Where should meetings go?", `Let ${ON.app} hear the meeting.`, "Want summaries too?", "Add your calendar?", "You're ready."]) {
     await page.keyboard.press("Enter");
     await page.getByText(heading).waitFor({ timeout: 5000 });
   }
   await page.keyboard.press("Enter");
   await page.locator(".row").filter({ hasText: "QA launch sync" }).first().waitFor({ timeout: 10000 });
 });
+missing = nothing;
 await check("deleting meetings requires typing delete", async () => {
   await openSettings("Start over");
-  await button("Reset Margin…").click();
+  await button(`Reset ${ON.app}…`).click();
   await page.getByText("Keep my meetings").click();
-  const go = page.getByRole("alertdialog").getByRole("button", { name: "Reset Margin" });
+  const go = page.getByRole("alertdialog").getByRole("button", { name: `Reset ${ON.app}` });
   assert(await go.isDisabled(), "reset enabled without typing delete");
   await page.getByPlaceholder("delete").fill("delete");
   assert(!(await go.isDisabled()), "reset still disabled after typing delete");
@@ -1813,12 +2101,10 @@ await check("deleting meetings requires typing delete", async () => {
   await closeSettings();
 });
 
-if (!windows) {
-  await check("the fake calendar helper was never called, because the calendar is off", async () => {
-    const log = fs.existsSync(calendarLog) ? fs.readFileSync(calendarLog, "utf8").trim() : "";
-    assert(log === "", `the helper ran ${log.split("\n").length} time(s): ${log.split("\n").slice(0, 3).join(" | ")}`);
-  });
-}
+await macOnly("the fake calendar helper was never called, because the calendar is off", async () => {
+  const log = fs.existsSync(calendarLog) ? fs.readFileSync(calendarLog, "utf8").trim() : "";
+  assert(log === "", `the helper ran ${log.split("\n").length} time(s): ${log.split("\n").slice(0, 3).join(" | ")}`);
+});
 await check("no UI errors or failed commands", async () => {
   const errs = await page.evaluate(() => window.__E2E__.errors);
   const real = errs.filter((e) => !e.startsWith("request_permission"));
@@ -1829,9 +2115,10 @@ await check("no UI errors or failed commands", async () => {
 const calls = await page.evaluate(() => window.__E2E__.calls).catch(() => []);
 const tally = Object.fromEntries(Object.entries(calls.reduce((n, c) => ({ ...n, [c]: (n[c] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]));
 console.log(`commands: ${calls.length} (${Object.entries(tally).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(", ")})`);
-fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ results, calls: tally }, null, 2));
+fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ results, skipped, calls: tally }, null, 2));
 await browser.close();
 for (const p of procs) p.kill();
 const failed = results.filter((r) => !r.ok);
-console.log(`\n${results.length - failed.length}/${results.length} passed. Screenshots in ${out}`);
+const notRun = results.filter((r) => r.notRun).length;
+console.log(`\n${results.length - failed.length}/${results.length} passed${notRun ? `, ${notRun} not run` : ""}${skipped.length ? `, ${skipped.length} skipped` : ""}. Screenshots in ${out}`);
 process.exit(failed.length ? 1 : 0);

@@ -50,15 +50,20 @@ Margin needs an Apple Silicon Mac with macOS 14.4 or later. It updates itself: i
 downloads a new version in the background and installs it when you restart or quit
 Margin, never during a recording. Settings → Updates turns the automatic check off.
 
+This page describes the Mac app. The Windows app is *Margin Notes*. It does the same, with
+Ctrl in place of ⌘. It has no Apple Speech, and it cannot read the calendars that are only
+in an app of the computer.
+
 ## What it does
 
-- **Setup in five steps.** Each step has a default, so Return alone finishes setup:
+- **Setup in six steps.** Each step has a default, so Return alone finishes setup:
   1. Your name.
   2. The meetings folder (`~/Documents/Meetings`, an Obsidian vault or any folder) and
      the model (Fast, Balanced or Best). The model download continues in the background.
   3. The Microphone and System Audio permissions, each with a one-line reason.
   4. Optional summaries.
-  5. The three ways to start a recording.
+  5. Optional calendars.
+  6. The three ways to start a recording.
 - **Recording.** *Record call* (⌘⇧R) records your microphone and the call audio. *Record
   in person* (⌘⇧I) records the microphone only.
   - The window hides, and a small recording chip shows the time at the right edge of the
@@ -78,11 +83,23 @@ Margin, never during a recording. Settings → Updates turns the automatic check
     yet. In nine calls of 30 minutes or more on a MacBook Air M4 with Margin 0.0.11, the
     pieces stopped in seven, and the wait after *Stop* was 13 to 104 minutes in those seven.
     Settings → Transcription → "Transcribe during the meeting" turns this off.
+  - When your side of a call is not recorded, Margin says so within seconds. The finished
+    meeting says which parts are missing.
   - A meeting shows when it started and stopped, and when it was ready after *Stop*.
   - After *Stop*, the meeting opens as soon as its transcript is ready. Speaker names and
     the summary fill in when they are done. Your notes stay editable the whole time.
   - Closing the window keeps Margin in the menu bar. Quitting during a recording saves
     the meeting first.
+- **Add a recording.** Drop an audio file on the window, or choose *Add a recording* on
+  Home or in the menu of the Record button. Margin takes m4a, mp3, wav, aac, Ogg and Opus
+  files (`.opus`, `.ogg`, `.oga`), such as the voice notes of messaging apps. Margin copies
+  the file and never changes the original. The meeting has the date of the recording.
+  - A recording under 3 minutes becomes a Note: the words and the action items, with no
+    speakers. *More* → *Turn into a meeting* makes a meeting with speakers from it, in the
+    same folder.
+  - **Phone recordings** (Settings, off by default) adds each new recording from a folder in
+    iCloud Drive, Google Drive, OneDrive or Dropbox. The recording passes through that
+    service, and Margin transcribes it on your computer.
 - **The meeting.** Edit your notes and the title. Margin saves the notes into the file's
   `## Notes` section and keeps the frontmatter and other sections byte for byte. A title
   edit, a speaker rename or an action-item tick changes only the frontmatter keys it needs.
@@ -90,7 +107,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   them too, but can change the order of the keys that minutes-core writes. The file name
   does not change, so Obsidian links keep working.
   - **Copy** puts the summary, your notes, the transcript or the whole meeting on the
-    clipboard as Markdown.
+    clipboard as formatted text, for mail, chat and documents. An editor that takes only
+    text gets Markdown.
   - **Action items** show as a checklist with owner and due date.
   - **Summarize again** replaces the summary and keeps your notes.
   - **Play** the recording, or click a time in the transcript to play from there.
@@ -100,28 +118,42 @@ Margin, never during a recording. Settings → Updates turns the automatic check
 - **Library and search.** Meetings are grouped by Today, Yesterday, This week and month.
   Search covers titles, notes and transcripts. Click an attendee to list only the meetings
   with that person.
+- **Folders.** Drag a meeting to a folder, right-click it, or click the folder on the
+  meeting. Each folder has its own Claude account, or none, so work and personal meetings
+  stay apart. A folder is a real folder on disk. You can also hide a meeting.
+- **Connect Claude.** In the settings of a folder, connect Claude Code or Claude Desktop.
+  Claude can then list, search and read the meetings of that folder, so you do not copy them
+  by hand. It cannot change them, and it cannot read another folder. With Claude Code, Margin
+  uses the account of the folder. With Claude Desktop, whoever is signed in there can read
+  it. What Claude reads leaves your computer. Claude on the web and on the phone cannot
+  connect (D113).
 - **Ask.** Click the bar at the bottom or press ⌘J to ask Claude about one meeting or all
-  of them. Ask uses your own `claude` CLI and can only read the meetings folder. Answers
-  link to the meetings they used. Each meeting keeps its own conversation.
+  of them. Ask uses your own `claude` CLI and can only read the meetings folder. With
+  folders, it reads one folder, with the account of that folder. Answers link to the meetings
+  they used. Each meeting keeps its own conversation.
 - **Menu bar.** The menu bar shows the elapsed time of a recording and the five newest
   meetings. An optional global shortcut, ⌃⌥⌘R, starts and stops a recording from any
-  app. A banner offers to record when a call app such as Zoom starts.
-- **Notes from your calendar (macOS).** Off until you switch on *Start notes from my
-  calendar* in Settings → Recording, or in the last step of setup. macOS then asks to read
-  your calendar. When an event with a call link or two or more attendees starts, a banner
-  (and a notification, when the window is not in front) offers *Start notes*. It opens the
-  call link when the link is an `https://` link, and records the call under the event's
-  title. Nothing records until you click it.
+  app. A banner offers to record when a call app such as Zoom, or a browser, starts to use
+  the microphone.
+- **Your calendars.** Off until you switch on *Start notes from my calendar* in Settings →
+  Calendar, or add a calendar in setup. Add a Google account, private links from Google, Outlook
+  and others, and on a Mac the calendars of the Mac. When a call or a meeting with two or more
+  people starts, a banner (and a notification, when the window is not in front) names it and
+  offers *Record call*. The recording gets the title and the people, and it can go to the
+  folder of its calendar. When you start a recording yourself, Margin asks "Is this…?" and one
+  click does the same. Nothing records, and nothing is sorted, until you click.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin
     from screen sharing, open at login.
-  - **Recording:** the microphone, stop after silence, call suggestions, starting notes
-    from your calendar, the global shortcut, sounds and the recording chip.
+  - **Recording:** the microphone, stop after silence, call suggestions, the
+    global shortcut, sounds and the recording chip.
+  - **Calendar:** your calendars, their state, and the folder for the meetings of each.
+  - **Phone recordings:** the folder that your phone saves recordings to.
   - **Transcription:** the model, transcribing during the meeting, the meeting language,
     speaker separation, and names and words to spell right.
-  - **Summaries**, **Voices**, **Permissions**, **Integrations** (an MCP snippet, so
-    Claude can read your meetings), **Updates** and **About**.
+  - **Summaries**, **Voices**, **Permissions**, **Integrations** (how to connect Claude to a
+    folder), **Updates** and **About**.
 - **Reset.** *Reset Margin…* under *Start over* clears settings, the processing queue,
   logs and state, then runs setup again.
   - "Keep my meetings", "Keep downloaded speech models" and "Keep recognized voices" are
@@ -129,6 +161,8 @@ Margin, never during a recording. Settings → Updates turns the automatic check
   - To delete meetings you must type `delete`. Margin moves only the files it recognises
     as meetings to the Trash, so a vault keeps its other notes.
   - Audio that was not processed goes to `failed-captures/` and is never deleted.
+  - With folders, a Reset that keeps the meetings keeps the folders, with no Claude account
+    until you choose one again.
 - **Crash safety.** Notes typed during a recording are saved as you type. If Margin stops
   unexpectedly, the next launch shows them and resumes unfinished processing.
 
@@ -161,15 +195,17 @@ the meetings folder is in a synced folder, such as iCloud Drive or OneDrive:
 - **Summaries.** The default is None. With **Claude**, Margin sends the transcript and
   your notes to your own `claude` CLI. With **Ollama**, it sends them to Ollama on your
   Mac.
+- **Folders.** With folders, only the Claude account of a folder gets its meetings.
+  Meetings in no folder, and hidden ones, go to no Claude account.
+- **Connect Claude.** A Claude app that you connect to a folder sends what it reads of that
+  folder to Anthropic, under its own account.
 - **Ask.** Ask runs your own `claude` CLI. Claude gets the Read, Grep and Glob tools for
-  the meetings folder only. It cannot write files or run commands.
-
-- **Your calendar (macOS).** Off by default, and macOS asks for your permission when you
-  switch it on. While it is on and nothing records, Margin reads the title, time,
-  attendees, call link and calendar name of the events that start soon, every 30 seconds.
-  It also reads them at the first rolling piece of a recording, or when it processes a
-  meeting that has no pieces. It uses them to offer to start notes, to name the meeting and
-  to help the transcript spell names. They stay on your Mac.
+  the meetings folder only, or for one folder when you use folders. It cannot write files or
+  run commands.
+- **Your calendars.** Off by default. Margin asks each provider directly, every 5 minutes,
+  and keeps the next 7 days on your computer. Links and keys are only in the Keychain or the
+  Windows Credential Manager. The titles and names of a meeting that you record are part of the
+  meeting. [PRIVACY.md](PRIVACY.md) says what Margin reads and how to remove it.
 
 Margin also connects to the internet for two things. It downloads the speech and speaker
 models from Hugging Face and GitHub. It checks GitHub for a new version of Margin, which
@@ -230,3 +266,5 @@ Report a vulnerability privately through
 ## License
 
 MIT, see [LICENSE](LICENSE). minutes-core is MIT licensed by its authors.
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has the licenses of the other software in
+the app.

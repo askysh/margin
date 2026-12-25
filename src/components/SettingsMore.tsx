@@ -1,17 +1,18 @@
 import { useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
-import { copyText } from "../util";
 import { Logo } from "./Logo";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import { restart, useUpdateStatus } from "./Updates";
+import { NOT_ON_THE_WEB, OldEntries } from "./ConnectClaude";
+import { useFolders } from "./Folders";
 import type { SettingsView } from "./Settings";
-import { APP_NAME, DEVICE, hasSystemAudioPermission, keys, OS_NAME } from "../platform";
+import { APP_NAME, DEVICE, hasSystemAudioPermission, OS_NAME } from "../platform";
 
 export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
   const forget = async (slug: string, name: string) => {
-    const sure = await ask(`Margin stops labelling ${name} by voice in new meetings. Meetings that already name ${name} stay as they are.`, {
+    const sure = await ask(`${APP_NAME} stops labelling ${name} by voice in new meetings. Meetings that already name ${name} stay as they are.`, {
       title: `Forget ${name}'s voice?`,
       kind: "warning",
       okLabel: "Forget",
@@ -20,7 +21,7 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
     if (!sure) return;
     try {
       await api.forgetVoice(slug);
-      notify(`Margin forgot ${name}'s voice.`);
+      notify(`${APP_NAME} forgot ${name}'s voice.`);
     } catch (e) {
       notify(`Couldn't forget ${name}'s voice: ${errorText(e)}`, "error");
     }
@@ -28,17 +29,17 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
   };
   return (
     <>
-      <SectionHead title="Voices" about="People Margin recognizes by voice and labels by name in new meetings." />
+      <SectionHead title="Voices" about={`People ${APP_NAME} recognizes by voice and labels by name in new meetings.`} />
       {voices.length === 0 ? (
         <Card>
           <p className="set-empty">
             <strong>No voices yet.</strong> Rename a speaker in a meeting and keep “Recognize this voice” checked.
-            Margin then labels that person in later meetings.
+            {APP_NAME} then labels that person in later meetings.
           </p>
         </Card>
       ) : (
-        <Card title="Voices Margin recognizes">
-          <ul className="set-list" aria-label="Voices Margin recognizes">
+        <Card title={`Voices ${APP_NAME} recognizes`}>
+          <ul className="set-list" aria-label={`Voices ${APP_NAME} recognizes`}>
             {voices.map((v) => (
               <li key={v.slug}>
                 <Row title={v.name} help={`${v.samples} sample${v.samples === 1 ? "" : "s"}`}>
@@ -56,7 +57,7 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
 export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
   return (
     <>
-      <SectionHead title="Permissions" about={`What ${OS_NAME} lets Margin hear. Margin checks again each time you come back to this window.`} />
+      <SectionHead title="Permissions" about={`What ${OS_NAME} lets ${APP_NAME} hear. ${APP_NAME} checks again each time you come back to this window.`} />
       <Card>
         <PermissionRow
           title="Microphone"
@@ -81,19 +82,18 @@ export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
   );
 }
 
-export function IntegrationsSection({ mcp, notify }: SettingsView) {
-  const copy = async () => notify((await copyText(mcp)) ? "Copied." : `Couldn't copy. Select the text and press ${keys("⌘C", "Ctrl+C")}.`);
+export function IntegrationsSection({ notify }: SettingsView) {
+  const { folders } = useFolders();
+  const how = folders.length > 0
+    ? "Open the settings of a folder (the ⋯ beside its name) and choose Connect Claude. Claude can then read that folder, and no other."
+    : "Make a folder and give it a Claude account. Then choose Connect Claude in its settings. Claude can read that folder, and no other.";
   return (
     <>
       <SectionHead title="Integrations" about="Use your meetings from other apps." />
-      <Card title="Use your meetings in Claude">
-        <Row title="Minutes MCP server" help="Add this to your Claude Desktop or Claude Code MCP config to search and read your meetings from Claude. It uses the open-source Minutes MCP server.">
-          <button className="btn btn-quiet" onClick={copy}>Copy</button>
-        </Row>
-        <div className="set-pad">
-          <pre className="code">{mcp}</pre>
-        </div>
+      <Card title="Use your meetings in Claude" note={NOT_ON_THE_WEB}>
+        <Row title="Connect Claude to a folder" help={how} />
       </Card>
+      <OldEntries notify={notify} />
     </>
   );
 }
@@ -140,7 +140,7 @@ export function UpdatesSection({ prefs, changePrefs, notify }: SettingsView) {
   );
 }
 
-export function AboutSection({ boot }: SettingsView) {
+export function AboutSection({ boot, notify }: SettingsView) {
   return (
     <>
       <header className="set-about">
@@ -150,10 +150,13 @@ export function AboutSection({ boot }: SettingsView) {
           <p>A meeting notepad for {OS_NAME}. Notes in your words, transcribed on your {DEVICE}.</p>
         </div>
       </header>
-      <Card note="Margin and minutes-core are MIT licensed.">
+      <Card note={`${APP_NAME} and minutes-core are MIT licensed.`}>
         <Row title="Version"><span className="mono set-value">{boot.version}</span></Row>
         <Row title="Built on minutes-core" help="Local transcription, speaker separation, voice recognition and the Markdown files.">
           <span className="mono set-value">{boot.upstream_tag}</span>
+        </Row>
+        <Row title="Third-party notices" help={`The licenses of the other software in ${APP_NAME}, and of the speech models.`}>
+          <button className="btn btn-quiet" onClick={() => api.openThirdPartyNotices().catch((e) => notify(errorText(e), "error"))}>Open</button>
         </Row>
       </Card>
     </>
@@ -163,10 +166,10 @@ export function AboutSection({ boot }: SettingsView) {
 export function ResetSection({ openReset }: SettingsView) {
   return (
     <>
-      <SectionHead title="Start over" about="Reset Margin to a fresh install." danger />
+      <SectionHead title="Start over" about={`Reset ${APP_NAME} to a fresh install.`} danger />
       <Card danger>
-        <Row title="Reset Margin" help="Clears your settings and runs setup again. You choose what happens to your meetings, speech models and voices.">
-          <button className="btn btn-danger" onClick={(e) => openReset(e.currentTarget)}>Reset Margin…</button>
+        <Row title={`Reset ${APP_NAME}`} help="Clears your settings and runs setup again. You choose what happens to your meetings, speech models and voices.">
+          <button className="btn btn-danger" onClick={(e) => openReset(e.currentTarget)}>Reset {APP_NAME}…</button>
         </Row>
       </Card>
     </>

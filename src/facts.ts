@@ -4,6 +4,7 @@
 // `bun test` covers them.
 import type { AttemptFacts, JobFacts, MachineFacts, RollingProgress, SourceSecs } from "./api";
 import { span } from "./times";
+import { APP_NAME } from "./platform";
 
 /** Rolling transcription is "behind" when more than this much of the meeting waits. */
 export const BEHIND_SECS = 4 * 60;
@@ -33,9 +34,10 @@ export function mainSecs(kind: JobFacts["kind"], s: SourceSecs): number | null {
 /** The line in the live view, or null when transcribing during the meeting is fine. */
 export function rollingNotice(p: RollingProgress | null | undefined): string | null {
   if (!p) return null;
-  if (p.stopped) return "Transcribing during the meeting stopped. Margin transcribes the rest after Stop.";
+  if (p.stopped) return `Transcribing during the meeting stopped. ${APP_NAME} transcribes the rest after Stop.`;
+  if (p.waiting) return `${APP_NAME} is still transcribing your last meeting. It catches up on this one after that.`;
   if (p.behind_secs > BEHIND_SECS) {
-    return `${minutes(p.behind_secs)} of the meeting are not transcribed yet. Margin does them after Stop.`;
+    return `${minutes(p.behind_secs)} of the meeting are not transcribed yet. ${APP_NAME} does them after Stop.`;
   }
   return null;
 }
@@ -43,21 +45,25 @@ export function rollingNotice(p: RollingProgress | null | undefined): string | n
 /** The chip has no room for a sentence. It shows this in its tooltip. */
 export function rollingChipHint(p: RollingProgress | null | undefined): string | null {
   if (!p) return null;
-  if (p.stopped) return "Transcribing during the meeting stopped. Margin does the rest after Stop.";
-  if (p.behind_secs > BEHIND_SECS) return `${minutes(p.behind_secs)} are not transcribed yet. Margin does them after Stop.`;
+  if (p.stopped) return `Transcribing during the meeting stopped. ${APP_NAME} does the rest after Stop.`;
+  if (p.waiting) return `${APP_NAME} catches up after your last meeting is transcribed.`;
+  if (p.behind_secs > BEHIND_SECS) return `${minutes(p.behind_secs)} are not transcribed yet. ${APP_NAME} does them after Stop.`;
   return null;
 }
 
-/** The short words on the chip when the call audio has a problem. */
-export const CHIP_ALERT = "Call audio problem";
+/** Said while Stop waits for the piece that rolling transcription is on (D114). */
+export const FINISHING = "Finishing the last minutes";
+
+/** The short words on the chip when the audio has a problem. */
+export const CHIP_ALERT = "Audio problem";
 
 // --- While the job works (the processing view) ---
 
 /** The line that is always there while a job works. */
 export function awakeLine(device: string): string {
   return device === "Mac"
-    ? "Margin keeps your Mac awake until this is done. Closing the lid pauses it."
-    : `Margin keeps your ${device} awake until this is done. Putting it to sleep pauses it.`;
+    ? `${APP_NAME} keeps your Mac awake until this is done. Closing the lid pauses it.`
+    : `${APP_NAME} keeps your ${device} awake until this is done. Putting it to sleep pauses it.`;
 }
 
 /** Lines that say why a job takes long. Empty when the facts have nothing to say. The
@@ -69,9 +75,9 @@ export function waitLines(f: JobFacts | null | undefined, device = "Mac"): strin
   const left = mainSecs(f.kind, f.audio_left_at_stop);
   if (left != null && left > LEFT_SECS) {
     lines.push(`About ${minutes(left)} of audio were left to transcribe at Stop.`);
-    if (!f.rolling.on) lines.push("Transcribe during the meeting was off, so Margin transcribed it all after Stop.");
+    if (!f.rolling.on) lines.push(`Transcribe during the meeting was off, so ${APP_NAME} transcribed it all after Stop.`);
     else if (f.rolling.stopped) lines.push("Transcribing during the meeting stopped before the end.");
-    else if (f.rolling.behind_secs > BEHIND_SECS) lines.push("Margin could not keep up while you recorded.");
+    else if (f.rolling.behind_secs > BEHIND_SECS) lines.push(`${APP_NAME} could not keep up while you recorded.`);
   }
   if (f.asleep_secs != null && f.asleep_secs > ASLEEP_SECS) {
     lines.push(`The ${device} was asleep for ${minutes(f.asleep_secs)} of this.`);

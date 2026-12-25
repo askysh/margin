@@ -7,7 +7,9 @@ import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
-import { CALENDAR_HELP, CALENDAR_TITLE, canRecordCalls, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasCalendar, hasGpuSwitch, hasOpenAtLogin, hasRecordingChip, keys, SHOW_IN_FILES, TRAY } from "../platform";
+import { TEXT_SIZES } from "../textSize";
+import { ClaudeAccountsCard } from "./ClaudeAccounts";
+import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -19,19 +21,29 @@ const LIVE_CHOICES: Choice<string>[] = [
   { value: "en-US", label: "Apple Speech, English (US)" },
 ];
 
-export function GeneralSection({ s, save, options }: SettingsView) {
+export function GeneralSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+  const [again, setAgain] = useState<string[]>([]);
   const changeFolder = async () => {
     const chosen = await open({ directory: true, multiple: false, title: "Choose where to save meetings", defaultPath: s.output_dir });
-    if (typeof chosen === "string") save({ output_dir: chosen });
+    if (typeof chosen !== "string" || (await save({ output_dir: chosen }))) return;
+    setAgain((await api.homeNotes().catch(() => null))?.accounts.map((a) => a.name) ?? []);
   };
   return (
     <>
-      <SectionHead title="General" about="Your name, where meetings are saved, privacy, and how Margin starts." />
+      <SectionHead title="General" about={`Your name, where meetings are saved, privacy, and how ${APP_NAME} starts.`} />
       <Card>
         <NameRow s={s} save={save} />
+        <SelectRow
+          id="set-text-size"
+          label="Text size"
+          help={`Also ${keys("⌘+, ⌘− and ⌘0", "Ctrl+Plus, Ctrl+Minus and Ctrl+0")}. The recording chip keeps its size.`}
+          value={prefs.text_size ?? 100}
+          choices={TEXT_SIZES.map((n) => ({ value: n, label: n === 100 ? "100% (standard)" : `${n}%` }))}
+          onChange={(text_size) => changePrefs({ ...prefs, text_size })}
+        />
       </Card>
       <Card title="Meetings" note="Changing the folder affects new meetings. Meetings already saved stay where they are.">
-        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" /></>}>
+        <Row title="Meetings folder" help={<><span className="path">{tildify(s.output_dir)}</span><SyncNote dir={s.output_dir} onChoose={changeFolder} className="set-help" />{again.length > 0 && <span className="set-help" role="status">Choose the Claude account again for {again.join(", ")}. An account counts only for the place where you chose it. The start page has a button for each folder.</span>}</>}>
           <button className="btn btn-quiet" onClick={() => api.reveal(s.output_dir)}>{SHOW_IN_FILES}</button>
           <button className="btn btn-quiet" onClick={changeFolder}>Change…</button>
         </Row>
@@ -46,22 +58,21 @@ export function GeneralSection({ s, save, options }: SettingsView) {
       </Card>
       <Card title="Privacy">
         <ToggleRow
-          title="Hide Margin from screen sharing"
-          help="People on a call do not see Margin when you share your screen. Screenshots leave Margin out too."
+          title={`Hide ${APP_NAME} from screen sharing`}
+          help={`People on a call do not see ${APP_NAME} when you share your screen. Screenshots leave ${APP_NAME} out too.`}
           checked={s.hide_from_screen_share ?? false}
           onChange={(on) => save({ hide_from_screen_share: on })}
         />
       </Card>
-      {hasOpenAtLogin && (
-        <Card title="Startup">
-          <ToggleRow
-            title="Open Margin when you log in"
-            help={`Margin waits in the ${TRAY}, ready for your first meeting.`}
-            checked={s.open_at_login ?? false}
-            onChange={(on) => save({ open_at_login: on })}
-          />
-        </Card>
-      )}
+      <Card title="Startup">
+        <ToggleRow
+          title={LOGIN_TITLE}
+          help={s.open_at_login_blocked ? LOGIN_BLOCKED[s.open_at_login_blocked] : `${APP_NAME} waits in the ${TRAY}, ready for your first meeting.`}
+          checked={s.open_at_login ?? false}
+          disabled={!!s.open_at_login_blocked}
+          onChange={(on) => save({ open_at_login: on })}
+        />
+      </Card>
     </>
   );
 }
@@ -100,7 +111,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         <SelectRow
           id="set-mic"
           label="Microphone"
-          help="Used for calls and in-person meetings. If it isn't connected, Margin uses the system default."
+          help={`Used for calls and in-person meetings. If it isn't connected, ${APP_NAME} uses the system default.`}
           value={device}
           choices={mics}
           onChange={(d) => save({ input_device: d })}
@@ -115,20 +126,15 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         />
       </Card>
       <Card title="Starting and stopping">
-        {canRecordCalls && (
-          <ToggleRow
-            title="Suggest recording when a call starts"
-            help="Shows a banner when Zoom, Teams or another call app opens."
-            checked={s.call_detection ?? true}
-            onChange={(on) => save({ call_detection: on })}
-          />
-        )}
-        {hasCalendar && (
-          <ToggleRow title={CALENDAR_TITLE} help={CALENDAR_HELP} checked={s.calendar ?? false} onChange={(on) => save({ calendar: on })} />
-        )}
+        <ToggleRow
+          title="Suggest recording when a call starts"
+          help="Shows a banner when Zoom, Teams, a browser or another call app starts to use the microphone."
+          checked={s.call_detection ?? true}
+          onChange={(on) => save({ call_detection: on })}
+        />
         <ToggleRow
           title="Keyboard shortcut in every app"
-          help={<>Start and stop recording from any app with <kbd className="kbd">{GLOBAL_SHORTCUT}</kbd>. Inside Margin, {keys("⌘⇧R and ⌘⇧I work", "Ctrl+Shift+R works")} without this.</>}
+          help={<>Start and stop recording from any app with <kbd className="kbd">{GLOBAL_SHORTCUT}</kbd>. Inside {APP_NAME}, {keys("⌘⇧R and ⌘⇧I work", "Ctrl+Shift+R works")} without this.</>}
           checked={prefs.record_shortcut}
           onChange={(on) => changePrefs({ ...prefs, record_shortcut: on })}
         />
@@ -139,24 +145,24 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
           onChange={(on) => changePrefs({ ...prefs, sound_cues: on })}
         />
       </Card>
-      {(hasRecordingChip || hasAppleSpeech) && (
       <Card title="During a recording">
         <ToggleRow
           title="Show the recording chip"
-          help="When a recording starts, the Margin window hides and a small chip shows the time at the right edge of the screen. Click the chip to open your notes. Drag it up or down to move it."
+          help={`When a recording starts, the ${APP_NAME} window hides and a small chip shows the time at the right edge of the screen. Click the chip to open your notes. Drag it up or down to move it.`}
           checked={prefs.recording_chip}
           onChange={(on) => changePrefs({ ...prefs, recording_chip: on })}
         />
-        <SelectRow
-          id="live-transcript"
-          label="Live transcript"
-          help="Apple Speech runs on the Neural Engine, so it does not slow down a meeting that Margin is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription."
-          value={prefs.live_transcript}
-          choices={LIVE_CHOICES}
-          onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
-        />
+        {hasAppleSpeech && (
+          <SelectRow
+            id="live-transcript"
+            label="Live transcript"
+            help={`Apple Speech runs on the Neural Engine, so it does not slow down a meeting that ${APP_NAME} is still transcribing. Hindi and English writes the Hindi in Latin letters. It needs macOS 26. The final transcript always uses the speech model in Transcription.`}
+            value={prefs.live_transcript}
+            choices={LIVE_CHOICES}
+            onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
+          />
+        )}
       </Card>
-      )}
     </>
   );
 }
@@ -181,7 +187,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
         {hasGpuSwitch && (
           <ToggleRow
             title="Use the graphics card"
-            help="Makes the transcript much faster on a PC with a graphics card. Turn it off if Margin stops while it transcribes, or if the transcript is wrong. A change applies when you start Margin Notes again."
+            help={`Makes the transcript much faster on a PC with a graphics card. Turn it off if ${APP_NAME} stops while it transcribes, or if the transcript is wrong. A change applies when you start ${APP_NAME} again.`}
             checked={prefs.use_gpu}
             onChange={(on) => changePrefs({ ...prefs, use_gpu: on })}
           />
@@ -220,14 +226,14 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   return (
     <ToggleRow
       title="Transcribe during the meeting"
-      help="Margin transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording."
+      help={`${APP_NAME} transcribes the meeting while it records, so less is left to do after you press Stop. How much less depends on your Mac and the model. Uses more battery while recording.`}
       checked={s.rolling_transcription ?? true}
       onChange={(on) => save({ rolling_transcription: on })}
     />
   );
 }
 
-export function SummariesSection({ s, save, options, backends }: SettingsView) {
+export function SummariesSection({ s, save, options, backends, notify }: SettingsView) {
   return (
     <>
       <SectionHead title="Summaries" about="Who writes a summary after each meeting, and how." />
@@ -235,6 +241,7 @@ export function SummariesSection({ s, save, options, backends }: SettingsView) {
         <SummaryChoice backends={backends} value={s} onChange={(v) => save(v)} />
       </Card>
       {s.summary_engine !== "none" && <SummaryOptions s={s} options={options} save={save} />}
+      <ClaudeAccountsCard notify={notify} />
     </>
   );
 }

@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Speaker, type Turn } from "../api";
-import { bySpeaker, copyText, hasJoined, isRawSpeaker, speakerNames, useDebounced, withNames } from "../util";
+import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type Question, type Speaker, type Turn } from "../api";
+import { bySpeaker, copyText, hasJoined, isRawSpeaker, saySlow, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
 import { durationSecs, durationText, readyNote, whenParts } from "../times";
 import { Markdown } from "./Markdown";
+import { MeetingQuestion } from "./MeetingQuestion";
 import { NotesEditor } from "./NotesEditor";
 import { Rule } from "./LiveView";
 import { ActionItems } from "./ActionItems";
@@ -15,17 +16,26 @@ import { CopyMenu } from "./CopyMenu";
 import { PeopleLine } from "./PeopleLine";
 import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
+import { FolderChip } from "./Folders";
+import { topLines, type TopLine } from "../topLines";
 import { sameNotes } from "../notes";
 import { renameChoices } from "../people";
+import { missingLine, missingRows } from "../missing";
 import { speakerTones } from "../speakerColors";
+import { AddWord, SelectionButton } from "./AddWord";
+import { showLine, type Find } from "../find";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
-import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
+import { APP_NAME, DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
+import { isNote, noteParagraphs, type FirstCopy } from "../added";
+import { NoteText } from "./NoteText";
 
 interface Props {
   path: string;
   notify: (t: string, tone?: "info" | "error") => void;
   onChanged: () => void;
   onDeleted: () => void;
+  /** Open the meeting that was made from this Note, or the Note that this meeting came from. */
+  onOpenCopy: (copy: FirstCopy) => void;
   /** The job that is still finishing this file (separating speakers, saving), or null.
    * Notes typed meanwhile go into the job's draft; edits that rewrite the file wait. */
   job: Job | null;
@@ -33,12 +43,16 @@ interface Props {
   onPerson?: (name: string) => void;
   /** Your name from Settings, to show you as "You" in the people line. */
   userName: string;
+  /** The line of a search result: show it (D121). */
+  find?: Find;
+  /** "Names and words to spell right" changed here (D128). */
+  onWords?: (words: string[]) => void;
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 // Memoised so a recording's clock, ticking in App, doesn't re-render a long transcript.
-export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, job, onPerson, userName }: Props) {
+export const MeetingView = memo(function MeetingView({ path, notify, onChanged, onDeleted, onOpenCopy, job, onPerson, userName, find, onWords }: Props) {
   const processing = !!job;
   const [read, setM] = useState<MeetingDetail | null>(null);
   // The file can have more than one label for a person. Show one, or each label (D106).
@@ -56,7 +70,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   // Margin writes the summary after processing (D40); this follows that run.
   const [writing, setWriting] = useState(false);
   const [details, setDetails] = useState(false);
+  const [everyLine, setEveryLine] = useState(false);
   const player = useRef<AudioHandle>(null);
+  // The box for a word of the transcript (D128). The last selection, for the menu.
+  const [adding, setAdding] = useState<{ word: string | null } | null>(null);
+  const lastWord = useRef<string | null>(null);
   const [activeTurn, setActiveTurn] = useState(-1);
   // Every edit bumps `edits`; a save records the count it wrote. Unsaved = they differ.
   // Saves run one at a time, so an older save can never land after a newer one.
@@ -88,6 +106,16 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const jobState = job?.state;
   useEffect(load, [load, jobState]);
   useEffect(() => { if (m) setWriting(m.summarizing); }, [m]);
+  // "Is this Weekly review?", after a start by hand (D118).
+  const [question, setQuestion] = useState<Question | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => { api.meetingQuestion(path).then((q) => live && setQuestion(q)).catch(() => {}); };
+    setQuestion(null);
+    read();
+    const subs = [on<null>("meeting-questions", read), on<unknown>("calendars", read), on<unknown>("folders", read)];
+    return () => { live = false; subs.forEach((s) => s.then((u) => u())); };
+  }, [path]);
   // The facts of the job that wrote this file, for Details. An older meeting has none.
   const [facts, setFacts] = useState<JobFacts | null>(null);
   useEffect(() => {
@@ -152,6 +180,20 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     [starts],
   );
 
+  // A search result opens the meeting at its line. The column that has it must show first,
+  // so the page scrolls two frames later.
+  const page = useRef<HTMLDivElement>(null);
+  const shownFind = useRef(0);
+  useEffect(() => {
+    if (!find || !m || shownFind.current === find.n) return;
+    shownFind.current = find.n;
+    if (find.section === "Transcript") {
+      setSide("transcript");
+      setShowTranscript(true);
+    } else setSide("notes");
+    requestAnimationFrame(() => requestAnimationFrame(() => page.current && showLine(page.current, find, (t) => withNames(t, names))));
+  }, [find, m, names]);
+
   // The empty paper below the notes is part of the notepad: a click there puts the caret
   // at the end of the notes (D112).
   const toEndOfNotes = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -165,6 +207,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   if (error) return <div className="page page-empty"><p className="empty-title">Couldn't open this meeting</p><p className="empty-body">{error}</p></div>;
   if (!m) return <div className="page" />;
 
+  // A Note shows its words in place of a transcript column (D108).
+  const note = isNote(m);
   const hasActions = m.action_items.length > 0;
   // The action items block replaces core's plain checklist section.
   const sections = m.sections.map((s) => ({ ...s, ...withoutCoverage(withNames(s.body, names)) }));
@@ -172,10 +216,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const summary = sections.filter((s) => s.body.trim() && !(hasActions && s.heading === ACTION_HEADING));
   const hasSummary = summary.some((s) => s.heading === "Summary");
   const copyChoices = [
-    hasSummary && { label: "Summary", hint: "The summary sections, as Markdown", done: "Summary copied.", text: () => summaryMarkdown(m, names) },
+    hasSummary && { label: "Summary", hint: "The summary sections", done: "Summary copied.", text: () => summaryMarkdown(m, names) },
     notes.trim() && { label: "Your notes", hint: "What you typed", done: "Notes copied.", text: () => notes.trim() + "\n" },
-    m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
-    { label: "Whole meeting", hint: "Title, summary, notes and transcript", done: "Meeting copied as Markdown.", text: () => meetingMarkdown(m, names, notes) },
+    note && { label: "Text", hint: "The words of this note", done: "Text copied.", text: () => noteParagraphs(m.transcript, tsSeconds).join("\n\n") + "\n" },
+    !note && m.transcript.length > 0 && { label: "Transcript", hint: "Every line, with speakers and times", done: "Transcript copied.", text: () => transcriptMarkdown(m, names) + "\n" },
+    { label: note ? "Whole note" : "Whole meeting", hint: note ? "Title, summary, your notes and text" : "Title, summary, notes and transcript", done: note ? "Note copied." : "Meeting copied.", text: () => meetingMarkdown(m, names, notes) },
   ].filter((c) => !!c) as Parameters<typeof CopyMenu>[0]["choices"];
 
   const summarize = async () => {
@@ -226,7 +271,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     });
     if (!sure) return;
     try {
-      await api.trashMeeting(path);
+      await saySlow(api.trashMeeting(path), () => notify("Moving to the Trash…"));
       notify("Moved to the Trash.");
       onDeleted();
     } catch (e) {
@@ -234,13 +279,91 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
     }
   };
 
-  const hasTranscript = m.transcript.length > 0;
-  const when = [...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
+  const toMeeting = async () => {
+    if (m.made_into) return onOpenCopy(m.made_into);
+    const sure = await ask(`${APP_NAME} transcribes a copy of the recording and tells the speakers apart. The meeting is a new file. This note stays as it is, with your text and its audio.`, {
+      title: "Make a meeting from this note?",
+      kind: "info",
+      okLabel: "Turn into a meeting",
+      cancelLabel: "Cancel",
+    });
+    if (!sure) return;
+    api.noteToMeeting(path).then(onOpenCopy).catch((e) => notify(errorText(e), "error"));
+  };
+
+  const trashNote = async (from: FirstCopy) => {
+    const sure = await ask(`The note “${from.title ?? "Note"}” and its audio will be moved to the Trash. You can restore them from there. This meeting stays, with its own audio.`, {
+      title: "Move the note to the Trash?",
+      kind: "warning",
+      okLabel: "Move to Trash",
+      cancelLabel: "Cancel",
+    });
+    if (!sure) return;
+    try {
+      await saySlow(api.trashMeeting(from.path!), () => notify("Moving to the Trash…"));
+      notify("Note moved to the Trash.");
+      load();
+      onChanged();
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
+  };
+
+  const hasTranscript = !note && m.transcript.length > 0;
+  const when = [note ? "Note" : "", ...whenParts(m.date, m.times), durationText(m.duration)].filter(Boolean);
   const split = oneColumn && hasTranscript;
   const transcriptShown = hasTranscript && (oneColumn ? side === "transcript" : showTranscript);
 
+  // The lines above the meeting: two at most, and the rest with one click (topLines.ts).
+  const lost = missingLine(m.missing);
+  const top = topLines({ finishing: !!job, "no-speech": m.status === "no-speech", question: !!question && !processing, audio: !!lost || !!m.capture_notice, origin: !!m.made_from || !!m.made_into }, false, everyLine);
+  const lines: Partial<Record<TopLine, ReactNode>> = {
+    finishing: job && (
+      <p className="quiet-note finishing" role="status">
+        <span className="spinner" aria-hidden />
+        <span><strong>{finishingLabel(job.state)}</strong> You can read and add notes now. Renaming unlocks when it's done.</span>
+      </p>
+    ),
+    "no-speech": (
+      <div className="callout">
+        <p><strong>No speech was detected in this recording.</strong> {m.added_from ? `${APP_NAME} found no words in “${m.added_from}”.` : <>Check that the right microphone is selected in
+          {isWindows ? " Windows Settings → System → Sound, and for calls, that the PC was not muted." : ` System Settings → Sound, and for calls, that ${APP_NAME} is allowed to record system audio.`}</>}</p>
+      </div>
+    ),
+    question: question && (
+      <MeetingQuestion
+        meetings={question.meetings}
+        live={false}
+        onPick={(c) => api.answerQuestion(path, c.id, c.folder?.id ?? null).catch((e) => notify(errorText(e), "error")).then(() => { load(); onChanged(); })}
+        onDismiss={() => { api.dismissQuestion(path).catch(() => {}); }}
+      />
+    ),
+    // What is missing and what the transcript holds are one subject, so they are one text.
+    audio: m.capture_notice ? (
+      <div className="callout">
+        <p>{lost && <><span className="missing-line">{lost}</span> </>}{m.capture_notice}</p>
+      </div>
+    ) : <p className="quiet-note missing-line">{lost}</p>,
+    origin: (
+      <>
+        {m.made_from && (
+          <p className="quiet-note made-from">
+            Made from your note <button className="link-btn" onClick={() => onOpenCopy(m.made_from!)}>{m.made_from.title ?? "Note"}</button>.{" "}
+            <button className="link-btn" onClick={() => trashNote(m.made_from!)}>Move the note to the Trash</button>
+          </p>
+        )}
+        {m.made_into && (
+          <p className="quiet-note made-from">
+            {m.made_into.path ? `${APP_NAME} made a meeting from this note: ` : "The meeting from this note is not ready: "}
+            <button className="link-btn" onClick={() => onOpenCopy(m.made_into!)}>{m.made_into.title ?? "Open it"}</button>
+          </p>
+        )}
+      </>
+    ),
+  };
+
   return (
-    <div className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
+    <div ref={page} className={`page page-meeting ${split || transcriptShown ? "" : "no-transcript"}${split ? " page-compact" : ""}`}>
       {split && <SideSwitch side={side} onSide={setSide} />}
       <div className={`notes-col${split && side !== "notes" ? " is-hidden" : ""}`} onClick={toEndOfNotes}>
         <TitleField
@@ -258,10 +381,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         />
         <div className="meta">
           <div className="meta-line meta-parts">
-            {/* Day · start – Stop · duration · ready · Details. Each part brings its own dot, and
+            {/* Day · start – Stop · duration · ready · folder · Details. Each part brings its own dot, and
                 a dot that starts a line is clipped, so a wrap leaves no dot at a line end (D58). */}
             {when.map((part, i) => <span key={i}>{part}</span>)}
             {ready.line && <span className="meta-ready">{ready.line}</span>}
+            <FolderChip path={path} folder={m.folder} />
             {rows.length > 0 && (
               <span>
                 <button className="link-btn details-btn" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
@@ -296,6 +420,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <MoreMenu
             choices={[
               { label: SHOW_IN_FILES, onSelect: () => api.reveal(path) },
+              ...(note && m.has_audio && !processing ? [{ label: "Turn into a meeting…", onSelect: toMeeting }] : []),
+              ...(hasTranscript ? [{ label: "Add to names and words…", onSelect: () => setAdding({ word: lastWord.current }) }] : []),
               ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }] : []),
               ...(m.in_obsidian_vault ? [{ label: "Open in Obsidian", onSelect: () => api.openInObsidian(path).catch((e) => notify(errorText(e), "error")) }] : []),
               { label: "Move to Trash…", onSelect: trash, danger: true },
@@ -303,24 +429,9 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           />
         </div>
 
-        {job && (
-          <p className="quiet-note finishing" role="status">
-            <span className="spinner" aria-hidden />
-            <span><strong>{finishingLabel(job.state)}</strong> You can read and add notes now. Renaming unlocks when it's done.</span>
-          </p>
-        )}
-
-        {m.capture_notice && (
-          <div className="callout">
-            <p>{m.capture_notice}</p>
-          </div>
-        )}
-
-        {m.status === "no-speech" && (
-          <div className="callout">
-            <p><strong>No speech was detected in this recording.</strong> Check that the right microphone is selected in
-              {isWindows ? "Windows Settings → System → Sound." : "System Settings → Sound, and for calls, that Margin is allowed to record system audio."}</p>
-          </div>
+        {top.shown.map((line) => <Fragment key={line}>{lines[line]}</Fragment>)}
+        {top.more > 0 && (
+          <button className="link-btn more-lines" onClick={() => setEveryLine(true)}>{top.more === 1 ? "1 more note about this meeting" : `${top.more} more notes about this meeting`}</button>
         )}
 
         {m.has_audio && <AudioPlayer ref={player} path={path} knownSecs={durationSecs(m.duration)} onTime={onTime} />}
@@ -329,9 +440,10 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <p className="quiet-note writing-summary"><span className="spinner" aria-hidden /> Writing the summary. You can read and add notes meanwhile.</p>
         )}
 
-        {summary.map((s, i) => (
+        {note && <NoteText note={m} sections={summary} />}
+        {!note && summary.map((s, i) => (
           <div key={s.heading}>
-            <section className="summary-block">
+            <section className="summary-block" data-section={s.heading}>
               <h2 className="eyebrow">{s.heading}</h2>
               <Markdown source={s.body} />
             </section>
@@ -344,7 +456,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         {summaryIncomplete && (
           <p className="quiet-note">Part of the meeting did not reach the summarizer, so this summary can miss things. Summarize again to try once more.</p>
         )}
-        {hasActions && summary.length === 0 && (
+        {hasActions && (note || summary.length === 0) && (
           <ActionItems path={path} items={m.action_items} names={names} locked={processing || writing || summarizing} notify={notify} onChanged={() => { load(); onChanged(); }} />
         )}
 
@@ -376,9 +488,12 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             notify={notify}
             active={activeTurn}
             onSeek={m.has_audio ? (secs) => player.current?.playFrom(secs) : undefined}
+            lastWord={lastWord}
+            onAddWord={(word) => setAdding({ word })}
           />
         </>
       )}
+      {adding && <AddWord word={adding.word} onClose={() => setAdding(null)} onSaved={(words) => onWords?.(words)} notify={notify} />}
     </div>
   );
 });
@@ -389,7 +504,7 @@ function finishingLabel(state: Job["state"]) {
   return "Finishing: separating speakers…";
 }
 
-function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek }: {
+function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEveryLabel, onRenamed, notify, active, onSeek, lastWord, onAddWord }: {
   meeting: MeetingDetail;
   names: Map<string, string>;
   /** The colour class of each label. */
@@ -405,15 +520,22 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
   /** The turn the recording is playing, or -1. */
   active: number;
   onSeek?: (secs: number) => void;
+  /** The last word that was selected here. */
+  lastWord: { current: string | null };
+  onAddWord: (word: string) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
+  const column = useRef<HTMLElement>(null);
   const turns = meeting.transcript;
+  const missing = useMemo(() => missingRows(meeting.missing, turns), [meeting.missing, turns]);
+  const gapsAt = (i: number) => missing.get(i)?.map((line) => <p key={line} className="turn-missing">{line}</p>);
   const hasSpeakers = meeting.speakers.length > 0;
   // Lines that no person can have for certain are not one more person, so their chip comes last.
   const chips = [...meeting.speakers].sort((a, b) => Number(a.unsure) - Number(b.unsure));
 
   return (
-    <aside className="transcript-col" aria-label="Transcript">
+    <aside className="transcript-col" aria-label="Transcript" ref={column}>
+      <SelectionButton column={column} last={lastWord} onAdd={onAddWord} />
       <div className="col-label">Transcript</div>
       {hasSpeakers && !locked && (
         <div className="speakers">
@@ -433,15 +555,16 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
             />
           ))}
           {onEveryLabel && (
-            <button className="link-btn" title="Margin shows two or more labels of the file as one person. Check them, or name one alone." onClick={() => { setRenaming(null); onEveryLabel(!everyLabel); }}>
+            <button className="link-btn" title={`${APP_NAME} shows two or more labels of the file as one person. Check them, or name one alone.`} onClick={() => { setRenaming(null); onEveryLabel(!everyLabel); }}>
               {everyLabel ? "Show people" : "Show file labels"}
             </button>
           )}
         </div>
       )}
       {turns.map((t, i) => (
+        <Fragment key={i}>
+        {gapsAt(i)}
         <TurnRow
-          key={i}
           turn={t}
           showSpeaker={!!t.speaker && t.speaker !== turns[i - 1]?.speaker}
           display={t.speaker ? names.get(t.speaker) ?? t.speaker : ""}
@@ -450,7 +573,9 @@ function Transcript({ meeting, names, tones, userName, locked, everyLabel, onEve
           active={i === active}
           onSeek={onSeek}
         />
+        </Fragment>
       ))}
+      {gapsAt(turns.length)}
     </aside>
   );
 }
@@ -525,7 +650,7 @@ function SpeakerChip(props: {
     setBusy(true);
     try {
       const r = await api.renameSpeaker(props.path, labels, to, remember);
-      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. Margin will recognize this voice next time.` : `Renamed to ${to}.`));
+      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. ${APP_NAME} will recognize this voice next time.` : `Renamed to ${to}.`));
     } catch (err) {
       props.notify(errorText(err), "error");
     } finally {
@@ -541,7 +666,7 @@ function SpeakerChip(props: {
       {props.open && (
         <form className="popover" onSubmit={(e) => { e.preventDefault(); void rename(name.trim()); }} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
           <label className="field-label" htmlFor={`rn-${label}`}>
-            {unsure ? "Who said the lines that Margin could not match?" : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
+            {unsure ? `Who said the lines that ${APP_NAME} could not match?` : display === "Them" ? "Who was on the other end of the call?" : display === "You" ? "Who was speaking on your mic?" : `Who is ${display}?`}
           </label>
           {props.choices.length > 0 && (
             <div className="name-choices" role="group" aria-label="People in this meeting">

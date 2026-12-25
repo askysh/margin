@@ -534,6 +534,17 @@ fn error_kind(error: &str) -> &'static str {
     ERROR_KINDS.iter().find(|(prefix, _)| error.starts_with(prefix)).map_or("other", |(_, name)| name)
 }
 
+/// The reason of a failed job for the window. Core's text can name a command of the minutes
+/// program, which a person with Margin does not have.
+pub fn plain_error(error: String) -> String {
+    match error_kind(&error) {
+        "transcribe.model_not_found" | "transcribe.model_truncated" => "The speech model is not on this computer, or its download did not end. The recording is safe. Download the model in Settings → Transcription, then click Try again.".into(),
+        "markdown.output_dir" => concat!(app_name!(), " can't write to your meetings folder. The recording is safe. Connect the disk of the folder or choose another one in Settings → General, then click Try again.").into(),
+        _ if error.contains("minutes setup") => concat!("A speech model that ", app_name!(), " needs is not on this computer. The recording is safe. Download the models in Settings → Transcription, then click Try again.").into(),
+        _ => error,
+    }
+}
+
 fn state_name(state: JobState) -> String {
     serde_json::to_value(state).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| format!("{state:?}").to_lowercase())
 }
@@ -1275,5 +1286,14 @@ mod tests {
         assert_eq!(wav_secs(&file), Some(3.0));
         assert_eq!(wav_secs(&dir.join("missing.wav")), None);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_error_says_what_to_click_in_margin() {
+        for error in ["transcription failed: model not found: run `minutes setup --model base`", "Run: minutes setup --diarization"] {
+            let plain = plain_error(error.into());
+            assert!(plain.contains("Settings → Transcription") && !plain.contains("minutes setup"), "{plain}");
+        }
+        assert_eq!(plain_error("some other error".into()), "some other error");
     }
 }

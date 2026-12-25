@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MeetingDetail, Speaker } from "./api";
 import { meetingMarkdown, transcriptMarkdown } from "./meetingMarkdown";
-import { bySpeaker, hasJoined, isRawSpeaker, learnHome, rowTime, searchResponse, singleLine, speakerNames, tildify, withoutPatch } from "./util";
+import { bySpeaker, fileName, hasJoined, isRawSpeaker, learnHome, rowTime, searchResponse, singleLine, speakerNames, tildify, withoutPatch } from "./util";
 
 describe("withoutPatch", () => {
   const base = { model: "small", language: "en", name: "A" };
@@ -134,4 +134,10 @@ describe("rowTime", () => {
     expect(rowTime(null, now)).toBe("");
     expect(rowTime("not a date", now)).toBe("");
   });
+});
+
+test("the file name of a path, on macOS and on Windows", () => {
+  expect(fileName("/Users/maya/Meetings/2026-11-05-launch.md")).toBe("2026-11-05-launch.md");
+  expect(fileName("C:\\Users\\maya\\Meetings\\2026-11-05-launch.md")).toBe("2026-11-05-launch.md");
+  expect(fileName("2026-11-05-launch.md")).toBe("2026-11-05-launch.md");
 });

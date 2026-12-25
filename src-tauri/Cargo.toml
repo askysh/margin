@@ -18,8 +18,10 @@ serde_json = "1"
 [dependencies]
 # minutes-core from upstream: a tag, or a commit on main when Margin needs a change that no
 # tag has yet (DECISIONS.md, "Back on upstream minutes-core").
+# Now: v0.34.2 plus the changes that D104 lists, from the branch margin/v0.34.2-patches of
+# askysh/minutes, until upstream has them.
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/silverstein/minutes", tag = "v0.34.2", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "16cbb4652e06d7e5154a91a28dd7f9f1b459a052", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -35,7 +37,26 @@ which = "8"
 regex = "1"
 trash = "5"
 tiny_http = "0.12"
+# Calendar links (calendar/): the iCalendar parser with its time zones, and the zones.
+calcard = { version = "0.3.14", default-features = false }
+chrono-tz = "0.10"
+# The Keychain and the Credential Manager (calendar/secrets.rs). `keyring` 4 tells an app to
+# use this crate with the store of each system.
+keyring-core = "1"
+getrandom = "0.4"
 hound = "3.5"
+# Every other compressed recording (decode.rs). Already in the lock for minutes-core,
+# but for the Apple Lossless decoder.
+symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "isomp4", "mp3", "ogg", "vorbis"] }
+# Opus voice notes, which core reads only with ffmpeg (opusfile.rs, DECISIONS.md D108). A
+# Rust port of libopus: no C compiler and no system library.
+ropus = "0.14"
+# The content of an added recording is its identity (added.rs). Already in the lock for
+# minutes-core.
+sha2 = "0.10"
+# To take the rows of a meeting out of core's speaker corrections (forget.rs, D122). Core
+# already brings it.
+rusqlite = "0.43"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"
@@ -46,26 +67,34 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/silverstein/minutes", tag = "v0.34.2", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "16cbb4652e06d7e5154a91a28dd7f9f1b459a052", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"
 block2 = "0.6"
-# The recording chip's window level, Spaces and frame (chip.rs), and the red dot in the menu
-# bar (tray.rs). Tauri already uses these.
+# The recording chip's window level, Spaces and frame (chip.rs), the red dot in the menu
+# bar (tray.rs), and the bundle id of a process (micwatch_mac.rs). Tauri already uses these.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAttributedString", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSAttributedString", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDictionary", "NSGeometry", "NSRange", "NSString", "NSValue"] }
 
 # Windows only: Job Objects, the registry, the shell and thread priority (win.rs,
-# permissions.rs). minutes-core uses the same windows-sys release.
+# permissions.rs), and the recording chip's window (chip_win.rs). minutes-core uses the
+# same windows-sys release.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-native-keyring-store = "1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The WebView2 settings that Tauri does not set: the browser keys and the context menu
 # (win.rs). Tauri uses the same releases.
 webview2-com = "0.39"
 windows-core = "0.62"
-# The microphone question for the Store package (win.rs). Tauri uses the same release.
-windows = { version = "0.62", features = ["Foundation", "Security_Authorization_AppCapabilityAccess"] }
+# Margin does not use this crate itself. The feature reaches the whisper.cpp of minutes-core.
+# With it, a Whisper thread that waits for the others sleeps. Without it, the thread spins,
+# and one busy program makes Whisper many times slower (DECISIONS.md D116).
+whisper-rs = { version = "0.16", default-features = false, features = ["openmp"] }
+# The microphone question and the startup task of the Store package (win.rs). Tauri uses
+# the same release.
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Security_Authorization_AppCapabilityAccess", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [features]
 # Whisper on the GPU, on Windows, through Vulkan. Off here, so the macOS build and a
