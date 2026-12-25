@@ -577,7 +577,7 @@ fn views_of(some: Vec<jobs::ProcessingJob>) -> Vec<JobView> {
             stage: j.stage,
             output_path: j.output_path,
             created_at: j.created_at.to_rfc3339(),
-            error: j.error,
+            error: j.error.map(crate::jobfacts::plain_error),
             dismissed: j.notice_dismissed_at.is_some(),
         })
         .collect()

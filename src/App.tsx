@@ -493,6 +493,7 @@ export default function App() {
               onDismiss={(id) =>
                 api
                   .dismissJob(id)
+              onSettings={openSettings}
                   .then(() => api.listJobs().then(setJobs))
                   .then(goHome)
                   .catch((e) => notify(errorText(e), "error"))

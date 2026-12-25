@@ -6,6 +6,8 @@ import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { readyText, stoppedText } from "../times";
 import { DEVICE, TRAY } from "../platform";
 import { jobTitle } from "../added";
+import { settingsOf } from "../jobs";
+import type { SectionId } from "./SettingsNav";
 
 const STEPS: { state: Job["state"][]; label: string }[] = [
   { state: ["queued"], label: "Queued" },
@@ -21,16 +23,18 @@ interface Props {
   notes: string;
   title: string | null;
   onOpen: (path: string) => void;
+  onSettings: (section: SectionId) => void;
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
 }
 
-export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDismiss }: Props) {
+export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, onRetry, onDismiss }: Props) {
   // A Note has no speakers, so it has no such step.
   const steps = job?.added?.note ? STEPS.filter((s) => !s.state.includes("diarizing")) : STEPS;
   const current = job ? steps.findIndex((s) => s.state.includes(job.state)) : 0;
   const done = job && ["complete", "needs-review"].includes(job.state);
   const failed = job?.state === "failed";
+  const place = settingsOf(job?.error);
   const lines = useLiveDraft(jobId);
   const working = !failed && !done;
   const facts = useJobFacts(jobId, job?.state);
@@ -50,6 +54,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onRetry, onDi
             <p><strong>Processing failed.</strong> {job?.error ?? "The recording is kept, so nothing is lost."}</p>
             <div className="callout-actions">
               <button className="btn btn-primary" onClick={() => job && onRetry(job.id)}>Try again</button>
+              {place && <button className="btn btn-quiet" onClick={() => onSettings(place)}>Open Settings</button>}
               <button className="btn btn-quiet" onClick={() => job && onDismiss(job.id)}>Dismiss</button>
             </div>
           </div>
