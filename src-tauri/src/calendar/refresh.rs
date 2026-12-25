@@ -6,6 +6,7 @@
 //! The events of the next 7 days are in `state/calendars/<source>.json`, so an offer works with
 //! no network. The file says when the provider answered last, and what is wrong since.
 
+use crate::appname::APP_NAME;
 use super::ics::{self, Zone};
 use super::net::{self, Ask, Wire};
 use super::secrets::{self, Secret};
@@ -57,13 +58,13 @@ impl Problem {
 
     pub fn text(self) -> &'static str {
         match self {
-            Problem::Offline | Problem::Busy => "Margin cannot reach this calendar now. It tries again soon.",
+            Problem::Offline | Problem::Busy => concat!(app_name!(), " cannot reach this calendar now. It tries again soon."),
             Problem::Gone | Problem::NotACalendar => "This link no longer works. Copy it again from your calendar.",
-            Problem::Address => "This link leads to an address that Margin does not open. Copy it again from your calendar.",
-            Problem::TooLarge => "This calendar is too large for Margin.",
-            Problem::Locked if cfg!(windows) => "Margin cannot open this calendar, because the Credential Manager does not answer.",
-            Problem::Locked => "Margin cannot open this calendar, because the Keychain is locked or said no.",
-            Problem::SignIn => "Margin has no access to this account any more. Sign in again.",
+            Problem::Address => concat!("This link leads to an address that ", app_name!(), " does not open. Copy it again from your calendar."),
+            Problem::TooLarge => concat!("This calendar is too large for ", app_name!(), "."),
+            Problem::Locked if cfg!(windows) => concat!(app_name!(), " cannot open this calendar, because the Credential Manager does not answer."),
+            Problem::Locked => concat!(app_name!(), " cannot open this calendar, because the Keychain is locked or said no."),
+            Problem::SignIn => concat!(app_name!(), " has no access to this account any more. Sign in again."),
             Problem::Blocked => "Your company does not allow this app. Ask your admin, or add a calendar link.",
         }
     }
@@ -372,7 +373,7 @@ fn ask(wire: Wire, source: &Source, at: i64) {
     if news {
         app_events::notify(app_events::Notice {
             title: if source.kind == Kind::Google { "Sign in to Google again" } else { "A calendar link stopped working" }.into(),
-            body: format!("Margin gets no new meetings from “{}”. Look at Calendar in Settings.", source.label),
+            body: format!("{APP_NAME} gets no new meetings from “{}”. Look at Calendar in Settings.", source.label),
             meeting: None,
             call_app: None,
             job: None,

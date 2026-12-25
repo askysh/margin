@@ -1,6 +1,7 @@
 //! A stand-in for a call program, for the Windows pass and for hand tests of the call
 //! suggestion. It records from the default microphone into a few small buffers and reuses
-//! them at once, so the sound is thrown away. It writes nothing.
+//! them at once, so the sound is thrown away. It writes nothing. It stops with an error when
+//! the microphone goes away.
 //!
 //!   rustc -o margin-e2e-call.exe scripts/e2e/mic-user.rs
 //!   margin-e2e-call.exe [seconds]
@@ -77,15 +78,19 @@ fn main() {
     check(unsafe { waveInStart(input) }, "the microphone did not start");
     println!("open");
     let end = Instant::now() + Duration::from_secs(seconds);
+    let mut filled = Instant::now();
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
         for buffer in &mut buffers {
             // SAFETY: Windows sets the flag from its own thread, so it is read this way. A
             // buffer that is done is ours until it is added again.
             if unsafe { std::ptr::read_volatile(&buffer.flags) } & DONE != 0 {
+                filled = Instant::now();
                 check(unsafe { waveInAddBuffer(input, &mut **buffer, size) }, "no buffer");
             }
         }
+        // A muted microphone still fills the buffers, with silence. One that is gone does not.
+        check(u32::from(filled.elapsed() > Duration::from_secs(3)), "the microphone went away");
     }
     // SAFETY: the handle is open. The reset gives the buffers back before the close.
     unsafe {

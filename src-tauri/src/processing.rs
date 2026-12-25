@@ -2,6 +2,7 @@
 //! a child process, as in both upstream frontends: whisper and ONNX get their own address
 //! space, and processing keeps going if the window is closed.
 
+use crate::appname::APP_NAME;
 use crate::recorder::LiveLine;
 use crate::{corecfg, events, library, paths};
 use minutes_core::jobs::{self, JobState};
@@ -188,7 +189,7 @@ fn stop_before_overwriting(job: &jobs::ProcessingJob, error: &std::io::Error) ->
     let _ = jobs::update_job_state(&job.id, |j| {
         (j.state, j.stage, j.owner_pid) = (JobState::Failed, JobState::Failed.default_stage(), None);
         j.finished_at = Some(chrono::Local::now());
-        j.error = Some(format!("A file with the name of this meeting is there already, and Margin cannot move it or copy it: {error}"));
+        j.error = Some(format!("A file with the name of this meeting is there already, and {APP_NAME} cannot move it or copy it: {error}"));
     });
     std::process::exit(1)
 }
@@ -506,7 +507,7 @@ fn audio_on_its_way(job: &jobs::ProcessingJob, jobs_dir: &Path, worker: impl Fn(
 /// wait until core is done with it. A write in between makes core's last rewrite fail.
 pub fn ensure_not_processing(path: &Path) -> Result<(), String> {
     match active_job_for(path) {
-        Some(_) => Err("Margin is still finishing this meeting. Try again when it's done.".into()),
+        Some(_) => Err(concat!(app_name!(), " is still finishing this meeting. Try again when it's done.").into()),
         None => Ok(()),
     }
 }
@@ -574,7 +575,7 @@ pub fn confirm_quit(app: &tauri::AppHandle) -> bool {
     let keep = app
         .dialog()
         .message(quit_message(&active.iter().map(|j| j.title.clone()).collect::<Vec<_>>()))
-        .title("Margin is still transcribing")
+        .title(concat!(app_name!(), " is still transcribing"))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Keep Running".into(), "Quit Anyway".into()))
         .blocking_show();
@@ -588,7 +589,7 @@ fn quit_message(titles: &[Option<String>]) -> String {
         2 => format!("{first} and 1 more meeting are not ready yet."),
         n => format!("{first} and {} more meetings are not ready yet.", n - 1),
     };
-    format!("{what} If you quit now, transcription can stop and start again from the beginning when you open Margin.")
+    format!("{what} If you quit now, transcription can stop and start again from the beginning when you open {APP_NAME}.")
 }
 
 /// The window shows this many jobs. The watcher has a list of its own (`spawn_watcher`).
@@ -786,7 +787,7 @@ fn change_key(active: &[jobs::ProcessingJob]) -> String {
 fn failure_notice(job_id: &str) -> events::Notice {
     events::Notice {
         title: "A meeting couldn't be processed".into(),
-        body: "Open Margin to see why and try again.".into(),
+        body: concat!("Open ", app_name!(), " to see why and try again.").into(),
         meeting: None,
         call_app: None,
         job: Some(job_id.to_string()),
@@ -808,7 +809,7 @@ fn finish(job: &JobView, announce: bool) -> bool {
     if job.state.is_terminal() && Path::new(output).is_file() {
         if let Err(error) = crate::voicenote::settle_mark(&job.id, job.state, Path::new(output)) {
             tracing::error!(%error, job = %job.id, "a meeting from a restricted note has no mark");
-            events::emit("error-toast", "Margin could not mark a new meeting “sensitivity: restricted”, as its note is. No Claude account reads it until the next start of Margin.");
+            events::emit("error-toast", concat!(app_name!(), " could not mark a new meeting “sensitivity: restricted”, as its note is. No Claude account reads it until the next start of ", app_name!(), "."));
             return false;
         }
     }

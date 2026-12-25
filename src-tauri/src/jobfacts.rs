@@ -539,8 +539,8 @@ fn error_kind(error: &str) -> &'static str {
 pub fn plain_error(error: String) -> String {
     match error_kind(&error) {
         "transcribe.model_not_found" | "transcribe.model_truncated" => "The speech model is not on this computer, or its download did not end. The recording is safe. Download the model in Settings → Transcription, then click Try again.".into(),
-        "markdown.output_dir" => "Margin can't write to your meetings folder. The recording is safe. Connect the disk of the folder or choose another one in Settings → General, then click Try again.".into(),
-        _ if error.contains("minutes setup") => "A speech model that Margin needs is not on this computer. The recording is safe. Download the models in Settings → Transcription, then click Try again.".into(),
+        "markdown.output_dir" => concat!(app_name!(), " can't write to your meetings folder. The recording is safe. Connect the disk of the folder or choose another one in Settings → General, then click Try again.").into(),
+        _ if error.contains("minutes setup") => concat!("A speech model that ", app_name!(), " needs is not on this computer. The recording is safe. Download the models in Settings → Transcription, then click Try again.").into(),
         _ => error,
     }
 }

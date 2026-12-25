@@ -25,7 +25,7 @@ fn finding_16_an_answer_never_shows_as_cut_off() {
             t.spawn(|| {
                 while !done.load(Ordering::SeqCst) {
                     let thread = s.margin.call("chat_thread", json!({ "meeting": path }));
-                    if thread.to_string().contains("Margin closed before") {
+                    if thread.to_string().contains("closed before Claude finished") {
                         done.store(true, Ordering::SeqCst);
                         panic!("a false message about an answer that was cut off");
                     }

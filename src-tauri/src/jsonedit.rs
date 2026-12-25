@@ -83,7 +83,7 @@ pub fn remove(text: &str, name: &str) -> Result<String, String> {
 
 /// The last lock: the new text must parse to exactly the old values with the one change.
 fn checked(out: String, wanted: Map<String, Value>) -> Result<String, String> {
-    (parse(&out)? == wanted).then_some(out).ok_or_else(|| "Margin could not change this file safely, so it did not.".into())
+    (parse(&out)? == wanted).then_some(out).ok_or_else(|| concat!(app_name!(), " could not change this file safely, so it did not.").into())
 }
 
 struct Member {
@@ -162,7 +162,7 @@ fn skip_value(text: &[u8], mut at: usize) -> usize {
 /// The members of the object that starts at or after `from`, in a text that already parsed.
 fn members(text: &str, from: usize) -> Result<Object, String> {
     let bytes = text.as_bytes();
-    let bad = || "Margin could not read this file.".to_string();
+    let bad = || concat!(app_name!(), " could not read this file.").to_string();
     let open = skip_space(bytes, from);
     if bytes.get(open) != Some(&b'{') {
         return Err(bad());

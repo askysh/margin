@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod appname;
 mod added;
 mod addedlist;
 mod adts;
@@ -119,6 +121,11 @@ fn main() {
     if args.first().map(String::as_str) == Some(mcp::FLAG) {
         paths::point_core();
         minutes_core::exit_without_cxx_teardown(mcp::run(&args));
+    }
+    // The uninstaller of the Windows installer asks for this (installer.nsh). The settings and
+    // the meetings stay.
+    if args.first().map(String::as_str) == Some(calendar::secrets::FORGET_FLAG) {
+        std::process::exit(i32::from(calendar::secrets::forget_all().is_err()));
     }
     // Isolate minutes-core from any other Minutes install before anything reads its env.
     paths::install_env();

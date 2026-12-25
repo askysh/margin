@@ -237,9 +237,14 @@ share a recording with anyone.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
   settings of macOS or Windows. On a Mac, Calendars works the same way.
 - **Uninstall.** Uninstalling removes the app. Your meetings folder and the saved voices
-  stay, because the files are yours. *Reset Margin…* can remove the voices. Do a Reset before you
-  uninstall, or remove your calendars, so that no link stays in the Keychain or the Credential
-  Manager.
+  stay, because the files are yours. *Reset Margin…* can remove the voices.
+- **Calendar links after an uninstall.** On Windows, the uninstaller deletes your calendar links
+  and the keys of Google accounts from the Credential Manager, when you installed Margin Notes
+  with the installer. An update keeps them. The copy from the Microsoft Store and the Mac app
+  cannot do this. There, do a Reset or remove your calendars before you uninstall. To remove what
+  stays, open the Credential Manager of Windows, choose *Windows Credentials*, and remove each
+  entry with a name that ends in `com.akashmishra.margin.calendar`. On a Mac, look for that name
+  in Keychain Access.
 
 ## Security
 

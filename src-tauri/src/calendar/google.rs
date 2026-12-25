@@ -86,13 +86,13 @@ impl Refusal {
             Refusal::Cancelled => String::new(),
             Refusal::Gone => settings::CHANGED.into(),
             Refusal::Denied => "Google gave no access, because you did not allow it.".into(),
-            Refusal::Partial => "Margin needs both permissions to see your meetings. Try again and tick both.".into(),
+            Refusal::Partial => concat!(app_name!(), " needs both permissions to see your meetings. Try again and tick both.").into(),
             Refusal::Blocked => Problem::Blocked.text().into(),
-            Refusal::Offline => "Margin could not reach Google. Check your connection, and try again.".into(),
+            Refusal::Offline => concat!(app_name!(), " could not reach Google. Check your connection, and try again.").into(),
             Refusal::Already(account) => format!("{account} is already here."),
             Refusal::Another(got, wanted) => format!("You signed in as {got}. Sign in as {wanted}."),
-            Refusal::NotKept if cfg!(windows) => "Margin could not keep the sign-in in the Credential Manager. Try again.".into(),
-            Refusal::NotKept => "Margin could not keep the sign-in in the Keychain. Try again.".into(),
+            Refusal::NotKept if cfg!(windows) => concat!(app_name!(), " could not keep the sign-in in the Credential Manager. Try again.").into(),
+            Refusal::NotKept => concat!(app_name!(), " could not keep the sign-in in the Keychain. Try again.").into(),
             Refusal::Other => "Google did not accept the sign-in. Try again.".into(),
         }
     }
@@ -171,11 +171,11 @@ impl Door {
             }
             match (get("code"), get("error")) {
                 (_, Some(error)) => {
-                    answer(request, 200, "Margin got no access. You can close this page.");
+                    answer(request, 200, concat!(app_name!(), " got no access. You can close this page."));
                     return Err(refusal_of(&error));
                 }
                 (Some(code), None) => {
-                    answer(request, 200, "You can close this page and go back to Margin.");
+                    answer(request, 200, concat!("You can close this page and go back to ", app_name!(), "."));
                     self.close_politely();
                     return Ok(code);
                 }
@@ -192,7 +192,7 @@ impl Door {
             let until = Instant::now() + Duration::from_secs(5);
             while Instant::now() < until {
                 if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
-                    answer(request, 200, "You can close this page and go back to Margin.");
+                    answer(request, 200, concat!("You can close this page and go back to ", app_name!(), "."));
                 }
             }
         });
@@ -200,7 +200,7 @@ impl Door {
 }
 
 fn answer(request: tiny_http::Request, status: u16, text: &str) {
-    let name = if cfg!(windows) { "Margin Notes" } else { "Margin" };
+    let name = crate::appname::APP_NAME;
     let page = format!(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>{name}</title>\
          <body style=\"font:16px/1.5 system-ui;display:grid;place-content:center;min-height:90vh;margin:0 24px\"><h1 style=\"font-size:22px;margin:0 0 4px\">{name}</h1><p style=\"margin:0\">{text}</p>"

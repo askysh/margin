@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { FirstCopy } from "../added";
 import { api, errorText, type HomeNotes as Notes, type Settings } from "../api";
-import { SHOW_IN_FILES } from "../platform";
+import { APP_NAME, SHOW_IN_FILES } from "../platform";
 import { copyText, tildify } from "../util";
 import { useFolders } from "./Folders";
 
@@ -65,7 +65,7 @@ export function HomeNotes({ notes, read, settings, onSettings, onMade, notify, b
     <>
       {gone && (
         <div className="callout callout-error" role="alert">
-          <p><strong>Your meetings folder is not there.</strong> Margin looks for it at <span className="path">{tildify(gone)}</span>. Connect its disk, or choose the folder if it moved. Margin makes no new folder until you record.</p>
+          <p><strong>Your meetings folder is not there.</strong> {APP_NAME} looks for it at <span className="path">{tildify(gone)}</span>. Connect its disk, or choose the folder if it moved. {APP_NAME} makes no new folder until you record.</p>
           <div className="row-actions">
             <button className="btn btn-primary" onClick={choose} disabled={working || busy}>Choose the folder…</button>
           </div>
@@ -73,7 +73,7 @@ export function HomeNotes({ notes, read, settings, onSettings, onMade, notify, b
       )}
       {made && (
         <div className="callout">
-          <p><strong>Your meetings folder was not there, so Margin made a new one for your recording.</strong> The recording is in <span className="path">{tildify(made)}</span>. Your older meetings are not in it. If the folder moved, choose it.</p>
+          <p><strong>Your meetings folder was not there, so {APP_NAME} made a new one for your recording.</strong> The recording is in <span className="path">{tildify(made)}</span>. Your older meetings are not in it. If the folder moved, choose it.</p>
           <div className="row-actions">
             <button className="btn btn-quiet" onClick={choose} disabled={working || busy}>Choose the folder…</button>
             <button className="btn btn-quiet" onClick={() => run(() => api.dismissHomeNote(null))} disabled={working}>Dismiss</button>
@@ -82,7 +82,7 @@ export function HomeNotes({ notes, read, settings, onSettings, onMade, notify, b
       )}
       {audio.map(({ path, dismiss }) => (
         <div className="callout" key={path}>
-          <p><strong>There is a recording with no meeting.</strong> Margin could not finish it. The audio is safe in <span className="path">{tildify(path)}</span>.</p>
+          <p><strong>There is a recording with no meeting.</strong> {APP_NAME} could not finish it. The audio is safe in <span className="path">{tildify(path)}</span>.</p>
           <div className="row-actions">
             <button className="btn btn-primary" disabled={working || busy || !!gone} onClick={() => run(async () => onMade(await api.keptAudioToMeeting(path)))}>Make a meeting</button>
             <button className="btn btn-quiet" onClick={() => api.reveal(path).catch((e) => notify(errorText(e), "error"))}>{SHOW_IN_FILES}</button>
@@ -92,7 +92,7 @@ export function HomeNotes({ notes, read, settings, onSettings, onMade, notify, b
       ))}
       {accounts.length > 0 && (
         <div className="callout">
-          <p><strong>Choose the Claude accounts again.</strong> The meetings folder changed, and an account counts only for the place where you chose it. Until then, Margin sends nothing to Claude from {accounts.length === 1 ? "this folder" : "these folders"}.</p>
+          <p><strong>Choose the Claude accounts again.</strong> The meetings folder changed, and an account counts only for the place where you chose it. Until then, {APP_NAME} sends nothing to Claude from {accounts.length === 1 ? "this folder" : "these folders"}.</p>
           <div className="row-actions home-accounts">
             {accounts.map(({ id, name }) => <button key={id} className="btn btn-quiet" onClick={() => editFolder(id)}>{name}…</button>)}
           </div>
@@ -100,7 +100,7 @@ export function HomeNotes({ notes, read, settings, onSettings, onMade, notify, b
       )}
       {draft && (
         <div className="callout">
-          <p><strong>Notes from an interrupted recording.</strong> Margin closed before the meeting was saved. Here's what you typed:</p>
+          <p><strong>Notes from an interrupted recording.</strong> {APP_NAME} closed before the meeting was saved. Here's what you typed:</p>
           <pre className="notes notes-static">{draft}</pre>
           <div className="row-actions">
             <button className="btn btn-quiet" onClick={() => copyText(draft)}>Copy</button>

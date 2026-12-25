@@ -22,6 +22,7 @@
 //! A recording shorter than 3 minutes becomes a Note: core's memo type, with no speakers.
 
 pub use crate::addedlist::{Entry, Ledger, Stamp};
+use crate::appname::APP_NAME;
 use crate::addedlist::{Health, List, Seen};
 use crate::{audiofile, decode, events, opusfile, paths, processing, recordingname, wavfile};
 use chrono::{DateTime, Local};
@@ -103,7 +104,7 @@ pub fn hold_all() -> (MutexGuard<'static, ()>, Option<std::fs::File>) {
 /// More than any recording of 4 hours needs, and less than a file with a false size can fill.
 const MAX_BYTES: u64 = 8 << 30;
 
-const LIST_LOST: &str = "was not added, because Margin's list of added recordings is damaged.";
+const LIST_LOST: &str = "was not added, because the list of added recordings is damaged.";
 const CHANGED: &str = "is still being written or downloaded. Add it again when it is complete.";
 
 /// The files of one add, before the audio is in the jobs folder. They go when the add ends.
@@ -172,7 +173,7 @@ impl Desk<'_> {
         let _alone = self.list().lock();
         match self.list().mend(!self.once_only) {
             Health::Lost if self.once_only => return not_now(LIST_LOST.into()),
-            Health::Unreadable(e) => return not_now(format!("was not added, because Margin cannot read its list of added recordings now. ({e})")),
+            Health::Unreadable(e) => return not_now(format!("was not added, because {APP_NAME} cannot read its list of added recordings now. ({e})")),
             _ => {}
         }
         let stamp = Stamp::of(&before);
@@ -346,7 +347,7 @@ fn name_of(source: &Path) -> String {
 /// The sentence for a recording that is much shorter than its file says.
 fn missing(secs: f64, stated: Option<f64>) -> Option<String> {
     let stated = stated.filter(|stated| audiofile::is_short(secs, *stated))?;
-    Some(format!("is damaged or not complete. Margin added the {} that it could read. The file says that it has {}. The original did not change.", length(secs), length(stated)))
+    Some(format!("is damaged or not complete. {APP_NAME} added the {} that it could read. The file says that it has {}. The original did not change.", length(secs), length(stated)))
 }
 
 /// "3 min 14 s", "1 h 2 min"
@@ -486,14 +487,14 @@ pub fn mend_list() {
     let body = match desk.list().mend(false) {
         Health::Good => return,
         Health::Unreadable(error) => return tracing::warn!(%error, "cannot read the list of added recordings"),
-        Health::Restored => "Margin's list of added recordings was damaged. Margin uses its copy of the list now. Nothing is lost.",
+        Health::Restored => "The list of added recordings was damaged. Margin uses its copy of the list now. Nothing is lost.",
         Health::Lost => {
             let off = crate::inbox::turn_off_after_a_loss();
             // An empty list and a phone folder that is on would add every file again.
             if off.is_err() || matches!(desk.list().mend(true), Health::Unreadable(_)) {
                 return;
             }
-            "Margin's list of added recordings was damaged, so Margin started a new one. Your meetings are not changed. Adding a recording again can make a second meeting. If the phone folder was on, it is off now: turn it on again in Settings → Phone recordings."
+            concat!("The list of added recordings was damaged, so ", app_name!(), " started a new one. Your meetings are not changed. Adding a recording again can make a second meeting. If the phone folder was on, it is off now: turn it on again in Settings → Phone recordings.")
         }
     };
     tracing::warn!(body, "the list of added recordings was damaged");
@@ -541,7 +542,7 @@ pub fn recover() {
     }
     let names: Vec<_> = lost.iter().filter(|e| !desk.lost_its_job(e)).map(|e| format!("“{}”", e.name)).collect();
     if !names.is_empty() {
-        tell("A recording is transcribed again", &format!("Margin could not read its record of {}, so it transcribes the recording again. The sound is not changed.", names.join(", ")));
+        tell("A recording is transcribed again", &format!("{APP_NAME} could not read its record of {}, so it transcribes the recording again. The sound is not changed.", names.join(", ")));
     }
 }
 

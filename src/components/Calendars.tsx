@@ -83,7 +83,7 @@ function SourceRow({ source, now, setState, notify }: { source: CalendarSource; 
     return action().then(setState).catch((e) => setError(errorText(e)));
   };
   const remove = async () => {
-    const what = source.kind === "google" ? `Margin deletes the key to this account and its events on this ${DEVICE}.` : `Margin deletes the link and its events on this ${DEVICE}.`;
+    const what = source.kind === "google" ? `${APP_NAME} deletes the key to this account and its events on this ${DEVICE}.` : `${APP_NAME} deletes the link and its events on this ${DEVICE}.`;
     const sure = await ask(`${what} Your recorded meetings stay.`, { title: `Remove ${source.label}?`, kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" });
     if (!sure) return;
     await run(() => api.removeCalendarSource(source.id));

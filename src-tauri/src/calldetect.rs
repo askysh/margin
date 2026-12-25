@@ -280,12 +280,12 @@ fn announce(user: &User) {
     let (title, body) = match user {
         User::App(name) => {
             events::emit("call-detected", Some(name));
-            (format!("{name} looks active"), "Record this call in Margin?")
+            (format!("{name} looks active"), concat!("Record this call in ", app_name!(), "?"))
         }
         // A browser also opens the microphone for pages that are no call.
         User::Browser => {
             events::emit("browser-mic", ());
-            ("Your browser is using the microphone".to_string(), "Record it in Margin?")
+            ("Your browser is using the microphone".to_string(), concat!("Record it in ", app_name!(), "?"))
         }
     };
     // Shown only when the window isn't in front, where the banner is.

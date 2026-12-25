@@ -41,11 +41,11 @@ impl Access {
     pub fn message(self) -> Option<&'static str> {
         match self {
             Access::Granted => None,
-            Access::WriteOnly => Some("Margin needs full access to read events. Choose Full Access for Margin in System Settings → Privacy & Security → Calendars."),
-            Access::Denied => Some("Calendars access is off for Margin. Turn it on in System Settings → Privacy & Security → Calendars."),
-            Access::Restricted => Some("A policy on this Mac blocks Calendars access for Margin."),
+            Access::WriteOnly => Some(concat!(app_name!(), " needs full access to read events. Choose Full Access for ", app_name!(), " in System Settings → Privacy & Security → Calendars.")),
+            Access::Denied => Some(concat!("Calendars access is off for ", app_name!(), ". Turn it on in System Settings → Privacy & Security → Calendars.")),
+            Access::Restricted => Some(concat!("A policy on this Mac blocks Calendars access for ", app_name!(), ".")),
             Access::NoAnswer => Some("macOS did not answer the Calendars question. Try again."),
-            Access::Unavailable => Some("Margin cannot read the calendar on this computer."),
+            Access::Unavailable => Some(concat!(app_name!(), " cannot read the calendar on this computer.")),
         }
     }
 }
@@ -83,7 +83,7 @@ fn wait_for_answer(
 
 /// What the QA bridge and the developer CLI get. They never raise a macOS prompt (D11), so they
 /// never call `request`.
-pub const REFUSED_IN_BRIDGE: &str = "The QA bridge cannot ask for Calendars access. Turn this on in the Margin app.";
+pub const REFUSED_IN_BRIDGE: &str = concat!("The QA bridge cannot ask for Calendars access. Turn this on in the ", app_name!(), " app.");
 
 /// The asker for a caller that has no app: it refuses.
 pub fn refuse_in_bridge() -> Result<Access, String> {

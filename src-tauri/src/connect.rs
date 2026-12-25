@@ -13,6 +13,7 @@
 //! It also finds an old `minutes` entry, which reads meeting files without any of this, and
 //! removes it when the user asks.
 
+use crate::appname::APP_NAME;
 use crate::connections::{self, Connection, Program};
 use crate::folders::{self, ClaudeChoice};
 use crate::{fsutil, jsonedit, mcp, mcp_guard, paths, wall};
@@ -63,7 +64,7 @@ pub fn state(folder_id: &str) -> Result<State, String> {
             account: folder.claude.as_ref().map(|a| wall::label(&a.email, a.org_name.as_deref())).unwrap_or_default(),
             last_read: connections::last_read(&c.id),
             problem: match mcp_guard::doubt(&store, c) {
-                Some(doubt) => Some(format!("{doubt} Margin gives it nothing. Disconnect, then connect again.")),
+                Some(doubt) => Some(format!("{doubt} {APP_NAME} gives it nothing. Disconnect, then connect again.")),
                 None => entry_of(c).is_none().then(|| "The entry is gone from Claude's settings. Disconnect, then connect again.".to_string()),
             },
         });
@@ -108,24 +109,24 @@ pub fn plan(folder_id: &str, program: Program) -> Result<Plan, String> {
     let leaves = "What Claude reads leaves this computer and goes to Anthropic.".to_string();
     Ok(match program {
         Program::Code => Plan {
-            steps: vec![format!("Margin adds its server to Claude Code for {account} (claude mcp add, user scope)."), reach, leaves],
+            steps: vec![format!("{APP_NAME} adds its server to Claude Code for {account} (claude mcp add, user scope)."), reach, leaves],
             warning: None,
         },
         Program::Desktop => Plan {
             steps: vec![
-                format!("Margin adds its server to {DESKTOP_FILE} and keeps a copy of the file from before."),
+                format!("{APP_NAME} adds its server to {DESKTOP_FILE} and keeps a copy of the file from before."),
                 reach,
                 leaves,
                 "Then quit Claude Desktop and open it again.".into(),
             ],
-            warning: Some(format!("Margin cannot see which account Claude Desktop uses. Whoever is signed in there can read “{name}”, not only {account}.")),
+            warning: Some(format!("{APP_NAME} cannot see which account Claude Desktop uses. Whoever is signed in there can read “{name}”, not only {account}.")),
         },
     })
 }
 
 pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
     if store_build() {
-        return Err("A Claude app cannot start the Microsoft Store version of Margin yet.".into());
+        return Err(concat!("A Claude app cannot start the Microsoft Store version of ", app_name!(), " yet.").into());
     }
     // The wall first: a folder without its account gets no entry (wall.rs).
     let grant = wall::for_folder(folder_id).map_err(wall::Refusal::message)?;
@@ -181,13 +182,13 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
     };
     if let Err(error) = added {
         let _ = connections::remove(&connection.id);
-        return Err(format!("Margin did not connect Claude. {error}"));
+        return Err(format!("{APP_NAME} did not connect Claude. {error}"));
     }
     // Two accounts can share one settings file. Then the entry just went to both.
     if let Some(doubt) = mcp_guard::doubt(&folders::load(), &connection) {
         let _ = connections::remove(&connection.id);
         let _ = remove_entry(&connection);
-        return Err(format!("Margin did not connect Claude. {doubt}"));
+        return Err(format!("{APP_NAME} did not connect Claude. {doubt}"));
     }
     Ok(())
 }
@@ -195,9 +196,9 @@ pub fn connect(folder_id: &str, program: Program) -> Result<(), String> {
 /// The path that the entry starts. It must stay where it is.
 fn server_exe() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Couldn't find the Margin program: {e}"))?;
-    let text = exe.to_str().ok_or("The path of Margin has characters that Claude cannot take.")?;
+    let text = exe.to_str().ok_or(concat!("The path of ", app_name!(), " has characters that Claude cannot take."))?;
     if cfg!(target_os = "macos") && (text.contains("/AppTranslocation/") || text.starts_with("/Volumes/")) {
-        return Err("Move Margin to the Applications folder, open it from there, then connect.".into());
+        return Err(concat!("Move ", app_name!(), " to the Applications folder, open it from there, then connect.").into());
     }
     Ok(text.to_string())
 }

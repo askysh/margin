@@ -14,6 +14,7 @@
 //! or about a folder. It belongs to one folder and one account (`Thread::scope`). When that
 //! changes, Claude gets nothing from before: no session, and no earlier turn.
 
+use crate::appname::APP_NAME;
 use crate::wall::{self, Grant};
 use crate::{corecfg, events, library, paths, people, summaries};
 use serde::{Deserialize, Serialize};
@@ -201,7 +202,7 @@ pub fn load(about: About) -> Thread {
         thread.elapsed_secs = run.started.elapsed().as_secs();
     } else if thread.messages.last().is_some_and(|m| m.role == Role::User) {
         // Margin quit while Claude was answering.
-        thread.messages.push(assistant_message(String::new(), vec![], Some("No answer: Margin closed before Claude finished.".into()), false));
+        thread.messages.push(assistant_message(String::new(), vec![], Some(concat!("No answer: ", app_name!(), " closed before Claude finished.").into()), false));
     }
     thread
 }
@@ -236,7 +237,7 @@ pub fn stop_folder(id: &str) -> Result<(), String> {
     if crate::locks::is_free(&crate::locks::of_folder(id)) {
         return Ok(());
     }
-    Err("Another Margin is still answering a question about this folder. Try again when it's done.".into())
+    Err(concat!("Another ", app_name!(), " is still answering a question about this folder. Try again when it's done.").into())
 }
 
 fn is_scope_of(scope: &str, folder: &str) -> bool {
@@ -252,7 +253,7 @@ fn stop_keys(keys: &[String]) -> Result<(), String> {
     while any() {
         // Longer than a slow `auth status`, which a turn waits for before it starts Claude.
         if started.elapsed() > Duration::from_secs(12) {
-            return Err("Margin couldn't stop an answer in Ask. Try again in a moment.".into());
+            return Err(concat!(app_name!(), " couldn't stop an answer in Ask. Try again in a moment.").into());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -292,7 +293,7 @@ pub fn moved(from: &str, to: &str) {
 }
 
 /// What a conversation says in place of a part that was about a meeting in the Trash.
-pub const ANSWER_GONE: &str = "This answer used a meeting that is now in the Trash, so Margin removed it.";
+pub const ANSWER_GONE: &str = concat!("This answer used a meeting that is now in the Trash, so ", app_name!(), " removed it.");
 pub const QUESTION_GONE: &str = "This question named a meeting that is now in the Trash.";
 
 /// Take what a meeting in the Trash put into a conversation (D122): each answer that has it
@@ -531,7 +532,7 @@ fn system_prompt() -> String {
     let name = corecfg::load().identity.name.unwrap_or_else(|| "the user".into());
     let today = chrono::Local::now().format("%A %-d %B %Y");
     format!(
-        "You are Ask, the assistant inside Margin, a meeting notepad. You talk with {name}. \
+        "You are Ask, the assistant inside {APP_NAME}, a meeting notepad. You talk with {name}. \
 Today is {today}.\n\
 The working folder holds {name}'s meetings as Markdown files. Each has YAML frontmatter (title, date, attendees), \
 then sections such as `## Summary`, `## Notes` ({name}'s own notes, typed during the meeting) and `## Transcript` \
@@ -1106,7 +1107,7 @@ fn reply(out: Outcome, stopped: bool, root: &Path, meeting: Option<&str>) -> Mes
         return assistant_message(stream.text, sources, None, true);
     }
     let error = if timed_out {
-        Some("Claude took more than 5 minutes, so Margin stopped it. Try a narrower question.".into())
+        Some(concat!("Claude took more than 5 minutes, so ", app_name!(), " stopped it. Try a narrower question.").into())
     } else if stream.auth_failed {
         Some(NOT_SIGNED_IN.into())
     } else {

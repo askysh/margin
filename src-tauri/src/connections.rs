@@ -241,7 +241,7 @@ pub fn elsewhere(store: &Store, connection: &Connection) -> Option<&'static str>
             Ok(bytes) if has_text(&bytes, &connection.id) => return Some("The entry is also in another Claude config."),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Some("Margin could not read another Claude config, to look for a copy of the entry."),
+            Err(_) => return Some(concat!(app_name!(), " could not read another Claude config, to look for a copy of the entry.")),
         }
     }
     None

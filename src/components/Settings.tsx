@@ -84,8 +84,12 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const [voices, setVoices] = useState<Voice[]>([]);
   const [options, setOptions] = useState<SettingsOptions | null>(null);
   const [prefs, setPrefs] = useState<AppPrefs>(boot.prefs);
-  // The keys of the text size change the prefs while this page is open (D126).
-  useEffect(() => setPrefs(boot.prefs), [boot.prefs]);
+  const prefsWaiting = useRef(0);
+  // The keys of the text size change the prefs while this page is open (D126). While a change
+  // is being saved, the news of an earlier one does not know it, and the answer comes anyway.
+  useEffect(() => {
+    if (prefsWaiting.current === 0) setPrefs(boot.prefs);
+  }, [boot.prefs]);
 
   const refreshPerms = () => api.permissions().then(setPerms).catch(() => {});
   useEffect(() => {
@@ -168,6 +172,7 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   const changePrefs = async (next: AppPrefs) => {
     const before = prefs;
     const change = ++prefsChange.current;
+    prefsWaiting.current++;
     setPrefs(next);
     const result = prefsQueue.current.then(() => api.saveAppPrefs(next));
     prefsQueue.current = result.catch(() => {});
@@ -177,6 +182,8 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
     } catch (e) {
       if (change === prefsChange.current) setPrefs(before);
       notify(`Not saved: ${errorText(e)}`, "error");
+    } finally {
+      prefsWaiting.current--;
     }
   };
 

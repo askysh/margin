@@ -11,6 +11,7 @@
 //! from the job's title, so the two must be the same. Without pieces, the job gets the
 //! title at Stop. The recorder passes each title change to the rolling session.
 
+use crate::appname::APP_NAME;
 use crate::growing::Growing;
 use crate::loudness::{self, Loudness};
 use crate::{capturewatch, corecfg, events, paths, processing};
@@ -324,12 +325,12 @@ impl Recorder {
         // A recording needs a place at once. The start page then says what happened (D134).
         let gone = crate::homenotes::is_gone(&cfg.output_dir);
         cfg.ensure_dirs().map_err(|e| match gone {
-            true => format!("Your meetings folder, {}, is not there, and Margin can't make it: {e}. Connect its disk, or choose another folder in Settings → General.", cfg.output_dir.display()),
+            true => format!("Your meetings folder, {}, is not there, and {APP_NAME} can't make it: {e}. Connect its disk, or choose another folder in Settings → General.", cfg.output_dir.display()),
             false => format!("Couldn't create the meetings folder: {e}"),
         })?;
         if gone {
             crate::homenotes::made_again(&cfg.output_dir);
-            events::emit("error-toast", format!("Your meetings folder was gone, so Margin made it again for this recording: {}.", cfg.output_dir.display()));
+            events::emit("error-toast", format!("Your meetings folder was gone, so {APP_NAME} made it again for this recording: {}.", cfg.output_dir.display()));
         }
         let intent = match kind {
             Kind::Call => RecordingIntent::Call,
@@ -368,7 +369,7 @@ impl Recorder {
                 events::emit("error-toast", format!("Audio from an interrupted recording was saved to {}.", moved.display()));
             }
             // Core writes to the same file, so a start would destroy the audio.
-            Err(still) => return Err(format!("The audio of an earlier recording is in {}, and Margin can't move it away. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
+            Err(still) => return Err(format!("The audio of an earlier recording is in {}, and {APP_NAME} can't move it away. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
         }
         // Stale lines from the previous meeting would otherwise show until core truncates
         // the file, which happens a moment into capture.
@@ -681,16 +682,16 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
         microphone = crate::permissions::request_microphone();
     }
     if microphone == "denied" || microphone == "not-determined" {
-        return Err("Margin Notes can't use the microphone. Turn it on in Settings → Privacy & security → Microphone, then try again.".into());
+        return Err(concat!(app_name!(), " can't use the microphone. Turn it on in Settings → Privacy & security → Microphone, then try again.").into());
     }
     // A PC can have no microphone at all. Core's own error for that names VB-CABLE, a
     // program the user does not have, so say it in plain words first.
     if capture::list_devices_categorized().is_empty() {
-        return Err("Margin Notes found no microphone. Connect one, or turn it on in Settings → System → Sound, then try again.".into());
+        return Err(concat!(app_name!(), " found no microphone. Connect one, or turn it on in Settings → System → Sound, then try again.").into());
     }
     // Loopback needs an output device. Core's own text for this names its command line.
     if kind == Kind::Call && capture::detect_loopback_device().is_none() {
-        return Err("Margin Notes found no speaker or headset, so it can't record the other people on the call. Connect one, or turn it on in Settings → System → Sound, or record in person instead.".into());
+        return Err(concat!(app_name!(), " found no speaker or headset, so it can't record the other people on the call. Connect one, or turn it on in Settings → System → Sound, or record in person instead.").into());
     }
     Ok(false)
 }
@@ -707,10 +708,10 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
         other => other,
     };
     if mic == "denied" {
-        return Err("Margin can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone, then try again.".into());
+        return Err(concat!(app_name!(), " can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone, then try again.").into());
     }
     if mic != "granted" {
-        return Err("macOS didn't answer the microphone request. Check for a permission prompt, or allow Margin in System Settings → Privacy & Security → Microphone.".into());
+        return Err(concat!("macOS didn't answer the microphone request. Check for a permission prompt, or allow ", app_name!(), " in System Settings → Privacy & Security → Microphone.").into());
     }
     if kind == Kind::Call {
         let sys = match state.system_audio {
@@ -718,7 +719,7 @@ fn ensure_permissions(kind: Kind) -> Result<bool, String> {
             other => other,
         };
         if sys == "denied" {
-            return Err("Margin can't hear the other people on the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording (under System Audio Recording Only), or record in person instead.".into());
+            return Err(concat!(app_name!(), " can't hear the other people on the call. Allow it in System Settings → Privacy & Security → Screen & System Audio Recording (under System Audio Recording Only), or record in person instead.").into());
         }
         return Ok(sys == "granted");
     }
@@ -757,7 +758,7 @@ fn available_device(device: Option<String>) -> Option<String> {
     match capture::check_input_device_availability(&name) {
         capture::DeviceAvailability::Missing => {
             tracing::warn!(device = %name, "chosen microphone not found; using the system default");
-            events::emit("error-toast", format!("{name} isn't connected, so Margin is using the default microphone."));
+            events::emit("error-toast", format!("{name} isn't connected, so {APP_NAME} is using the default microphone."));
             None
         }
         _ => Some(name),
@@ -900,10 +901,10 @@ fn ended_by_itself_notice(saved: bool, reason: Option<&str>, not_saved: Option<&
         return ("The recording was not saved".into(), not_saved.cloned().unwrap_or_default());
     }
     let body = match reason {
-        Some(reason) => format!("The recording stopped on its own: {}. Margin is processing what it recorded.", reason.trim_end_matches('.')),
-        None => "The recording stopped on its own. Margin is processing what it recorded.".into(),
+        Some(reason) => format!("The recording stopped on its own: {}. {APP_NAME} is processing what it recorded.", reason.trim_end_matches('.')),
+        None => concat!("The recording stopped on its own. ", app_name!(), " is processing what it recorded.").into(),
     };
-    ("Margin stopped recording".into(), body)
+    (concat!(app_name!(), " stopped recording").into(), body)
 }
 
 /// Read the sizes of the audio files, the last second of each track, and core's news about
@@ -956,19 +957,19 @@ fn watch_capture(r: &Recorder, session: u64, watch: &mut capturewatch::Watch, co
             Event::RemoteSilent { text, notify } => {
                 tracing::warn!("no call audio from the other side for a long time while the microphone had speech");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing the other side".into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is not hearing the other side").into(), body: text, meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::Stalled { notify } => {
                 tracing::warn!("no audio file grew for 15 seconds during a recording");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is receiving no audio".into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is receiving no audio").into(), body: capturewatch::stall_text(kind == Kind::Call).into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             Event::MicSilent { notify } => {
                 tracing::warn!("the microphone track is almost silent");
                 if notify {
-                    events::notify(events::Notice { title: "Margin is not hearing your microphone".into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
+                    events::notify(events::Notice { title: concat!(app_name!(), " is not hearing your microphone").into(), body: capturewatch::MIC_TEXT.into(), meeting: None, call_app: None, job: None, calendar: None });
                 }
             }
             // The live view shows it. No notification: people can also just be silent.
@@ -1288,10 +1289,10 @@ mod tests {
     #[test]
     fn a_recording_that_ends_by_itself_says_why() {
         let (title, body) = ended_by_itself_notice(true, None, None);
-        assert_eq!(title, "Margin stopped recording");
+        assert_eq!(title, concat!(app_name!(), " stopped recording"));
         assert!(body.starts_with("The recording stopped on its own.") && body.contains("processing"), "{body}");
         let (_, body) = ended_by_itself_notice(true, Some("Device disconnected."), None);
-        assert!(body.starts_with("The recording stopped on its own: Device disconnected. Margin"), "{body}");
+        assert!(body.starts_with(concat!("The recording stopped on its own: Device disconnected. ", app_name!())), "{body}");
         let failed = "Recording failed: no device".to_string();
         let (title, body) = ended_by_itself_notice(false, None, Some(&failed));
         assert_eq!((title.as_str(), body.as_str()), ("The recording was not saved", "Recording failed: no device"));

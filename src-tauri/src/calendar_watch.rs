@@ -14,6 +14,7 @@
 //! `state/offered.json` remembers what was offered, so a restart does not ask again. It has only
 //! a hash and a time for each.
 
+use crate::appname::APP_NAME;
 use crate::calendar::{self, Event};
 use crate::events::CalendarOffer;
 use crate::recorder::{Kind, RecorderView};
@@ -160,7 +161,7 @@ fn notice_for(offers: &[CalendarOffer]) -> Option<crate::events::Notice> {
     let (title, body, calendar) = match offers {
         [] => return None,
         [one] => (one.title.clone(), "Starts now. Record call?".into(), Some(one.clone())),
-        many => (format!("{} meetings start now", many.len()), format!("{}. Open Margin to choose one.", many.iter().map(|o| o.title.as_str()).collect::<Vec<_>>().join(", ")), None),
+        many => (format!("{} meetings start now", many.len()), format!("{}. Open {APP_NAME} to choose one.", many.iter().map(|o| o.title.as_str()).collect::<Vec<_>>().join(", ")), None),
     };
     Some(crate::events::Notice { title, body, meeting: None, call_app: None, job: None, calendar })
 }
@@ -305,7 +306,7 @@ mod tests {
         assert!((0..5).all(|_| new_offers(&all, NOW, &mut offered).is_empty()));
         let offers: Vec<_> = first.into_iter().map(offer).collect();
         let notice = notice_for(&offers).unwrap();
-        assert_eq!((notice.title.as_str(), notice.body.as_str(), notice.calendar.is_none()), ("3 meetings start now", "m390, m391, m392. Open Margin to choose one.", true));
+        assert_eq!((notice.title.as_str(), notice.body.as_str(), notice.calendar.is_none()), ("3 meetings start now", concat!("m390, m391, m392. Open ", app_name!(), " to choose one."), true));
         assert_eq!(notice_for(&offers[..1]).unwrap().calendar.unwrap().title, "m390");
         // The next day, the old ones are gone from the list, by their time.
         new_offers(&[event("next", REMEMBER + 1, None, 2)], NOW + REMEMBER + 1, &mut offered);

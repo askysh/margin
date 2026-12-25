@@ -25,7 +25,7 @@ import { speakerTones } from "../speakerColors";
 import { AddWord, SelectionButton } from "./AddWord";
 import { showLine, type Find } from "../find";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
-import { DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
+import { APP_NAME, DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
 import { isNote, noteParagraphs, type FirstCopy } from "../added";
 import { NoteText } from "./NoteText";
 
@@ -281,7 +281,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
 
   const toMeeting = async () => {
     if (m.made_into) return onOpenCopy(m.made_into);
-    const sure = await ask("Margin transcribes a copy of the recording and tells the speakers apart. The meeting is a new file. This note stays as it is, with your text and its audio.", {
+    const sure = await ask(`${APP_NAME} transcribes a copy of the recording and tells the speakers apart. The meeting is a new file. This note stays as it is, with your text and its audio.`, {
       title: "Make a meeting from this note?",
       kind: "info",
       okLabel: "Turn into a meeting",
@@ -650,7 +650,7 @@ function SpeakerChip(props: {
     setBusy(true);
     try {
       const r = await api.renameSpeaker(props.path, labels, to, remember);
-      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. Margin will recognize this voice next time.` : `Renamed to ${to}.`));
+      props.onRenamed(r.note ?? (r.voice_saved ? `Renamed to ${to}. ${APP_NAME} will recognize this voice next time.` : `Renamed to ${to}.`));
     } catch (err) {
       props.notify(errorText(err), "error");
     } finally {

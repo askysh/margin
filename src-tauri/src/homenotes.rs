@@ -8,6 +8,7 @@
 //!
 //! Most of it is looked up each time. `state/home-notes.json` keeps what the disk does not show.
 
+use crate::appname::APP_NAME;
 use crate::{corecfg, folders, library, paths, recorder, records};
 use minutes_core::pid;
 use serde::{Deserialize, Serialize};
@@ -122,14 +123,14 @@ pub fn make_meeting(path: &str) -> Result<crate::added::First, String> {
     if from == pid::current_wav_path() {
         from = match recorder::recover_leftover_capture(&corecfg::load()) {
             Ok(moved) => moved.ok_or("This audio is not there any more.")?,
-            Err(still) => return Err(format!("Margin can't move the audio out of {}. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
+            Err(still) => return Err(format!("{APP_NAME} can't move the audio out of {}. Make some space on the disk, then try again.", still.parent().unwrap_or(&still).display())),
         };
     }
     let made = match crate::added::add_all(std::slice::from_ref(&from)).pop() {
         Some(Outcome::Added { job_id, .. }) => First { title: None, path: None, job_id },
         Some(Outcome::Duplicate { first: Some(first), .. }) => first,
         Some(Outcome::Refused { name, reason } | Outcome::NotNow { name, reason }) => return Err(format!("“{name}” {reason}")),
-        _ => return Err("Margin could not make a meeting from this audio.".into()),
+        _ => return Err(concat!(app_name!(), " could not make a meeting from this audio.").into()),
     };
     dismiss(from.to_str());
     Ok(made)

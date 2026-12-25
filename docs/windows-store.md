@@ -244,7 +244,7 @@ Summaries and Ask are optional and off by default. They use live generative AI. 
 
 The app downloads speech models only. These are data files. It does not download or run code.
 The app changes no Windows setting. It needs no administrator rights. It starts at sign-in only when the user turns on "Open Margin when you sign in" in Settings. The package has one startup task for this, off by default.
-Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user.
+Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user. Calendar links stay in the Credential Manager, so do a Reset first.
 ```
 
 ## What the Windows build must have for the Store

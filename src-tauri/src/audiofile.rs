@@ -9,6 +9,7 @@
 //!
 //! This module reads headers only. It never decodes audio, and it never writes.
 
+use crate::appname::APP_NAME;
 use crate::{adts, wavfile};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use std::fs::File;
@@ -76,12 +77,12 @@ pub fn look(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> std::io::Result<Resul
         return Ok(Err(match extension(path).as_str() {
             // The "Editable" choice of Voice Memos on the iPhone.
             "qta" => "is an editable recording of Voice Memos. Share it again as Rendered, which gives an m4a file.".into(),
-            _ => "is not a type that Margin can add. It takes m4a, mp3, wav, aac, ogg and opus files.".into(),
+            _ => concat!("is not a type that ", app_name!(), " can add. It takes m4a, mp3, wav, aac, ogg and opus files.").into(),
         }));
     }
     // To open a named pipe waits for a writer, perhaps for ever. A device has no end.
     if !std::fs::metadata(path)?.is_file() {
-        return Ok(Err("is not a normal file. Margin adds sound files only.".into()));
+        return Ok(Err(concat!("is not a normal file. ", app_name!(), " adds sound files only.").into()));
     }
     let probe = match read(&mut File::open(path)?)? {
         Ok(probe) => probe,
@@ -89,12 +90,12 @@ pub fn look(path: &Path, has_ffmpeg: &dyn Fn() -> bool) -> std::io::Result<Resul
     };
     match probe.secs {
         Some(secs) if secs <= 0.0 => return Ok(Err("has no sound in it.".into())),
-        Some(secs) if secs > MAX_SECS => return Ok(Err("is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.".into())),
+        Some(secs) if secs > MAX_SECS => return Ok(Err(concat!("is longer than 4 hours. ", app_name!(), " cannot transcribe a file that long. Cut it into parts and add those.").into())),
         _ => {}
     }
     if let Some(codec) = probe.needs_ffmpeg.filter(|_| !has_ffmpeg()) {
         return Ok(Err(format!(
-            "is {codec} audio. Margin needs the free program ffmpeg to read it, and ffmpeg is not on this {DEVICE}. Install ffmpeg, or save the recording as m4a, mp3 or wav, and add it again."
+            "is {codec} audio. {APP_NAME} needs the free program ffmpeg to read it, and ffmpeg is not on this {DEVICE}. Install ffmpeg, or save the recording as m4a, mp3 or wav, and add it again."
         )));
     }
     Ok(Ok(probe))
@@ -115,7 +116,7 @@ pub fn is_short(secs: f64, stated: f64) -> bool {
 pub fn unreadable(error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::NotFound => "is not there any more.".into(),
-        std::io::ErrorKind::PermissionDenied => "is in use by another program, or Margin is not allowed to read it. Try again in a moment.".into(),
+        std::io::ErrorKind::PermissionDenied => concat!("is in use by another program, or ", app_name!(), " is not allowed to read it. Try again in a moment.").into(),
         _ => format!("could not be read. If it is in a cloud folder, wait until it is on this {DEVICE}, then try again. ({error})"),
     }
 }
@@ -173,7 +174,7 @@ fn compressed(kind: &'static str, needs_ffmpeg: Option<&'static str>, secs: Opti
 // --- WAV. Core reads it with hound in every case, so hound decides what is possible. ---
 
 fn wav(file: &mut File) -> Checked<Probe> {
-    const COMPRESSED: &str = "is a compressed WAV file, which Margin cannot read. Save it as a normal (PCM) WAV, m4a or mp3 file and add that.";
+    const COMPRESSED: &str = concat!("is a compressed WAV file, which ", app_name!(), " cannot read. Save it as a normal (PCM) WAV, m4a or mp3 file and add that.");
     let head = read_at(file, 0, 64 * 1024)?;
     // The sample format: PCM, float, or one of the two in the extended form.
     let format = head.windows(4).position(|w| w == b"fmt ").and_then(|p| head.get(p + 8..p + 10));
@@ -182,7 +183,7 @@ fn wav(file: &mut File) -> Checked<Probe> {
     }
     let Some(layout) = wavfile::layout(file)? else { return Ok(Err(DAMAGED.into())) };
     if !layout.is_true() && layout.data > MAX_WAV {
-        return Ok(Err("is a WAV file over 4 GB, which Margin cannot read. Save it as m4a or mp3 and add that.".into()));
+        return Ok(Err(concat!("is a WAV file over 4 GB, which ", app_name!(), " cannot read. Save it as m4a or mp3 and add that.").into()));
     }
     // A header with a false length gets the true one in Margin's copy (wavfile.rs).
     if layout.is_true() {
@@ -244,7 +245,7 @@ fn mp4(file: &mut File, len: u64) -> Checked<Probe> {
         return Ok(Err("has no sound in it.".into()));
     };
     if codec == Mp4Codec::Protected {
-        return Ok(Err("is protected by its shop or app, so Margin cannot read it.".into()));
+        return Ok(Err(concat!("is protected by its shop or app, so ", app_name!(), " cannot read it.").into()));
     }
     let header = child(&moov, b"mvhd");
     let (created, scale, duration) = header.and_then(mvhd).unwrap_or((0, 0, 0));
@@ -445,7 +446,7 @@ fn mp3(file: &mut File, len: u64) -> Checked<Probe> {
         (next + 4 > bytes.len() || Mp3Frame::parse(&bytes[next..]).is_some()).then_some((i, frame))
     });
     let Some((at, frame)) = found else {
-        return Ok(Err("does not hold sound that Margin can read. It can be damaged, or another type of file with this name.".into()));
+        return Ok(Err(concat!("does not hold sound that ", app_name!(), " can read. It can be damaged, or another type of file with this name.").into()));
     };
     let body = &bytes[at..(at + frame.size).min(bytes.len())];
     let counted = frame.count_in(body);

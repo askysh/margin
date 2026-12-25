@@ -16,9 +16,9 @@ pub const RECORD_SHORTCUT: &str = "Control+Alt+Super+R";
 #[cfg(windows)]
 pub const RECORD_SHORTCUT: &str = "Control+Alt+Shift+R";
 #[cfg(not(windows))]
-const SHORTCUT_TAKEN: &str = "Another app already uses ⌃⌥⌘R, so Margin couldn't take it.";
+const SHORTCUT_TAKEN: &str = concat!("Another app already uses ⌃⌥⌘R, so ", app_name!(), " couldn't take it.");
 #[cfg(windows)]
-const SHORTCUT_TAKEN: &str = "Another app already uses Ctrl+Alt+Shift+R, so Margin Notes couldn't take it.";
+const SHORTCUT_TAKEN: &str = concat!("Another app already uses Ctrl+Alt+Shift+R, so ", app_name!(), " couldn't take it.");
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
     tauri_plugin_global_shortcut::Builder::new()

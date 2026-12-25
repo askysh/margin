@@ -18,7 +18,7 @@ pub enum Launch {
 
 /// The modes that read the arguments after them on their own, when the mode comes first. So a
 /// `-h` there is theirs. The last three are the modes of Connect Claude.
-const MODES: &[&str] = &["--dev", processing::WORKER_FLAG, "--mcp", "--claude-job", "--claude-relay"];
+const MODES: &[&str] = &["--dev", processing::WORKER_FLAG, "--mcp", "--claude-job", "--claude-relay", crate::calendar::secrets::FORGET_FLAG];
 
 /// `args` are the arguments after the program name.
 pub fn launch(args: &[String]) -> Launch {

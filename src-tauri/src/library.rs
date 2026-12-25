@@ -690,7 +690,7 @@ fn replace_notes_locked(path: &Path, notes: &str) -> Result<(), String> {
     // The last defence: never write a file where a save changed more than the notes.
     if let Err(reason) = only_notes_changed(&content, &updated) {
         tracing::warn!(reason, old_bytes = content.len(), new_bytes = updated.len(), "notes save refused: it would change other parts of the meeting file");
-        return Err("Margin did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.".into());
+        return Err(concat!(app_name!(), " did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.").into());
     }
     crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
     let cfg = corecfg::load();

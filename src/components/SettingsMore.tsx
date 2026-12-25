@@ -12,7 +12,7 @@ import { APP_NAME, DEVICE, hasSystemAudioPermission, OS_NAME } from "../platform
 
 export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
   const forget = async (slug: string, name: string) => {
-    const sure = await ask(`Margin stops labelling ${name} by voice in new meetings. Meetings that already name ${name} stay as they are.`, {
+    const sure = await ask(`${APP_NAME} stops labelling ${name} by voice in new meetings. Meetings that already name ${name} stay as they are.`, {
       title: `Forget ${name}'s voice?`,
       kind: "warning",
       okLabel: "Forget",
@@ -21,7 +21,7 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
     if (!sure) return;
     try {
       await api.forgetVoice(slug);
-      notify(`Margin forgot ${name}'s voice.`);
+      notify(`${APP_NAME} forgot ${name}'s voice.`);
     } catch (e) {
       notify(`Couldn't forget ${name}'s voice: ${errorText(e)}`, "error");
     }

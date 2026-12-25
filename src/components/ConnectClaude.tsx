@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { APP_NAME } from "../platform";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type ClaudeProgram, type ConnectPlan, type ConnectState, type OldEntry } from "../api";
 import { rowTime, shortTime } from "../util";
@@ -60,7 +61,7 @@ export function ConnectClaude({ folder, hasAccount, unsaved, notify }: { folder:
   let off: string | null = null;
   if (!hasAccount) off = "Choose a Claude account and save. Then a Claude app can read this folder.";
   else if (unsaved) off = "Save the folder first.";
-  else if (state?.store_build) off = "A Claude app cannot start the Microsoft Store version of Margin yet.";
+  else if (state?.store_build) off = `A Claude app cannot start the Microsoft Store version of ${APP_NAME} yet.`;
   else if (state && programs.length === 0) off = "Neither Claude Code nor Claude Desktop is installed.";
 
   return (
@@ -114,7 +115,7 @@ export function OldEntries({ notify, inDialog }: { notify: Notify; inDialog?: bo
     load();
   }, []);
   const remove = async (entry: OldEntry) => {
-    const sure = await ask(`Margin removes ${entry.label}. Claude can then not use it any more. Your meetings do not change.`, {
+    const sure = await ask(`${APP_NAME} removes ${entry.label}. Claude can then not use it any more. Your meetings do not change.`, {
       title: "Remove this entry?", kind: "warning", okLabel: "Remove", cancelLabel: "Cancel",
     });
     if (!sure) return;

@@ -109,7 +109,7 @@ impl Out {
     fn write(&mut self, samples: &[i16]) -> Result<(), Fault> {
         self.written += samples.len() as u64;
         if self.written > self.max {
-            return Err(Fault::Refused("is longer than 4 hours. Margin cannot transcribe a file that long. Cut it into parts and add those.".into()));
+            return Err(Fault::Refused(concat!("is longer than 4 hours. ", app_name!(), " cannot transcribe a file that long. Cut it into parts and add those.").into()));
         }
         samples.iter().try_for_each(|s| self.wav.write_sample(*s)).map_err(wav_fault)
     }
@@ -143,7 +143,7 @@ impl Link {
         }
         // Mapping family 0 and 1 have one plain Opus stream for up to 2 channels.
         if channels > 2 {
-            return Err(Fault::Refused("has more than two channels, which Margin cannot read. Save it as a mono or stereo file and add that.".into()));
+            return Err(Fault::Refused(concat!("has more than two channels, which ", app_name!(), " cannot read. Save it as a mono or stereo file and add that.").into()));
         }
         let gain = i16::from_le_bytes([head[16], head[17]]);
         Ok(Link {

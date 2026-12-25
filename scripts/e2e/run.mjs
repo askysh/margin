@@ -1435,7 +1435,9 @@ const startCallApp = () => {
     inCall(callProgram);
     return { kill: noCall };
   }
-  const fake = spawn(callProgram, ["300"], { stdio: "ignore" });
+  // One minute is more than the check needs.
+  const fake = spawn(callProgram, ["60"], { stdio: ["ignore", "ignore", "pipe"] });
+  fake.stderr.on("data", (d) => (fake.why = `${fake.why ?? ""}${d}`.trim()));
   procs.push(fake);
   return fake;
 };
@@ -1468,7 +1470,11 @@ await callCheck("settings: call suggestions follow the switch", async () => {
   await settled();
   await closeSettings();
   const banner = page.locator(".call-banner", { hasText: `${callApp} looks active` });
-  await banner.waitFor({ timeout: 20000 });
+  await banner.waitFor({ timeout: 20000 }).catch((e) => {
+    fake.kill();
+    // Another program can take the microphone away, for example a test with a headset.
+    throw new Error(fake.why ? `the stand-in for a call: ${fake.why}` : e.message);
+  });
   await banner.getByRole("button", { name: "Dismiss" }).click();
   await page.waitForTimeout(12000);
   assert((await banner.count()) === 0, "the same call is offered again after Dismiss");

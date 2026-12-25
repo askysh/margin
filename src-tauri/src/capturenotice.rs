@@ -48,7 +48,7 @@ fn notice(health: &RecordingHealth) -> Option<String> {
     // A health block without a usable warning, with a stem that held almost no sound while
     // the other held speech. Core's own limit for "not active" is 2 percent.
     match (health.voice_stem_active_ratio, health.system_stem_active_ratio) {
-        (Some(voice), Some(system)) if system < 0.02 && voice >= 0.05 => Some("Margin heard almost nothing from the other side of this call. The transcript may have only your side.".into()),
+        (Some(voice), Some(system)) if system < 0.02 && voice >= 0.05 => Some(concat!(app_name!(), " heard almost nothing from the other side of this call. The transcript may have only your side.").into()),
         _ => None,
     }
 }
@@ -65,9 +65,9 @@ fn warning_text(kind: &FailureKind, source: CaptureSource) -> Option<String> {
             }
         }
         FailureKind::Sparse => match source {
-            CaptureSource::System => "Margin heard very little of the other side of this call. Some of their words may be missing from the transcript.".to_string(),
-            CaptureSource::Voice => "Margin heard very little from your microphone. Some of your words may be missing from the transcript.".to_string(),
-            CaptureSource::Both | CaptureSource::Backend => "Margin heard very little in this recording. The transcript may be incomplete.".to_string(),
+            CaptureSource::System => concat!(app_name!(), " heard very little of the other side of this call. Some of their words may be missing from the transcript.").to_string(),
+            CaptureSource::Voice => concat!(app_name!(), " heard very little from your microphone. Some of your words may be missing from the transcript.").to_string(),
+            CaptureSource::Both | CaptureSource::Backend => concat!(app_name!(), " heard very little in this recording. The transcript may be incomplete.").to_string(),
         },
         FailureKind::StreamError | FailureKind::SourceStarved => match source {
             CaptureSource::System => "The sound of the other side of this call stopped coming in for a while. Some of their words may be missing from the transcript.".to_string(),
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_stem_with_almost_no_sound_is_found_without_a_warning() {
         let fm = frontmatter("recording_health:\n  voice_stem_active_ratio: 0.4\n  system_stem_active_ratio: 0.005\n");
-        assert!(of(&fm).unwrap().starts_with("Margin heard almost nothing"));
+        assert!(of(&fm).unwrap().starts_with(concat!(app_name!(), " heard almost nothing")));
         let quiet = frontmatter("recording_health:\n  voice_stem_active_ratio: 0.01\n  system_stem_active_ratio: 0.005\n");
         assert_eq!(of(&quiet), None);
     }

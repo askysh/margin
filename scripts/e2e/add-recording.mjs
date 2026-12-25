@@ -35,6 +35,7 @@ if (windows && processing && fs.existsSync(realMinutes)) throw new Error(`${real
 
 const base = process.env.E2E_DIR || path.join(os.tmpdir(), "margin-add");
 const out = process.env.E2E_OUT || path.join(base, "out");
+const appName = process.platform === "win32" ? "Margin Notes" : "Margin"; // APP_NAME in src/platform.ts
 const [home, marginHome, phone, downloads] = ["home", "margin", "Google Drive/Margin", "downloads"].map((d) => path.join(base, d));
 const meetings = path.join(home, "Documents", "Meetings");
 fs.rmSync(base, { recursive: true, force: true });
@@ -259,7 +260,7 @@ await check("a cut file is added, and says how much is missing", async () => {
   await drop(half);
   await page.getByText("A part of the recording is missing").waitFor();
   const text = await page.locator(".add-report").innerText();
-  assert(text.includes("Margin added the 7 s that it could read") && text.includes("it has 21 s"), text);
+  assert(text.includes(`${appName} added the 7 s that it could read`) && text.includes("it has 21 s"), text);
   assert(fingerprint(half) === print, "the source changed");
   await shot("in-part");
   await button("OK").click();

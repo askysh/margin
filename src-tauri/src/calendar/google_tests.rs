@@ -274,7 +274,7 @@ fn each_way_that_a_sign_in_ends_has_one_plain_sentence() {
 
         // Only one of the two ticks.
         google.world.lock().unwrap().scope = SCOPES[0].into();
-        assert_eq!(sign_in_as(&google, "maya", None).unwrap_err().text(), "Margin needs both permissions to see your meetings. Try again and tick both.");
+        assert_eq!(sign_in_as(&google, "maya", None).unwrap_err().text(), concat!(app_name!(), " needs both permissions to see your meetings. Try again and tick both."));
         google.world.lock().unwrap().scope.clear();
 
         google.world.lock().unwrap().token_error = "admin_policy_enforced".into();
@@ -284,7 +284,7 @@ fn each_way_that_a_sign_in_ends_has_one_plain_sentence() {
         // No network: a port that nobody listens to.
         let nobody = Wire { fake: Some(std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()) };
         let offline = sign_in(nobody, &client_for_tests(), None, browser(&google, yes("maya")), PATIENT).unwrap_err();
-        assert_eq!(offline.text(), "Margin could not reach Google. Check your connection, and try again.");
+        assert_eq!(offline.text(), concat!(app_name!(), " could not reach Google. Check your connection, and try again."));
         assert!(sources::load().sources.is_empty(), "no attempt left a row");
     });
 }
@@ -326,7 +326,7 @@ fn an_ended_access_asks_for_a_new_sign_in_of_the_same_account() {
         google.world.lock().unwrap().token_error = "invalid_grant".into();
         forget_access(&id);
         assert_eq!(ask_account(google.wire, &client_for_tests(), &source(&id), &Cache::default(), NOW), Err((Problem::SignIn, None)));
-        assert_eq!(Problem::SignIn.text(), "Margin has no access to this account any more. Sign in again.");
+        assert_eq!(Problem::SignIn.text(), concat!(app_name!(), " has no access to this account any more. Sign in again."));
         google.world.lock().unwrap().token_error.clear();
 
         // Another account does not take the place of this one.

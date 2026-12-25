@@ -7,6 +7,7 @@
 //! from the id of the Note's job. So the record that core keeps is the link between the two,
 //! and a second click finds the first job.
 
+use crate::appname::APP_NAME;
 use crate::added::{self, First};
 use crate::{folders, library, moves, paths, placement, processing};
 use minutes_core::jobs::{self, JobState};
@@ -88,13 +89,13 @@ pub fn to_meeting(path: &Path) -> Result<First, String> {
         return Err("This is a meeting already.".into());
     }
     processing::ensure_not_processing(path)?;
-    let of_note = processing::job_for(path).ok_or("Margin did not make this note on this computer, so it cannot make a meeting from it.")?;
+    let of_note = processing::job_for(path).ok_or(concat!(app_name!(), " did not make this note on this computer, so it cannot make a meeting from it."))?;
     if let Some(first) = meeting_of(&of_note.id) {
         return Ok(first);
     }
-    let audio = library::audio_path(path).map_err(|_| "The recording of this note is not there any more, so Margin cannot tell the speakers apart.")?;
+    let audio = library::audio_path(path).map_err(|_| concat!("The recording of this note is not there any more, so ", app_name!(), " cannot tell the speakers apart."))?;
     let id = format!("{PREFIX}{}", of_note.id);
-    let failed = |e: std::io::Error| format!("Margin could not copy the recording of this note: {e}");
+    let failed = |e: std::io::Error| format!("{APP_NAME} could not copy the recording of this note: {e}");
     let copy = copy_audio(&audio, &id).map_err(failed)?;
     let recorded_at = of_note.recording_started_at.unwrap_or(of_note.created_at);
     let new = added::job(&id, CaptureMode::Meeting, Some(&note.summary.title), &copy, recorded_at).map_err(|e| failed(e.into()))?;
