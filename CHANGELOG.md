@@ -187,6 +187,13 @@ they are.
 - Windows: Margin transcribes during the meeting. Before, it could not read the audio while
   it recorded, so all of the work was left until after Stop. The same fault turned off the
   warning for a dead microphone (D104).
+- A headset or AirPods that go away no longer end or empty a recording, on both systems. Margin
+  records another microphone when there is one, and goes back when the headset works again. The
+  part with no sound is silence, so the times stay right (D104).
+- Margin needs much less work from the processor during a recording. It started a small program
+  10 to 20 times per second to look for a call (D104).
+- On the Mac, a call that starts quietly keeps both sides in step. Before, the other side could
+  come too early in the transcript (D104).
 - On Windows, Margin no longer transcribes many times slower while another program is busy, for
   example a browser or a call (D116).
 - On Windows, notifications, short messages and errors say *Margin Notes*, the name of the app

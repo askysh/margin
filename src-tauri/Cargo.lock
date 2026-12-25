@@ -3116,7 +3116,7 @@ dependencies = [
 [[package]]
 name = "minutes-core"
 version = "0.34.2"
-source = "git+https://github.com/askysh/minutes?rev=562077ca57a45a67ff0cb913de00bc68e380c34f#562077ca57a45a67ff0cb913de00bc68e380c34f"
+source = "git+https://github.com/askysh/minutes?rev=fa13016c256281cb0530ffe945d9c68d04d069b1#fa13016c256281cb0530ffe945d9c68d04d069b1"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -6844,7 +6844,7 @@ dependencies = [
 [[package]]
 name = "whisper-guard"
 version = "0.3.3"
-source = "git+https://github.com/askysh/minutes?rev=562077ca57a45a67ff0cb913de00bc68e380c34f#562077ca57a45a67ff0cb913de00bc68e380c34f"
+source = "git+https://github.com/askysh/minutes?rev=fa13016c256281cb0530ffe945d9c68d04d069b1#fa13016c256281cb0530ffe945d9c68d04d069b1"
 dependencies = [
  "tracing",
  "whisper-rs",
