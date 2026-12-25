@@ -126,7 +126,7 @@ fn audio_of(path: &Path) -> Vec<PathBuf> {
     }
 }
 
-fn parts_of(audio: &[PathBuf], call_lost: &[Lost]) -> Vec<Part> {
+pub(crate) fn parts_of(audio: &[PathBuf], call_lost: &[Lost]) -> Vec<Part> {
     let part = |side: Side| move |(from, to): (u64, u64)| Part { side, from_secs: from / 1000, to_secs: to / 1000, maybe: false };
     match audio {
         [voice, system] => {

@@ -1245,6 +1245,24 @@ The full comparison is in `docs/parity/app.md`.
     upstream, and a ref without the two changes takes both away. The pull request of the
     workflow says that the new ref does not contain the old pin. Check for the two changes
     before you merge it.
+- **More changes in the pin (2026-12-25).** New fact: in a real call a headset went off, and
+  core did not open the microphone again. The rest of the meeting had no sound (D117). An
+  in-person recording ended. This is in core, and Margin cannot work around it. The pin is now
+  `fa13016c`, the branch `margin/v0.34.2-patches` of `askysh/minutes`. It has the two changes
+  and these, for both systems:
+  - A microphone or a call side that goes away does not end or empty a recording. Core
+    records another device, or silence, until the wanted one works. It also holds in person
+    (UPSTREAM-PATCHES.md #37).
+  - Core writes to its log when a side goes, when it is back, and which part is missing
+    (UPSTREAM-PATCHES.md #29).
+  - The two sides of a call stay in step when the call side starts late, as it does on
+    macOS when nothing plays.
+  - The recording loop does not look for a call app on each pass. It started a process 10 to
+    20 times per second (UPSTREAM-PATCHES.md #38).
+  - Cost: *Stop after silence* does not count while a microphone or the call side is away and
+    no other device stands in. Core keeps the recording then, as that silence does not say
+    that the person forgot it. Its limit of 8 hours still ends the recording.
+  - The pin goes back to `silverstein/minutes` when upstream has all of them.
 - How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
   and no permission. It follows the default output of Windows, and the output for calls
   when that is another one. The microphone and the call go to two files, as on macOS.
@@ -3121,15 +3139,15 @@ decision says what differs from the pull request.
 - The other side is exact zeros when nobody speaks, on Windows and on macOS. So zeros are
   no proof there. The proof is core's log: on Windows it says that the call output was
   interrupted, lost or has no device, and that capture follows a device again. Margin reads
-  those lines. It needs no change of core. On macOS core writes no such line, so Margin
-  does not say there that the other side is lost (UPSTREAM-PATCHES.md #29).
-- A newer core (`askysh/minutes` `29d11384`, not pinned yet) also writes
+  those lines. It needs no change of core. On macOS core v0.34.2 writes no such line. The pin
+  since 2026-12-25 does (D104), so Margin says it on both systems (UPSTREAM-PATCHES.md #29).
+- That core also writes
   `recording_part_lost` with the side, the start and the end of each part. Margin reads the
   lines of the call side when they are there, during the recording and once more after
   Stop. A part of less than 5 s is a switch of the output and is left out. In the finished
   meeting it still counts only where the system stem is exact zeros, but for a `stand_in`. An
-  end that is within 2 s of an end of the zeros is that end. With the present pin no such line
-  comes, and Margin uses the steps above. For your side, exact zeros stay the proof.
+  end that is within 2 s of an end of the zeros is that end. For your side, exact zeros stay
+  the proof.
 - Words. The sentence names the side and the time, asks to check the device, and says that
   Margin keeps trying. It is true for a mute button too. When your side is zeros and the
   call is silent at the same time, one sentence says both. When a side is back, the live
@@ -3165,9 +3183,11 @@ decision says what differs from the pull request.
   start and the end of each part into a time of the recording.
 - `stand_in` in that line means that core recorded another output in place of the one that it
   lost. Then there is sound, and the call can still be missing. Margin says "may be missing"
-  and does not ask for zeros in the stem. The present pin does not write the line.
-- Not tested on a real device or a real call. The tests use a fake clock, made audio files
-  and a simulated recording.
+  and does not ask for zeros in the stem. Core writes it on Windows only.
+- Tested with the lines that the pinned core writes. `corelines_tests.rs` plays eight
+  recordings that core made with its fake devices: a lost microphone, call side and both, on
+  a call and in person, with a return and without.
+- Not tested on a real device or a real call.
 
 ## Home, search and the Trash (0.0.13)
 

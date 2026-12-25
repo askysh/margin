@@ -18,10 +18,10 @@ serde_json = "1"
 [dependencies]
 # minutes-core from upstream: a tag, or a commit on main when Margin needs a change that no
 # tag has yet (DECISIONS.md, "Back on upstream minutes-core").
-# Now: v0.34.2 plus two changes, the Windows call capture and the fix for Hindi lines, from
-# askysh/minutes until upstream has both (DECISIONS.md D104).
+# Now: v0.34.2 plus the changes that D104 lists, from the branch margin/v0.34.2-patches of
+# askysh/minutes, until upstream has them.
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "562077ca57a45a67ff0cb913de00bc68e380c34f", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "fa13016c256281cb0530ffe945d9c68d04d069b1", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -67,7 +67,7 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "562077ca57a45a67ff0cb913de00bc68e380c34f", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "fa13016c256281cb0530ffe945d9c68d04d069b1", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"

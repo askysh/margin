@@ -2,7 +2,7 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. #26 and #27 are in the core that Margin pins
+found no change. Margin did not check the rest. #26, #27, #29, #37 and #38 are in the core that Margin pins
 now (DECISIONS.md D104). Line numbers are for the commit that the entry
 names.
 
@@ -426,11 +426,11 @@ names.
 - **Patch:** an event for each source (voice, call) that is lost and that is back, on every
   platform, with the position in the recording in samples. A callback or a public channel is
   better than a line of a log.
-- **Status:** for Windows in `askysh/minutes` `29d11384` (`recording_part_lost`), not
-  pinned yet. For macOS in work on the branch `mac-recovery`.
+- **Status:** in Margin's pinned core as lines of the log, for both systems, not sent yet:
+  `microphone_lost`, `microphone_opened`, the `system_audio_*` steps and `recording_part_lost`
+  with the side, the start and the end. The event or the callback is still open.
 - **Workaround:** `capturewatch.rs` takes exact zeros as the proof for the microphone, and
-  reads the steps of `minutes.log` for the call side on Windows. It reads
-  `recording_part_lost` when core writes it (D117).
+  reads the steps of `minutes.log` for the call side, and `recording_part_lost` (D117).
 
 ## 30. The engine "none" still sends the transcript to the agent CLI
 
@@ -512,3 +512,24 @@ names.
   on" with a function in place of `detect_active_call_app`.
 - **Workaround:** `src-tauri/src/calldetect.rs` writes the extend signal once a minute while a
   call program uses the microphone (D119).
+
+## 37. Go on when a microphone or the call side goes away
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, and the new `microphone_recovery.rs`,
+  `background_open.rs`, `stream_pace.rs` and `microphone_clock.rs`.
+- **Why:** a Bluetooth headset that goes off takes its microphone with it. Core opened it again
+  once, or not at all. A call then had no microphone until the end, and an in-person recording
+  stopped.
+- **Patch:** core opens devices on another thread and tries again until one works. Another
+  microphone stands in, and the wanted one comes back when it has sent audio for a moment. The
+  file gets silence for the lost time, so both sides stay in step.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 38. Look for a call app only when the answer matters
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, the two recording loops and `RecordingSafetyGuard`.
+- **Why:** both loops looked for a call app on each pass. That started `ps` 10 to 20 times per
+  second for the whole recording, and on Windows a program that is not there.
+- **Patch:** ask only when a call has been silent for almost as long as a limit, at most once
+  in 15 seconds, and on another thread.
+- **Workaround:** none. Margin pins a commit that has the patch.

@@ -110,14 +110,16 @@ already there without a new fact. Say what the new fact is.
 - minutes-core comes from upstream `silverstein/minutes`, pinned by tag or commit in
   `src-tauri/Cargo.toml`. Margin keeps no fork, and minutes-core code is never copied into
   this repository.
-- One exception now (DECISIONS.md D104): the pin is a commit of `askysh/minutes`, which is
-  `v0.34.2` plus the Windows call capture and the fix for Hindi lines. Add no other change
-  there. The pin goes back to upstream when upstream has both.
+- One exception now (DECISIONS.md D104): the pin is a commit of `askysh/minutes`, branch
+  `margin/v0.34.2-patches`. It is `v0.34.2` plus the changes that D104 lists: the Windows call
+  capture, the fix for Hindi lines, and a recording that goes on when an audio device goes
+  away. Add no other change there without a decision. The pin goes back to upstream when
+  upstream has them all.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.
 - `.github/workflows/upstream-bump.yml` opens a pull request for each new upstream release
   tag. Review that pull request. Do not bump by hand to the same tag. While the exception
-  above holds, check first that the tag has both changes. The bump takes them away if not.
+  above holds, check first that the tag has all of them. The bump takes them away if not.
 - A gap in minutes-core goes into [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) as a patch
   that upstream can take. Work around it in Margin until upstream ships it.
 
