@@ -7,6 +7,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.13] - Unreleased
 
+**Before you go back to 0.0.12:** an older version does not know folders, *Hidden* or restricted
+meetings. The limits for Claude do not exist there. Ask and summaries can send every meeting,
+also a hidden one, to the one Claude account that the older version uses. Do not use Ask or
+summaries there, and turn automatic summaries off before you record. Your meeting files stay as
+they are.
+
 ### Added
 
 - Margin Notes for Windows records a call: your microphone and the other people, with no

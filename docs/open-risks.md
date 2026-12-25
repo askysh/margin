@@ -121,6 +121,11 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | The start of the recording chooses between two events with one title, for *Sort them now*. | Tested with made-up events. Not tested with a real calendar. |
 | D107 | *Delete folder* leaves files that Margin does not list, such as the `.trash` of Obsidian, in the directory. A new folder with that name takes them. | Known. It starts with No Claude. |
 | D107 | A folder in the meetings folder that has other notes in it, for example in an Obsidian vault: Ask can read those notes too. | Known. A folder starts with No Claude. |
+| D107 | A step back to 0.0.12 removes the wall. An older version does not know folders, *Hidden* or restricted meetings, so its Ask and its summaries can send any meeting to the one Claude account that it uses. | Known. Nothing in this version can change the older one. The changelog says it: do not use Ask or summaries there. |
+| D132 | When Margin ends while it writes a summary, that summary does not start again by itself. | Known cost. *Summarize* in the meeting writes it. |
+| D133 | What Claude read before the first *Hide* stays read. | Known. No program can take it back. |
+| D133 | The first folder and the first *Hide* are still refused beside a worker of an older version, or with an edited config that starts another agent program. | Known, by choice. It ends with the job. |
+| D134 | Not tested: a real disk that is full or disconnected. The tests move the folder and block the target. | Open. |
 
 ## Added recordings
 
