@@ -7,6 +7,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.15] - Unreleased
 
+### Fixed
+
+- On a Mac, *Restart to update* keeps the icon that you pinned to the Dock. Before, a second icon
+  came beside it. The update to 0.0.15 itself can still do it one last time (D139).
+
 ## [0.0.14] - 2026-12-25
 
 ### Fixed

@@ -81,6 +81,8 @@ mod processing;
 mod recorder;
 mod recordingname;
 mod records;
+#[cfg(target_os = "macos")]
+mod relaunch;
 mod reset;
 mod rolling;
 mod screenshare;

@@ -168,6 +168,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D107 | A line of the notes that was deleted in another app while a job ran can come back at the end of the notes. | Known cost. Both notes stay. |
 | D117 | A microphone with a noise gate can give exact zeros while you are silent, and then gets a warning that is not needed. | Settled by D138 (2026-12-25): a real call showed 216 false parts. |
 | D138 | A microphone that sends exact zeros and no error in the middle of a call gets no warning. | Known cost. The check of its level 30 s after Start stays. |
+| D139 | One icon in the Dock after "Restart to update" was not seen on a real Dock. The first update that shows it is the one after 0.0.15. | Open. |
 | D138 | A recording that is only in the cloud was tried with a slow answer, not with a real download from iCloud or OneDrive. | Open. |
 | D104 | Windows does not suggest recording when a call starts. | Settled by D119 (2026-12-25). Not tried with a real call program, see D119. |
 | D104 | The end-to-end pass on Windows does not check that a saved voice gets its name in the next meeting. Core's speaker model does not tell the two Windows voices apart. | Open. Check it with two real people. |

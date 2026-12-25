@@ -202,13 +202,23 @@ pub fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     if recorder().is_recording() {
         return Err(format!("Stop the recording first. {APP_NAME} updates once it's saved."));
     }
-    // A restart is a Quit, so it asks the D55 question too. `app.restart()` exits with a
+    // A restart is a Quit, so it asks the D55 question too. The exit has a
     // code, which the ExitRequested handler in main.rs lets through without asking.
     if !crate::processing::confirm_quit(app) {
         return Ok(());
     }
     // On Windows `install` does not return: the setup starts the new version.
     install(true)?;
+    // Not `app.restart()`: it starts the new Margin beside the old one, and the Dock then
+    // makes a second icon (relaunch.rs, D139).
+    #[cfg(target_os = "macos")]
+    match crate::relaunch::after_exit() {
+        Ok(()) => {
+            app.exit(0);
+            return Ok(());
+        }
+        Err(error) => tracing::warn!(%error, "the helper that opens the new version did not start"),
+    }
     app.restart();
 }
 
