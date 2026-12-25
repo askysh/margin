@@ -285,4 +285,32 @@ mod tests {
         assert!(check_sum(Some("aa"), "ab").is_err());
         assert!(check_sum(None, "ab").is_ok());
     }
+
+    #[test]
+    fn a_download_with_another_checksum_leaves_no_file() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/ggml.bin", server.local_addr().unwrap());
+        let serve = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let _ = socket.read(&mut [0; 4096]);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nother").unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("margin-model-{}", std::process::id()));
+        let dest = dir.join("ggml.bin");
+        let file = ModelFile {
+            id: "m".into(),
+            label: "Model".into(),
+            url,
+            dest: dest.clone(),
+            approx_bytes: 5,
+            installed: false,
+            live: false,
+            sha256: Some(HINDI_MODEL_SHA256),
+        };
+        let error = fetch(&file, &mut |_| {}).unwrap_err();
+        serve.join().unwrap();
+        assert!(error.contains("not the expected file"), "{error}");
+        assert!(!dest.exists() && !dest.with_extension("part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
