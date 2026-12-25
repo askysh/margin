@@ -3629,3 +3629,15 @@ the next start of Windows, so an update fails. 7 of 50 kills around a question l
   text of a meeting, and `mcp add` must finish its write.
 - `src-tauri/tests/killed.rs` kills Margin at random moments. After the change, 300 kills left
   nothing, and each worker that had started finished its job.
+
+### D137. The model choice says which one to take for Hindi and mixed languages
+New fact: a real call of 6.5 minutes, with Hindi and English in turn, went through Balanced on
+Windows. The recording was complete, but most of the English of one person came out as Hindi script
+with no meaning. The same recording through Best gave text that can be read, with nearly all the
+words. Balanced was the choice only because Margin marks it "Recommended".
+- Options: make Best the default for everyone, find the language and offer a change, or say it in the
+  choice. Pick: **say it in the choice**. Balanced is "Recommended for English" and names Best for
+  Hindi and mixed languages, because setup shows only the text of the model that is selected.
+- Best stays a choice. It needs 2.1 GB on the disk and about 2 GB of memory while it works (D114),
+  too much for a small computer that records only English.
+- The live transcript uses Balanced also with Best. Its Hindi stays rough until the recording ends.

@@ -124,6 +124,8 @@ they are.
 
 ### Changed
 
+- Setup and Settings now say which speech model to take: Balanced for English, Best for Hindi
+  and for meetings that mix languages (D137).
 - Each person in a call has one name. Your side was often split between "You" and
   "Speaker 1", and the other side between "Them" and "Speaker 2". Margin now joins these
   labels when it is safe, also in older meetings, and the files stay as they are. A rename

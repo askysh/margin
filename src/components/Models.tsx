@@ -5,8 +5,8 @@ import { DEVICE } from "../platform";
 
 export const MODEL_CHOICES = [
   { id: "base", title: "Fast", size: "148 MB", body: "Quick and light. Fine for clear audio." },
-  { id: "small", title: "Balanced", size: "488 MB", body: "Recommended. Handles accents and crosstalk well." },
-  { id: "large-v3-turbo", title: "Best", size: "2.1 GB", body: "Most accurate. Takes longer to download." },
+  { id: "small", title: "Balanced", size: "488 MB", body: "Recommended for English. For Hindi, or when people mix languages, choose Best." },
+  { id: "large-v3-turbo", title: "Best", size: "2.1 GB", body: "Most accurate. The one for Hindi and mixed languages. Takes longer to download." },
 ];
 
 interface Props {
