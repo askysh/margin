@@ -7,7 +7,8 @@ import { personName, samePerson } from "../people";
 import { daysText, durationText } from "../times";
 import { isNote, jobTitle } from "../added";
 import { Logo } from "./Logo";
-import { ALL, HIDDEN, inPlace, NOT_SORTED, placeName } from "../folders";
+import { ALL, emptyText, HIDDEN, inPlace, NOT_SORTED, placeName, type Place } from "../folders";
+import { keys } from "../platform";
 import { FolderList } from "./FolderList";
 import { Dot, useFolders } from "./Folders";
 import { usePickedRows, type RowHandlers } from "./usePickedRows";
@@ -20,19 +21,21 @@ interface Props {
   recordingTitle: string | null;
   elapsed: number;
   onSelect: (s: Selection) => void;
+  /** Open the home page of a place. `searching` keeps the drawer open over it, on the results. */
+  onHome: (searching?: boolean) => void;
   /** Show only meetings with this attendee. */
   person: string | null;
   onPerson: (p: string | null) => void;
 }
 
-export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, elapsed, onSelect, person, onPerson }: Props) {
+export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, elapsed, onSelect, onHome, person, onPerson }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Map<string, SearchHit> | null>(null);
   // The spelling that the search used instead of the query (D93), and the days that it took
   // from the words (D120).
   const [corrected, setCorrected] = useState<string | null>(null);
   const [dates, setDates] = useState<SearchDates | null>(null);
-  const { started, folders, place } = useFolders();
+  const { started, folders, place, setPlace } = useFolders();
   // A search looks in the chosen folder. One click makes it look everywhere (D120).
   const [everywhere, setEverywhere] = useState(false);
   useEffect(() => setEverywhere(false), [place]);
@@ -41,6 +44,12 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
   useEffect(() => {
     if (!typed) setEverywhere(false);
   }, [typed]);
+
+  const openPlace = (to: Place) => {
+    setPlace(to);
+    setEverywhere(false);
+    onHome(typed);
+  };
 
   useEffect(() => {
     const q = query.trim();
@@ -105,7 +114,9 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
   return (
     <aside className="sidebar">
       <div className="sidebar-top" data-tauri-drag-region>
-        <span className="sidebar-brand"><Logo size={20} /></span>
+        <button className="icon-btn sidebar-brand" aria-label="Home" title={`Home (${keys("⌘⇧H", "Ctrl+Shift+H")})`} onClick={() => { setPlace(ALL); onHome(); }}>
+          <Logo size={20} />
+        </button>
       </div>
       <label className="search">
         <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="5" stroke="currentColor" strokeWidth="1.6" fill="none" /><path d="M11 11l3.5 3.5" stroke="currentColor" strokeWidth="1.6" /></svg>
@@ -140,7 +151,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
         </div>
       )}
 
-      <FolderList meetings={meetings} searching={!!hits && everywhere} />
+      <FolderList meetings={meetings} searching={!!hits && everywhere} onOpen={openPlace} />
 
       <nav className="list" aria-label="Meetings">
         {recording && (
@@ -169,7 +180,7 @@ export function Sidebar({ meetings, jobs, selection, recording, recordingTitle, 
         {!hits && !person && !recording && jobs.length === 0 && place === ALL && groups.length === 0 && <p className="list-empty">Your meetings show here.</p>}
         {!hits && person && groups.length === 0 && <p className="list-empty">No meetings with {personName(person)}.</p>}
         {!hits && !person && place !== ALL && groups.length === 0 && (
-          <p className="list-empty">{place === HIDDEN ? "No hidden meetings." : place === NOT_SORTED ? "Every meeting is in a folder." : "Drag a meeting here, or right-click it."}</p>
+          <p className="list-empty">{place === HIDDEN || place === NOT_SORTED ? emptyText(place) : "Drag a meeting here, or right-click it."}</p>
         )}
       </nav>
       {picked.length > 1 && (

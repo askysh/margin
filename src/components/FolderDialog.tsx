@@ -26,11 +26,12 @@ interface Props {
   notify: (t: string, tone?: "info" | "error") => void;
 }
 
-/** Make a folder, or change one: name, colour, Claude account and rules. */
+/** Make a folder, or change one: name, colour, home page, Claude account and rules. */
 export function FolderDialog({ folder, first, progress, onClose, onChanged, onCreated, onReport, notify }: Props) {
   const { folders } = useFolders();
   const [name, setName] = useState(folder?.name ?? "");
   const [color, setColor] = useState(() => folder?.color ?? freeColor(folders));
+  const [onHome, setOnHome] = useState(folder?.on_home ?? true);
   const [rules, setRules] = useState(folder?.rules.join(", ") ?? "");
   const [account, setAccount] = useState(folder?.claude ? keyOf(folder.claude.config_dir) : NO_CLAUDE);
   const [touched, setTouched] = useState(false);
@@ -63,6 +64,10 @@ export function FolderDialog({ folder, first, progress, onClose, onChanged, onCr
         if (name.trim() !== old.name) await api.renameFolder(old.id, name);
         if (color !== old.color) await api.setFolderColor(old.id, color);
         made.current = { ...old, name: name.trim(), color };
+      }
+      if (onHome !== made.current!.on_home) {
+        await api.setFolderOnHome(id!, onHome);
+        made.current = { ...made.current!, on_home: onHome };
       }
       const now = made.current!;
       const wanted = parseRules(rules);
@@ -163,6 +168,13 @@ export function FolderDialog({ folder, first, progress, onClose, onChanged, onCr
                   </label>
                 ))}
               </div>
+            </div>
+            <div className="folder-field">
+              <label className="folder-switch">
+                <span className="field-label">Show on the home page</span>
+                <input type="checkbox" role="switch" className="switch" checked={onHome} onChange={(e) => setOnHome(e.target.checked)} aria-describedby="folder-home-help" />
+              </label>
+              <p className="folder-help" id="folder-home-help">Off leaves its meetings and calendar events out of the home page of All meetings.</p>
             </div>
             <div className="folder-field">
               <label className="field-label" htmlFor="folder-account">Claude account</label>

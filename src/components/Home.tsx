@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, on, type CalendarOffer, type Job, type Kind, type MeetingSummary, type Settings } from "../api";
+import { api, on, type CalendarOffer, type HomeNotes as Notes, type Job, type Kind, type MeetingSummary, type Settings } from "../api";
 import type { FirstCopy } from "../added";
 import type { Selection } from "../App";
 import { homeList, type HomeRow } from "../home";
 import { eventTime } from "../times";
 import { rowTime, shortTime, tildify } from "../util";
-import { placeName } from "../folders";
+import { ALL, emptyText, NOT_SORTED, onHomeOf, placeName, type Place } from "../folders";
 import { Dot, useFolders } from "./Folders";
 import { HomeNotes, useHomeNotes } from "./HomeNotes";
 import { Logo } from "./Logo";
@@ -29,27 +29,34 @@ interface Props {
   onOpen: (s: Selection) => void;
   onAdd: () => void;
   busy: boolean;
+  recording: boolean;
 }
 
 /** How many events of the rest of the day show. */
 const EVENTS = 3;
 
-/** The start page: what you need today (D123). With no meeting yet, it says what Margin does. */
-export function Home({ meetings, read: listRead, jobs, settings, onSettings, onMade, notify, onStart, offers, onAdd, onOpen, busy }: Props) {
-  // The banner above has Record call for these. One meeting shows once.
-  const events = useToday().filter((e) => !offers.some((o) => o.title === e.title && o.start === e.start));
-  const { folders } = useFolders();
+/** The home page of the place in the sidebar: what you need today (D123, D140). With no meeting
+ * yet, the one of All meetings says what Margin does. */
+export function Home({ meetings, read: meetingsRead, jobs, settings, onSettings, onMade, notify, onStart, offers, onAdd, onOpen, busy, recording }: Props) {
+  const { folders, place, read: foldersRead } = useFolders();
+  // Before the folders are read, a meeting of a folder that is off this page could show.
+  const listRead = meetingsRead && foldersRead;
+  // The banner above has Record call for the offers. One meeting shows once.
+  const events = useToday(JSON.stringify(folders)).filter((e) => foldersRead && onHomeOf(place, e.folder ?? NOT_SORTED, folders) && !offers.some((o) => o.title === e.title && o.start === e.start));
   const { notes, read } = useHomeNotes(JSON.stringify([settings.output_dir, meetings.length, jobs.map((j) => [j.id, j.state]), folders]));
   // With the meetings folder gone the list is empty too, and the meetings are not lost.
   const slow = useSlow(!listRead);
-  const first = listRead && meetings.length === 0 && jobs.length === 0 && !notes?.folder_gone;
+  const first = place === ALL && listRead && meetings.length === 0 && jobs.length === 0 && !notes?.folder_gone;
   const now = new Date();
-  const list = homeList(meetings, jobs, now);
+  const list = listRead ? homeList(meetings, jobs, now, place, folders) : { today: [], recent: [] };
+  // A folder with no meeting has one line. When the meetings folder is gone, the message says it.
+  const empty = place !== ALL && listRead && list.today.length + list.recent.length === 0;
+  const start = busy || recording;
 
   return (
     <div className="page page-home">
       <div className="home-inner">
-        {notes && <HomeNotes notes={notes} read={read} settings={settings} onSettings={onSettings} onMade={onMade} notify={notify} busy={busy} />}
+        {notes && <HomeNotes notes={place === ALL ? notes : notesOf(notes, place)} read={read} settings={settings} onSettings={onSettings} onMade={onMade} notify={notify} busy={busy} />}
         {first ? (
           <>
             <div className="home-logo"><Logo size={48} /></div>
@@ -60,19 +67,19 @@ export function Home({ meetings, read: listRead, jobs, settings, onSettings, onM
             </p>
           </>
         ) : (
-          <h1 className="home-title home-today">{new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(now)}</h1>
+          <h1 className="home-title home-today">{place !== ALL ? placeName(folders, place) : new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(now)}</h1>
         )}
         <DownloadProgress compact hideWhenReady pendingNote="Recording starts working when the speech models are downloaded." />
         {first ? (
           <>
             <div className="home-choices">
-              <button className="choice" onClick={() => onStart("call")} disabled={busy}>
+              <button className="choice" onClick={() => onStart("call")} disabled={start}>
                 <span className="choice-title">Record a call</span>
                 <span className="choice-body">
                   Zoom, Meet, Teams, or any app. Captures your mic and the other people.
                 </span>
               </button>
-              <button className="choice" onClick={() => onStart("in-person")} disabled={busy}>
+              <button className="choice" onClick={() => onStart("in-person")} disabled={start}>
                 <span className="choice-title">Record in person</span>
                 <span className="choice-body">Mic only, for a meeting around a table.</span>
               </button>
@@ -84,10 +91,10 @@ export function Home({ meetings, read: listRead, jobs, settings, onSettings, onM
           </>
         ) : (
           <div className="home-record">
-            <button className="btn btn-primary" onClick={() => onStart("call")} disabled={busy} title="Your mic and the other people on the call">
+            <button className="btn btn-primary" onClick={() => onStart("call")} disabled={start} title="Your mic and the other people on the call">
               Record a call
             </button>
-            <button className="btn btn-quiet" onClick={() => onStart("in-person")} disabled={busy} title="Mic only, for a meeting around a table">
+            <button className="btn btn-quiet" onClick={() => onStart("in-person")} disabled={start} title="Mic only, for a meeting around a table">
               Record in person
             </button>
             <button className="link-btn" onClick={onAdd} disabled={busy} title="An audio file from this computer. You can also drop it on the window.">
@@ -105,7 +112,7 @@ export function Home({ meetings, read: listRead, jobs, settings, onSettings, onM
                   <span className="home-time mono">{eventTime(e.start)}</span>
                   <span className="home-name" title={e.title}>{e.title}</span>
                   {e.start === events[0].start && (
-                    <button className="btn btn-quiet btn-sm" onClick={() => onStart("call", e)} disabled={busy} aria-label={`Record call: ${e.title}`}>Record call</button>
+                    <button className="btn btn-quiet btn-sm" onClick={() => onStart("call", e)} disabled={start} aria-label={`Record call: ${e.title}`}>Record call</button>
                   )}
                 </li>
               ))}
@@ -113,7 +120,8 @@ export function Home({ meetings, read: listRead, jobs, settings, onSettings, onM
           </section>
         )}
 
-        {!first && (
+        {empty && !notes?.folder_gone && <p className="home-calm">{emptyText(place)}</p>}
+        {!first && !empty && (
           <section className="home-section" aria-label="Today">
             <h2 className="eyebrow">Today</h2>
             {list.today.length > 0 && <Rows rows={list.today} now={now} onOpen={onOpen} />}
@@ -134,7 +142,7 @@ export function Home({ meetings, read: listRead, jobs, settings, onSettings, onM
 }
 
 function Rows({ rows, now, onOpen }: { rows: HomeRow[]; now: Date; onOpen: (s: Selection) => void }) {
-  const { started, folders } = useFolders();
+  const { started, folders, place } = useFolders();
   const today = now.toDateString();
   return (
     <ul className="home-list">
@@ -147,8 +155,9 @@ function Rows({ rows, now, onOpen }: { rows: HomeRow[]; now: Date; onOpen: (s: S
               <span className="home-time mono">{r.at?.toDateString() === today ? shortTime(iso) : rowTime(iso, now)}</span>
               <span className="home-name" title={r.title}>{r.title}</span>
               <span className="home-length mono">{r.length}</span>
-              {/* The square of the folder, with its name for a screen reader and under the pointer. */}
-              {started && (
+              {/* The square of the folder, with its name for a screen reader and under the pointer.
+                  On the page of one folder, all are the same. */}
+              {started && place === ALL && (
                 <span className="home-folder" title={placeName(folders, r.folder)} aria-label={placeName(folders, r.folder)} role="img">
                   <Dot color={folder?.color} open={!folder} />
                 </span>
@@ -165,10 +174,15 @@ function Rows({ rows, now, onOpen }: { rows: HomeRow[]; now: Date; onOpen: (s: S
   );
 }
 
+/** What needs the person on the page of one place (D140): the meetings folder that is gone,
+ * because the page is empty then, and the account of this folder. The rest is about
+ * recordings that are in no folder, and shows on the page of All meetings. */
+const notesOf = (notes: Notes, place: Place): Notes => ({ ...notes, folder_made: null, audio: [], draft: null, accounts: notes.accounts.filter((a) => a.id === place) });
+
 /** The meetings of today that the calendars still have, read when the page shows, when a
- * calendar changes, and each minute. None while the calendars are off, and none when a calendar
+ * calendar or a folder (`key`) changes, and each minute. None while the calendars are off, and none when a calendar
  * gave no whole answer. */
-function useToday(): CalendarOffer[] {
+function useToday(key: string): CalendarOffer[] {
   const [events, setEvents] = useState<CalendarOffer[]>([]);
   useEffect(() => {
     let live = true;
@@ -183,6 +197,6 @@ function useToday(): CalendarOffer[] {
       window.clearInterval(t);
       window.removeEventListener("focus", read);
     };
-  }, []);
+  }, [key]);
   return events;
 }

@@ -24,6 +24,15 @@ export function inPlace(m: MeetingSummary, place: Place): boolean {
   return place === ALL ? m.folder !== HIDDEN : m.folder === place;
 }
 
+/** Does the home page of `place` show what is in `folder`? All meetings leaves out Hidden and
+ * the folders whose switch is off (D140). A folder that is gone counts as Not sorted, as in
+ * `placeName`. */
+export function onHomeOf(place: Place, folder: string, folders: Folder[]): boolean {
+  const own = folders.find((f) => f.id === folder);
+  if (place === ALL) return folder !== HIDDEN && (own?.on_home ?? true);
+  return place === (own || folder === HIDDEN ? folder : NOT_SORTED);
+}
+
 export function counts(meetings: MeetingSummary[]): Map<Place, number> {
   const out = new Map<Place, number>([[ALL, 0]]);
   for (const m of meetings) {
@@ -42,6 +51,9 @@ export function freeColor(folders: Folder[]): string {
 export function parseRules(text: string): string[] {
   return [...new Set(text.split(/[\s,;]+/).map((r) => r.trim().toLowerCase()).filter(Boolean).map((r) => (r.includes("@") ? r : `@${r}`)))];
 }
+
+/** A place with no meeting, in the list and on its home page. */
+export const emptyText = (place: Place): string => (place === HIDDEN ? "No hidden meetings." : place === NOT_SORTED ? "Every meeting is in a folder." : "No meetings in this folder yet.");
 
 const meetingsText = (n: number) => (n === 1 ? "1 meeting" : `${n} meetings`);
 
