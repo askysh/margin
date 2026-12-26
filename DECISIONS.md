@@ -1259,9 +1259,9 @@ The full comparison is in `docs/parity/app.md`.
     macOS when nothing plays.
   - The recording loop does not look for a call app on each pass. It started a process 10 to
     20 times per second (UPSTREAM-PATCHES.md #38).
-  - Cost: *Stop after silence* does not count while a microphone or the call side is away and
-    no other device stands in. Core keeps the recording then, as that silence does not say
-    that the person forgot it. Its limit of 8 hours still ends the recording.
+  - **Changed by D141:** *Stop after silence* counts also while a microphone or the call side
+    is away. In this pin it did not count then, and only the limit of 8 hours ended the
+    recording.
   - The pin goes back to `silverstein/minutes` when upstream has all of them.
 - **Changes to the text in the pin (2026-12-25).** New fact: two real calls, one on Windows and
   one on a Mac, had their full sound and still a bad transcript. The faults are in core, on both
@@ -1279,6 +1279,22 @@ The full comparison is in `docs/parity/app.md`.
   - Not solved: Balanced takes long for Hindi. About 90 % of its work there is text that loops
     and that Whisper starts again. No safe limit was found. The answer is another model (D137).
   - The limits come from these two calls and from test audio.
+- **Fixes for lost devices in the pin (2026-12-26).** New fact: a review of the recovery of
+  devices found faults that Margin cannot work around. The pin is now `d5d083ef` of
+  `askysh/minutes`, which is `3829e038` plus 21 commits (UPSTREAM-PATCHES.md #44 to #50):
+  - *Stop after silence* counts also while a side is away (D141). Both systems.
+  - Only a real microphone stands in for a lost one, and never a virtual cable. A headset with
+    "Virtual" in its name can stand in. Both systems.
+  - On Windows, the call side stays at its place after a gap, after a late output and after a
+    pause, and no speech is cut for it.
+  - On Windows, the microphone is at its place after a sleep and after a slow start. The last
+    words of a microphone that stalls are kept.
+  - On Windows, an output that needs two to four seconds to open is recorded. Stop also works
+    while the recording waits for its microphone.
+  - Core asks less often which devices there are. A move to a better microphone can take up to
+    1.5 s longer, and the old one still records in that time.
+  - Not solved: the small errors of time that docs/open-risks.md lists. No commit was tried
+    with a real device.
 - How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
   and no permission. It follows the default output of Windows, and the output for calls
   when that is another one. The microphone and the call go to two files, as on macOS.
@@ -3762,3 +3778,28 @@ cost that nobody had measured.
 - Cost: the banner for a call and the notification still name an event of a folder that is off.
   They offer to record it. The sidebar lists each recording that is still processed.
 - Cost: an older version drops the switch when it saves `folders.json`. The folder is then on.
+
+### D141. Stop after silence counts also while a device is away
+- New fact: a recording where a device was away ran on for up to 8 hours. The user ended the call and
+  switched the headset off. *Stop after silence* did not count then, so the recording went on with
+  all that the computer played.
+- This changes the rule of D104 from 2026-12-25. That rule kept the recording, because the silence
+  of a lost device does not say that the user forgot it. But the user can also have left, and then
+  nothing else stops it.
+- Options: (a) keep the old rule, (b) a second and longer limit while a device is away, (c) count
+  always. Pick: **(c)**. One rule is easy to say, and it is what Settings promises. The warning for a
+  lost side (D117) shows from the start, and core warns one minute before the stop (D142).
+- These do not end a recording:
+  - Any sound of the side that works. On Windows, while no microphone works, each sound of the call
+    counts, however faint it is, because some drivers apply the volume before the recording. macOS
+    records before the volume, so there the usual limit for sound stays. Else the faint noise of an
+    app would keep a forgotten recording open.
+  - The sleep of the computer. Only the first 10 seconds of it count.
+  - A device that comes back just before the stop. It gets up to 10 seconds more to show that it
+    works. A device that has worked for 5 seconds starts the time again.
+- A device that fails again and again does not start the time again. Before, a headset with an empty
+  battery did that many times per minute, and a silent recording never stopped.
+- Except for the faint sound of a call, it is the same on both systems, for a call and in person. The
+  change is in core (UPSTREAM-PATCHES.md #44).
+- Cost: an in-person recording whose only microphone is away for longer than the limit ends. A
+  microphone that comes back later is not recorded.

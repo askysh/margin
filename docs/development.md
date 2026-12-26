@@ -758,10 +758,9 @@ Margin uses minutes-core from upstream,
 the transcript checkpoint patch, which upstream merged in
 [PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
 `src-tauri/Cargo.toml` pins minutes-core by tag or commit. The pin now is a commit of
-`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the Windows call capture and the fix for
-Hindi lines (DECISIONS.md D104). The script and the workflow below move the pin to upstream.
-Before you use them, check that the new ref has both changes (UPSTREAM-PATCHES.md #26 and
-#27).
+`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the changes that DECISIONS.md D104 lists.
+The script and the workflow below move the pin to upstream. Before you use them, check that the
+new ref has all of these changes (UPSTREAM-PATCHES.md).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
