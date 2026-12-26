@@ -33,6 +33,9 @@ pub struct JobView {
     pub times: JobTimes,
     /// Set for a recording that the user added (added.rs), not for one that Margin made.
     pub added: Option<AddedView>,
+    /// The folder that the meeting goes to, when Margin knows it before the job ends: an id,
+    /// "hidden", or "" for Not sorted (`placement::known`).
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -620,6 +623,7 @@ fn views_of(some: Vec<jobs::ProcessingJob>) -> Vec<JobView> {
         .map(|j| JobView {
             times: JobTimes::of(&j),
             added: added.for_job(&j.id).map(|e| AddedView { name: e.name.clone(), note: j.content_type == minutes_core::markdown::ContentType::Memo }),
+            folder: crate::placement::known(&j.id),
             draft: std::fs::read_to_string(notes_draft_path(&j.id)).ok(),
             title: shown_title(&paths::drafts_dir(), &j.id, j.title).map(crate::titles::shown),
             id: j.id,

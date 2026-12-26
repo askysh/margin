@@ -121,7 +121,8 @@ pub fn today() -> Vec<CalendarOffer> {
     let tomorrow = chrono::Local::now().date_naive().succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|t| chrono::Local.from_local_datetime(&t).earliest());
     let (events, complete) = calendar::read(now..tomorrow.map_or(now + 24 * 60 * 60, |t| t.timestamp()));
     let shown: Vec<(String, Event)> = if complete { later_today(events, now) } else { vec![] }.into_iter().map(|e| (format!("t{}", calendar::suggest::id_of(&e)), e)).collect();
-    let offers = shown.iter().map(|(id, e)| offer_of(id, e)).collect();
+    let (sources, folders) = (calendar::sources::load(), crate::folders::load());
+    let offers = shown.iter().map(|(id, e)| home_offer(id, e, &sources, &folders)).collect();
     let mut last = TODAY.lock().unwrap_or_else(|p| p.into_inner());
     // A window can still show the list from before.
     last.retain(|(id, e)| e.end > now && !shown.iter().any(|(new, _)| new == id));
@@ -141,7 +142,13 @@ fn later_today(mut events: Vec<Event>, now: i64) -> Vec<Event> {
 }
 
 fn offer_of(id: &str, e: &Event) -> CalendarOffer {
-    CalendarOffer { id: id.into(), title: if e.title.is_empty() { "Meeting".into() } else { e.title.clone() }, start: e.local_start(), end: e.end }
+    CalendarOffer { id: id.into(), title: if e.title.is_empty() { "Meeting".into() } else { e.title.clone() }, start: e.local_start(), end: e.end, folder: None }
+}
+
+/// The offer of the home page also says the folder, because each folder has a page (D140).
+fn home_offer(id: &str, e: &Event, sources: &calendar::sources::Sources, folders: &crate::folders::Store) -> CalendarOffer {
+    let folder = folders.started.then(|| calendar::merge::folder_of(e, sources, folders)).flatten();
+    CalendarOffer { folder, ..offer_of(id, e) }
 }
 
 fn offer(e: Event) -> CalendarOffer {
@@ -373,6 +380,16 @@ mod tests {
         let shown = serde_json::to_value(offer(event("Hiring", 0, Some("https://meet.example.com/abc"), 2))).unwrap();
         assert_eq!(shown.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), ["end", "id", "start", "title"]);
         assert_eq!(offer(event("", 0, None, 2)).title, "Meeting");
+    }
+
+    #[test]
+    fn an_event_of_the_home_page_names_its_folder() {
+        use crate::folders::{tests::folder, Store};
+        let store = Store { started: true, folders: vec![folder("w", "Work", &["@example.com"])], ..Store::default() };
+        let folder_of = |e: &Event, store: &Store| home_offer("t1", e, &Default::default(), store).folder;
+        assert_eq!(folder_of(&event("Hiring", 0, None, 2), &store).as_deref(), Some("w"));
+        assert_eq!(folder_of(&event("Focus", 0, None, 0), &store), None);
+        assert_eq!(folder_of(&event("Hiring", 0, None, 2), &Store { started: false, ..store }), None, "no folders yet");
     }
 
     #[test]

@@ -49,6 +49,10 @@ pub struct CalendarOffer {
     pub start: String,
     /// The end of the meeting, in seconds since 1970. The offer ends then too.
     pub end: i64,
+    /// The id of the folder that the meeting goes to. Only the events of the home page have it
+    /// (D140). It is for the page: the click takes the folder from the event itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
