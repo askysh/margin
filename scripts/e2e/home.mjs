@@ -162,6 +162,10 @@ try {
     await page.context().close();
   }
 
+  await placePages(folders, standIns);
+  await switchOff(folders[0], standIns);
+  await liveNotes();
+
   // A day with no meeting.
   const aside = path.join(base, "aside");
   fs.mkdirSync(aside);
@@ -336,9 +340,188 @@ try {
 console.log(`\n${passed} passed, ${failures.length} failed. Sandbox: ${base}`);
 process.exit(failures.length ? 1 : 0);
 
+/** The home page of each place, the logo and the shortcut (D140). Work has a meeting of today,
+ * Personal has none at all, and "Support triage" is hidden. */
+async function placePages([work], standIns) {
+  const events = [{ ...standIns.events[0], folder: work.id }, { ...standIns.events[1], folder: null }];
+  const given = { ...standIns, events };
+  for (const scheme of ["light", "dark"]) {
+    const page = await openPage(scheme, given);
+    await openPlace(page, "Work");
+    await until("the page of Work", async () => (await shownOn(page)) === "Work: Weekly product sync, Design review");
+    check(`a folder opens its own page (${scheme})`, true);
+    await shoot(page, `home-folder-${scheme}`);
+    await openPlace(page, "Personal");
+    await page.getByText("No meetings in this folder yet.").waitFor();
+    check(`an empty folder has one calm line (${scheme})`, (await shownOn(page)) === "Personal: " && (await page.locator(".home-calm").count()) === 1 && (await page.locator(".home-section").count()) === 0);
+    await shoot(page, `home-folder-empty-${scheme}`);
+    await page.context().close();
+
+    const narrow = await openPage(scheme, { ...given, width: 440 });
+    const drawer = () => narrow.locator(".drawer-open").count();
+    await narrow.getByRole("button", { name: "Show sidebar" }).click();
+    await shoot(narrow, `home-drawer-${scheme}`);
+    await openPlace(narrow, "Work");
+    await until("the page of Work", async () => (await shownOn(narrow)).startsWith("Work: "));
+    check(`a folder in the drawer opens its page and closes the drawer (${scheme})`, (await drawer()) === 0);
+    await shoot(narrow, `home-folder-narrow-${scheme}`);
+    await narrow.getByRole("button", { name: "Show sidebar" }).click();
+    await narrow.getByRole("button", { name: "Home", exact: true }).click();
+    await until("All meetings", async () => (await selectedPlace(narrow)) === "All meetings");
+    check(`the logo works in the drawer (${scheme})`, (await drawer()) === 0 && (await shownOn(narrow)).includes("Roadmap check"));
+    await narrow.getByRole("button", { name: "Show sidebar" }).click();
+    await narrow.getByLabel("Search meetings").fill("survey");
+    await openPlace(narrow, "Work");
+    check(`a search keeps its text and its results in the drawer (${scheme})`, (await drawer()) === 1 && (await narrow.getByLabel("Search meetings").inputValue()) === "survey");
+    await narrow.context().close();
+  }
+
+  const page = await openPage("light", given);
+  const row = (title) => page.locator("[data-meeting]").filter({ hasText: title });
+  const isHome = async () => (await page.locator(".page-home").count()) === 1 && (await page.locator(".page-meeting").count()) === 0 && (await selectedPlace(page)) === "All meetings";
+  await openPlace(page, "Hidden");
+  await until("the page of Hidden", async () => (await shownOn(page)) === "Hidden: Support triage");
+  check("Hidden has a page with its meetings", true);
+  await openPlace(page, "Not sorted");
+  await until("the page of Not sorted", async () => (await shownOn(page)) === "Not sorted: Roadmap check, Planning for the new year");
+  check("Not sorted has the events with no folder", true);
+
+  // Notes that are typed just before the click are saved.
+  await openPlace(page, "Work");
+  await row("Pricing workshop").click();
+  const notes = page.locator(".your-notes textarea");
+  await notes.click();
+  await notes.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+  await notes.type("\nleft for the folder");
+  await openPlace(page, "Work");
+  check("a click on the same folder leaves the meeting", (await page.locator(".page-meeting").count()) === 0 && (await shownOn(page)).startsWith("Work: "));
+  const saved = (await backend("list_meetings")).find((m) => m.title === "Pricing workshop").path;
+  await until("the save", () => fs.readFileSync(saved, "utf8").includes("left for the folder"));
+  check("the typed notes are in the file", true);
+
+  await row("Pricing workshop").click();
+  await page.locator(".page-meeting").waitFor();
+  const logo = page.getByRole("button", { name: "Home", exact: true });
+  check("the logo names its shortcut", (await logo.getAttribute("title")) === "Home (⌘⇧H)");
+  await logo.click();
+  await until("home", isHome);
+  check("the logo opens the home page of All meetings", true);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  check("the logo has a focus ring", (await logo.evaluate((el) => el === document.activeElement && getComputedStyle(el).outlineStyle)) === "solid");
+  await openPlace(page, "Work");
+  await row("Pricing workshop").click();
+  await page.locator(".page-meeting").waitFor();
+  await page.keyboard.press("Meta+\\");
+  await page.locator(".sidebar-hidden").waitFor();
+  await page.keyboard.press("Meta+Shift+H");
+  await until("home", isHome);
+  check("the shortcut works with the sidebar closed", true);
+  await page.keyboard.press("Meta+\\");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator(".page-settings").waitFor();
+  await page.keyboard.press("Meta+Shift+H");
+  await until("home", async () => (await page.locator(".page-settings").count()) === 0 && (await isHome()));
+  check("the shortcut works from Settings", true);
+
+  // A drop on a folder is no click on it.
+  const [from, to] = [await row("Design review: onboarding").boundingBox(), await page.locator(".folder-row").filter({ hasText: "Personal" }).boundingBox()];
+  await page.mouse.move(from.x + 40, from.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 50, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await until("the move", async () => (await backend("list_meetings")).find((m) => m.title === "Design review: onboarding").folder !== "");
+  check("a drop on a folder does not open it", await isHome());
+  await backend("move_meetings", { paths: [(await backend("list_meetings")).find((m) => m.title === "Design review: onboarding").path], to: "" });
+  await page.context().close();
+
+  const windows = await openPage("light", { ...given, agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0" });
+  await openPlace(windows, "Work");
+  await windows.keyboard.press("Control+Shift+H");
+  await until("home", async () => (await selectedPlace(windows)) === "All meetings");
+  check("Ctrl+Shift+H works on Windows", (await windows.getByRole("button", { name: "Home", exact: true }).getAttribute("title")) === "Home (Ctrl+Shift+H)");
+  await windows.context().close();
+}
+
+/** "Show on the home page" is off for a folder: only the page of All meetings changes. */
+async function switchOff(folder, standIns) {
+  const goes = { ...standIns.jobs[0], id: "job-goes", title: "Budget call", output_path: null, folder: folder.id };
+  const given = { events: [{ ...standIns.events[0], folder: folder.id }, standIns.events[1]], jobs: [goes] };
+  const files = async () => JSON.stringify((await backend("folders_state")).folders.map(({ on_home, ...rest }) => rest));
+  const before = await files();
+  for (const scheme of ["light", "dark"]) {
+    const page = await openPage(scheme, given);
+    await until("the page with Work", async () => ["Weekly product sync", "Budget call", "Design review"].every((t) => shownOn(page).then((s) => s.includes(t))));
+    const row = page.locator(".folder-row").filter({ hasText: folder.name });
+    await row.hover();
+    await row.locator(".folder-edit").click();
+    const toggle = page.getByRole("switch", { name: "Show on the home page" });
+    await toggle.waitFor();
+    check(`the settings button does not open the folder (${scheme})`, (await selectedPlace(page)) === "All meetings");
+    check(`the switch is on by default (${scheme})`, await toggle.isChecked());
+    await toggle.click();
+    await until("the accounts", () => page.locator("#folder-account").isEnabled());
+    await shoot(page, `home-folder-dialog-${scheme}`);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    const all = await until("the page without Work", async () => {
+      const text = await shownOn(page);
+      return !text.includes("Weekly product sync") && text;
+    });
+    check(`off: no meeting, recording or event of the folder on All meetings (${scheme})`, !/Budget call|Design review/.test(all) && all.includes("Planning for the new year"), all);
+    check(`off: the list still has the meeting (${scheme})`, (await page.locator("[data-meeting]").filter({ hasText: "Weekly product sync" }).count()) === 1);
+    await page.getByLabel("Search meetings").fill("survey");
+    await until("the search", async () => (await page.locator("[data-meeting] .row-hit").count()) > 0);
+    check(`off: the search finds it (${scheme})`, (await page.locator("[data-meeting]").allInnerTexts()).some((t) => t.includes("Weekly product sync")));
+    await page.getByLabel("Search meetings").fill("");
+    await openPlace(page, folder.name);
+    await until("the page of Work", async () => (await shownOn(page)).startsWith(`${folder.name}: `));
+    const own = await shownOn(page);
+    check(`off: the page of the folder has all of it (${scheme})`, ["Weekly product sync", "Budget call", "Design review"].every((t) => own.includes(t)), own);
+    check(`off: nothing else of the folder changed (${scheme})`, (await files()) === before && (await backend("folders_state")).folders.find((f) => f.id === folder.id).on_home === false);
+    await backend("set_folder_on_home", { id: folder.id, on: true });
+    await page.context().close();
+  }
+}
+
+/** During a recording, a folder leaves the live notes, and the notes stay. The recording is a
+ * stand-in: the page gets the event that a real one sends. */
+async function liveNotes() {
+  const page = await openPage("light", { draft: true });
+  await page.locator(".home-open").first().waitFor();
+  const recorder = { ...(await backend("boot")).recorder, recording: true, kind: "call", started_at: new Date().toISOString() };
+  await page.evaluate((r) => window.__E2E__.emit("recorder", r), recorder);
+  const notes = page.locator(".page-live textarea.notes");
+  await notes.fill("- typed in the call");
+  await openPlace(page, "Work");
+  await until("the page of Work", async () => (await shownOn(page)).startsWith("Work: "));
+  check("a second recording cannot start from the page", await page.locator(".home-record .btn-primary").isDisabled());
+  await page.locator(".row-live").click();
+  check("the live notes stay when you leave them", (await notes.inputValue()) === "- typed in the call");
+  await page.keyboard.press("Meta+Shift+H");
+  await page.locator(".page-home").waitFor();
+  await page.locator(".row-live").click();
+  check("the shortcut keeps them too", (await notes.inputValue()) === "- typed in the call");
+  await page.context().close();
+}
+
+function openPlace(page, name) {
+  return page.locator(".folder-row").filter({ hasText: name }).locator(".folder-open").click();
+}
+async function selectedPlace(page) {
+  return (await page.locator(".folder-row.selected .folder-name").textContent()).trim();
+}
+/** The heading of the home page, then its meetings and its events, as one line of text. */
+async function shownOn(page) {
+  const names = await page.locator(".home-open .home-name").allInnerTexts();
+  const events = await page.locator(".home-event .home-name").allInnerTexts();
+  return `${await page.locator(".home-title").innerText()}: ${[...names, ...events].join(", ")}`;
+}
+
 /** A window of the app, with the stand-ins of this run. */
 async function openPage(scheme, standIns = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2, colorScheme: scheme });
+  const viewport = standIns.width ? { width: standIns.width, height: 700 } : { width: 1180, height: 760 };
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: scheme, userAgent: standIns.agent });
   const page = await ctx.newPage();
   const answer = (route, value) => route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*" }, contentType: "application/json", body: JSON.stringify({ ok: true, value }) });
   await page.route(`${bridge}/invoke`, async (route) => {
@@ -346,6 +529,7 @@ async function openPage(scheme, standIns = {}) {
     if (cmd === "list_voices" || cmd === "models_status") return answer(route, []);
     if (cmd === "today_events" && standIns.events) return answer(route, standIns.events);
     if (cmd === "list_jobs" && standIns.jobs) return answer(route, standIns.jobs);
+    if (standIns.draft && (cmd === "set_draft_notes" || cmd === "set_recording_title")) return answer(route, null);
     if (cmd === "home_notes" && standIns.notes) return answer(route, { ...(await backend(cmd)), ...standIns.notes });
     return route.continue();
   });
@@ -353,7 +537,7 @@ async function openPage(scheme, standIns = {}) {
   await page.addInitScript({ path: path.join(root, "scripts/e2e/bridge-shim.js") });
   page.on("pageerror", (e) => failures.push(`page error: ${e.message}`));
   await page.goto(`http://localhost:${port.ui}`);
-  await page.locator(".sidebar").waitFor();
+  await page.locator(".sidebar").waitFor({ state: standIns.width ? "attached" : "visible" });
   return page;
 }
 
