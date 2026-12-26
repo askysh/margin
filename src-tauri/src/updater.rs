@@ -199,17 +199,36 @@ fn friendly(error: tauri_plugin_updater::Error) -> String {
 
 /// "Restart to update": install the downloaded version and start it.
 pub fn install_and_restart(app: &AppHandle) -> Result<(), String> {
-    if recorder().is_recording() {
-        return Err(format!("Stop the recording first. {APP_NAME} updates once it's saved."));
-    }
-    // A restart is a Quit, so it asks the D55 question too. `app.restart()` exits with a
+    no_recording()?;
+    // A restart is a Quit, so it asks the D55 question too. The exit has a
     // code, which the ExitRequested handler in main.rs lets through without asking.
     if !crate::processing::confirm_quit(app) {
         return Ok(());
     }
+    // A recording can start while the question is open.
+    no_recording()?;
     // On Windows `install` does not return: the setup starts the new version.
     install(true)?;
+    // The install takes a moment, and a recording can start in it too. Never lose one.
+    recorder().finish_before_exit(Duration::from_secs(120));
+    // Not `app.restart()`: it starts the new Margin beside the old one, and the Dock then
+    // makes a second icon (relaunch.rs, D139).
+    #[cfg(target_os = "macos")]
+    match crate::relaunch::after_exit() {
+        Ok(()) => {
+            app.exit(0);
+            return Ok(());
+        }
+        Err(error) => tracing::warn!(%error, "the helper that opens the new version did not start"),
+    }
     app.restart();
+}
+
+fn no_recording() -> Result<(), String> {
+    if recorder().is_recording() {
+        return Err(format!("Stop the recording first. {APP_NAME} updates once it's saved."));
+    }
+    Ok(())
 }
 
 /// Quitting with an update downloaded installs it, so the next launch is the new one.

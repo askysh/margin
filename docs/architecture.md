@@ -96,7 +96,7 @@ Facts that the table does not show:
 
 | Part | How it updates |
 |---|---|
-| **Margin** | The updater (`updater.rs`, D38). It checks `latest.json` on GitHub Releases 20 s after launch and then every 6 hours. It downloads in the background and verifies the minisign signature against the `pubkey` in `tauri.conf.json`. It installs on "Restart to update" or on Quit. It never installs during a recording. The Microsoft Store and a build folder do not self-update. See [releasing.md](releasing.md). |
+| **Margin** | The updater (`updater.rs`, D38). It checks `latest.json` on GitHub Releases 20 s after launch and then every 6 hours. It downloads in the background and verifies the minisign signature against the `pubkey` in `tauri.conf.json`. It installs on "Restart to update" or on Quit. On macOS a small helper opens the new version when the old one has ended (`relaunch.rs`, D139). It never installs during a recording. The Microsoft Store and a build folder do not self-update. See [releasing.md](releasing.md). |
 | **minutes-core** | Compiled into the binary. It changes only with a Margin release. The move to a new ref goes through `scripts/bump-upstream.sh` (see [Updating minutes-core](development.md#updating-minutes-core)). The upstream-bump workflow opens a pull request for each new upstream release. |
 | **`calendar-events`** | Built by `build.rs` from `calendar/calendar-margin.swift` and the script in the pinned core checkout, and bundled beside the binary (`bundle.externalBin`). Margin's part answers Margin's questions and ends before core's part. It updates with Margin. |
 | **Calendars access** | `calendar_access.rs` and `calendar/calendar-access.swift`, which `build.rs` links into the app. The helper only reads the status, so the app asks macOS in its own process. Adding the calendars of the Mac asks first, in the foreground, and saves only when the answer is full access. The QA bridge and `--dev` refuse it. |
@@ -156,6 +156,9 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    that is not recorded sets `capture_alert`, a side that is back sets `capture_note`, and
    a call has a level for each side in `sides`. After Stop, `missingaudio.rs` finds the
    missing parts in the audio beside the meeting and keeps them in `state/missing-audio/`.
+   On Windows the ticker also shows core's warning, one minute before a silent recording stops. Core gives
+   the warning to `tracing`, and a layer in `silencewatch.rs` keeps it for the ticker (D142).
+   macOS shows the notification of core.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
    priority. A piece ends at a cut of core's decode plan (`piece_cut.rs`, D102). Each source
    keeps a window of at most 600 s in memory. One `SpanTranscriber` serves both sources and

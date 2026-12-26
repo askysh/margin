@@ -7304,7 +7304,7 @@ The font Recursive is in the package `@fontsource-variable/recursive`, under the
 
 | Package | Version | License | Source |
 |---|---|---|---|
-| @fontsource-variable/recursive | 5.3.0 | OFL-1.1 | https://github.com/fontsource/font-files |
+| @fontsource-variable/recursive | 5.3.1 | OFL-1.1 | https://github.com/fontsource/font-files |
 | @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
 | @tauri-apps/plugin-dialog | 2.8.4 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | js-tokens | 4.0.0 | MIT | lydell/js-tokens |
@@ -7315,7 +7315,7 @@ The font Recursive is in the package `@fontsource-variable/recursive`, under the
 
 ## License texts of the crates and packages
 
-Used by: @fontsource-variable/recursive 5.3.0
+Used by: @fontsource-variable/recursive 5.3.1
 
 ~~~text
 Copyright 2019 The Recursive Project Authors (github.com/arrowtype/recursive)

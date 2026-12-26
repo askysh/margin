@@ -1259,9 +1259,9 @@ The full comparison is in `docs/parity/app.md`.
     macOS when nothing plays.
   - The recording loop does not look for a call app on each pass. It started a process 10 to
     20 times per second (UPSTREAM-PATCHES.md #38).
-  - Cost: *Stop after silence* does not count while a microphone or the call side is away and
-    no other device stands in. Core keeps the recording then, as that silence does not say
-    that the person forgot it. Its limit of 8 hours still ends the recording.
+  - **Changed by D141:** *Stop after silence* counts also while a microphone or the call side
+    is away. In this pin it did not count then, and only the limit of 8 hours ended the
+    recording.
   - The pin goes back to `silverstein/minutes` when upstream has all of them.
 - **Changes to the text in the pin (2026-12-25).** New fact: two real calls, one on Windows and
   one on a Mac, had their full sound and still a bad transcript. The faults are in core, on both
@@ -1279,6 +1279,22 @@ The full comparison is in `docs/parity/app.md`.
   - Not solved: Balanced takes long for Hindi. About 90 % of its work there is text that loops
     and that Whisper starts again. No safe limit was found. The answer is another model (D137).
   - The limits come from these two calls and from test audio.
+- **Fixes for lost devices in the pin (2026-12-26).** New fact: a review of the recovery of
+  devices found faults that Margin cannot work around. The pin is now `d5d083ef` of
+  `askysh/minutes`, which is `3829e038` plus 21 commits (UPSTREAM-PATCHES.md #44 to #50):
+  - *Stop after silence* counts also while a side is away (D141). Both systems.
+  - Only a real microphone stands in for a lost one, and never a virtual cable. A headset with
+    "Virtual" in its name can stand in. Both systems.
+  - On Windows, the call side stays at its place after a gap, after a late output and after a
+    pause, and no speech is cut for it.
+  - On Windows, the microphone is at its place after a sleep and after a slow start. The last
+    words of a microphone that stalls are kept.
+  - On Windows, an output that needs two to four seconds to open is recorded. `minutes stop` also
+    works while the recording waits for its microphone. The Stop of Margin always did.
+  - Core asks less often which devices there are. A move to a better microphone can take up to
+    1.5 s longer, and the old one still records in that time.
+  - Not solved: the small errors of time that docs/open-risks.md lists. No commit was tried
+    with a real device.
 - How a call is recorded: WASAPI loopback, the sound that the PC plays. It needs no driver
   and no permission. It follows the default output of Windows, and the output for calls
   when that is another one. The microphone and the call go to two files, as on macOS.
@@ -3284,6 +3300,8 @@ decision says what differs from the pull request.
 - With no meeting yet, the page is as it was. After that it has the day, the two ways to
   record, the next events of your calendar, and the meetings of today. A day with none shows
   one line and the last 4 meetings. A hidden meeting never shows here.
+  **Changed by D140 on 26 December 2026:** this is the page of *All meetings*. Each folder, *Not
+  sorted* and *Hidden* have a page of their own, and a folder can stay off this one.
 - **Events.** They come from the calendars of D118, on both systems. Margin reads what it has
   already, and asks no provider for this. An event that is in two calendars shows once. The page
   shows the events that look like a meeting, with the rule of the offers, and no time that shows
@@ -3704,3 +3722,112 @@ cost that nobody had measured.
   cloud that takes long, and it looks as if the meetings are gone. It says "Reading your meetings…".
 - **The player.** WebKit gives up on a file that sends nothing for 10 s. `meeting_audio` now reads the
   start of the recording before the player gets its address, so the download can take its time.
+
+### D139. After an update, the new Margin starts when the old one has ended
+- New fact: on macOS, "Restart to update" left the icon that the user keeps in the Dock without its
+  app, and put a second icon beside it. `app.restart()` opens the new app while the old one runs. The
+  Dock then sees that its icon belongs to a running app, and makes a new one.
+- Options: (a) keep the folder of the app and exchange only its contents, (b) a helper that waits for
+  the end of the old process and then opens the app. Pick: **(b)**. With (a) the old process still
+  runs, so the second icon stays.
+- The helper is `/bin/sh` with a fixed text, in its own process group. It opens the app after about a
+  minute in any case. The argument of the login item does not go to the new process, so its window opens. A
+  recording that starts while the question or the install runs is saved first.
+- Windows starts as before. There the setup starts the new version after Margin ended.
+- Cost: the update that brings this change is still installed by the old version. After that one, the
+  second icon can come once more. *Quit* installs the update too, and has no such fault.
+- Not seen on a real Dock: the cause comes from the code of Tauri and of the Dock.
+
+### D140. Each folder has a home page, and a folder can stay off the main one
+- New fact: the owner wants a way back to the start page, and does not want to see the meetings of
+  each folder there. A click on a folder changed only the list, and the open meeting stayed.
+- **The way home.** The logo in the sidebar is a button, and ⌘⇧H (Ctrl+Shift+H on Windows) does the
+  same with the sidebar closed and from Settings. No menu and no other shortcut of Margin uses
+  these keys. The logo is in the strip that moves the window, but Tauri does not drag from a button.
+- **A click on a folder.** Options: (a) change only the list, as before, (b) open the page of the
+  folder when no meeting is open, (c) open it always. Pick: **(c)**. One click then always does the
+  same. It leaves the open meeting or the live notes, as a click on a meeting does, and the typed
+  notes are saved. A drop on a folder and its ⋯ button do not open it.
+  - In a narrow window the click closes the drawer, so the page shows. With a text in the search
+    box the drawer stays open, because the results are in it.
+- **The page of a folder** has the name as its heading and the same parts as D123, for this folder
+  only. A folder with no meeting has one line. The first page, "Your first meeting starts here.", is
+  only for *All meetings* of a Margin with no meeting.
+  - The record buttons do the same as before. A new recording does not go into the folder of the
+    page, because the folder decides which Claude account reads it (D107, D118).
+  - During a recording the record buttons are off on each home page. A second one cannot start.
+- **What needs the person (D134).** All of it shows on the page of *All meetings*, which opens at
+  the start. Options for a folder: all of it, none, or the part that is about this page. Pick: **that
+  part**. A meetings folder that is gone shows on each page, or the page would look as if the
+  meetings are lost. An account to choose again shows on the page of its folder. Audio with no
+  meeting and old notes are in no folder.
+- **"Show on the home page"** is a switch in the settings of a folder, on by default. Options: a
+  switch for each meeting, or for each folder. Pick: **each folder**. *Hidden* is there for one
+  meeting.
+  - Off leaves the folder out of the page of *All meetings* only: its meetings, its recordings that
+    are still processed, and its calendar events, because the names are what the user does not
+    want to see there. The list, the search, the page of the folder and its Claude account
+    stay the same.
+  - It is `on_home` in `folders.json`. A file without it counts as on. The wall never reads it.
+  - A hidden meeting shows on the page of *Hidden* only.
+- **Calendar events** come with the folder that a click on them would give (`merge::folder_of`). An
+  event with no folder shows on *All meetings* and on *Not sorted*.
+- **A recording that is still processed** shows on the page of the folder that it goes to: the one
+  that the user chose, or the one of the event that the user clicked (`placement::known`). When
+  Margin does not know it yet, it shows on *All meetings* and *Not sorted*.
+- Cost: the banner for a call and the notification still name an event of a folder that is off.
+  They offer to record it. The sidebar lists each recording that is still processed.
+- Cost: an older version drops the switch when it saves `folders.json`. The folder is then on.
+
+### D141. Stop after silence counts also while a device is away
+- New fact: a recording where a device was away ran on for up to 8 hours. The user ended the call and
+  switched the headset off. *Stop after silence* did not count then, so the recording went on with
+  all that the computer played.
+- This changes the rule of D104 from 2026-12-25. That rule kept the recording, because the silence
+  of a lost device does not say that the user forgot it. But the user can also have left, and then
+  nothing else stops it.
+- Options: (a) keep the old rule, (b) a second and longer limit while a device is away, (c) count
+  always. Pick: **(c)**. One rule is easy to say, and it is what Settings promises. The warning for a
+  lost side (D117) shows from the start, and core warns one minute before the stop (D142).
+- These do not end a recording:
+  - Any sound of the side that works. On Windows, while no microphone works, each sound of the call
+    counts, however faint it is, because some drivers apply the volume before the recording. macOS
+    records before the volume, so there the usual limit for sound stays. Else the faint noise of an
+    app would keep a forgotten recording open.
+  - The sleep of the computer. Only the first 10 seconds of it count.
+  - A device that comes back just before the stop. It gets up to 10 seconds more to show that it
+    works. A device that has worked for 5 seconds starts the time again.
+- A device that fails again and again does not start the time again. Before, a headset with an empty
+  battery did that many times per minute, and a silent recording never stopped.
+- Except for the faint sound of a call, it is the same on both systems, for a call and in person. The
+  change is in core (UPSTREAM-PATCHES.md #44).
+- Cost: an in-person recording whose only microphone is away for longer than the limit ends. A
+  microphone that comes back later is not recorded.
+
+### D142. On Windows, Margin warns before a silent recording stops
+- New fact: core warns about one minute before it stops a silent recording. On macOS it shows a
+  notification. On Windows it only prints the text, and Margin has no console. So on Windows the
+  first message came after the stop.
+- D141 makes this more important: a recording with a lost device now stops too.
+- Options for how Margin knows the moment:
+  - (a) Count the silence in Margin. That is a second clock, and it can say something else than
+    core. Core also leaves out the sleep and waits for a device that comes back.
+  - (b) Change core, so that it writes the warning to its log file or gives it to a callback.
+  - (c) Hear the warning in Margin. Core gives its text to `tracing` when it decides, and it
+    records in the process of Margin.
+  - Pick: **(c)**, in `silencewatch.rs`. It is the way that D98 counts the pieces in the worker. It
+    needs no change of core and no clock. (b) is better for each host, and is in
+    UPSTREAM-PATCHES.md #51.
+- The layer runs on the thread that records, so it only keeps the warning. The ticker of the
+  recorder shows it up to half a second later.
+- The text is "Margin Notes stops recording in 1 minute" and "There was no sound for 30 minutes. To
+  keep recording, check that your microphone is on and say something. If not, the recording stops
+  and is saved." The minutes come from core. The window shows the same text for 9 seconds, because
+  a notification stays away while the window is in front.
+- Core warns one time in each silence. After a sound, a new silence gets a new warning.
+- On macOS the layer hears nothing, because core shows its own notification there.
+- Cost: Margin knows the warning by its text. Tests run the guard of the pinned core and read its
+  source, so a new text fails there.
+- Not changed: core has more messages that only macOS shows, the reminders after 5, 15 and 30
+  silent minutes and the warning before the limit of 8 hours. A reminder that comes again and again
+  in a quiet meeting is not calm, and nobody asked for it.

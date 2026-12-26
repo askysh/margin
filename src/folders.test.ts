@@ -2,10 +2,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Folder, MeetingSummary, MoveReport } from "./api";
-import { actOn, ALL, askFolder, COLORS, counts, freeColor, HIDDEN, inPlace, moveText, NO_PICKS, NOT_SORTED, parseRules, placeName, rangePick, stillTrue, togglePick } from "./folders";
+import { actOn, ALL, askFolder, COLORS, counts, freeColor, HIDDEN, inPlace, moveText, NO_PICKS, NOT_SORTED, onHomeOf, parseRules, placeName, rangePick, stillTrue, togglePick } from "./folders";
 
 const folder = (id: string, name: string, color = "clay", claude = false): Folder => ({
-  id, name, color, rules: [], claude: claude ? { config_dir: null, email: "maya@example.com", org_name: null } : null,
+  id, name, color, rules: [], claude: claude ? { config_dir: null, email: "maya@example.com", org_name: null } : null, on_home: true,
 });
 const meeting = (path: string, where: string): MeetingSummary => ({ path, title: path, date: null, duration: null, kind: "meeting", status: null, snippet: "", people: [], folder: where });
 const two = [folder("w", "Work", "clay", true), folder("p", "Personal", "blue", true)];
@@ -19,6 +19,16 @@ describe("places", () => {
     expect(counts([]).get(ALL)).toBe(0);
     expect(list.filter((m) => inPlace(m, ALL)).map((m) => m.path)).toEqual(["a", "b", "c", "d"]);
     expect(list.filter((m) => inPlace(m, HIDDEN)).map((m) => m.path)).toEqual(["e"]);
+  });
+
+  test("the home page of All meetings leaves out Hidden and the folders that are off", () => {
+    const folders = [two[0], { ...two[1], on_home: false }];
+    const pages = (at: string) => [ALL, "w", "p", NOT_SORTED, HIDDEN].filter((p) => onHomeOf(p, at, folders));
+    expect(pages("w")).toEqual([ALL, "w"]);
+    expect(pages("p")).toEqual(["p"]);
+    expect(pages(NOT_SORTED)).toEqual([ALL, NOT_SORTED]);
+    expect(pages(HIDDEN)).toEqual([HIDDEN]);
+    expect(pages("gone")).toEqual([ALL, NOT_SORTED]);
   });
 
   test("a folder that is gone reads as Not sorted", () => {

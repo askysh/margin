@@ -2,7 +2,7 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. #26, #27, #29, #37 and #38 are in the core that Margin pins
+found no change. Margin did not check the rest. #26, #27, #29 and #37 to #50 are in the core that Margin pins
 now (DECISIONS.md D104). Line numbers are for the commit that the entry
 names.
 
@@ -577,3 +577,84 @@ names.
   a project got that name.
 - **Patch:** a line that is only in round or square brackets gives no title and no project.
 - **Workaround:** none. Margin pins a commit that has the patch.
+
+## 44. Stop a silent recording also while a device is away
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs` (`RecordingSafetyGuard`), `microphone_recovery.rs`.
+- **Why:** #37 left out the silence while a device is away. After a call with the headset switched
+  off, the recording went on for up to 8 hours. A device that failed again and again also started the
+  time again each time. On Windows the clock goes on during a sleep, and the sleep counted.
+- **Patch:** the time goes on while a device is away. It starts again when a new device has worked for
+  5 seconds, and the stop waits up to 10 seconds for a device on trial. A long time between two checks
+  is a sleep and does not count. On Windows, while no microphone works, each sound of
+  the call counts, because some drivers apply the volume before the recording.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 45. Windows: keep the call side at its place after a gap or a late output
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/wasapi_loopback/timeline.rs`.
+- **Why:** a short gap cut up to some 100 ms off the sound after it, when the file was ahead of the
+  clock. A Bluetooth output that wakes up late moved the call side for the rest of the recording.
+- **Patch:** cut only what overlaps with written audio. A delay ends when the packets are on time for
+  200 ms, or at the first one after a pause. Later pauses are made shorter until the file is on the
+  clock again.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 46. Windows: keep the microphone at its place after a stall, a sleep or a slow start
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/streaming.rs`, `microphone_clock.rs`, `microphone_recovery.rs`,
+  `capture.rs`.
+- **Why:** a stop within 400 ms after a stall lost the audio that waited for its place. A microphone
+  that went on after a sleep was up to 1.5 s from the call side. One that needed more than 3 s to start
+  was up to 50 ms away.
+- **Patch:** write the waiting audio before a stop and before a change of the microphone. Open the
+  microphone again after a sleep. Give a slow first microphone the clock of the call side.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 47. Windows: stop a recording that still waits for its microphone
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`.
+- **Why:** a recording waits up to 3 s for the first audio of the microphone. Nobody read the file
+  that `minutes stop` leaves in that time.
+- **Patch:** the wait and the recording ask for a stop in the same way.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 48. Windows: record an output that opens slowly, and wait for one on one thread
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/wasapi_loopback/recovery.rs`, `worker.rs`, `engine.rs`.
+- **Why:** an output that needs two to four seconds to open was given up after two, again and again.
+  With no device for calls, the recording started a new thread every 500 ms.
+- **Patch:** the first slow attempt goes on while another output stands in. One thread waits for a
+  device that is not there.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 49. Let only a real microphone stand in for a lost one
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`.
+- **Why:** a virtual cable could stand in, and then your side was recorded from a device that nobody
+  speaks into. A check of the words "virtual" and "pulse" alone also refuses real headsets.
+- **Patch:** ask for the category that the list of devices has, and look for the names of virtual
+  cables.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 50. Ask less often for the devices, and log a device that is back as information
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/microphone_recovery.rs`, `capture.rs`,
+  `wasapi_loopback/notices.rs`.
+- **Why:** a recording asked every 500 ms which microphone the system prefers, each time on a new
+  thread. The lines "Your side is now recorded from" and "System audio capture now follows" had the
+  level of a warning.
+- **Patch:** ask for the microphone each two seconds. The two lines are information. Their steps and
+  texts stay the same.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 51. Tell the host when a recording is about to stop by itself
+- **Status:** not in Margin's pinned core, not sent.
+- **Where:** `crates/core/src/capture.rs`, `send_desktop_notification` and the two recording loops.
+- **Why:** core shows its safety messages with `osascript`, so only on macOS and under the name
+  "Minutes". Elsewhere it prints them to stderr, and a window app has none. A host cannot say in its
+  own words that a silent recording stops in one minute, or why one stopped.
+- **Patch:** a callback or an event for `SafetyAction::Warning` and `SafetyAction::Stop` with the
+  reason, and a way for the host to turn off the notifications of core.
+- **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
+  only (D142).

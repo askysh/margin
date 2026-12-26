@@ -6,6 +6,8 @@ import { FolderDialog } from "./FolderDialog";
 import { MoveMenu } from "./MoveMenu";
 
 interface Folders extends FoldersState {
+  /** The folders were read once. Until then nobody knows which ones stay off the home page. */
+  read: boolean;
   /** The place that the sidebar shows. */
   place: Place;
   setPlace: (p: Place) => void;
@@ -20,7 +22,7 @@ interface Folders extends FoldersState {
 }
 
 const NONE: Folders = {
-  started: false, folders: [], place: ALL, setPlace: () => {}, move: async () => {}, openMenu: () => {}, newFolder: () => {}, editFolder: () => {}, reload: async () => {},
+  started: false, folders: [], read: false, place: ALL, setPlace: () => {}, move: async () => {}, openMenu: () => {}, newFolder: () => {}, editFolder: () => {}, reload: async () => {},
 };
 const Context = createContext<Folders>(NONE);
 export const useFolders = () => useContext(Context);
@@ -39,7 +41,7 @@ export function FoldersProvider({ root, meetings, refresh, notify, children }: {
   notify: (t: string, tone?: "info" | "error") => void;
   children: ReactNode;
 }) {
-  const [state, setState] = useState<FoldersState>({ started: false, folders: [] });
+  const [state, setState] = useState<FoldersState & { read: boolean }>({ started: false, folders: [], read: false });
   const [place, setPlace] = useState<Place>(ALL);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -59,8 +61,8 @@ export function FoldersProvider({ root, meetings, refresh, notify, children }: {
 
   const reload = useCallback(async () => {
     const next = await api.foldersState().catch(() => null);
+    setState((was) => ({ ...(next ?? was), read: true }));
     if (next) {
-      setState(next);
       setPlace((p) => (p === ALL || p === HIDDEN || p === NOT_SORTED || next.folders.some((f) => f.id === p) ? p : ALL));
     }
     await refresh();

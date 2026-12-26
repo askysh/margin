@@ -451,6 +451,12 @@ mod tests {
             assert!(matches!(symphonia(&dir.join("a.m4a"), &dir.join("a.wav"), 60.0), Err(Fault::Refused(_))));
             bytes[count..count + 4].copy_from_slice(&good);
         }
+        // One damaged bit gives a packet a size of 2 GB.
+        let size = bytes.windows(4).position(|w| w == b"stsz").unwrap() + 16;
+        bytes[size] |= 0x80;
+        std::fs::write(dir.join("a.m4a"), &bytes).unwrap();
+        assert!(!audiofile::tables_fit(&mut File::open(dir.join("a.m4a")).unwrap()).unwrap());
+        bytes[size] &= 0x7F;
         std::fs::write(dir.join("a.m4a"), &bytes).unwrap();
         assert!(audiofile::tables_fit(&mut File::open(dir.join("a.m4a")).unwrap()).unwrap());
         std::fs::remove_dir_all(dir).unwrap();

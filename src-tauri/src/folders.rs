@@ -57,6 +57,14 @@ pub struct Folder {
     /// `None` is "No Claude", the default.
     #[serde(default)]
     pub claude: Option<ClaudeChoice>,
+    /// Its meetings show on the home page of All meetings (D140). It is only for the look, and
+    /// the wall never reads it. A file from before this field has it on.
+    #[serde(default = "on")]
+    pub on_home: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -524,7 +532,7 @@ pub fn create(name: &str, color: &str) -> Result<Folder, String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder: {e}"))?;
         real_dir(&dir)?;
         let name = own_directory(store, "", &root, &name)?;
-        let folder = Folder { id: new_id(store), name, color: check_color(color)?, rules: vec![], claude: None };
+        let folder = Folder { id: new_id(store), name, color: check_color(color)?, rules: vec![], claude: None, on_home: true };
         store.folders.push(folder.clone());
         Ok(folder)
     })
@@ -570,6 +578,15 @@ pub fn start() -> Result<(), String> {
 pub fn set_color(id: &str, color: &str) -> Result<(), String> {
     edit(|store| {
         store.folder_mut(id)?.color = check_color(color)?;
+        Ok(())
+    })
+}
+
+/// Show the meetings of a folder on the home page of All meetings, or leave them out. The
+/// Claude account and the connections stay as they are.
+pub fn set_on_home(id: &str, on: bool) -> Result<(), String> {
+    edit(|store| {
+        store.folder_mut(id)?.on_home = on;
         Ok(())
     })
 }
@@ -646,7 +663,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn folder(id: &str, name: &str, rules: &[&str]) -> Folder {
-        Folder { id: id.into(), name: name.into(), color: "clay".into(), rules: rules.iter().map(|r| r.to_string()).collect(), claude: None }
+        Folder { id: id.into(), name: name.into(), color: "clay".into(), rules: rules.iter().map(|r| r.to_string()).collect(), claude: None, on_home: true }
     }
 
     fn two() -> Store {
@@ -741,6 +758,17 @@ pub(crate) mod tests {
         assert!(!notes_left(&dir), "a note in the meetings folder itself does not count");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!notes_left(&dir) && !has_notes(&dir));
+    }
+
+    #[test]
+    fn a_file_from_before_the_home_switch_has_it_on() {
+        let old = r#"{"started": true, "folders": [{"id": "w", "name": "Work", "color": "clay", "rules": ["@example.com"],
+            "claude": {"config_dir": null, "email": "maya@example.com", "dir": "/m/Work"}}]}"#;
+        let mut store = parse(old.as_bytes()).unwrap();
+        assert!(store.folders[0].on_home);
+        assert_eq!(store.folders[0].claude.as_ref().unwrap().email, "maya@example.com", "the account stays");
+        store.folders[0].on_home = false;
+        assert_eq!(parse(&serde_json::to_vec(&store).unwrap()).unwrap(), store, "off is saved");
     }
 
     #[test]

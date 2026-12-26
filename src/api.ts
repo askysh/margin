@@ -40,6 +40,8 @@ export interface CalendarOffer {
   start: string;
   /** Seconds since 1970. The offer ends with its meeting. */
   end: number;
+  /** The folder that the meeting goes to. Only the events of the home page have it. */
+  folder?: string | null;
 }
 
 /** A meeting that a recording can be of (calendar/suggest.rs). */
@@ -244,6 +246,8 @@ export interface Folder {
   rules: string[];
   /** Null is "No Claude". */
   claude: ClaudeChoice | null;
+  /** Its meetings show on the home page of All meetings (D140). */
+  on_home: boolean;
 }
 
 export interface FoldersState {
@@ -365,6 +369,8 @@ export interface Job extends JobTimes {
   dismissed: boolean;
   /** Set for a recording that the user added (D108). */
   added: { name: string; note: boolean } | null;
+  /** The folder that the meeting goes to, when Margin knows it before the job ends. */
+  folder?: string | null;
 }
 
 /** Settings → Phone recordings (inbox.rs). */
@@ -702,6 +708,7 @@ export const api = {
   foldersState: () => invoke<FoldersState>("folders_state"),
   createFolder: (name: string, color: string) => invoke<Folder>("create_folder", { name, color }),
   renameFolder: (id: string, name: string) => invoke<void>("rename_folder", { id, name }),
+  setFolderOnHome: (id: string, on: boolean) => invoke<void>("set_folder_on_home", { id, on }),
   setFolderColor: (id: string, color: string) => invoke<void>("set_folder_color", { id, color }),
   setFolderRules: (id: string, rules: string[]) => invoke<void>("set_folder_rules", { id, rules }),
   /** Null is "No Claude". `config_dir` null is the default sign-in of the CLI. */

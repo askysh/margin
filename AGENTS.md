@@ -20,6 +20,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/applespeech.rs`, `src-tauri/speech/` | The Apple Speech live transcript and its Swift helper, `margin-speech` (D56). |
 | `src-tauri/src/added.rs`, `audiofile.rs`, `inbox.rs`, `voicenote.rs` | Add a recording, the check of its format, the folder for phone recordings, and a Note that becomes a meeting (D108). |
 | `src-tauri/src/capturewatch.rs`, `missingaudio.rs` | The warning for a side that is not recorded, and the missing parts of a finished meeting (D117). |
+| `src-tauri/src/silencewatch.rs` | The warning before core stops a silent recording, on Windows (D142). |
 | `src-tauri/src/calendar/`, `calendar_watch.rs`, `calendar_lookup.rs` | Calendar links, Google accounts and the calendars of the Mac (D118). A link or a key goes only through `calendar/secrets.rs`. |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
 | `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |

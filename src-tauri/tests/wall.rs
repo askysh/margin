@@ -448,6 +448,36 @@ fn a_move_stops_the_summary_and_the_new_folder_decides() {
     assert_eq!(s.calls().len(), 2);
 }
 
+/// The switch "Show on the home page" (D140) is for the look only.
+#[test]
+fn the_home_switch_changes_nothing_for_claude() {
+    let s = Sandbox::new("home-switch");
+    let (work, _, _) = s.two_folders();
+    let file = s.base.join("margin/folders.json");
+    let saved = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+    // The file of a version before the switch.
+    let mut old = saved();
+    for f in old["folders"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("on_home").unwrap();
+    }
+    std::fs::write(&file, old.to_string()).unwrap();
+    assert!(s.call("folders_state", json!({}))["folders"].as_array().unwrap().iter().all(|f| f["on_home"] == true));
+    let set = |on: bool| s.call("set_folder_on_home", json!({ "id": work, "on": on }));
+    set(true);
+    let mut before = saved();
+    set(false);
+    assert_eq!(before["folders"][0]["on_home"], true);
+    before["folders"][0]["on_home"] = json!(false);
+    assert_eq!(saved(), before, "only the switch changed");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(s.calls().is_empty(), "no summary starts");
+    // The account of the folder still reads it, and no other one does.
+    s.ask(None, Some(&work), "What is open?");
+    assert_eq!(s.calls().iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [WORK]);
+    s.check_wall();
+    assert!(s.try_call("set_folder_on_home", json!({ "id": "gone", "on": false })).is_err());
+}
+
 #[test]
 fn a_new_account_for_the_folder_stops_the_old_one() {
     let s = Sandbox::new("account-run");
@@ -502,7 +532,10 @@ fn a_new_meeting_waits_for_its_folder() {
     // The user picks the folder while core still works. No run starts before the end.
     let chosen = write("chosen.md", HOME_WORD, &["daniel@example.com"]);
     s.start_job("200", &chosen, true);
+    let goes_to = |job: &str| s.call("list_jobs", json!({})).as_array().unwrap().iter().find(|j| j["id"] == job).unwrap()["folder"].clone();
+    assert_eq!(goes_to("200"), Value::Null, "nobody knows yet");
     let report = s.call("move_meetings", json!({ "paths": [chosen], "to": home }));
+    assert_eq!(goes_to("200"), json!(home), "the home page shows it there (D140)");
     assert_eq!((&report["waiting"], &report["moved"]), (&json!(1), &json!([])));
     assert!(s.root().join("chosen.md").exists());
     assert_eq!(s.folder_of("chosen.md"), home, "the list shows the folder that waits");
@@ -529,11 +562,13 @@ fn a_new_meeting_waits_for_its_folder() {
     let ruled = write("ruled.md", WORK_WORD, &["daniel@example.com"]);
     s.start_job("201", &ruled, false);
     clicked("201", &["daniel@example.com"]);
+    assert_eq!(goes_to("201"), json!(work), "the event says it before the end");
     s.end_job("201", &ruled);
     wait_for("the summary", || s.read("Work/ruled.md").contains(&format!("Written by {WORK}")).then_some(()));
     let both = write("both.md", LOOSE_WORD, &["daniel@example.com", "daniel@example.org"]);
     s.start_job("202", &both, false);
     clicked("202", &["daniel@example.com", "daniel@example.org"]);
+    assert_eq!(goes_to("202"), Value::Null);
     s.end_job("202", &both);
     wait_for("the end of the job", || (!s.base.join("margin/drafts/202.event").exists()).then_some(()));
     std::thread::sleep(Duration::from_millis(500));

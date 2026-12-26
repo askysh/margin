@@ -179,8 +179,8 @@ records what Margin gave it, and it reads all that Claude could read with those 
   (D113). Each one is a way through the wall. Do not weaken one to make it pass.
 - `node scripts/e2e/folders.mjs [--shots <dir>]` drives the window in headless WebKit. It
   needs no audio and no models. It runs on macOS and on Windows.
-- `node scripts/e2e/home.mjs [--shots <dir>]` does the same for the start page, the search and
-  the Trash (D120 to D123). Its Trash step runs only in a tree that has the stand-in of
+- `node scripts/e2e/home.mjs [--shots <dir>]` does the same for the start page, the page of
+  each folder, the search and the Trash (D120 to D123, D140). Its Trash step runs only in a tree that has the stand-in of
   `trashcan.rs`, so that no test fills your Trash.
 - `node scripts/e2e/polish.mjs [--shots <dir>]` checks titles, *Copy*, the text size, the
   player and *Add to names and words* (D124 to D128). It also looks for cut controls in the
@@ -758,10 +758,9 @@ Margin uses minutes-core from upstream,
 the transcript checkpoint patch, which upstream merged in
 [PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
 `src-tauri/Cargo.toml` pins minutes-core by tag or commit. The pin now is a commit of
-`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the Windows call capture and the fix for
-Hindi lines (DECISIONS.md D104). The script and the workflow below move the pin to upstream.
-Before you use them, check that the new ref has both changes (UPSTREAM-PATCHES.md #26 and
-#27).
+`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the changes that DECISIONS.md D104 lists.
+The script and the workflow below move the pin to upstream. Before you use them, check that the
+new ref has all of these changes (UPSTREAM-PATCHES.md).
 
 ```bash
 scripts/bump-upstream.sh v0.33.0      # an upstream tag (preferred)
