@@ -3284,6 +3284,8 @@ decision says what differs from the pull request.
 - With no meeting yet, the page is as it was. After that it has the day, the two ways to
   record, the next events of your calendar, and the meetings of today. A day with none shows
   one line and the last 4 meetings. A hidden meeting never shows here.
+  **Changed by D140 on 26 December 2026:** this is the page of *All meetings*. Each folder, *Not
+  sorted* and *Hidden* have a page of their own, and a folder can stay off this one.
 - **Events.** They come from the calendars of D118, on both systems. Margin reads what it has
   already, and asks no provider for this. An event that is in two calendars shows once. The page
   shows the events that look like a meeting, with the rule of the offers, and no time that shows
@@ -3719,3 +3721,44 @@ cost that nobody had measured.
 - Cost: the update that brings this change is still installed by the old version. After that one, the
   second icon can come once more. *Quit* installs the update too, and has no such fault.
 - Not seen on a real Dock: the cause comes from the code of Tauri and of the Dock.
+
+### D140. Each folder has a home page, and a folder can stay off the main one
+- New fact: the owner wants a way back to the start page, and does not want to see the meetings of
+  each folder there. A click on a folder changed only the list, and the open meeting stayed.
+- **The way home.** The logo in the sidebar is a button, and ⌘⇧H (Ctrl+Shift+H on Windows) does the
+  same with the sidebar closed and from Settings. No menu and no other shortcut of Margin uses
+  these keys. The logo is in the strip that moves the window, but Tauri does not drag from a button.
+- **A click on a folder.** Options: (a) change only the list, as before, (b) open the page of the
+  folder when no meeting is open, (c) open it always. Pick: **(c)**. One click then always does the
+  same. It leaves the open meeting or the live notes, as a click on a meeting does, and the typed
+  notes are saved. A drop on a folder and its ⋯ button do not open it.
+  - In a narrow window the click closes the drawer, so the page shows. With a text in the search
+    box the drawer stays open, because the results are in it.
+- **The page of a folder** has the name as its heading and the same parts as D123, for this folder
+  only. A folder with no meeting has one line. The first page, "Your first meeting starts here.", is
+  only for *All meetings* of a Margin with no meeting.
+  - The record buttons do the same as before. A new recording does not go into the folder of the
+    page, because the folder decides which Claude account reads it (D107, D118).
+  - During a recording the record buttons are off on each home page. A second one cannot start.
+- **What needs the person (D134).** All of it shows on the page of *All meetings*, which opens at
+  the start. Options for a folder: all of it, none, or the part that is about this page. Pick: **that
+  part**. A meetings folder that is gone shows on each page, or the page would look as if the
+  meetings are lost. An account to choose again shows on the page of its folder. Audio with no
+  meeting and old notes are in no folder.
+- **"Show on the home page"** is a switch in the settings of a folder, on by default. Options: a
+  switch for each meeting, or for each folder. Pick: **each folder**. *Hidden* is there for one
+  meeting.
+  - Off leaves the folder out of the page of *All meetings* only: its meetings, its recordings that
+    are still processed, and its calendar events, because the names are what the user does not
+    want to see there. The list, the search, the page of the folder and its Claude account
+    stay the same.
+  - It is `on_home` in `folders.json`. A file without it counts as on. The wall never reads it.
+  - A hidden meeting shows on the page of *Hidden* only.
+- **Calendar events** come with the folder that a click on them would give (`merge::folder_of`). An
+  event with no folder shows on *All meetings* and on *Not sorted*.
+- **A recording that is still processed** shows on the page of the folder that it goes to: the one
+  that the user chose, or the one of the event that the user clicked (`placement::known`). When
+  Margin does not know it yet, it shows on *All meetings* and *Not sorted*.
+- Cost: the banner for a call and the notification still name an event of a folder that is off.
+  They offer to record it. The sidebar lists each recording that is still processed.
+- Cost: an older version drops the switch when it saves `folders.json`. The folder is then on.

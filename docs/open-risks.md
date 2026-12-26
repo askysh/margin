@@ -220,6 +220,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D122 | A meeting that an older Margin put in the Trash keeps its names in the job record. So does a file that you delete outside Margin. | Known cost. |
 | D122 | An Ask answer that quotes a meeting but neither cites it nor names it stays. A title of one word is not looked for in Ask. | Known cost. |
 | D123 | Not tested: the events on the start page with a real calendar on a Mac. | Open. |
+| D140 | Not tested: a click on the logo in the real window of a Mac, where it is in the strip that moves the window. | Open. The code of Tauri does not drag from a button. |
 
 ## Small polish
 
