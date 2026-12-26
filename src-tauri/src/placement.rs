@@ -41,6 +41,18 @@ pub fn take(job_id: &str) -> Option<Place> {
     Some(Place::from_id(id.trim()))
 }
 
+/// The place that the meeting of a job goes to, when Margin knows it already: the choice of the
+/// user, or the calendar event that the user clicked. `place` asks the same two at the end. The
+/// home page shows the job there (D140).
+pub fn known(job_id: &str) -> Option<String> {
+    if let Ok(id) = std::fs::read_to_string(marker(job_id)) {
+        return Some(id.trim().to_string());
+    }
+    let pending = suggest::peek(job_id)?;
+    let store = folders::load();
+    store.started.then(|| pending.seen.folder(&sources::load(), &store)).flatten()
+}
+
 /// The meetings that wait for their folder, as (meeting file, place).
 pub fn waiting() -> Vec<(PathBuf, Place)> {
     let Ok(entries) = std::fs::read_dir(paths::drafts_dir()) else { return vec![] };

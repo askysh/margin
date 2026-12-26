@@ -343,6 +343,7 @@ fn main() {
             commands::tauri_cmds::create_folder,
             commands::tauri_cmds::rename_folder,
             commands::tauri_cmds::set_folder_color,
+            commands::tauri_cmds::set_folder_on_home,
             commands::tauri_cmds::set_folder_rules,
             commands::tauri_cmds::set_folder_claude,
             commands::tauri_cmds::connect_state,

@@ -96,6 +96,11 @@ pub fn remember(job_id: &str, pending: &Pending) {
     }
 }
 
+/// What `remember` kept, without removing it.
+pub fn peek(job_id: &str) -> Option<Pending> {
+    serde_json::from_slice(&std::fs::read(pending_file(job_id)).ok()?).ok()
+}
+
 /// Read and remove it. A file that is broken is a doubt, and an empty one gives no folder.
 pub fn take(job_id: &str) -> Pending {
     let bytes = std::fs::read(pending_file(job_id)).ok();

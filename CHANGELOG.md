@@ -7,6 +7,16 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.15] - Unreleased
 
+### Added
+
+- Each folder has a home page. Click the folder in the sidebar to see its meetings of today, or
+  its last ones, and its next calendar events. *Not sorted* and *Hidden* have one too. A click on a
+  folder now leaves the open meeting (D140).
+- The Margin logo in the sidebar opens the home page of all meetings. So does ⌘⇧H, or Ctrl+Shift+H
+  on Windows.
+- *Show on the home page* in the settings of a folder. Turn it off to keep the meetings and the
+  calendar events of that folder off the home page of all meetings (D140).
+
 ### Fixed
 
 - On a Mac, *Restart to update* keeps the icon that you pinned to the Dock. Before, a second icon

@@ -152,6 +152,10 @@ try {
   await until("the new folder opens", opened).catch(() => {});
   check("a new folder opens", await opened());
   await page.locator(".folder-open").first().click();
+  // A click on a folder leaves the open meeting (D140).
+  await page.locator(".page-home").waitFor();
+  await row("Weekly product sync").click();
+  await page.locator(".turn").first().waitFor();
 
   // Drag one meeting, then several.
   const drag = async (title, to) => {
@@ -263,12 +267,13 @@ try {
   // Ask: one folder, one account.
   await place("Work").locator(".folder-open").click();
   await page.locator(".ask-bar").click();
-  await page.getByRole("radio", { name: "A folder" }).click();
   await until("Ask is ready", () => page.locator(".ask-compose textarea").isEnabled());
   check("Ask names the folder and the account", await page.getByText("Across the meetings in “Work”, with maya@example.com").isVisible());
   await page.locator(".ask-compose textarea").fill("What is open?");
   await page.keyboard.press("Enter");
   await page.getByText("Answer from maya@example.com.").waitFor();
+  await page.locator(".folder-open").first().click();
+  await row("Weekly product sync").click();
   await page.getByRole("radio", { name: "This meeting" }).click();
   await until("Ask is ready", () => page.locator(".ask-compose textarea").isEnabled());
   await page.locator(".ask-compose textarea").fill("What did we decide?");

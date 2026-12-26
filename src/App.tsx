@@ -3,7 +3,8 @@ import type { FirstCopy } from "./added";
 import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Settings, type Tick } from "./api";
 import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
-import { FoldersProvider } from "./components/Folders";
+import { FoldersProvider, useFolders } from "./components/Folders";
+import { ALL } from "./folders";
 import { LiveView, liveDraft } from "./components/LiveView";
 import { MeetingView } from "./components/MeetingView";
 import { ProcessingView } from "./components/ProcessingView";
@@ -264,6 +265,15 @@ export default function App() {
     setSelection(s);
     setDrawer(false);
   }, []);
+  /** The home page of the place that the sidebar shows (D140). Not from Reset, which runs in
+   * Settings. */
+  const openHome = useCallback((searching = false) => {
+    if (resettingRef.current) return;
+    goHome();
+    blurSettingsField();
+    setSettings(null);
+    if (!searching) setDrawer(false);
+  }, [goHome]);
   // The width is read at the click, not from state: just after a resize, state can lag.
   const toggleSidebar = useCallback(() => (narrowNow() ? setDrawer((d) => !d) : setSidebarShown((v) => !v)), []);
   const showSidebar = useCallback(() => (narrowNow() ? setDrawer(true) : setSidebarShown(true)), []);
@@ -423,6 +433,7 @@ export default function App() {
         recordingTitle={recorder?.title ?? null}
         elapsed={tick.elapsed_secs}
         onSelect={select}
+        onHome={openHome}
         person={person}
         onPerson={setPerson}
       />
@@ -541,6 +552,7 @@ export default function App() {
               offers={offers}
               onAdd={adder.choose}
               busy={busy}
+              recording={recording}
             />
           )}
           <AskPanel
@@ -601,6 +613,7 @@ export default function App() {
           showSidebar();
         }}
         onSidebar={() => !settings && toggleSidebar()}
+        onHome={openHome}
       />
     </div>
     </FoldersProvider>
@@ -667,9 +680,10 @@ function RecordButton({ busy, onStart, onAdd }: { busy: boolean; onStart: (k: Ki
 }
 
 /** In-window shortcuts: ⌘, settings, ⌘F search, ⌘J Ask, ⌘\ sidebar, ⌘⇧R record a call,
- * ⌘⇧I record in person. On Windows the modifier is Ctrl, and Ctrl+Shift+N switches the
- * notepad view. On macOS the app menu has ⌘⇧N. */
-function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void; onTextSize: (key: string) => boolean }) {
+ * ⌘⇧I record in person, ⌘⇧H the home page of All meetings. On Windows the modifier is Ctrl,
+ * and Ctrl+Shift+N switches the notepad view. On macOS the app menu has ⌘⇧N. */
+function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onHome, onTextSize }: { onSettings: () => void; onStart: (k: Kind) => void; canStart: boolean; onAsk: () => void; onSearch: () => void; onSidebar: () => void; onHome: () => void; onTextSize: (key: string) => boolean }) {
+  const { setPlace } = useFolders();
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (!hasModKey(e)) return;
@@ -691,6 +705,10 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
       } else if (key === "\\" && !e.shiftKey) {
         e.preventDefault();
         onSidebar();
+      } else if (key === "h" && e.shiftKey) {
+        e.preventDefault();
+        setPlace(ALL);
+        onHome();
       } else if (e.shiftKey && (key === "r" || key === "i") && canStart) {
         e.preventDefault();
         onStart(key === "r" ? "call" : "in-person");
@@ -701,7 +719,7 @@ function KeyboardShortcuts({ onSettings, onStart, canStart, onAsk, onSearch, onS
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onTextSize]);
+  }, [onSettings, onStart, canStart, onAsk, onSearch, onSidebar, onHome, setPlace, onTextSize]);
   return null;
 }
 

@@ -118,9 +118,13 @@ in an app of the computer.
 - **Library and search.** Meetings are grouped by Today, Yesterday, This week and month.
   Search covers titles, notes and transcripts. Click an attendee to list only the meetings
   with that person.
+- **Home.** Home shows the meetings of today, or your last ones, and the next events of your
+  calendars. Click the Margin logo in the sidebar or press ⌘⇧H to go there. Click a folder to
+  see the same for that folder.
 - **Folders.** Drag a meeting to a folder, right-click it, or click the folder on the
   meeting. Each folder has its own Claude account, or none, so work and personal meetings
   stay apart. A folder is a real folder on disk. You can also hide a meeting.
+  Turn off *Show on the home page* in the settings of a folder to keep its meetings off Home.
 - **Connect Claude.** In the settings of a folder, connect Claude Code or Claude Desktop.
   Claude can then list, search and read the meetings of that folder, so you do not copy them
   by hand. It cannot change them, and it cannot read another folder. With Claude Code, Margin

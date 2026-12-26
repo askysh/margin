@@ -784,6 +784,10 @@ pub mod ops {
         folders::set_color(&id, &color)
     }
 
+    pub fn set_folder_on_home(id: String, on: bool) -> Res<()> {
+        folders::set_on_home(&id, on)
+    }
+
     pub fn set_folder_rules(id: String, rules: Vec<String>) -> Res<()> {
         folders::set_rules(&id, &rules)
     }
@@ -971,6 +975,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "create_folder" => out(ops::create_folder(arg(a, "name")?, arg(a, "color")?)),
         "rename_folder" => out(ops::rename_folder(arg(a, "id")?, arg(a, "name")?)),
         "set_folder_color" => out(ops::set_folder_color(arg(a, "id")?, arg(a, "color")?)),
+        "set_folder_on_home" => out(ops::set_folder_on_home(arg(a, "id")?, arg(a, "on")?)),
         "set_folder_rules" => out(ops::set_folder_rules(arg(a, "id")?, arg(a, "rules")?)),
         "set_folder_claude" => out(ops::set_folder_claude(arg(a, "id")?, arg(a, "account")?)),
         "connect_state" => out(ops::connect_state(arg(a, "id")?)),
@@ -1116,6 +1121,7 @@ pub mod tauri_cmds {
     cmd!(create_folder(name: String, color: String) -> folders::Folder);
     cmd!(rename_folder(id: String, name: String) -> ());
     cmd!(set_folder_color(id: String, color: String) -> ());
+    cmd!(set_folder_on_home(id: String, on: bool) -> ());
     cmd!(set_folder_rules(id: String, rules: Vec<String>) -> ());
     cmd!(set_folder_claude(id: String, account: Option<wall::Pick>) -> ());
     cmd!(connect_state(id: String) -> crate::connect::State);
