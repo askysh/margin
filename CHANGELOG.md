@@ -5,7 +5,7 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
-## [0.0.15] - Unreleased
+## [0.0.15] - 2026-12-26
 
 ### Added
 
@@ -28,10 +28,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - *Stop after silence* works also when your headset or the sound of the call is gone. Before, a
   recording that you forgot could run on for up to 8 hours. A recording in the room now also ends
   when its only microphone is away for longer than the limit (D141).
-- When your microphone fails, Margin never records a virtual cable in its place. A headset with
-  "Virtual" in its name can now take over.
+- When your microphone fails, Margin does not pick a virtual cable to replace it.
 - Windows only: the two sides of a call stay in step when a Bluetooth headset wakes up late, after
-  a short gap, and after the PC slept. The first words after a gap are no longer cut.
+  a short gap, and after the PC slept. Much less of the first words after a gap is cut.
 - Windows only: when you change the speakers during a call, a device that opens slowly is recorded
   again. Before, the other side could be silent for the rest of the call.
 - Windows only: the last words before *Stop* are kept when the microphone hangs for a moment.
