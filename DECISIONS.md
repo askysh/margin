@@ -1289,8 +1289,8 @@ The full comparison is in `docs/parity/app.md`.
     pause, and no speech is cut for it.
   - On Windows, the microphone is at its place after a sleep and after a slow start. The last
     words of a microphone that stalls are kept.
-  - On Windows, an output that needs two to four seconds to open is recorded. Stop also works
-    while the recording waits for its microphone.
+  - On Windows, an output that needs two to four seconds to open is recorded. `minutes stop` also
+    works while the recording waits for its microphone. The Stop of Margin always did.
   - Core asks less often which devices there are. A move to a better microphone can take up to
     1.5 s longer, and the old one still records in that time.
   - Not solved: the small errors of time that docs/open-risks.md lists. No commit was tried

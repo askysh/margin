@@ -35,7 +35,6 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Windows only: when you change the speakers during a call, a device that opens slowly is recorded
   again. Before, the other side could be silent for the rest of the call.
 - Windows only: the last words before *Stop* are kept when the microphone hangs for a moment.
-- Windows only: *Stop* works at once while a recording still waits for its microphone.
 - Windows only: the time that the PC sleeps does not count for *Stop after silence*.
 
 ## [0.0.14] - 2026-12-25
