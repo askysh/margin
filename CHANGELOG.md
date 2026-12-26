@@ -16,6 +16,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   on Windows.
 - *Show on the home page* in the settings of a folder. Turn it off to keep the meetings and the
   calendar events of that folder off the home page of all meetings (D140).
+- Windows only: Margin Notes warns you one minute before *Stop after silence* ends a recording. Say
+  something to keep it going. A Mac already has this warning (D142).
 
 ### Fixed
 
@@ -23,6 +25,17 @@ on) point to [DECISIONS.md](DECISIONS.md).
   came beside it. The update to 0.0.15 itself can still do it one last time (D139).
 - *Restart to update* does not cut off a recording that starts in the same moment.
 - A damaged m4a file can no longer make Margin ask for gigabytes of memory.
+- *Stop after silence* works also when your headset or the sound of the call is gone. Before, a
+  recording that you forgot could run on for up to 8 hours. A recording in the room now also ends
+  when its only microphone is away for longer than the limit (D141).
+- When your microphone fails, Margin never records a virtual cable in its place. A headset with
+  "Virtual" in its name can now take over.
+- Windows only: the two sides of a call stay in step when a Bluetooth headset wakes up late, after
+  a short gap, and after the PC slept. The first words after a gap are no longer cut.
+- Windows only: when you change the speakers during a call, a device that opens slowly is recorded
+  again. Before, the other side could be silent for the rest of the call.
+- Windows only: the last words before *Stop* are kept when the microphone hangs for a moment.
+- Windows only: the time that the PC sleeps does not count for *Stop after silence*.
 
 ## [0.0.14] - 2026-12-25
 

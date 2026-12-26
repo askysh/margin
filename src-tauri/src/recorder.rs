@@ -14,7 +14,7 @@
 use crate::appname::APP_NAME;
 use crate::growing::Growing;
 use crate::loudness::{self, Loudness};
-use crate::{capturewatch, corecfg, events, paths, processing};
+use crate::{capturewatch, corecfg, events, paths, processing, silencewatch};
 use chrono::{DateTime, Local};
 use minutes_core::capture::{self, RecordingIntent, RecordingStartedContext};
 use minutes_core::config::{Config, SourcesConfig};
@@ -392,6 +392,8 @@ impl Recorder {
         notes::clear_consent();
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
 
+        // A warning that the last recording left is not about this one.
+        let _ = silencewatch::take();
         let core_log_from = capturewatch::CoreLog::from_end(minutes_core::logging::log_path()).position();
         let stop = Arc::new(AtomicBool::new(false));
         let silence_level = cfg.recording.silence_threshold;
@@ -876,6 +878,12 @@ fn spawn_ticker(session: u64) {
                     events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
                     events::emit(events::SHOW_MAIN, ());
                     return;
+                }
+                if let Some(minutes) = silencewatch::take() {
+                    let (title, body) = silencewatch::notice(minutes);
+                    // The notification stays away while the window is in front.
+                    events::emit("error-toast", format!("{title}. {body}"));
+                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
                 }
                 if last_watch.elapsed() >= capturewatch::EVERY {
                     last_watch = Instant::now();

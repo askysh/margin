@@ -175,6 +175,14 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | Not measured: a real call in Teams, Zoom or a browser, and the You / Them guess on real speech. | Open. |
 | D104 | Without headphones, a short word that you say at the same moment as the other person, and as loud as the echo, can leave your side of the transcript. | Known limit. Measure it on more calls. |
 | D104 | The limits for a jump over speech and for an echo come from two real calls and from test audio. | Open. Compare them on more calls. |
+| D104 | An output that wakes up about 270 ms late each time loses 100 ms of each reply. | Open. Windows only. |
+| D104 | An output that settles at 160 to 200 ms late stays about 290 ms from its true place. | Open. Windows only. |
+| D104 | On macOS, a first microphone that starts slowly can be up to 50 ms from its true place for the whole call. | Open. The fix of 2026-12-26 is for Windows. |
+| D104 | On Windows, the longest recording of 8 hours counts the sleep of the computer. A recording with a long sleep ends sooner. | Open. Read in the code of core, not tested. |
+| D104 | Not tested with real devices: the 21 commits of the pin of 2026-12-26 (`d5d083ef`). | Open. Core tests them with fake devices and a fake clock. |
+| D141 | An in-person recording ends when its only microphone is away for longer than *Stop after silence*. A microphone that comes back later is not recorded. | Known cost. The warnings show before the stop. |
+| D142 | The warning before a silent recording stops was not seen on a real desktop, and no real recording was silent until its stop. | Open. Tested with the guard of the pinned core and with its messages. |
+| D142 | Windows can keep the notification back, for example with *Do not disturb*. | Known cost, as in D119. The stop itself brings the window back. |
 | D137 | *Hindi and English* was tried on one real call, by reading. | Open. |
 | D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
 | D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |
