@@ -647,3 +647,14 @@ names.
 - **Patch:** ask for the microphone each two seconds. The two lines are information. Their steps and
   texts stay the same.
 - **Workaround:** none. Margin pins a commit that has the patch.
+
+## 51. Tell the host when a recording is about to stop by itself
+- **Status:** not in Margin's pinned core, not sent.
+- **Where:** `crates/core/src/capture.rs`, `send_desktop_notification` and the two recording loops.
+- **Why:** core shows its safety messages with `osascript`, so only on macOS and under the name
+  "Minutes". Elsewhere it prints them to stderr, and a window app has none. A host cannot say in its
+  own words that a silent recording stops in one minute, or why one stopped.
+- **Patch:** a callback or an event for `SafetyAction::Warning` and `SafetyAction::Stop` with the
+  reason, and a way for the host to turn off the notifications of core.
+- **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
+  only (D142).

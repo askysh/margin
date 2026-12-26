@@ -87,6 +87,7 @@ mod reset;
 mod rolling;
 mod screenshare;
 mod shortcut;
+mod silencewatch;
 mod speakers;
 mod summaries;
 mod syncfolder;
@@ -454,31 +455,40 @@ fn init_logging() {
     if !worker && !dev {
         logs::rotate(&log_path, logs::MAX_BYTES, logs::KEEP);
     }
-    let file = logs::open_private(&log_path);
+    let file = logs::open_private(&log_path).ok();
     if worker {
-        init_worker_logging(filter, file.ok());
-        return;
+        init_worker_logging(filter, file);
+    } else {
+        init_app_logging(filter, file);
     }
-    let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
-    match file {
-        Ok(file) => builder.with_writer(std::sync::Mutex::new(file)).init(),
-        Err(_) => builder.init(),
-    }
+}
+
+/// The app logs to its file, and hears core's warning before a silent recording stops
+/// (silencewatch.rs).
+fn init_app_logging(filter: tracing_subscriber::EnvFilter, file: Option<std::fs::File>) {
+    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
+    let log = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(log_writer(file)).with_filter(filter);
+    let (silence, only_core) = silencewatch::app_layer();
+    tracing_subscriber::registry().with(log).with(silence.with_filter(only_core)).init();
 }
 
 /// The worker logs as the app does, and counts what core says about the pieces it was
 /// offered (jobfacts.rs). The counting layer has its own filter, so `MARGIN_LOG` cannot
 /// hide the two events from it.
 fn init_worker_logging(filter: tracing_subscriber::EnvFilter, file: Option<std::fs::File>) {
-    use tracing_subscriber::fmt::writer::BoxMakeWriter;
     use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt, Layer};
-    let writer = match file {
-        Some(file) => BoxMakeWriter::new(std::sync::Mutex::new(file)),
-        None => BoxMakeWriter::new(std::io::stderr),
-    };
-    let log = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer).with_filter(filter);
+    let log = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(log_writer(file)).with_filter(filter);
     let counts = jobfacts::worker_layer().with_filter(filter_fn(|meta| meta.target() == jobfacts::CHECKPOINT_TARGET));
     tracing_subscriber::registry().with(log).with(counts).init();
+}
+
+/// The log file, or stderr when it does not open.
+fn log_writer(file: Option<std::fs::File>) -> tracing_subscriber::fmt::writer::BoxMakeWriter {
+    use tracing_subscriber::fmt::writer::BoxMakeWriter;
+    match file {
+        Some(file) => BoxMakeWriter::new(std::sync::Mutex::new(file)),
+        None => BoxMakeWriter::new(std::io::stderr),
+    }
 }
 
 /// Windows: a program started from the Start menu has the full PATH of the account. Add

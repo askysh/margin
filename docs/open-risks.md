@@ -181,6 +181,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D104 | On Windows, the longest recording of 8 hours counts the sleep of the computer. A recording with a long sleep ends sooner. | Open. Read in the code of core, not tested. |
 | D104 | Not tested with real devices: the 21 commits of the pin of 2026-12-26 (`d5d083ef`). | Open. Core tests them with fake devices and a fake clock. |
 | D141 | An in-person recording ends when its only microphone is away for longer than *Stop after silence*. A microphone that comes back later is not recorded. | Known cost. The warnings show before the stop. |
+| D142 | The warning before a silent recording stops was not seen on a real desktop, and no real recording was silent until its stop. | Open. Tested with the guard of the pinned core and with its messages. |
+| D142 | Windows can keep the notification back, for example with *Do not disturb*. | Known cost, as in D119. The stop itself brings the window back. |
 | D137 | *Hindi and English* was tried on one real call, by reading. | Open. |
 | D119 | Not tested: a real sign-in starts Margin with no window, for the installer and for the Store package. The `Run` value, the startup task and `--at-login` were tried each on its own (2026-12-25). | Open. |
 | D119 | Margin reads *turned off in Task Manager* from `StartupApproved`, which Microsoft does not document. | Known cost. If Windows changes it, the switch of the installer build shows on. |

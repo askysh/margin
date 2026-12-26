@@ -16,6 +16,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   on Windows.
 - *Show on the home page* in the settings of a folder. Turn it off to keep the meetings and the
   calendar events of that folder off the home page of all meetings (D140).
+- Windows only: Margin Notes warns you one minute before *Stop after silence* ends a recording. Say
+  something to keep it going. A Mac already has this warning (D142).
 
 ### Fixed
 

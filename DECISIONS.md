@@ -3803,3 +3803,31 @@ cost that nobody had measured.
   change is in core (UPSTREAM-PATCHES.md #44).
 - Cost: an in-person recording whose only microphone is away for longer than the limit ends. A
   microphone that comes back later is not recorded.
+
+### D142. On Windows, Margin warns before a silent recording stops
+- New fact: core warns about one minute before it stops a silent recording. On macOS it shows a
+  notification. On Windows it only prints the text, and Margin has no console. So on Windows the
+  first message came after the stop.
+- D141 makes this more important: a recording with a lost device now stops too.
+- Options for how Margin knows the moment:
+  - (a) Count the silence in Margin. That is a second clock, and it can say something else than
+    core. Core also leaves out the sleep and waits for a device that comes back.
+  - (b) Change core, so that it writes the warning to its log file or gives it to a callback.
+  - (c) Hear the warning in Margin. Core gives its text to `tracing` when it decides, and it
+    records in the process of Margin.
+  - Pick: **(c)**, in `silencewatch.rs`. It is the way that D98 counts the pieces in the worker. It
+    needs no change of core and no clock. (b) is better for each host, and is in
+    UPSTREAM-PATCHES.md #51.
+- The layer runs on the thread that records, so it only keeps the warning. The ticker of the
+  recorder shows it up to half a second later.
+- The text is "Margin Notes stops recording in 1 minute" and "There was no sound for 30 minutes. To
+  keep recording, check that your microphone is on and say something. If not, the recording stops
+  and is saved." The minutes come from core. The window shows the same text for 9 seconds, because
+  a notification stays away while the window is in front.
+- Core warns one time in each silence. After a sound, a new silence gets a new warning.
+- On macOS the layer hears nothing, because core shows its own notification there.
+- Cost: Margin knows the warning by its text. Tests run the guard of the pinned core and read its
+  source, so a new text fails there.
+- Not changed: core has more messages that only macOS shows, the reminders after 5, 15 and 30
+  silent minutes and the warning before the limit of 8 hours. A reminder that comes again and again
+  in a quiet meeting is not calm, and nobody asked for it.
