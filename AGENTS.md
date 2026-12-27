@@ -35,6 +35,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |
 | `src-tauri/Cargo.toml`, `Cargo.lock` | The minutes-core pin and the lock seeded from upstream. |
 | `windows/` | The Microsoft Store package for Windows: the MSIX manifest, its logos and the listing images (D61). |
+| `site/` | The product site. `bun site/build.mjs` makes it from the files here, and the policy page from `PRIVACY.md`. |
 | `scripts/` | `build-app.sh`, `release.sh`, `bump-version.sh`, `bump-upstream.sh`, the Homebrew renderer and `e2e/`. |
 | `docs/` | Development, releasing, research and parity notes. [docs/README.md](docs/README.md) is the map. |
 | `docs/open-risks.md` | Every open risk and "not measured" line from DECISIONS.md, in one table. |
