@@ -823,6 +823,7 @@ The full comparison is in `docs/parity/app.md`.
   - `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`:
     opt-in in core, not in upstream's own Settings, and not measured on Margin's audio.
     A new embedding model changes voice match scores, so saved voices can stop matching.
+    Since D149 Margin uses `community-1`.
   - `diarization.stem_correlation_threshold`: a number to tune, not a choice. If the
     laptop-mic case needs a change, Margin should change the default after a measurement.
   - `call_detection.stop_when_call_ends`: core does not read it. Upstream's app
@@ -3905,7 +3906,7 @@ cost that nobody had measured.
 - **One voice or none.** At least 4 parts. Three of four must fit the middle one, and most of the parts of each
   meeting. If not, the person gets no voice. Also not when another person has that voice already. The limits
   come from a measurement ([voices-again.md](docs/research/voices-again.md)).
-- **When.** One minute after the start of Margin, one time, in one thread with the lowest priority and a pause
+- **When.** One minute after the start of Margin, and only when the speaker model of D149 is in use, one time, in one thread with the lowest priority and a pause
   between two parts. It waits during a recording, while a meeting is processed, on battery, without
   the voice model and while speakers are not separated. Windows now says if the PC runs on battery.
 - **It goes on after a Quit or a crash.** A voice is saved in one step, and the database says who is done.
@@ -4034,3 +4035,52 @@ cost that nobody had measured.
   the word.
 - Lines join only in a recording that has both sides of a call. The meeting file has the same format.
 - The pin is `720e4511` on the branch `margin/v0.46-speakers` of `askysh/minutes`: `7333b05e` (D147) plus this change.
+
+### D149. The speaker model is community-1, and nobody waits for it
+- New fact against D54, which left this model out because nobody had measured it: it is measured now, on the real
+  call of D147 (85 minutes) and on the 14 synthetic meetings.
+
+  | | Model until 0.0.15 (`legacy`, 0.4) | community-1 at 0.55 |
+  |---|---|---|
+  | Call: lines with the wrong person, of the lines that could be checked | 138 of 942 | 10 of 898 |
+  | Call: speech with a wrong person or none | 20 % | 10 % |
+  | Call: lines of the other side with a person | 1060 of 1343 | 971 of 1343 |
+  | Call: time for the speakers, 8 CPU cores | 105 s | 191 s |
+  | Synthetic: people recognized by a saved voice | 9 of 10, none wrong | 8 of 10, none wrong |
+  | Files | 35 MB | 32 MB |
+
+- The old model takes two people of that call for one. Another limit does not help: it then finds 12 to 37 people.
+- Pick: **community-1 with the limit 0.55**, decided on 2026-12-27. With 0.4 it joins people too,
+  and with 0.65 it gives no result for the call.
+- **Nobody waits.** `ready_to_record` no longer asks for the speaker files, so a missing file never stops a recording,
+  and setup never opens again. This is also so for a new user: when only the speaker files fail, Margin can record.
+- **The files on the disk are the state** (`speakermodel.rs`). With the two old files, Margin uses the old
+  model. Without them it uses the new one, and when that is not there either, a meeting ends without speakers. No
+  other record can be wrong.
+- **The change.** The thread `margin-speakers` downloads the new files. After a failure it tries again after one
+  minute, and then less often, down to each hour. Then it waits until nothing records and no meeting is
+  processed. It runs the new model once on three seconds of made-up sound. When that works, it
+  deletes the old files, and this is the change. If the new model does not work, the old one stays.
+- **One meeting, one model.** A worker reads the choice once and can do many meetings. So it holds
+  `state/speakers.lock` until it ends, and the old files stay until then. More than one worker can hold it.
+- **Saved voices are only of the new model.** While the old one works, Margin saves no voice, and the note after a
+  rename says so. The rebuild of D144 waits for the change and then runs once. Core compares only voices of the
+  same model, so a meeting that the old model finished gets no name from a new voice.
+- **What the user sees.** One note under *Tell speakers apart* in Settings, until the change is done. No notification.
+- **The download.** The authors of the model give no ONNX files. These are a copy on Hugging Face by another person
+  (`altunenes`). So Margin takes one fixed commit, and each file must have the SHA-256 that is in the code. Core has the
+  address with `main`, but Margin downloads its models itself, so core needs no change.
+- **The license** of both files is CC-BY-4.0, read at the pages of pyannote and WeSpeaker on 2026-12-27. The page of the copy
+  adds no terms. The numbers in the copy were compared with the files of the authors: they are the same, or
+  the same after a known step that joins two layers into one. 4256 small numbers of that step were not compared. The third-party
+  notices name both.
+- **A linked folder.** The e2e fixtures of a Mac link the models of the real Margin. A test copy must not
+  delete files there, so Margin changes nothing in a folder that is a link, and the e2e scripts copy the files.
+- **Long meetings.** Core refuses more than two hours of audio, with both models. A call of three hours then ends with
+  *You* and *Them* and no other people. It took 3 seconds to say so. That was so in 0.0.15. The other limit of
+  core is 15 minutes of work for the speakers. Two hours of audio took 155 s on a Windows laptop with 8 cores. At the
+  slower speed of the table it is 270 s. So a computer that is three times slower needs 8 to 14 minutes, by
+  calculation, and stays inside the limit. After the limit, core tries one more time with the whole audio. Without a result the lines stay *You* and *Them*, and
+  the meeting says that it has no speakers. The transcript is complete in each case.
+- Cost: until the change, on a computer that stays offline, a saved voice of 0.0.15 is of no use, as D144 says.
+- Not measured: a Mac, a second real call, and a computer that is really three times slower.

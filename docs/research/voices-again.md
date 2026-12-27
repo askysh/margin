@@ -42,6 +42,20 @@ middle one, and also more than half of the parts of each meeting.
 
 The work took 27 seconds for 12 people and 17 meetings, in a debug build and without the pauses.
 
+## The same test with the speaker model of D149
+
+The tables above are of the model that core v0.46 uses by default. Margin uses `community-1`.
+
+| Two parts of | Pairs | Lowest | 5% | Middle | 95% | Highest |
+|---|---|---|---|---|---|---|
+| one person, one meeting | 272 | 0.59 | 0.66 | 0.80 | 0.88 | 0.92 |
+| one person, two meetings | 1019 | 0.20 | 0.38 | 0.72 | 0.87 | 0.92 |
+| two people, one meeting | 339 | 0.03 | 0.07 | 0.19 | 0.50 | 0.59 |
+| two people, two meetings | 11900 | -0.23 | 0.00 | 0.16 | 0.36 | 0.64 |
+
+The limits stay. 8 of 10 people got a voice, 2 must be named once more, and no name was wrong. The right matches
+were 0.93 to 0.95. The work took 25 seconds.
+
 ## What this does not say
 
 Real voices on a call can be more alike than these, and real rooms are worse. A limit that is too strict

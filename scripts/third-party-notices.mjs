@@ -50,13 +50,16 @@ const NATIVE = [
 ];
 
 /** Margin downloads these at setup. They are not in the app. Checked at the source on
- * 2026-12-24. */
+ * 2026-12-24, and the two community-1 files on 2026-12-27 (D149). A computer that had Margin
+ * before 0.0.16 can still have the last two. */
 const MODELS = [
   { name: "Whisper (ggml-base.bin, ggml-small.bin, ggml-large-v3-turbo.bin)", license: "MIT", by: "OpenAI. The ggml files are from the whisper.cpp authors.", links: ["https://huggingface.co/ggerganov/whisper.cpp", "https://github.com/openai/whisper/blob/main/LICENSE"] },
   { name: "TheWhisper large-v3-turbo (ggml-large-v3-turbo-hindi.bin)", license: "CC-BY-4.0", by: "TheStage AI, from Whisper by OpenAI. Changed: converted to the ggml format and quantized to 8 bits (cstr on Hugging Face). The file is a copy on the releases page of Margin.", links: ["https://huggingface.co/TheStageAI/thewhisper-large-v3-turbo", "https://huggingface.co/cstr/thewhisper-large-v3-turbo-GGML", "https://creativecommons.org/licenses/by/4.0/"] },
   { name: "Silero voice activity detector (ggml-silero-v6.2.0.bin)", license: "MIT", by: "Silero Team", links: ["https://huggingface.co/ggml-org/whisper-vad", "https://github.com/snakers4/silero-vad"] },
-  { name: "pyannote segmentation 3.0 (segmentation-3.0.onnx)", license: "MIT", by: "pyannote. The ONNX file is from the pyannote-rs release.", links: ["https://huggingface.co/pyannote/segmentation-3.0", "https://github.com/thewh1teagle/pyannote-rs/releases/tag/v0.1.0"] },
-  { name: "WeSpeaker CAM++ speaker embedding, VoxCeleb (wespeaker_en_voxceleb_CAM++.onnx)", license: "CC-BY-4.0", by: "WeSpeaker authors. A model trained on VoxCeleb has the license of that data.", links: ["https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md", "https://creativecommons.org/licenses/by/4.0/", "https://github.com/thewh1teagle/pyannote-rs/releases/tag/v0.1.0"] },
+  { name: "pyannote speaker-diarization-community-1, segmentation (segmentation-community-1.onnx)", license: "CC-BY-4.0", by: "pyannote. Changed: converted to the ONNX format (altunenes on Hugging Face).", links: ["https://huggingface.co/pyannote/speaker-diarization-community-1", "https://huggingface.co/altunenes/speaker-diarization-community-1-onnx", "https://creativecommons.org/licenses/by/4.0/"] },
+  { name: "WeSpeaker ResNet34-LM speaker embedding, VoxCeleb (embedding-community-1.onnx)", license: "CC-BY-4.0", by: "WeSpeaker authors, from speaker-diarization-community-1 by pyannote. Changed: converted to the ONNX format (altunenes on Hugging Face).", links: ["https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM", "https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md", "https://huggingface.co/altunenes/speaker-diarization-community-1-onnx", "https://creativecommons.org/licenses/by/4.0/"] },
+  { name: "pyannote segmentation 3.0 (segmentation-3.0.onnx), until Margin 0.0.15", license: "MIT", by: "pyannote. The ONNX file is from the pyannote-rs release.", links: ["https://huggingface.co/pyannote/segmentation-3.0", "https://github.com/thewh1teagle/pyannote-rs/releases/tag/v0.1.0"] },
+  { name: "WeSpeaker CAM++ speaker embedding, VoxCeleb (wespeaker_en_voxceleb_CAM++.onnx), until Margin 0.0.15", license: "CC-BY-4.0", by: "WeSpeaker authors. A model trained on VoxCeleb has the license of that data.", links: ["https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md", "https://creativecommons.org/licenses/by/4.0/", "https://github.com/thewh1teagle/pyannote-rs/releases/tag/v0.1.0"] },
 ];
 
 const problems = [];

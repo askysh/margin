@@ -29,14 +29,31 @@ They are not in the app. Margin downloads them at setup.
 - https://huggingface.co/ggml-org/whisper-vad
 - https://github.com/snakers4/silero-vad
 
-### pyannote segmentation 3.0 (segmentation-3.0.onnx)
+### pyannote speaker-diarization-community-1, segmentation (segmentation-community-1.onnx)
+
+- License: CC-BY-4.0
+- By: pyannote. Changed: converted to the ONNX format (altunenes on Hugging Face).
+- https://huggingface.co/pyannote/speaker-diarization-community-1
+- https://huggingface.co/altunenes/speaker-diarization-community-1-onnx
+- https://creativecommons.org/licenses/by/4.0/
+
+### WeSpeaker ResNet34-LM speaker embedding, VoxCeleb (embedding-community-1.onnx)
+
+- License: CC-BY-4.0
+- By: WeSpeaker authors, from speaker-diarization-community-1 by pyannote. Changed: converted to the ONNX format (altunenes on Hugging Face).
+- https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM
+- https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md
+- https://huggingface.co/altunenes/speaker-diarization-community-1-onnx
+- https://creativecommons.org/licenses/by/4.0/
+
+### pyannote segmentation 3.0 (segmentation-3.0.onnx), until Margin 0.0.15
 
 - License: MIT
 - By: pyannote. The ONNX file is from the pyannote-rs release.
 - https://huggingface.co/pyannote/segmentation-3.0
 - https://github.com/thewh1teagle/pyannote-rs/releases/tag/v0.1.0
 
-### WeSpeaker CAM++ speaker embedding, VoxCeleb (wespeaker_en_voxceleb_CAM++.onnx)
+### WeSpeaker CAM++ speaker embedding, VoxCeleb (wespeaker_en_voxceleb_CAM++.onnx), until Margin 0.0.15
 
 - License: CC-BY-4.0
 - By: WeSpeaker authors. A model trained on VoxCeleb has the license of that data.

@@ -15,6 +15,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
   and who you must name once more (D144).
 - The part that records and transcribes, minutes-core, is now version 0.46 (D143).
 
+- Margin tells speakers apart with a new model. In a test with a real call, one line in 90 had the wrong
+  person, and before it was one in 7. The model comes by itself in the background, 32 MB. Until then Margin
+  records and finishes meetings as before, also offline. Settings → Transcription says when it is still on
+  its way. Margin deletes the old model, 35 MB, when the new one works (D149).
+- A speaker model that cannot be downloaded no longer stops you from recording (D149).
+
 ### Fixed
 
 - A voice is saved only when it fits the way in which Margin recognizes voices now. If you name a person

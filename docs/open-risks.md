@@ -83,7 +83,7 @@ The state column uses only what the decisions, the issue texts and the field log
 |---|---|---|
 | D46 | One patch in a fork, rebased for each core release. | Replaced by D48. Core merged the patch as PR #1316, and Margin pins upstream by commit. |
 | D48 | The pin is a commit of upstream `main`, not a tag. | Settled. The pin is the tag v0.34.2 since D102. The pin moves only with `scripts/bump-upstream.sh`. The steps are in [development.md](development.md). |
-| D54 | Not measured on Margin's audio: `name_correction`, `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`. | Open. |
+| D54 | Not measured on Margin's audio: `name_correction`, `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`. | `community-1` was measured on 2026-12-27, and Margin uses it (D149). `cam++-lm` was measured on the same call and is no better than the old model. `name_correction` is open. |
 | D56 | Margin keeps a Swift helper until core allows Apple Speech during a recording. | Open. The helper builds with Xcode 26 or later. |
 | D64 | The workflow token opens the pull request, so `ci.yml` waits for a person to approve it. | Open. A GitHub App token would need a new secret, so it is left to the owner. |
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
@@ -95,6 +95,14 @@ The state column uses only what the decisions, the issue texts and the field log
 | D144 | While the saved voices are made again, new meetings do not name these people. | Known cost. |
 | D145 | With *Transcribe during the meeting* off, core hears the whole recording after Stop to find the speech. 0.0.15 did not. | Known cost. |
 | D145 | The new cuts were compared on synthetic speech only. | Open. |
+| D145 | Core can put English and Hindi in one piece, and the model then writes the English part in Hindi letters. On synthetic speech with both languages this gave 7.8 % wrong words. Cuts by loudness gave none, and *English* as the language gave 8.8 %. | Open. No fix in 0.0.16. |
+| D145 | An answer of one word can come out as only "।", the full stop of Hindi. | Open. No fix in 0.0.16. |
+| D148 | Where the engine takes two people for one, their lines can join. | Known cost. 0.4 % of the lines in synthetic meetings, 3 of 989 in a real call. |
+| D149 | The new speaker model was measured on one real call and on synthetic speech, on Windows. | Open. |
+| D149 | The new speaker model recognized 8 of 10 synthetic people by a saved voice, and the old one 9. No name was wrong. | Known cost. The user names the person once more. |
+| D149 | When the new model does not work on a computer, Margin stays with the old one and saves no voice there. The log says it, and each start tries again. | Known. Not seen. |
+| D149 | A call of more than two hours has only *You* and *Them*. A computer more than about three times slower than the test laptop can reach the limit of 15 minutes with a call of two hours. | Known limit of core, also in 0.0.15. The times on a slow computer are calculated. |
+| D149 | The files come from a copy by another person on Hugging Face. If that page goes away, a new user gets no speakers. | Open. Margin can host the files, as it does for Hindi. |
 
 ## The recording chip, the window and onboarding
 
