@@ -1293,6 +1293,7 @@ mod tests {
                 settings: fake_settings(&self.cfg, &self.hints),
                 pcm_sha256: String::new(),
                 lines: vec![],
+                segments: vec![],
                 sherpa_fell_back_to_whisper: false,
             })
         }

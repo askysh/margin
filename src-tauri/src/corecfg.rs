@@ -161,6 +161,18 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     cfg.vault.enabled = false;
     cfg.live_transcript.recording_sidecar = true;
     cfg.live_transcript.model = live_model(&cfg.transcription.model);
+    // Four switches of core that are on by default (D143). Existing config files do not
+    // have them, so they are set here and not only in `fresh`.
+    // Margin shows names only after the meeting, where the user can correct them.
+    cfg.voice.live_names = false;
+    // Margin has its own warning for a silent microphone (capturewatch.rs, D117, D138).
+    cfg.recording.mic_silence_notice = false;
+    // With "auto", each part of a call keeps its own language. Core would use the first one that
+    // it hears for the whole meeting, and calls in Hindi and English need both (D104).
+    cfg.transcription.lock_detected_language = false;
+    // A transcript holds what was said. Core would write the name from Settings into a line that
+    // starts with "This is ..." and almost that name, also when the other person says it.
+    cfg.transcription.correct_own_name = false;
     // Summaries run after the meeting is shown (D40), so a long one can take its time:
     // core's 5-minute default cut off Claude on an 80-minute meeting.
     cfg.summarization.agent_timeout_secs = cfg.summarization.agent_timeout_secs.max(900);
@@ -408,6 +420,34 @@ mod tests {
         let on = crate::prefs::Prefs { hide_from_screen_share: true, ..Default::default() };
         pin_with(&mut cfg, &on);
         assert!(cfg.privacy.hide_from_screen_share);
+    }
+
+    fn new_switches(cfg: &Config) -> [bool; 4] {
+        let words = &cfg.transcription;
+        [cfg.voice.live_names, cfg.recording.mic_silence_notice, words.lock_detected_language, words.correct_own_name]
+    }
+
+    /// Core turns these on for every config that does not have the keys (D143). The config of
+    /// an earlier Margin has none of them, and one that core wrote says `true`.
+    #[test]
+    fn the_recording_and_the_job_do_not_get_the_new_switches_of_core() {
+        crate::calendar::sandbox::run("corecfg::tests::the_recording_and_the_job_do_not_get_the_new_switches_of_core", || {
+            assert_eq!(new_switches(&Config::default()), [true; 4], "core's default changed");
+            let file = paths::config_path();
+            let saved = std::fs::read_to_string(&file).unwrap();
+            let keys = ["live_names", "mic_silence_notice", "lock_detected_language", "correct_own_name"];
+            assert!(keys.iter().all(|k| saved.contains(&format!("{k} = false"))), "{saved}");
+            let old: String = saved.lines().filter(|l| !keys.iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
+            let on = keys.iter().fold(saved.clone(), |text, k| text.replace(&format!("{k} = false"), &format!("{k} = true")));
+            for text in [old, on] {
+                std::fs::write(&file, text).unwrap();
+                assert_eq!(new_switches(&Config::load_strict_from(&file).unwrap()), [true; 4]);
+                for kind in [crate::recorder::Kind::Call, crate::recorder::Kind::InPerson] {
+                    assert_eq!(new_switches(&crate::recorder::session_config(kind)), [false; 4]);
+                }
+                assert_eq!(new_switches(&crate::processing::worker_config(load())), [false; 4]);
+            }
+        });
     }
 
     #[test]

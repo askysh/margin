@@ -2,8 +2,8 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. #26, #27, #29 and #37 to #50 are in the core that Margin pins
-now (DECISIONS.md D104). Line numbers are for the commit that the entry
+found no change. Margin did not check the rest. #26, #27, #29, #37 to #50, #52 and #53 are in the core
+that Margin pins now (DECISIONS.md D104 and D143). Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -658,3 +658,41 @@ names.
   reason, and a way for the host to turn off the notifications of core.
 - **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
   only (D142).
+
+## 52. Let a call change its language
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/transcribe.rs` and `config.rs`.
+- **Why:** with no language set, core keeps the first language that it detects for the whole meeting.
+  A call in Hindi and English then loses one of them.
+- **Patch:** a switch `transcription.lock_detected_language`. The default is on, as now.
+- **Workaround:** none. Margin turns the switch off (D143).
+
+## 53. Let a host turn off live names and the notice for a silent microphone
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/live_transcript.rs`, `mic_silence.rs` and `config.rs`.
+- **Why:** a host can have its own live view and its own warning. Then core shows a name that nobody can
+  correct, and a second notification under the name "Minutes".
+  The notice also comes too early. While core looks for a lost microphone, its side has silence, and
+  the notice counts that as a microphone that hears nothing. The person already got a message
+  about the lost device. The time of a recovery must not count.
+- **Patch:** the switches `voice.live_names` and `recording.mic_silence_notice`. The default is on.
+- **Workaround:** none. Margin turns both off (D143).
+
+## 54. Do not transcribe a whole side of a call because nobody speaks in it
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/transcribe.rs` and `transcript_checkpoint.rs`.
+- **Why:** when Silero finds no speech, or one piece of speech, core gives the whole file to Whisper. On the
+  side of a person who only listens, Whisper then writes sentences that nobody said, and it needs
+  minutes for it.
+- **Patch:** for a separate side that Silero planned, no speech is an empty side, after the second try with
+  the low threshold. One piece of speech is transcribed alone. Nothing changes for a recording with one
+  file, or when core plans from the level of the sound.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 55. Let a host keep the name that somebody said
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`, `config.rs`.
+- **Why:** after "This is Ana", core writes the name of the user when the two sound alike. In a meeting, the
+  speaker can be another person with a similar name. Nobody sees that the text was changed.
+- **Patch:** a switch `transcription.correct_own_name`. The default is on, as now.
+- **Workaround:** none. Margin turns the switch off (D143).

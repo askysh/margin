@@ -2,7 +2,7 @@
 
 This page says which process runs what, who owns which file, how each part updates, and
 what happens to a meeting from Start to the finished file. It describes Margin 0.0.12 with
-minutes-core v0.34.2. Decisions are linked by number ([DECISIONS.md](../DECISIONS.md)).
+minutes-core v0.46.0. Decisions are linked by number ([DECISIONS.md](../DECISIONS.md)).
 
 When a change moves work to another process, adds a file, or changes a step below, change
 this page in the same commit.

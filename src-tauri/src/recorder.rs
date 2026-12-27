@@ -1035,14 +1035,20 @@ fn read_live_lines(kind: Kind, wav: &Path, since: usize, loudness: &Loudness) ->
         .map(|l| LiveLine {
             line: l.line,
             offset_ms: l.offset_ms.saturating_sub(l.duration_ms),
-            // Apple Speech knows the source of each line. Core's lines need a guess.
-            speaker: l.speaker.clone().or_else(|| match kind {
+            speaker: side_in_line(l.speaker.as_deref()).map(String::from).or_else(|| match kind {
                 Kind::Call => guess_speaker(wav, l.ts, l.duration_ms, loudness).map(String::from),
                 Kind::InPerson => None,
             }),
             text: l.text,
         })
         .collect()
+}
+
+/// The side of a call that a live line names. Apple Speech knows the source of each line.
+/// Core's lines need a guess: core can put a person's name there, or a side of its own, and
+/// the live view would show each of them as "Them" (D143).
+fn side_in_line(speaker: Option<&str>) -> Option<&str> {
+    speaker.filter(|s| matches!(*s, "you" | "them"))
 }
 
 /// Line numbers only grow, so a line at or below the last one kept is a repeat (the ticker
@@ -1294,6 +1300,16 @@ mod tests {
         session_sources(&mut cfg, Kind::InPerson);
         assert!(cfg.recording.sources.is_none());
         assert_eq!(cfg.recording.device.as_deref(), Some("USB Mic"));
+    }
+
+    #[test]
+    fn a_live_line_names_a_side_and_no_person() {
+        assert_eq!(side_in_line(Some("you")), Some("you"));
+        assert_eq!(side_in_line(Some("them")), Some("them"));
+        for other in ["Priya", "You", "SPEAKER_0", "system", ""] {
+            assert_eq!(side_in_line(Some(other)), None, "{other}");
+        }
+        assert_eq!(side_in_line(None), None);
     }
 
     #[test]

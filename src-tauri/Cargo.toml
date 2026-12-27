@@ -18,10 +18,10 @@ serde_json = "1"
 [dependencies]
 # minutes-core from upstream: a tag, or a commit on main when Margin needs a change that no
 # tag has yet (DECISIONS.md, "Back on upstream minutes-core").
-# Now: v0.34.2 plus the changes that D104 lists, from the branch margin/v0.34.2-patches of
+# Now: v0.46.0 plus the changes that D104 and D143 list, from the branch margin/v0.46-patches of
 # askysh/minutes, until upstream has them.
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "d5d083efea29a557a23b8e686fbc10bdf9cde30e", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "ec0769dc51ce8374fcd5eb9ebb91dd2e4d7d6401", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -56,7 +56,7 @@ ropus = "0.14"
 sha2 = "0.10"
 # To take the rows of a meeting out of core's speaker corrections (forget.rs, D122). Core
 # already brings it.
-rusqlite = "0.43"
+rusqlite = "0.44"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"
@@ -67,7 +67,7 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "d5d083efea29a557a23b8e686fbc10bdf9cde30e", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "ec0769dc51ce8374fcd5eb9ebb91dd2e4d7d6401", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"

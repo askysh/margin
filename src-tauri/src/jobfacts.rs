@@ -893,6 +893,7 @@ mod tests {
             settings: "s".into(),
             pcm_sha256: "h".into(),
             lines: vec!["[0:00] some text that must not be copied".into()],
+            segments: vec![],
             sherpa_fell_back_to_whisper: false,
         }
     }
@@ -1235,7 +1236,7 @@ mod tests {
         // The log target is the module path of the file. Core sets no `target:` of its own.
         assert_eq!(CHECKPOINT_TARGET, "minutes_core::transcript_checkpoint");
         assert!(squash(&crate::coresrc::core_source("lib.rs")).contains("pub mod transcript_checkpoint;"), "core's module is not transcript_checkpoint any more");
-        assert!(!text.contains("(target:"), "core sets a log target in transcript_checkpoint.rs. Check CHECKPOINT_TARGET.");
+        assert!(!["!(target:", "!( target:"].iter().any(|t| text.contains(t)), "core sets a log target in transcript_checkpoint.rs. Check CHECKPOINT_TARGET.");
         // The call that holds `message`, from its macro to the message text.
         let call = |macro_name: &str, message: &str| {
             let end = text.find(&format!("\"{message}\"")).unwrap_or_else(|| panic!("core no longer logs \"{message}\". Check the layer in jobfacts.rs."));

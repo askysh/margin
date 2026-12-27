@@ -3831,3 +3831,29 @@ cost that nobody had measured.
 - Not changed: core has more messages that only macOS shows, the reminders after 5, 15 and 30
   silent minutes and the warning before the limit of 8 hours. A reminder that comes again and again
   in a quiet meeting is not calm, and nobody asked for it.
+
+### D143. minutes-core v0.46, and what Margin does not take from it
+- New fact: upstream is at v0.46.0, and Margin was at v0.34.2 (D102, D104). The new core has a
+  correct voice model, a language lock, names on the live lines, its own warning for a silent
+  microphone and a larger cleanup of old audio.
+- Options: (a) stay at v0.34.2, (b) take v0.46.0 as it is, (c) take v0.46.0 with the changes of
+  D104, and keep what the user has now. Pick: **(c)**. (a) keeps a voice model that mixes people
+  up. (b) loses the call recording on Windows, the Hindi lines and the fixes for lost devices.
+- The pin is `ec0769dc` of `askysh/minutes`, the branch `margin/v0.46-patches`. It is upstream `main` at
+  `46f93528` (v0.46.0 plus 24 commits) and Margin's commits on top: the call recording on Windows, the
+  other changes of D104 that upstream does not have yet, and small ones that Margin needs for this
+  step (UPSTREAM-PATCHES.md #16 and #52 to #55). The rest of the rule of D104 stays: no other change
+  without a decision, and back to upstream when upstream has them all.
+- `scripts/bump-upstream.sh` takes only a ref of upstream, so its steps were done by hand: the lock of
+  this commit, the two lines in `Cargo.toml`, the check of `ort`, then `cargo` for Margin's own crates.
+  `rusqlite` went to 0.44, because only one SQLite can be in the app.
+- Four switches of core are off. All of them are on by default, also for a config file that does not
+  have them, so `corecfg.rs` sets them at each load and save. Existing users get them too.
+  - `voice.live_names`. A name on a live line is a guess, and nobody can correct it there. The live
+    view shows You and Them. `recorder.rs` also takes no other name from a live line.
+  - `recording.mic_silence_notice`. Margin has its own warning (D117, D138), and two of them
+    would come together.
+  - `transcription.lock_detected_language`. Core would keep the first language that it hears for the
+    whole meeting. A call in Hindi and English then loses one of them (D104).
+  - `transcription.correct_own_name`. After "This is Ana", core would write the name of the user when
+    the two sound alike. Another person can have such a name, and the transcript must say what was said.

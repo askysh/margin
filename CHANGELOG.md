@@ -7,6 +7,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.16] - Unreleased
 
+### Changed
+
+- The part that records and transcribes, minutes-core, is now version 0.46 (D143).
+
 ## [0.0.15] - 2026-12-26
 
 ### Added
