@@ -97,7 +97,7 @@ fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(home, { recursive: true });
 if (seed) {
   const dest = path.join(marginHome, "state/models");
-  fs.cpSync(seed, dest, { recursive: true });
+  fs.cpSync(seed, dest, { recursive: true, dereference: true });
 }
 const meetingsDir = path.join(home, "Documents/Meetings");
 // With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
@@ -388,7 +388,8 @@ await check("calendar step: nothing is added, the QA bridge refuses the calendar
 await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText(`From the ${ON.tray}.`).waitFor();
   await page.getByText(ON.recordKeys).first().waitFor();
-  await page.getByText("Speech models ready").waitFor({ timeout: seed ? 15000 : 600000 });
+  // A seed from a Margin before 0.0.16 has no files of the new speaker model (D149).
+  await page.getByText("Speech models ready").waitFor({ timeout: seed ? 120000 : 600000 });
   await button("Start using Margin").click();
   await page.getByText(/Your first meeting starts here/).waitFor({ timeout: 8000 });
   assert(JSON.parse(fs.readFileSync(path.join(marginHome, "prefs.json"), "utf8")).onboarding_complete, "prefs not saved");
@@ -461,10 +462,12 @@ if (simulate) {
     await page.keyboard.type("last words before stop");
     await page.getByRole("button", { name: "Stop" }).click();
     stoppedAt = Date.now();
-    await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
+    // Stop waits 20 s at most for the piece that runs (D114, D146). Until then the window shows the
+    // recording. The word "Saving" is no sign of the end, because the Stop button says it first.
+    await page.locator(".steps").waitFor({ timeout: 40000 });
   });
   missing = () => (stoppedAt ? null : "the test did not stop the call");
-  await check("right after Stop, the live transcript shows as a draft", async () => {
+  await check("when Stop is done, the live transcript shows as a draft", async () => {
     await page.locator(".draft-transcript .live-line").nth(3).waitFor({ timeout: 3000 });
     const waited = Date.now() - stoppedAt;
     assert(await page.locator(".steps").isVisible(), "processing steps not shown next to the draft");
@@ -597,7 +600,7 @@ if (simulate) {
     const sb = path.join(base, "batch");
     fs.rmSync(sb, { recursive: true, force: true });
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
-    fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
+    fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true, dereference: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
     // This run has its own config. It must use the same model.
     if (fast) fs.writeFileSync(path.join(sb, "margin/config.toml"), fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").replace(meetingsDir, path.join(sb, "home/Documents/Meetings")));

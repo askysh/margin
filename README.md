@@ -227,7 +227,7 @@ you can turn off in Settings → Updates. Margin has no account and sends no ana
   rename them. All voices on the call side share one label unless diarization separates
   them.
 - **Diarization quality is minutes-core's.** On synthetic test voices it found 3 speakers
-  for 2.
+  for 2. A call of more than two hours has only You and Them.
 - **Ollama models that think first, such as qwen3, time out.** minutes-core gives a
   summary 2 minutes and does not turn thinking off
   ([UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) #3). Use a model without thinking (llama3.2,

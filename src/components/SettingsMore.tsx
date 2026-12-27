@@ -9,8 +9,9 @@ import { NOT_ON_THE_WEB, OldEntries } from "./ConnectClaude";
 import { useFolders } from "./Folders";
 import type { SettingsView } from "./Settings";
 import { APP_NAME, DEVICE, hasSystemAudioPermission, OS_NAME } from "../platform";
+import { voiceHelp, voicesNote } from "../voices";
 
-export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
+export function VoicesSection({ s, voices, setVoices, notify }: SettingsView) {
   const forget = async (slug: string, name: string) => {
     const sure = await ask(`${APP_NAME} stops labelling ${name} by voice in new meetings. Meetings that already name ${name} stay as they are.`, {
       title: `Forget ${name}'s voice?`,
@@ -38,11 +39,11 @@ export function VoicesSection({ voices, setVoices, notify }: SettingsView) {
           </p>
         </Card>
       ) : (
-        <Card title={`Voices ${APP_NAME} recognizes`}>
+        <Card title={`Voices ${APP_NAME} recognizes`} note={voicesNote(voices, s.speaker_separation !== false)}>
           <ul className="set-list" aria-label={`Voices ${APP_NAME} recognizes`}>
             {voices.map((v) => (
               <li key={v.slug}>
-                <Row title={v.name} help={`${v.samples} sample${v.samples === 1 ? "" : "s"}`}>
+                <Row title={v.name} help={voiceHelp(v)}>
                   <button className="btn btn-quiet btn-danger-quiet" aria-label={`Forget ${v.name}`} onClick={() => forget(v.slug, v.name)}>Forget</button>
                 </Row>
               </li>

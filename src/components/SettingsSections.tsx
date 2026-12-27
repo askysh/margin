@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Settings, type SettingsOptions } from "../api";
+import { api, on, type Settings, type SettingsOptions, type SpeakerModel } from "../api";
 import { tildify } from "../util";
 import { DownloadProgress, MODEL_CHOICES } from "./Models";
 import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
+import { speakerModelNote } from "../speakerModel";
 import { TEXT_SIZES } from "../textSize";
 import { ClaudeAccountsCard } from "./ClaudeAccounts";
 import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
@@ -208,6 +209,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           checked={s.speaker_separation ?? true}
           onChange={(on) => save({ speaker_separation: on })}
         />
+        <SpeakerModelNote separation={s.speaker_separation ?? true} />
         <TextRow
           id="set-vocabulary"
           label="Names and words to spell right"
@@ -219,6 +221,20 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
       </Card>
     </>
   );
+}
+
+/** The state of the speaker model after an update (D149). */
+function SpeakerModelNote({ separation }: { separation: boolean }) {
+  const [state, setState] = useState<SpeakerModel | null>(null);
+  useEffect(() => {
+    const refresh = () => api.speakerModel().then(setState).catch(() => {});
+    refresh();
+    // Margin sends it when the new model is in use, because the saved voices change then.
+    const sub = on("voices", refresh);
+    return () => { sub.then((off) => off()); };
+  }, []);
+  const note = speakerModelNote(state, separation);
+  return note && <div className="set-row" role="status"><p className="set-help">{note}</p></div>;
 }
 
 /** Rolling transcription (rolling.rs). It works with every model (DECISIONS.md D52). */

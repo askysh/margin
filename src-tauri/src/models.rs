@@ -2,9 +2,8 @@
 //! #2), so we use the same URLs core and its CLI use and write to the directories our config
 //! points at.
 
-use crate::{corecfg, events, paths};
+use crate::{corecfg, events, paths, speakermodel};
 use minutes_core::config::Config;
-use minutes_core::diarize;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -28,9 +27,10 @@ pub struct ModelFile {
     pub dest: PathBuf,
     pub approx_bytes: u64,
     pub installed: bool,
-    /// The live transcript model. Recording does not wait for it.
-    pub live: bool,
-    /// The file must have this checksum. Only for a file that Margin itself hosts.
+    /// Recording does not wait for this file: the live transcript model, and the speaker model
+    /// (D149).
+    pub optional: bool,
+    /// The file must have this checksum. For a file that does not come from its authors.
     #[serde(skip)]
     pub sha256: Option<&'static str>,
 }
@@ -63,7 +63,7 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
         dest: models.join(format!("ggml-{model}.bin")),
         approx_bytes: approx,
         installed: false,
-        live: false,
+        optional: false,
         sha256: (model == corecfg::HINDI_MODEL).then_some(HINDI_MODEL_SHA256),
     };
     let mut files = vec![whisper(model, format!("Transcription model ({label})"), approx)];
@@ -71,7 +71,7 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
     let live = corecfg::live_model(model);
     if &live != model {
         let approx = corecfg::MODELS.iter().find(|(id, _, _)| *id == live).map(|(_, _, b)| *b).unwrap_or(0);
-        files.push(ModelFile { live: true, ..whisper(&live, "Live transcript model".into(), approx) });
+        files.push(ModelFile { optional: true, ..whisper(&live, "Live transcript model".into(), approx) });
     }
     if cfg.transcription.vad_model == "silero-v6.2.0" {
         files.push(ModelFile {
@@ -81,32 +81,11 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
             dest: models.join("ggml-silero-v6.2.0.bin"),
             approx_bytes: 885_000,
             installed: false,
-            live: false,
+            optional: false,
             sha256: None,
         });
     }
-    let seg = diarize::diarization_model_for_config(cfg);
-    let emb = diarize::embedding_model_for_config(cfg);
-    files.push(ModelFile {
-        id: "diarize-segmentation".into(),
-        label: "Speaker separation".into(),
-        url: seg.segmentation_url.into(),
-        dest: paths::diarization_models_dir().join(seg.segmentation_filename),
-        approx_bytes: 5_900_000,
-        installed: false,
-        live: false,
-        sha256: None,
-    });
-    files.push(ModelFile {
-        id: "diarize-embedding".into(),
-        label: "Voice recognition".into(),
-        url: emb.url.into(),
-        dest: paths::diarization_models_dir().join(emb.filename),
-        approx_bytes: 28_000_000,
-        installed: false,
-        live: false,
-        sha256: None,
-    });
+    files.extend(speakermodel::files());
     for f in &mut files {
         f.installed = std::fs::metadata(&f.dest).map(|m| m.len() > 0).unwrap_or(false);
     }
@@ -117,10 +96,15 @@ pub fn all_installed(cfg: &Config) -> bool {
     required(cfg).iter().all(|f| f.installed)
 }
 
-/// Every model that recording needs is on disk. The live transcript model is not one of
-/// them: without it the live transcript is empty, and the meeting is still transcribed.
+/// Every model that recording needs is on disk. Without the live transcript model the live
+/// transcript is empty, and without the speaker model the lines have no speakers. The meeting
+/// is still transcribed.
 pub fn ready_to_record(cfg: &Config) -> bool {
-    required(cfg).iter().all(|f| f.installed || f.live)
+    ready(&required(cfg))
+}
+
+pub fn ready(files: &[ModelFile]) -> bool {
+    files.iter().all(|f| f.installed || f.optional)
 }
 
 /// The live transcript model to use for this recording. A Best user who updated from 0.0.8
@@ -143,23 +127,10 @@ pub fn download_missing() -> Result<(), String> {
     std::thread::Builder::new()
         .name("margin-models".into())
         .spawn(move || {
-            let mut failed = None;
-            for f in &files {
-                if let Err(error) = fetch(f, &mut |p| events::emit("model-progress", p)) {
-                    events::emit(
-                        "model-progress",
-                        Progress { id: f.id.clone(), downloaded: 0, total: 0, finished: false, all_done: true, error: Some(error.clone()) },
-                    );
-                    failed = Some(error);
-                    break;
-                }
-            }
-            if failed.is_none() {
-                events::emit(
-                    "model-progress",
-                    Progress { id: "all".into(), downloaded: 0, total: 0, finished: true, all_done: true, error: None },
-                );
-            }
+            show(match fetch_all(&files, &mut |f| fetch(f, &mut show)) {
+                Some((id, error)) => Progress { id, downloaded: 0, total: 0, finished: false, all_done: true, error: Some(error) },
+                None => Progress { id: "all".into(), downloaded: 0, total: 0, finished: true, all_done: true, error: None },
+            });
             DOWNLOADING.store(false, Ordering::SeqCst);
         })
         .map_err(|e| {
@@ -167,6 +138,33 @@ pub fn download_missing() -> Result<(), String> {
             e.to_string()
         })?;
     Ok(())
+}
+
+/// Downloads each file, in this order. One that does not come keeps no other one away. The
+/// answer is the first failure: the files that recording needs come first.
+fn fetch_all(files: &[ModelFile], fetch: &mut dyn FnMut(&ModelFile) -> Result<(), String>) -> Option<(String, String)> {
+    let mut failed = None;
+    for f in files {
+        if let Err(error) = fetch(f) {
+            failed.get_or_insert((f.id.clone(), error));
+        }
+    }
+    failed
+}
+
+fn show(p: Progress) {
+    events::emit("model-progress", p);
+}
+
+/// One download that nobody asked for. Settings shows its progress, but an error is only the
+/// answer: Margin tries again later.
+pub fn fetch_quietly(f: &ModelFile) -> Result<(), String> {
+    if DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Err("another download runs".into());
+    }
+    let done = fetch(f, &mut show);
+    DOWNLOADING.store(false, Ordering::SeqCst);
+    done
 }
 
 pub fn fetch(f: &ModelFile, progress: &mut dyn FnMut(Progress)) -> Result<(), String> {
@@ -236,6 +234,13 @@ fn check_size(downloaded: u64, length: Option<u64>) -> Result<(), String> {
     }
 }
 
+/// The file on the disk has its checksum.
+pub fn is_the_file(f: &ModelFile) -> bool {
+    let mut hash = Sha256::new();
+    let read = std::fs::File::open(&f.dest).and_then(|mut file| std::io::copy(&mut file, &mut hash));
+    read.is_ok() && check_sum(f.sha256, &format!("{:x}", hash.finalize())).is_ok()
+}
+
 /// A file with another checksum is not the file that Margin knows, so it is not used.
 fn check_sum(want: Option<&str>, got: &str) -> Result<(), String> {
     match want {
@@ -247,6 +252,19 @@ fn check_sum(want: Option<&str>, got: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_file_that_does_not_come_keeps_no_other_one_away() {
+        let files = required(&Config::default());
+        let mut tried = Vec::new();
+        let failed = fetch_all(&files, &mut |f| {
+            tried.push(f.id.clone());
+            if f.id == "vad" || f.id == "diarize-embedding" { Err(format!("no {}", f.id)) } else { Ok(()) }
+        });
+        assert_eq!(tried, files.iter().map(|f| f.id.clone()).collect::<Vec<_>>());
+        assert_eq!(failed, Some(("vad".to_string(), "no vad".to_string())));
+        assert_eq!(fetch_all(&files, &mut |_| Ok(())), None);
+    }
 
     #[test]
     fn the_size_check_uses_only_the_size_the_server_sent() {
@@ -304,7 +322,7 @@ mod tests {
             dest: dest.clone(),
             approx_bytes: 5,
             installed: false,
-            live: false,
+            optional: false,
             sha256: Some(HINDI_MODEL_SHA256),
         };
         let error = fetch(&file, &mut |_| {}).unwrap_err();

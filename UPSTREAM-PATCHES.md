@@ -2,8 +2,10 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. #26, #27, #29 and #37 to #50 are in the core that Margin pins
-now (DECISIONS.md D104). Line numbers are for the commit that the entry
+found no change. Margin did not check the rest. Upstream took #26, #45 and #47 in
+silverstein/minutes#1628, after v0.46.0. #48, #49, #50 and the Windows part of #37, #44 and #46 are in the
+pull request silverstein/minutes#1629. These, #16, #27, #29, #38 to #43 and #52 to #55 are in the core that
+Margin pins now (DECISIONS.md D104 and D143). Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -211,12 +213,13 @@ names.
   silverstein/minutes#1319. At least, make `detect_meeting_vad_chunks` public.
 - **Status: partly shipped in v0.34.0.** Core now has a public `DecodePlan` with
   `for_growing_source`, `cuts` and `matches_span` (`decode_groups.rs`). Margin cuts at
-  `DecodePlan` cuts and no longer copies the chunker (DECISIONS.md D102). Still missing:
-  `transcribe::meeting_group_target` is `pub(crate)`, so `piece_cut::group_target` copies it
-  (for the engine whisper, `WHISPER_GROUP_TARGET_SAMPLES`). A test reads core's source and
-  fails when it changes. The patch that is left: make `meeting_group_target` public.
-- **Workaround:** `src-tauri/src/piece_cut.rs` asks `DecodePlan` for the cuts and copies the
-  group target.
+  `DecodePlan` cuts and no longer copies the chunker (DECISIONS.md D102).
+- **New at v0.46:** core plans the final pass with the Silero detector, so a cut from `DecodePlan` alone
+  no longer matches. Margin's pinned core has a public `transcript_checkpoint::SpanPlanner`, which gives
+  a host the spans of the final pass while the recording grows. It names how it cuts (`planner_id`), and
+  it refuses audio with a gap. Its `kept_plans` go into the checkpoint, so the final pass does not hear
+  the whole recording again after Stop. Core's own recording uses the same planner. Not sent yet.
+- **Workaround:** none. Margin pins a commit that has the patch (D145).
 
 ## 17. No Screen Recording warning for a process-tap call capture
 - **Where:** `crates/core/src/capture.rs` `evaluate_permission_preflight` (~line 843 at
@@ -384,15 +387,14 @@ names.
   compares it with core. For "no event" the job gets an event with no title.
 
 ## 26. Windows: record what the PC plays, for a call
-- **Status:** in Margin's pinned core, not sent yet. Upstream gave issue 253 to Margin's
-  owner.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0 (issue 253).
 - **Where:** a new module `crates/core/src/wasapi_loopback/`, and the backend
   `wasapi-loopback` in `system_audio_backend.rs` and `capture.rs`.
 - **Why:** core records the other people on a call on macOS only. On Windows a user must
   install a virtual cable.
 - **Patch:** WASAPI loopback as a call source. It follows the default output and the output
   for calls, fills idle time with silence, and opens the stream again when a device goes.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 27. Keep Hindi lines in a call that is mostly English
 - **Status:** in Margin's pinned core, not sent yet.
@@ -514,7 +516,8 @@ names.
   call program uses the microphone (D119).
 
 ## 37. Go on when a microphone or the call side goes away
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** in Margin's pinned core. The part for a Windows call is sent as
+  silverstein/minutes#1629. The part for Mac calls and in-person recordings is not sent yet.
 - **Where:** `crates/core/src/capture.rs`, and the new `microphone_recovery.rs`,
   `background_open.rs`, `stream_pace.rs` and `microphone_clock.rs`.
 - **Why:** a Bluetooth headset that goes off takes its microphone with it. Core opened it again
@@ -579,7 +582,9 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 44. Stop a silent recording also while a device is away
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** in Margin's pinned core. The part for a Windows call is sent as
+  silverstein/minutes#1629. The sleep, the wait for a device on trial, and the other recordings are
+  not sent yet.
 - **Where:** `crates/core/src/capture.rs` (`RecordingSafetyGuard`), `microphone_recovery.rs`.
 - **Why:** #37 left out the silence while a device is away. After a call with the headset switched
   off, the recording went on for up to 8 hours. A device that failed again and again also started the
@@ -591,17 +596,18 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 45. Windows: keep the call side at its place after a gap or a late output
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0.
 - **Where:** `crates/core/src/wasapi_loopback/timeline.rs`.
 - **Why:** a short gap cut up to some 100 ms off the sound after it, when the file was ahead of the
   clock. A Bluetooth output that wakes up late moved the call side for the rest of the recording.
 - **Patch:** cut only what overlaps with written audio. A delay ends when the packets are on time for
   200 ms, or at the first one after a pause. Later pauses are made shorter until the file is on the
   clock again.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 46. Windows: keep the microphone at its place after a stall, a sleep or a slow start
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** the clock of the microphone is merged in silverstein/minutes#1628. The rest is sent as
+  silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/streaming.rs`, `microphone_clock.rs`, `microphone_recovery.rs`,
   `capture.rs`.
 - **Why:** a stop within 400 ms after a stall lost the audio that waited for its place. A microphone
@@ -612,15 +618,15 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 47. Windows: stop a recording that still waits for its microphone
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0.
 - **Where:** `crates/core/src/capture.rs`.
 - **Why:** a recording waits up to 3 s for the first audio of the microphone. Nobody read the file
   that `minutes stop` leaves in that time.
 - **Patch:** the wait and the recording ask for a stop in the same way.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 48. Windows: record an output that opens slowly, and wait for one on one thread
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/wasapi_loopback/recovery.rs`, `worker.rs`, `engine.rs`.
 - **Why:** an output that needs two to four seconds to open was given up after two, again and again.
   With no device for calls, the recording started a new thread every 500 ms.
@@ -629,7 +635,7 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 49. Let only a real microphone stand in for a lost one
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/capture.rs`.
 - **Why:** a virtual cable could stand in, and then your side was recorded from a device that nobody
   speaks into. A check of the words "virtual" and "pulse" alone also refuses real headsets.
@@ -638,7 +644,7 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 50. Ask less often for the devices, and log a device that is back as information
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/microphone_recovery.rs`, `capture.rs`,
   `wasapi_loopback/notices.rs`.
 - **Why:** a recording asked every 500 ms which microphone the system prefers, each time on a new
@@ -658,3 +664,98 @@ names.
   reason, and a way for the host to turn off the notifications of core.
 - **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
   only (D142).
+
+## 52. Let a call change its language
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/transcribe.rs` and `config.rs`.
+- **Why:** with no language set, core keeps the first language that it detects for the whole meeting.
+  A call in Hindi and English then loses one of them.
+- **Patch:** a switch `transcription.lock_detected_language`. The default is on, as now.
+- **Workaround:** none. Margin turns the switch off (D143).
+
+## 53. Let a host turn off live names and the notice for a silent microphone
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/live_transcript.rs`, `mic_silence.rs` and `config.rs`.
+- **Why:** a host can have its own live view and its own warning. Then core shows a name that nobody can
+  correct, and a second notification under the name "Minutes".
+  The notice also comes too early. While core looks for a lost microphone, its side has silence, and
+  the notice counts that as a microphone that hears nothing. The person already got a message
+  about the lost device. The time of a recovery must not count.
+- **Patch:** the switches `voice.live_names` and `recording.mic_silence_notice`. The default is on.
+- **Workaround:** none. Margin turns both off (D143).
+
+## 54. Do not transcribe a whole side of a call because nobody speaks in it
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/transcribe.rs` and `transcript_checkpoint.rs`.
+- **Why:** when Silero finds no speech, or one piece of speech, core gives the whole file to Whisper. On the
+  side of a person who only listens, Whisper then writes sentences that nobody said, and it needs
+  minutes for it.
+- **Patch:** for a separate side that Silero planned, no speech is an empty side, after the second try with
+  the low threshold. One piece of speech is transcribed alone. Nothing changes for a recording with one
+  file, or when core plans from the level of the sound.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 55. Let a host keep the name that somebody said
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`, `config.rs`.
+- **Why:** after "This is Ana", core writes the name of the user when the two sound alike. In a meeting, the
+  speaker can be another person with a similar name. Nobody sees that the text was changed.
+- **Patch:** a switch `transcription.correct_own_name`. The default is on, as now.
+- **Workaround:** none. Margin turns the switch off (D143).
+
+## 56. Read the audio of a side through a buffer
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `load_wav_audio` and the two probes of a stem.
+- **Why:** `hound` asks its reader for one sample at a time. An open file without a buffer then costs one
+  system call for each sample. On Windows this took 150 to 440 s for a call of 85 minutes.
+- **Patch:** a `BufReader` around the file. The labels are the same, and the read takes 2 s.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 57. Keep UNKNOWN in the speakers of a call
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `remap_diarization_labels`.
+- **Why:** when the engine cannot tell a voice, it says UNKNOWN. In a call, core gave it a number like a person.
+- **Patch:** UNKNOWN keeps its name, and it does not count as a speaker.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 58. Give a line of a call the voice that covers most of it
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, `apply_speakers`.
+- **Why:** one voice had to cover the whole line within half a second. The turns have gaps for breaths, so
+  two of three lines of a real call had no speaker.
+- **Patch:** the voice with the largest overlap, with two limits (D147).
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 59. Keep the main speakers when there are more than 64 groups
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize_legacy.rs`, `diarize_tracks.rs`.
+- **Why:** the 65th group ended the whole step with an error, and nobody got a label.
+- **Patch:** the groups with the least speech are left out, and their turns are UNKNOWN.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 60. Give the last word of a sentence back to its speaker
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `smooth_segment_boundary_runs`.
+- **Why:** Whisper often puts the last word of a sentence into the pause before the next turn. The next
+  speaker then gets it: "We expect about 60" and "visitors.".
+- **Patch:** a word that ends an open sentence and lies in no turn goes back to the run before it. A real
+  short answer has a turn of its own, so "Yes." stays a turn. The rule is the same for every script.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 61. Do not look for speakers on the user's side without a saved voice of the user
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`, `single_stem_speaker_self_attribution`.
+- **Why:** this second run takes as long as the first one. It only decides if a saved voice confirms the name
+  of the user.
+- **Patch:** no run when there is no saved voice of the user, or when voice matching is off. The name and its
+  confidence stay the same.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 62. Join the lines of one sentence in a call
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, `apply_speakers`.
+- **Why:** some Whisper models cut a sentence into lines of a few words. Each one gets its own label and time,
+  so the transcript is hard to read.
+- **Patch:** lines of the same speaker and the same side join until a sentence ends, with a limit of 30 words,
+  20 seconds, and a pause of 0.3 seconds. Lines without a speaker do not join.
+- **Workaround:** none. Margin pins a commit that has the patch.

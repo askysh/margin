@@ -42,12 +42,12 @@ The state column uses only what the decisions, the issue texts and the field log
 | D97 | The Windows code (`SetThreadExecutionState`) is not checked with `powercfg /requests`. | Open. It compiles, and its unit test passes on Windows (2026-12-24). |
 | D97 | Not measured: the effect of the assertion on battery use and heat during a long job. | Open. |
 | D98 | Seconds asleep come from a gap between two clocks, checked every 5 s. A wall clock that is set forward counts as sleep. A gap under 2 s is ignored. | Open. Not compared with `pmset -g log` on a real sleep. |
-| D98 | Windows records no seconds asleep (`null`), and no power source or thermal state. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
+| D98 | Windows records no seconds asleep (`null`), and no thermal state. The power source is recorded since D144. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
 | D98 | The facts keep the engine that the config asks for, not the engine that core used. | Open. Core's `effective_batch_engine` is not public in the pin. |
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. The processing view, the meeting's Details and "Copy diagnostics" read these facts. They were not seen with facts of a real job. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
 | D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Measured on 2026-12-24 (D114): the app holds about 0.6 GB with the small live model, and about 1.7 to 2.3 GB once the large model loads. Since D114 it gives the model up when the worker wants it. It still keeps the model while a recording runs. |
-| D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Open. Known cost. Tests cover a sparse synthetic stem. Not seen on a real call. |
+| D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Gone since D145: core says where a piece ends, and no window is full. |
 | D102 | The job's checkpoint file (`<jobs>/<id>.checkpoint.json`, with transcript lines) stays on disk after a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that removes it. | Open. From upstream (v0.34.0). Not tested in Margin. |
 | D102 | Not measured on v0.34.2: the speed and the wait after Stop on real Hindi and English audio. | Open. Measured on 2026-11-30 on a synthetic call of 8 minutes in Hindi and English (D102): core accepted 6 of 6 pieces, and the wait from Stop to the transcript was 25 s against 60 s for 0.0.11. Synthetic voices are clean speech. On 8 minutes of a real call, a reviewer measured v0.34.1: 91 chunks became 75 calls, and the timing was the same as the pin. |
 | D102 | With decode groups, Whisper detects one language for each group. On audio that mixes Hindi and English sentences, more Hindi comes out as English text or in Latin letters. | Open. Measured on the synthetic call of D102: 19 lines with Devanagari text against 37 for 0.0.11. Not checked on a real call. |
@@ -58,7 +58,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D114 | Peak memory and the wait were measured with synthetic speech, a simulated capture and the headless developer bridge (no window). Not measured on a real call, on battery or with a signed build. | Open. Measured on 2026-12-24 on a MacBook Air M4 (D114). |
 | D114 | A new recording gets no rolling pieces while the worker transcribes the last meeting. After a long meeting, the new one falls behind, and more audio is left at its Stop. | Open. Known cost. |
 | D114 | Two copies can still load: a `margin --dev` command that transcribes in its own process, the Minutes app or CLI (they do not take Margin's lock), a lock file that cannot be opened, or an app that hangs with the model for 25 minutes (the worker then goes on), and a worker of an older version that still runs after an update. | Open. Known. |
-| D114 | A piece that runs longer than 20 s at Stop is not waited for. The worker does its audio again after it gets the lock. | Open. Not seen: a piece is now one decode group. |
+| D114 | A piece that runs longer than 20 s at Stop is not waited for. The worker does its audio again after it gets the lock. | Closed by D146. Seen on an M4 on battery. The piece now goes to the job when it ends. |
 | D114 | The model lock is not compiled or run on Windows. | Open. |
 
 ## Live checks while recording, and the logs
@@ -83,10 +83,26 @@ The state column uses only what the decisions, the issue texts and the field log
 |---|---|---|
 | D46 | One patch in a fork, rebased for each core release. | Replaced by D48. Core merged the patch as PR #1316, and Margin pins upstream by commit. |
 | D48 | The pin is a commit of upstream `main`, not a tag. | Settled. The pin is the tag v0.34.2 since D102. The pin moves only with `scripts/bump-upstream.sh`. The steps are in [development.md](development.md). |
-| D54 | Not measured on Margin's audio: `name_correction`, `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`. | Open. |
+| D54 | Not measured on Margin's audio: `name_correction`, `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`. | `community-1` was measured on 2026-12-27, and Margin uses it (D149). `cam++-lm` was measured on the same call and is no better than the old model. `name_correction` is open. |
 | D56 | Margin keeps a Swift helper until core allows Apple Speech during a recording. | Open. The helper builds with Xcode 26 or later. |
 | D64 | The workflow token opens the pull request, so `ci.yml` waits for a person to approve it. | Open. A GitHub App token would need a new secret, so it is left to the owner. |
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
+| D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. |
+| D143 | The new lock also moves Tauri from 2.12 to 2.13 with its window crates. The windows, the chip and the menu bar were not looked at after it. | Open. |
+| D143 | While core brings late audio to its meeting, a move, a summary and Ask wait for it. With the meetings folder on another disk this is a copy, so the wait can be long. | Known cost. It protects the file, and it happens only after a fault. |
+| D144 | The limits for "one voice" come from synthetic voices. Real voices on a call can be more alike, or one voice can sound different from one meeting to the next. | Open. A limit that is too strict costs a name. It does not make a wrong voice. |
+| D144 | Not tried on a real library, on a Mac, on a real battery, or with audio that is really only in iCloud or OneDrive. | Open. |
+| D144 | While the saved voices are made again, new meetings do not name these people. | Known cost. |
+| D145 | With *Transcribe during the meeting* off, core hears the whole recording after Stop to find the speech. 0.0.15 did not. | Known cost. |
+| D145 | The new cuts were compared on synthetic speech only. | Open. |
+| D145 | Core can put English and Hindi in one piece, and the model then writes the English part in Hindi letters. On synthetic speech with both languages this gave 7.8 % wrong words. Cuts by loudness gave none, and *English* as the language gave 8.8 %. | Open. No fix in 0.0.16. |
+| D145 | An answer of one word can come out as only "।", the full stop of Hindi. | Open. No fix in 0.0.16. |
+| D148 | Where the engine takes two people for one, their lines can join. | Known cost. 0.4 % of the lines in synthetic meetings, 3 of 989 in a real call. |
+| D149 | The new speaker model was measured on one real call and on synthetic speech, on Windows. | Open. |
+| D149 | The new speaker model recognized 8 of 10 synthetic people by a saved voice, and the old one 9. No name was wrong. | Known cost. The user names the person once more. |
+| D149 | When the new model does not work on a computer, Margin stays with the old one and saves no voice there. The log says it, and each start tries again. | Known. Not seen. |
+| D149 | A call of more than two hours has only *You* and *Them*. A computer more than about three times slower than the test laptop can reach the limit of 15 minutes with a call of two hours. | Known limit of core, also in 0.0.15. The times on a slow computer are calculated. |
+| D149 | The files come from a copy by another person on Hugging Face. If that page goes away, a new user gets no speakers. | Open. Margin can host the files, as it does for Hindi. |
 
 ## The recording chip, the window and onboarding
 

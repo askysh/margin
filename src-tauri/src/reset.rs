@@ -139,7 +139,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
             if entry.path() == crate::folders::marker_path() {
                 continue;
             }
-            if crate::addedlist::LOCK == entry.file_name() || crate::modellock::FILES.iter().any(|f| *f == entry.file_name()) {
+            if crate::addedlist::LOCK == entry.file_name() || crate::speakermodel::LOCK == entry.file_name() || crate::modellock::FILES.iter().any(|f| *f == entry.file_name()) {
                 continue;
             }
             let p = entry.path();

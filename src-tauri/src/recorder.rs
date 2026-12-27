@@ -387,7 +387,7 @@ impl Recorder {
 
         pid::create().map_err(|e| format!("Couldn't start recording: {e}"))?;
         let started_at = Local::now();
-        let _ = pid::write_recording_metadata_with_context(CaptureMode::Meeting, None);
+        let _ = pid::write_recording_metadata_with_context(CaptureMode::Meeting, None, &cfg);
         let _ = notes::save_recording_start();
         notes::clear_consent();
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
@@ -522,13 +522,14 @@ impl Recorder {
             apple.finish(Duration::from_secs(10));
         }
         // Pieces transcribed during the meeting; core transcribes the rest.
-        let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        let mut rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        // A piece that still runs. It goes to the job below, and Stop does not wait for it (D146).
+        let mut late = rolling_done.as_mut().and_then(|done| done.late.take());
         let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
-        // The fixed title counts only when pieces went to the job. A piece that finished
-        // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
-        let fixed_title = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.hints_title.clone());
+        // The fixed title counts only when pieces go to the job, now or late.
+        let fixed_title = rolling_done.as_ref().and_then(|done| done.hints_title.clone());
         // The event that the hints of the pieces came from.
-        let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
+        let event = rolling_done.as_ref().and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
         let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut lost, core_log_from, timeline, calendar, asked) = {
             let mut guard = self.active.lock().unwrap();
@@ -597,6 +598,9 @@ impl Recorder {
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
                 format!("Couldn't queue the recording for processing: {e}. The audio is safe in {saved_in}. The start page can make a meeting from it.")
             })?;
+            if let Some(late) = late.take() {
+                late.goes_to(&job.id);
+            }
             let cfg = corecfg::load();
             crate::hinttitle::settle(&job.id, &cfg);
             // A title typed after Start wins over the summary's title (D59), so the
@@ -1035,14 +1039,20 @@ fn read_live_lines(kind: Kind, wav: &Path, since: usize, loudness: &Loudness) ->
         .map(|l| LiveLine {
             line: l.line,
             offset_ms: l.offset_ms.saturating_sub(l.duration_ms),
-            // Apple Speech knows the source of each line. Core's lines need a guess.
-            speaker: l.speaker.clone().or_else(|| match kind {
+            speaker: side_in_line(l.speaker.as_deref()).map(String::from).or_else(|| match kind {
                 Kind::Call => guess_speaker(wav, l.ts, l.duration_ms, loudness).map(String::from),
                 Kind::InPerson => None,
             }),
             text: l.text,
         })
         .collect()
+}
+
+/// The side of a call that a live line names. Apple Speech knows the source of each line.
+/// Core's lines need a guess: core can put a person's name there, or a side of its own, and
+/// the live view would show each of them as "Them" (D143).
+fn side_in_line(speaker: Option<&str>) -> Option<&str> {
+    speaker.filter(|s| matches!(*s, "you" | "them"))
 }
 
 /// Line numbers only grow, so a line at or below the last one kept is a repeat (the ticker
@@ -1294,6 +1304,16 @@ mod tests {
         session_sources(&mut cfg, Kind::InPerson);
         assert!(cfg.recording.sources.is_none());
         assert_eq!(cfg.recording.device.as_deref(), Some("USB Mic"));
+    }
+
+    #[test]
+    fn a_live_line_names_a_side_and_no_person() {
+        assert_eq!(side_in_line(Some("you")), Some("you"));
+        assert_eq!(side_in_line(Some("them")), Some("them"));
+        for other in ["Priya", "You", "SPEAKER_0", "system", ""] {
+            assert_eq!(side_in_line(Some(other)), None, "{other}");
+        }
+        assert_eq!(side_in_line(None), None);
     }
 
     #[test]

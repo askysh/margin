@@ -248,7 +248,7 @@ impl JobFacts {
                 behind_secs: progress.behind_secs,
                 recorded_secs: progress.recorded_secs,
                 stopped: progress.stopped.and_then(plain),
-                covered_secs: covered_by(input.spans),
+                covered_secs: covered_by(input.spans, &progress.silent),
             },
             attempts: Vec::new(),
         }
@@ -478,11 +478,14 @@ pub fn audio_secs(wav: &Path, call: bool) -> SourceSecs {
     }
 }
 
-/// The seconds that these pieces cover, for each source.
-fn covered_by(spans: &[CheckpointSpan]) -> SourceSecs {
+/// The seconds that need no work after Stop, for each source: the pieces, and the audio in
+/// which nobody speaks.
+fn covered_by(spans: &[CheckpointSpan], silent: &[(CheckpointSource, f64)]) -> SourceSecs {
     let sum = |source: CheckpointSource| {
         let samples: u64 = spans.iter().filter(|s| s.source == source).map(|s| s.end_sample.saturating_sub(s.start_sample)).sum();
-        (samples > 0).then(|| samples as f64 / SAMPLE_RATE)
+        let silence: f64 = silent.iter().filter(|(of, _)| *of == source).map(|(_, secs)| secs).sum();
+        let secs = samples as f64 / SAMPLE_RATE + silence;
+        (secs > 0.0).then_some(secs)
     };
     SourceSecs { recording: sum(CheckpointSource::Recording), voice: sum(CheckpointSource::Voice), system: sum(CheckpointSource::System) }
 }
@@ -528,9 +531,17 @@ const ERROR_KINDS: &[(&str, &str)] = &[
     ("Transcript requires manual review.", "job.needs_review"),
 ];
 
+/// What went wrong, without the words that core puts around it since v0.46: at which step,
+/// and where the audio is.
+fn cause(error: &str) -> &str {
+    let error = error.trim();
+    let around = error.starts_with("Processing failed while ").then(|| error.split_once(" Underlying error: ")).flatten();
+    around.map_or(error, |(_, cause)| cause.trim())
+}
+
 /// The name that the facts keep for core's error text.
 fn error_kind(error: &str) -> &'static str {
-    let error = error.trim();
+    let error = cause(error);
     ERROR_KINDS.iter().find(|(prefix, _)| error.starts_with(prefix)).map_or("other", |(_, name)| name)
 }
 
@@ -541,7 +552,7 @@ pub fn plain_error(error: String) -> String {
         "transcribe.model_not_found" | "transcribe.model_truncated" => "The speech model is not on this computer, or its download did not end. The recording is safe. Download the model in Settings → Transcription, then click Try again.".into(),
         "markdown.output_dir" => concat!(app_name!(), " can't write to your meetings folder. The recording is safe. Connect the disk of the folder or choose another one in Settings → General, then click Try again.").into(),
         _ if error.contains("minutes setup") => concat!("A speech model that ", app_name!(), " needs is not on this computer. The recording is safe. Download the models in Settings → Transcription, then click Try again.").into(),
-        _ => error,
+        _ => cause(&error).to_string(),
     }
 }
 
@@ -893,6 +904,7 @@ mod tests {
             settings: "s".into(),
             pcm_sha256: "h".into(),
             lines: vec!["[0:00] some text that must not be copied".into()],
+            segments: vec![],
             sherpa_fell_back_to_whisper: false,
         }
     }
@@ -927,6 +939,26 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The two texts that core puts around the error of a job (`transcription_failure_message`
+    /// and `enrichment_failure_message`). The test `core_still_says_it_this_way` checks them.
+    fn as_core_says_it(cause: &str) -> [String; 2] {
+        [
+            format!("Processing failed while transcribing the captured audio. Capture completed and the audio is preserved at /a/b.wav; no Markdown transcript was saved yet. Underlying error: {cause}"),
+            format!("Processing failed while generating the summary. Capture and transcription completed; the initial transcript-only Markdown was written to /a/b.md and the captured audio remains at /a/b.wav. Underlying error: {cause}"),
+        ]
+    }
+
+    #[test]
+    fn core_still_says_it_this_way() {
+        let jobs = crate::coresrc::core_source("jobs.rs");
+        for text in [
+            "Processing failed while transcribing the captured audio. Capture completed and the audio is preserved at {}; {}. Underlying error: {}",
+            "Processing failed while {}. Capture and transcription completed; the initial transcript-only Markdown was written to {} and the captured audio remains at {}. Underlying error: {}",
+        ] {
+            assert!(jobs.contains(text), "core's jobs.rs has no {text:?}. Check `cause`.");
+        }
     }
 
     #[test]
@@ -965,6 +997,10 @@ mod tests {
         ];
         for (err, name) in cases {
             assert_eq!(error_kind(&err.to_string()), name, "for the error: {err}");
+            for wrapped in as_core_says_it(&err.to_string()) {
+                assert_eq!(error_kind(&wrapped), name, "{wrapped}");
+                assert_eq!(plain_error(wrapped), plain_error(err.to_string()));
+            }
         }
         // The fixed texts of `jobs.rs`.
         let crashed = "transcription worker crashed 4 times without producing output; left as Failed for manual retry";
@@ -1137,8 +1173,8 @@ mod tests {
 
     #[test]
     fn audio_left_at_stop_is_the_audio_minus_what_the_pieces_cover() {
-        let progress = crate::rolling::Progress { pieces: 3, behind_secs: 400.0, recorded_secs: 3600.0, stopped: Some("a piece crashed the transcriber".into()), ..Default::default() };
-        let spans = [span(CheckpointSource::Voice, 0, 120), span(CheckpointSource::Voice, 120, 3000), span(CheckpointSource::System, 0, 3600)];
+        let progress = crate::rolling::Progress { pieces: 3, behind_secs: 400.0, recorded_secs: 3600.0, stopped: Some("a piece crashed the transcriber".into()), silent: vec![(CheckpointSource::System, 600.0)], ..Default::default() };
+        let spans = [span(CheckpointSource::Voice, 0, 120), span(CheckpointSource::Voice, 120, 3000), span(CheckpointSource::System, 600, 3600)];
         let facts = JobFacts::at_stop(input(&spans, Some(&progress)));
         assert_eq!(facts.rolling.covered_secs, SourceSecs { recording: None, voice: Some(3000.0), system: Some(3600.0) });
         // The system stem is shorter than the voice stem, and covered fully: nothing left, not a negative.
@@ -1235,7 +1271,7 @@ mod tests {
         // The log target is the module path of the file. Core sets no `target:` of its own.
         assert_eq!(CHECKPOINT_TARGET, "minutes_core::transcript_checkpoint");
         assert!(squash(&crate::coresrc::core_source("lib.rs")).contains("pub mod transcript_checkpoint;"), "core's module is not transcript_checkpoint any more");
-        assert!(!text.contains("(target:"), "core sets a log target in transcript_checkpoint.rs. Check CHECKPOINT_TARGET.");
+        assert!(!["!(target:", "!( target:"].iter().any(|t| text.contains(t)), "core sets a log target in transcript_checkpoint.rs. Check CHECKPOINT_TARGET.");
         // The call that holds `message`, from its macro to the message text.
         let call = |macro_name: &str, message: &str| {
             let end = text.find(&format!("\"{message}\"")).unwrap_or_else(|| panic!("core no longer logs \"{message}\". Check the layer in jobfacts.rs."));
@@ -1295,5 +1331,12 @@ mod tests {
             assert!(plain.contains("Settings → Transcription") && !plain.contains("minutes setup"), "{plain}");
         }
         assert_eq!(plain_error("some other error".into()), "some other error");
+        for wrapped in as_core_says_it("some other error") {
+            assert_eq!(plain_error(wrapped), "some other error");
+        }
+        let gone = minutes_core::error::MarkdownError::OutputDirError("/a".into()).to_string();
+        for wrapped in as_core_says_it(&gone) {
+            assert!(plain_error(wrapped).contains("Connect the disk of the folder"));
+        }
     }
 }

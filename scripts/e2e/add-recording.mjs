@@ -40,7 +40,7 @@ const [home, marginHome, phone, downloads] = ["home", "margin", "Google Drive/Ma
 const meetings = path.join(home, "Documents", "Meetings");
 fs.rmSync(base, { recursive: true, force: true });
 for (const dir of [out, home, phone, downloads, meetings, path.join(marginHome, "state/models")]) fs.mkdirSync(dir, { recursive: true });
-if (seed) fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true });
+if (seed) fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true, dereference: true });
 const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome };
 if (windows) Object.assign(env, { USERPROFILE: home, APPDATA: path.join(home, "AppData/Roaming"), LOCALAPPDATA: path.join(home, "AppData/Local") });
 if (windows && processing) {
@@ -63,7 +63,7 @@ if (!processing) {
   fs.writeFileSync(path.join(marginHome, "state/processing-worker.pid"), String(process.pid));
   const config = fs.readFileSync(path.join(marginHome, "config.toml"), "utf8");
   const model = /\[transcription\][^[]*?\nmodel = "([^"]+)"/s.exec(config)?.[1] ?? "small";
-  for (const name of [`ggml-${model}.bin`, "ggml-silero-v6.2.0.bin", "diarization/segmentation-3.0.onnx", "diarization/wespeaker_en_voxceleb_CAM++.onnx"]) {
+  for (const name of [`ggml-${model}.bin`, "ggml-silero-v6.2.0.bin", "diarization/segmentation-community-1.onnx", "diarization/embedding-community-1.onnx"]) {
     const file = path.join(marginHome, "state/models", name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!fs.existsSync(file)) fs.writeFileSync(file, "not a model");
