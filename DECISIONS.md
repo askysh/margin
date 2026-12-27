@@ -3870,3 +3870,28 @@ cost that nobody had measured.
   knows the text that core wrote. Without a change, it would take each heading for an edit in another
   program and keep core's version. It knows both ways now (`processing.rs`).
 - Cost: the audio of failed jobs stays until the user removes it, as before.
+
+### D145. Rolling transcription cuts with core's planner, and gives its plan to the job
+- New fact against D102: core v0.46 finds the speech of a meeting with Silero, a small model, and no longer
+  from the level of the sound. `DecodePlan::for_growing_source` does not know Silero. With the old cuts,
+  core refuses the pieces, and transcribes the whole meeting after Stop.
+- New fact: Silero must hear the whole recording. For one hour with two sides, that is a wait after Stop
+  that 0.0.15 did not have.
+- Options:
+  - (a) Turn Silero off, and find speech from the level as before. It misses quiet people, and it takes
+    noise for speech.
+  - (b) Copy core's new rules into Margin.
+  - (c) Let core say where a piece ends, while it records. Give what it knows at Stop to the job.
+- Pick: **(c)**. The core that Margin pins has `SpanPlanner` for this (UPSTREAM-PATCHES.md #16). (b) is what
+  D49 and D102 moved away from.
+- Each source has a planner, and it hears all new audio. A piece is still one decode group (D114). It
+  is made as soon as no later audio can change it. Only the first piece waits for two minutes, because it
+  fixes the title (D96). `piece_cut.rs` with its window, its batches and its quietest 100 ms is gone.
+- Audio in which nobody speaks needs no piece. It counts as done in the facts of a job.
+- At Stop, the checkpoint has the pieces and the plan of each source. Core goes on from there, when the audio
+  until that place, the Silero file, the rules and the group size are the same. If one of them differs, core
+  plans everything again.
+- When the Silero file arrives during a meeting, or the settings change how core cuts, all pieces are
+  made again, as in D60.
+- Cost: with *Transcribe during the meeting* off, there is no plan, and core hears the whole
+  recording after Stop.

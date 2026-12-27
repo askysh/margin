@@ -248,7 +248,7 @@ impl JobFacts {
                 behind_secs: progress.behind_secs,
                 recorded_secs: progress.recorded_secs,
                 stopped: progress.stopped.and_then(plain),
-                covered_secs: covered_by(input.spans),
+                covered_secs: covered_by(input.spans, &progress.silent),
             },
             attempts: Vec::new(),
         }
@@ -478,11 +478,14 @@ pub fn audio_secs(wav: &Path, call: bool) -> SourceSecs {
     }
 }
 
-/// The seconds that these pieces cover, for each source.
-fn covered_by(spans: &[CheckpointSpan]) -> SourceSecs {
+/// The seconds that need no work after Stop, for each source: the pieces, and the audio in
+/// which nobody speaks.
+fn covered_by(spans: &[CheckpointSpan], silent: &[(CheckpointSource, f64)]) -> SourceSecs {
     let sum = |source: CheckpointSource| {
         let samples: u64 = spans.iter().filter(|s| s.source == source).map(|s| s.end_sample.saturating_sub(s.start_sample)).sum();
-        (samples > 0).then(|| samples as f64 / SAMPLE_RATE)
+        let silence: f64 = silent.iter().filter(|(of, _)| *of == source).map(|(_, secs)| secs).sum();
+        let secs = samples as f64 / SAMPLE_RATE + silence;
+        (secs > 0.0).then_some(secs)
     };
     SourceSecs { recording: sum(CheckpointSource::Recording), voice: sum(CheckpointSource::Voice), system: sum(CheckpointSource::System) }
 }
@@ -1170,8 +1173,8 @@ mod tests {
 
     #[test]
     fn audio_left_at_stop_is_the_audio_minus_what_the_pieces_cover() {
-        let progress = crate::rolling::Progress { pieces: 3, behind_secs: 400.0, recorded_secs: 3600.0, stopped: Some("a piece crashed the transcriber".into()), ..Default::default() };
-        let spans = [span(CheckpointSource::Voice, 0, 120), span(CheckpointSource::Voice, 120, 3000), span(CheckpointSource::System, 0, 3600)];
+        let progress = crate::rolling::Progress { pieces: 3, behind_secs: 400.0, recorded_secs: 3600.0, stopped: Some("a piece crashed the transcriber".into()), silent: vec![(CheckpointSource::System, 600.0)], ..Default::default() };
+        let spans = [span(CheckpointSource::Voice, 0, 120), span(CheckpointSource::Voice, 120, 3000), span(CheckpointSource::System, 600, 3600)];
         let facts = JobFacts::at_stop(input(&spans, Some(&progress)));
         assert_eq!(facts.rolling.covered_secs, SourceSecs { recording: None, voice: Some(3000.0), system: Some(3600.0) });
         // The system stem is shorter than the voice stem, and covered fully: nothing left, not a negative.

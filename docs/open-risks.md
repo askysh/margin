@@ -47,7 +47,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. The processing view, the meeting's Details and "Copy diagnostics" read these facts. They were not seen with facts of a real job. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
 | D102 | The model stays in memory for the whole meeting after the first piece starts (about 1.6 GB for large-v3-turbo). Before, it was in memory only while a piece ran. | Measured on 2026-12-24 (D114): the app holds about 0.6 GB with the small live model, and about 1.7 to 2.3 GB once the large model loads. Since D114 it gives the model up when the worker wants it. It still keeps the model while a recording runs. |
-| D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Open. Known cost. Tests cover a sparse synthetic stem. Not seen on a real call. |
+| D102 | On a sparse stem, one piece can be up to 600 s. A full window with no cut gives a piece that core rejects, and core transcribes that range after Stop. | Gone since D145: core says where a piece ends, and no window is full. |
 | D102 | The job's checkpoint file (`<jobs>/<id>.checkpoint.json`, with transcript lines) stays on disk after a Failed or NeedsReview job, until the job's audio is removed. Margin has no step that removes it. | Open. From upstream (v0.34.0). Not tested in Margin. |
 | D102 | Not measured on v0.34.2: the speed and the wait after Stop on real Hindi and English audio. | Open. Measured on 2026-11-30 on a synthetic call of 8 minutes in Hindi and English (D102): core accepted 6 of 6 pieces, and the wait from Stop to the transcript was 25 s against 60 s for 0.0.11. Synthetic voices are clean speech. On 8 minutes of a real call, a reviewer measured v0.34.1: 91 chunks became 75 calls, and the timing was the same as the pin. |
 | D102 | With decode groups, Whisper detects one language for each group. On audio that mixes Hindi and English sentences, more Hindi comes out as English text or in Latin letters. | Open. Measured on the synthetic call of D102: 19 lines with Devanagari text against 37 for 0.0.11. Not checked on a real call. |
@@ -89,6 +89,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
 | D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. |
 | D143 | The new lock also moves Tauri from 2.12 to 2.13 with its window crates. The windows, the chip and the menu bar were not looked at after it. | Open. |
+| D145 | With *Transcribe during the meeting* off, core hears the whole recording after Stop to find the speech. 0.0.15 did not. | Known cost. |
+| D145 | The new cuts were compared on synthetic speech only. | Open. |
 
 ## The recording chip, the window and onboarding
 

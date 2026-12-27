@@ -10,8 +10,9 @@ this page in the same commit.
 Names: "Margin" is the app. "Core" is minutes-core, the upstream library that Margin
 compiles in. A "job" is core's record of one recording that waits for or goes through
 processing. A "piece" is one decode group that rolling transcription makes during the
-meeting: about 30 s of speech, or less (D114). The thread waits for about 2 minutes of audio,
-and then makes the pieces in it. It waits longer when one side of a call speaks little. "The
+meeting: about 30 s of speech, or less (D114). The first piece waits for about 2 minutes of audio.
+The next ones are made as soon as they are complete (D145). A "plan" is what core knows about the
+decode groups of a recording. "The
 model" is the Whisper model that rolling transcription and the worker use. A "meeting file" is
 the Markdown file in the meetings folder.
 
@@ -43,7 +44,7 @@ the Markdown file in the meetings folder.
 | **Window and chip** (`chip.rs` on macOS, `chip_win.rs` on Windows, `src/chip/`) | The app. The chip is a second webview (`chip.html`). | The chip hides when the main window is visible (D53). | Recorder events from the app. | Nothing on disk. |
 | **Capture thread** (`recorder.rs`) | The app, at Start. It runs core's `record_to_wav_with_lifecycle`. | At Stop. | The microphone, and for a call the Core Audio process tap. | `state/current.wav`, and for a call `current.voice.wav` and `current.system.wav`, `state/recording.pid`. The ticker watches these files while it records (section 4). |
 | **Core live transcript sidecar** | Core, inside the capture thread, as a thread. Off when Apple Speech is on. | At Stop. | The growing recording. | `state/live-transcript.jsonl`. |
-| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it finishes the piece that it is on, and Stop waits for that at most 20 s). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`. | The model while the thread runs and no worker wants it, and pieces in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
+| **Rolling thread** (`rolling.rs`) | The app, at Start. | At Stop (it finishes the piece that it is on, and Stop waits for that at most 20 s). It also ends early for a real failure (D95). | The growing stem files, `config.toml`, `vocabulary.toml`, the Silero model. | The model while the thread runs and no worker wants it, and pieces and plans in memory only. At Stop they go to core as a checkpoint (`state/jobs/<job>.checkpoint.json`). |
 | **`margin-speech`** (`applespeech.rs`, `src-tauri/speech/`) | The app, at Start, one process for each audio source. Only when Settings → Recording → "Live transcript" is Apple Speech and the language is ready (D56). | At Stop, when its input ends. | 16 kHz samples on stdin, from a feeder thread that reads the growing WAV. | JSON lines on stdout. The app writes them to `state/live-transcript.jsonl`. |
 | **Calendar refresh** (`calendar/refresh.rs`) | The app, at launch. | Quit. | Every 5 minutes for each source, after a wake, and when Settings opens, it asks the provider of each calendar link and each account. While the switch in Settings → Calendar is off, it asks nobody (D118). | `state/calendars/<source>.json`, and one notification when a source ended. |
 | **Calendar watcher** (`calendar_watch.rs`) | The app, at launch. | Quit. | Every 30 s, when setup is done, nothing records and the switch is on, it looks for meetings that start within a minute or started up to 5 minutes ago (`calendar::events`). Links and accounts come from `state/calendars/`, the calendars of the Mac from the helper. The start page asks the same for the rest of the day, each minute while it shows (D123). | At most three offers at one time: the `calendar-upcoming` event, and one notification. `state/offered.json` has a hash of each, for a day, so a restart does not offer it again. It records nothing until the click (D67). |
@@ -160,10 +161,10 @@ The file names use `<job>` for the job id and `<meeting>.md` for the meeting fil
    the warning to `tracing`, and a layer in `silencewatch.rs` keeps it for the ticker (D142).
    macOS shows the notification of core.
 3. The rolling thread transcribes the oldest unfinished piece of each source, at utility
-   priority. A piece ends at a cut of core's decode plan (`piece_cut.rs`, D102). Each source
-   keeps a window of at most 600 s in memory. One `SpanTranscriber` serves both sources and
-   keeps the model loaded until the thread ends. It never stops for being behind (D95). It makes a piece again when the settings or the vocabulary
-   file change (D60, D96).
+   priority. Core's `SpanPlanner` hears each source and says where a piece ends (D145). One
+   `SpanTranscriber` serves both sources and keeps the model loaded until the thread ends. The
+   thread never stops for being behind (D95). It makes a piece again when the settings or the
+   vocabulary file change (D60, D96).
    The thread gives core one piece at a time. Before it loads the model, it takes the
    model lock. While a worker wants the model, the thread gives the model up after its
    piece, and waits. The recording does not wait. The live view then says that Margin catches

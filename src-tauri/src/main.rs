@@ -73,7 +73,6 @@ mod opusfile;
 mod paths;
 mod people;
 mod permissions;
-mod piece_cut;
 mod placement;
 mod power;
 mod prefs;

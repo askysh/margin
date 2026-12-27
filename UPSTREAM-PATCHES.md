@@ -211,12 +211,13 @@ names.
   silverstein/minutes#1319. At least, make `detect_meeting_vad_chunks` public.
 - **Status: partly shipped in v0.34.0.** Core now has a public `DecodePlan` with
   `for_growing_source`, `cuts` and `matches_span` (`decode_groups.rs`). Margin cuts at
-  `DecodePlan` cuts and no longer copies the chunker (DECISIONS.md D102). Still missing:
-  `transcribe::meeting_group_target` is `pub(crate)`, so `piece_cut::group_target` copies it
-  (for the engine whisper, `WHISPER_GROUP_TARGET_SAMPLES`). A test reads core's source and
-  fails when it changes. The patch that is left: make `meeting_group_target` public.
-- **Workaround:** `src-tauri/src/piece_cut.rs` asks `DecodePlan` for the cuts and copies the
-  group target.
+  `DecodePlan` cuts and no longer copies the chunker (DECISIONS.md D102).
+- **New at v0.46:** core plans the final pass with the Silero detector, so a cut from `DecodePlan` alone
+  no longer matches. Margin's pinned core has a public `transcript_checkpoint::SpanPlanner`, which gives
+  a host the spans of the final pass while the recording grows. It names how it cuts (`planner_id`), and
+  it refuses audio with a gap. Its `kept_plans` go into the checkpoint, so the final pass does not hear
+  the whole recording again after Stop. Core's own recording uses the same planner. Not sent yet.
+- **Workaround:** none. Margin pins a commit that has the patch (D145).
 
 ## 17. No Screen Recording warning for a process-tap call capture
 - **Where:** `crates/core/src/capture.rs` `evaluate_permission_preflight` (~line 843 at
