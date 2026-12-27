@@ -933,16 +933,50 @@ fn with_notes_of_the_file(written: &str, queued: Option<&str>, typed: String) ->
 }
 
 /// True when `written` (the file's notes section) is what core renders for the notes it
-/// was given: one bullet per line.
+/// was given. An earlier core, which can have written the file before an update of Margin, made
+/// a bullet of each line, also of a heading.
 fn core_wrote_these_notes(written: &str, queued: Option<&str>) -> bool {
-    let expected = queued
-        .map(|n| n.lines().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n"))
-        .unwrap_or_default();
-    written.trim().is_empty() || written.trim() == expected.trim()
+    let is = |line: fn(&str) -> String| {
+        let expected: Vec<String> = queued.unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(line).collect();
+        written.trim() == expected.join("\n").trim()
+    };
+    written.trim().is_empty() || is(core_notes_line) || is(|line| format!("- {line}"))
+}
+
+/// One line of the notes, as core's `render_markdown` writes it: bullets and small headings
+/// stay, a larger heading becomes a small one, and each other line becomes a bullet.
+fn core_notes_line(line: &str) -> String {
+    if ["- ", "* ", "### ", "#### "].iter().any(|mark| line.starts_with(mark)) {
+        return line.to_string();
+    }
+    match line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
+        Some(heading) => format!("### {}", heading.trim()),
+        None => format!("- {line}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    /// The notes of the person go into the file as typed, whatever core made of them.
+    #[test]
+    fn notes_with_headings_and_nested_points_stay_as_they_were_typed() {
+        let typed = "# Plan\n## Q2\n- first\n    - nested\n1. one\n- [ ] send\n\n> quote";
+        let queued = crate::recorder::notes_for_summarizer(typed).unwrap();
+        let written: Vec<String> = queued.lines().map(core_notes_line).collect();
+        assert_eq!(with_notes_of_the_file(&written.join("\n"), Some(&queued), typed.into()), typed);
+    }
+
+    /// `core_notes_line` is a copy of core's rule. This fails when core changes it.
+    #[test]
+    fn core_still_writes_notes_this_way() {
+        let source = crate::coresrc::core_source("markdown.rs");
+        let from = source.find("if let Some(notes) = user_notes {").expect("core writes the notes elsewhere now. Check core_notes_line.");
+        let to = from + source[from..].find("## Transcript").expect("the transcript follows the notes");
+        let rule = source[from..to].split_whitespace().collect::<Vec<_>>().join(" ");
+        let want = r#####"for line in notes.lines() { let trimmed = line.trim(); if !trimmed.is_empty() { if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("### ") || trimmed.starts_with("#### ") { content.push_str(trimmed); content.push('\n'); } else if let Some(heading) = trimmed .strip_prefix("## ") .or_else(|| trimmed.strip_prefix("# ")) { content.push_str("### "); content.push_str(heading.trim()); content.push('\n'); } else { content.push_str(&format!("- {}\n", trimmed)); } } }"#####;
+        assert!(rule.contains(want), "core writes the notes in another way. Check core_notes_line: {rule}");
+    }
+
     #[test]
     fn quit_message_names_the_meeting() {
         let one = super::quit_message(&[Some("Weekly".into())]);
@@ -1231,5 +1265,10 @@ mod tests {
         assert!(core_wrote_these_notes("", None));
         assert!(!core_wrote_these_notes("- a\n- edited in Obsidian", Some("a")));
         assert!(!core_wrote_these_notes("- something", None));
+        // Headings: as core writes them now, and as 0.0.15 wrote them.
+        let queued = Some("# Plan\n## Q2\n### Costs\n#### Rent\nask about price\n1. first");
+        assert!(core_wrote_these_notes("### Plan\n### Q2\n### Costs\n#### Rent\n- ask about price\n- 1. first\n", queued));
+        assert!(core_wrote_these_notes("- # Plan\n- ## Q2\n- ### Costs\n- #### Rent\n- ask about price\n- 1. first\n", queued));
+        assert!(!core_wrote_these_notes("### Plan\n### Q3\n### Costs\n#### Rent\n- ask about price\n- 1. first\n", queued));
     }
 }

@@ -3857,3 +3857,8 @@ cost that nobody had measured.
     whole meeting. A call in Hindi and English then loses one of them (D104).
   - `transcription.correct_own_name`. After "This is Ana", core would write the name of the user when
     the two sound alike. Another person can have such a name, and the transcript must say what was said.
+- Core 0.46 wraps the error of a job in a longer sentence. Margin reads the cause behind it, so each
+  message says the same as before.
+- Core 0.46 writes the headings of the notes in another way. Margin takes the notes as typed only when it
+  knows the text that core wrote. Without a change, it would take each heading for an edit in another
+  program and keep core's version. It knows both ways now (`processing.rs`).
