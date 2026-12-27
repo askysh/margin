@@ -2,8 +2,10 @@
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
-found no change. Margin did not check the rest. #26, #27, #29, #37 to #50, #52 and #53 are in the core
-that Margin pins now (DECISIONS.md D104 and D143). Line numbers are for the commit that the entry
+found no change. Margin did not check the rest. Upstream took #26, #45 and #47 in
+silverstein/minutes#1628, after v0.46.0. #48, #49, #50 and the Windows part of #37, #44 and #46 are in the
+pull request silverstein/minutes#1629. These, #16, #27, #29, #38 to #43 and #52 to #55 are in the core that
+Margin pins now (DECISIONS.md D104 and D143). Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -385,15 +387,14 @@ names.
   compares it with core. For "no event" the job gets an event with no title.
 
 ## 26. Windows: record what the PC plays, for a call
-- **Status:** in Margin's pinned core, not sent yet. Upstream gave issue 253 to Margin's
-  owner.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0 (issue 253).
 - **Where:** a new module `crates/core/src/wasapi_loopback/`, and the backend
   `wasapi-loopback` in `system_audio_backend.rs` and `capture.rs`.
 - **Why:** core records the other people on a call on macOS only. On Windows a user must
   install a virtual cable.
 - **Patch:** WASAPI loopback as a call source. It follows the default output and the output
   for calls, fills idle time with silence, and opens the stream again when a device goes.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 27. Keep Hindi lines in a call that is mostly English
 - **Status:** in Margin's pinned core, not sent yet.
@@ -515,7 +516,8 @@ names.
   call program uses the microphone (D119).
 
 ## 37. Go on when a microphone or the call side goes away
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** in Margin's pinned core. The part for a Windows call is sent as
+  silverstein/minutes#1629. The part for Mac calls and in-person recordings is not sent yet.
 - **Where:** `crates/core/src/capture.rs`, and the new `microphone_recovery.rs`,
   `background_open.rs`, `stream_pace.rs` and `microphone_clock.rs`.
 - **Why:** a Bluetooth headset that goes off takes its microphone with it. Core opened it again
@@ -580,7 +582,9 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 44. Stop a silent recording also while a device is away
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** in Margin's pinned core. The part for a Windows call is sent as
+  silverstein/minutes#1629. The sleep, the wait for a device on trial, and the other recordings are
+  not sent yet.
 - **Where:** `crates/core/src/capture.rs` (`RecordingSafetyGuard`), `microphone_recovery.rs`.
 - **Why:** #37 left out the silence while a device is away. After a call with the headset switched
   off, the recording went on for up to 8 hours. A device that failed again and again also started the
@@ -592,17 +596,18 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 45. Windows: keep the call side at its place after a gap or a late output
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0.
 - **Where:** `crates/core/src/wasapi_loopback/timeline.rs`.
 - **Why:** a short gap cut up to some 100 ms off the sound after it, when the file was ahead of the
   clock. A Bluetooth output that wakes up late moved the call side for the rest of the recording.
 - **Patch:** cut only what overlaps with written audio. A delay ends when the packets are on time for
   200 ms, or at the first one after a pause. Later pauses are made shorter until the file is on the
   clock again.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 46. Windows: keep the microphone at its place after a stall, a sleep or a slow start
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** the clock of the microphone is merged in silverstein/minutes#1628. The rest is sent as
+  silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/streaming.rs`, `microphone_clock.rs`, `microphone_recovery.rs`,
   `capture.rs`.
 - **Why:** a stop within 400 ms after a stall lost the audio that waited for its place. A microphone
@@ -613,15 +618,15 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 47. Windows: stop a recording that still waits for its microphone
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** merged in silverstein/minutes#1628, after v0.46.0.
 - **Where:** `crates/core/src/capture.rs`.
 - **Why:** a recording waits up to 3 s for the first audio of the microphone. Nobody read the file
   that `minutes stop` leaves in that time.
 - **Patch:** the wait and the recording ask for a stop in the same way.
-- **Workaround:** none. Margin pins a commit that has the patch.
+- **Workaround:** none. The commit that Margin pins has it.
 
 ## 48. Windows: record an output that opens slowly, and wait for one on one thread
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/wasapi_loopback/recovery.rs`, `worker.rs`, `engine.rs`.
 - **Why:** an output that needs two to four seconds to open was given up after two, again and again.
   With no device for calls, the recording started a new thread every 500 ms.
@@ -630,7 +635,7 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 49. Let only a real microphone stand in for a lost one
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/capture.rs`.
 - **Why:** a virtual cable could stand in, and then your side was recorded from a device that nobody
   speaks into. A check of the words "virtual" and "pulse" alone also refuses real headsets.
@@ -639,7 +644,7 @@ names.
 - **Workaround:** none. Margin pins a commit that has the patch.
 
 ## 50. Ask less often for the devices, and log a device that is back as information
-- **Status:** in Margin's pinned core, not sent yet.
+- **Status:** sent as silverstein/minutes#1629, and in Margin's pinned core.
 - **Where:** `crates/core/src/microphone_recovery.rs`, `capture.rs`,
   `wasapi_loopback/notices.rs`.
 - **Why:** a recording asked every 500 ms which microphone the system prefers, each time on a new

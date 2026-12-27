@@ -3838,11 +3838,12 @@ cost that nobody had measured.
   microphone and a larger cleanup of old audio.
 - Options: (a) stay at v0.34.2, (b) take v0.46.0 as it is, (c) take v0.46.0 with the changes of
   D104, and keep what the user has now. Pick: **(c)**. (a) keeps a voice model that mixes people
-  up. (b) loses the call recording on Windows, the Hindi lines and the fixes for lost devices.
-- The pin is `ec0769dc` of `askysh/minutes`, the branch `margin/v0.46-patches`. It is upstream `main` at
-  `46f93528` (v0.46.0 plus 24 commits) and Margin's commits on top: the call recording on Windows, the
-  other changes of D104 that upstream does not have yet, and small ones that Margin needs for this
-  step (UPSTREAM-PATCHES.md #16 and #52 to #55). The rest of the rule of D104 stays: no other change
+  up. (b) loses the Hindi lines and the fixes for lost devices.
+- The pin is `5e2acf19` of `askysh/minutes`, the branch `margin/v0.46-patches`. It is upstream `main` at
+  `be4fff81` (v0.46.0 plus 31 commits, with the call recording on Windows), then the three commits of
+  silverstein/minutes#1629 for lost devices, and Margin's commits on top: the other changes of D104 that
+  upstream does not have yet, and small ones that Margin needs for this step (UPSTREAM-PATCHES.md #16 and
+  #52 to #55). The rest of the rule of D104 stays: no other change
   without a decision, and back to upstream when upstream has them all.
 - `scripts/bump-upstream.sh` takes only a ref of upstream, so its steps were done by hand: the lock of
   this commit, the two lines in `Cargo.toml`, the check of `ort`, then `cargo` for Margin's own crates.
@@ -3857,6 +3858,8 @@ cost that nobody had measured.
     whole meeting. A call in Hindi and English then loses one of them (D104).
   - `transcription.correct_own_name`. After "This is Ana", core would write the name of the user when
     the two sound alike. Another person can have such a name, and the transcript must say what was said.
+- Core can now send audio to a server that works like the one of OpenAI, when the config says so. Margin
+  never says so, and `corecfg.rs` changes that engine back to Whisper after an edit by hand.
 - "Keep audio" deletes only audio that lies beside its meeting (`keepaudio.rs`). Core can now also
   choose the copy that a finished job left behind, the audio of a job that failed, audio that no job
   names, and the audio of an interrupted recording. Margin 0.0.15 keeps all of these, and each one can

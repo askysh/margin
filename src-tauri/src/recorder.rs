@@ -387,7 +387,7 @@ impl Recorder {
 
         pid::create().map_err(|e| format!("Couldn't start recording: {e}"))?;
         let started_at = Local::now();
-        let _ = pid::write_recording_metadata_with_context(CaptureMode::Meeting, None);
+        let _ = pid::write_recording_metadata_with_context(CaptureMode::Meeting, None, &cfg);
         let _ = notes::save_recording_start();
         notes::clear_consent();
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));

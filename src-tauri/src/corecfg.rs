@@ -161,6 +161,11 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     cfg.vault.enabled = false;
     cfg.live_transcript.recording_sidecar = true;
     cfg.live_transcript.model = live_model(&cfg.transcription.model);
+    // Core can send the audio to a server on the internet with this engine. Margin transcribes
+    // on this computer only, also after an edit of the file by hand (D143).
+    if cfg.transcription.engine.eq_ignore_ascii_case("openai-compatible") {
+        cfg.transcription.engine = "whisper".into();
+    }
     // Four switches of core that are on by default (D143). Existing config files do not
     // have them, so they are set here and not only in `fresh`.
     // Margin shows names only after the meeting, where the user can correct them.
@@ -447,6 +452,17 @@ mod tests {
     fn the_recording_and_the_job_do_not_get_the_new_switches_of_core() {
         crate::calendar::sandbox::run("corecfg::tests::the_recording_and_the_job_do_not_get_the_new_switches_of_core", || {
             assert_eq!(new_switches(&Config::default()), [true; 4], "core's default changed");
+    #[test]
+    fn no_edit_of_the_config_sends_audio_to_a_server() {
+        for name in ["openai-compatible", "OpenAI-Compatible"] {
+            let mut cfg = Config::default();
+            cfg.transcription.engine = name.into();
+            assert_eq!(minutes_core::transcribe::effective_transcription_engine(&cfg), "openai-compatible", "core has another name for it now");
+            pin_with(&mut cfg, &Default::default());
+            assert_eq!(minutes_core::transcribe::effective_transcription_engine(&cfg), "whisper");
+        }
+    }
+
             let file = paths::config_path();
             let saved = std::fs::read_to_string(&file).unwrap();
             let keys = ["live_names", "mic_silence_notice", "lock_detected_language", "correct_own_name"];
