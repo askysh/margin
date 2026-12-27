@@ -71,6 +71,9 @@ use std::time::{Duration, Instant, SystemTime};
 const FIRST_PIECE_SECS: usize = 120;
 /// The planner gets at most this much audio in one go, so that Stop does not wait for it.
 const PLAN_STEP: u64 = 60 * SR as u64;
+/// One piece has no more speech than this, and neither has the audio that the planner holds back. The
+/// planner gathers 30 s of speech, and it looks at the chunk after that, which has 45 s at most.
+const MOST_SPEECH: u64 = 90 * SR as u64;
 /// How often an idle thread reads the growing files.
 const READ_EVERY: Duration = Duration::from_secs(2);
 /// An idle thread tells the UI about a changed value at most this often.
@@ -106,7 +109,7 @@ pub struct Progress {
     /// Why the thread stopped early, if it did.
     pub stopped: Option<String>,
     /// The largest backlog of any source, in seconds of audio, at the last update. It is
-    /// audio on disk that has no piece yet.
+    /// audio on disk that has no piece yet, without the audio in which surely nobody speaks.
     pub behind_secs: f64,
     /// Audio on disk for the longest source, in seconds, at the last update.
     pub recorded_secs: f64,
@@ -713,12 +716,12 @@ impl Worker {
     /// Writes the backlog and the recorded audio into the progress.
     fn update_extent(&self) {
         let rate = SR as f64;
-        let behind = self.sources.iter().map(|t| t.on_disk.saturating_sub(t.next_start)).max().unwrap_or(0);
+        let behind = self.sources.iter().map(|t| t.on_disk.saturating_sub(t.next_start + t.quiet_ahead())).max().unwrap_or(0);
         let recorded = self.sources.iter().map(|t| t.on_disk).max().unwrap_or(0);
         let mut shared = lock(&self.shared);
         shared.progress.behind_secs = behind as f64 / rate;
         shared.progress.recorded_secs = recorded as f64 / rate;
-        shared.progress.silent = self.sources.iter().map(|t| (t.source, t.silent as f64 / rate)).collect();
+        shared.progress.silent = self.sources.iter().map(|t| (t.source, (t.silent + t.quiet_ahead()) as f64 / rate)).collect();
     }
 
     /// Tells the UI the progress now.
@@ -869,6 +872,19 @@ impl Tail {
             self.silent += rest.range.end - rest.range.start;
             self.next_start = rest.range.end;
         }
+    }
+
+    /// The samples after `next_start` in which surely nobody speaks. The planner waits with a
+    /// few words until more speech follows. So on the side that only listens, a long silence
+    /// lies behind those words, and it is no work that is left.
+    fn quiet_ahead(&self) -> u64 {
+        let planned_to = self.planned.back().map_or(self.next_start, |span| span.range.end);
+        let held = self.heard.saturating_sub(planned_to);
+        let planned = self.planned.iter().map(|span| {
+            let length = span.range.end - span.range.start;
+            if span.has_speech { length.saturating_sub(MOST_SPEECH) } else { length }
+        });
+        planned.sum::<u64>() + held.saturating_sub(MOST_SPEECH)
     }
 
     /// Takes the next planned piece: its samples `[start, end)`, and the audio.
@@ -1551,6 +1567,46 @@ mod tests {
         assert!(rig.starts().iter().all(|(source, _)| *source == CheckpointSource::Voice), "a piece of silence");
         assert_eq!(progress.silent, vec![(CheckpointSource::Voice, 0.0), (CheckpointSource::System, 180.0)]);
         assert!(progress.behind_secs <= 61.0, "{progress:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A person who says a few words and then listens is not behind (the planner still holds
+    /// those words). When they speak again after the silence, that is no backlog either.
+    #[test]
+    fn a_few_words_and_a_long_silence_are_not_behind() {
+        let dir = temp_dir("listens");
+        let (voice, system) = (dir.join("a.voice.wav"), dir.join("a.system.wav"));
+        Growing::new(&system).add_periods(28);
+        let mut w = Growing::new(&voice);
+        let write = |w: &mut Growing, samples: &[i16]| {
+            samples.iter().for_each(|s| w.writer.write_sample(*s).unwrap());
+            w.writer.flush().unwrap();
+        };
+        write(&mut w, &period()[..5 * SR]);
+        write(&mut w, &vec![0; 667 * SR]);
+        let (mut worker, rig) = Rig::worker(vec![(CheckpointSource::Voice, voice), (CheckpointSource::System, system)], None);
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let progress = rig.progress();
+        assert!(rig.starts().iter().all(|(source, _)| *source == CheckpointSource::System), "the words are not held any more, so this test shows nothing");
+        assert!(progress.behind_secs <= 91.0, "{progress:?}");
+        assert_eq!(progress.recorded_secs, 672.0);
+        // At Stop only the words are left, and not eleven minutes.
+        let silent = progress.silent.iter().find(|(of, _)| *of == CheckpointSource::Voice).unwrap().1;
+        assert!((582.0..=667.0).contains(&silent), "{silent}");
+        // The next words end the group. Its piece is long, and nearly all of it is silence.
+        for _ in 0..3 {
+            write(&mut w, &period());
+        }
+        worker.sources.iter_mut().for_each(|t| { t.sync(); t.plan(&AtomicBool::new(false)); });
+        worker.update_extent();
+        assert!(!worker.sources[0].planned.is_empty());
+        assert!(rig.progress().behind_secs <= 200.0, "{:?}", rig.progress());
+        assert_eq!(run_to_idle(&mut worker), Step::Idle);
+        let spans = rig.spans();
+        assert_contiguous(&spans, CheckpointSource::Voice);
+        let made: u64 = spans.iter().filter(|s| s.source == CheckpointSource::Voice).map(|s| s.end_sample - s.start_sample).sum();
+        let silent = rig.progress().silent.iter().find(|(of, _)| *of == CheckpointSource::Voice).unwrap().1;
+        assert!(made as f64 / SR as f64 + silent <= 744.0, "audio counts two times");
         std::fs::remove_dir_all(dir).ok();
     }
 

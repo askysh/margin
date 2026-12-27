@@ -3951,3 +3951,6 @@ cost that nobody had measured.
   made again, as in D60.
 - Cost: with *Transcribe during the meeting* off, there is no plan, and core hears the whole
   recording after Stop.
+- The planner holds a few words back until more speech follows. For a person who then only listens, the
+  silence after those words is not "not transcribed yet". The planner holds at most 90 s of speech, so
+  all audio over that is silence.
