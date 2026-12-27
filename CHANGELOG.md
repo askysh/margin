@@ -11,6 +11,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 - The part that records and transcribes, minutes-core, is now version 0.46 (D143).
 
+### Fixed
+
+- When the audio of a meeting could not go beside its file, for example because the disk was full,
+  Margin now tries again. Then it follows *Keep audio* (D143).
+
 ## [0.0.15] - 2026-12-26
 
 ### Added

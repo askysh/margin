@@ -314,8 +314,22 @@ fn apply_keep_audio(cfg: &mut Config, days: u32) -> Result<(), String> {
 }
 
 /// Delete meeting audio that is older than the "Keep audio" setting allows. Returns the
-/// number of files removed. Does nothing when audio is kept forever.
+/// number of files removed. When audio is kept forever, it only looks for audio that did not
+/// reach its meeting.
+///
+/// The disk can be full or away when core moves the audio of a finished job to its meeting.
+/// The audio then stays in Margin's own folder, where the user does not see it. So it gets
+/// another try first, and from then on it is audio like the audio of each other meeting. Core
+/// does nothing while a recording or a job runs, and it never replaces a file. No meeting may
+/// change its folder during this (moves.rs).
 pub fn audio_cleanup(cfg: &Config) -> usize {
+    let arrived = {
+        let _gate = crate::moves::gate();
+        minutes_core::retention::retry_failed_audio_handoffs(cfg)
+    };
+    if arrived > 0 {
+        tracing::info!(arrived, "audio reached its meeting at a later try");
+    }
     if !cfg.retention.auto_cleanup {
         return 0;
     }

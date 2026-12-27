@@ -3857,8 +3857,16 @@ cost that nobody had measured.
     whole meeting. A call in Hindi and English then loses one of them (D104).
   - `transcription.correct_own_name`. After "This is Ana", core would write the name of the user when
     the two sound alike. Another person can have such a name, and the transcript must say what was said.
+- "Keep audio" deletes only audio that lies beside its meeting (`keepaudio.rs`). Core can now also
+  choose the copy that a finished job left behind, the audio of a job that failed, audio that no job
+  names, and the audio of an interrupted recording. Margin 0.0.15 keeps all of these, and each one can
+  be the only copy. The first one was the only class that Margin's rule did not stop already.
+- Before the cleanup, Margin now asks core to bring audio to its meeting when an earlier try failed, for
+  example because the disk was full. Before, that audio stayed hidden in `state/jobs/` and the meeting
+  had none. Once it is beside its meeting, it follows "Keep audio" like all other audio.
 - Core 0.46 wraps the error of a job in a longer sentence. Margin reads the cause behind it, so each
   message says the same as before.
 - Core 0.46 writes the headings of the notes in another way. Margin takes the notes as typed only when it
   knows the text that core wrote. Without a change, it would take each heading for an edit in another
   program and keep core's version. It knows both ways now (`processing.rs`).
+- Cost: the audio of failed jobs stays until the user removes it, as before.
