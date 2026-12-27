@@ -35,6 +35,10 @@ Last change: 25 December 2026.
 Margin makes the transcript, the speaker separation and the voice profiles on your
 computer. It does not send audio to a server.
 
+An update can bring a better way to recognize voices. Margin then makes the saved voices again on your
+computer, from the audio of meetings where you named the person. It does this only for people who
+have a saved voice.
+
 While *Suggest recording when a call starts* is on, and while a call records, Margin asks
 the system which programs use the microphone. It reads the names of those programs. It gets
 no sound from them and needs no permission for this. The log file on your computer can name a

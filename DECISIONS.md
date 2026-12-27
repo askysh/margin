@@ -3869,7 +3869,54 @@ cost that nobody had measured.
 - Core 0.46 writes the headings of the notes in another way. Margin takes the notes as typed only when it
   knows the text that core wrote. Without a change, it would take each heading for an edit in another
   program and keep core's version. It knows both ways now (`processing.rs`).
+- The voices that an earlier Margin saved do not fit the new model. D144 is about them. The voice
+  data beside a meeting now names its model, and Margin saves a voice only when it is the model of
+  now. Before, an old voice would have gone in under the new name.
 - Cost: the audio of failed jobs stays until the user removes it, as before.
+
+### D144. After the update, Margin makes the saved voices again from kept audio
+- New fact: a saved voice of 0.0.15 is useless to core v0.46. With 20 synthetic voices, the old voices
+  matched 0 of 20 people in new meetings. The old model was also the bad one: with old voices and old
+  meetings, 3 of 20 names were right and 17 were wrong. Voices of the new model gave 20 of 20.
+- Options:
+  - (a) Say that the voices are gone, and let the user name everybody again.
+  - (b) Process the old meetings again, so that each one gets new voice data.
+  - (c) Make each voice again from the audio of a few meetings where the user already named the person.
+  - Pick: **(c)**, decided by the owner on 2026-12-27. (a) throws away work of the user. (b) takes hours,
+    and it changes meeting files.
+- **Who.** Only people who have a saved voice. A person whom the user named without *Recognize this voice*
+  gets none.
+- **Which meetings.** The user must have given the name there: `speaker_map` says `manual` with high
+  confidence, or an entry that somebody wrote by hand. If Margin guessed the name for any label of the
+  meeting, or a label has two names, the meeting does not count. 0.0.15 guessed many wrong names, and a wrong
+  guess must not become a voice. A name on a whole side of a call is not one voice. Restricted meetings do not count.
+- **Which parts.** Lines of that person only, from one second after the time of the line to the next line.
+  A part has 3 to 6 seconds. Of the 12 longest, the 6 with the most speech count. For a call they come
+  from the file of that side. Margin takes up to three meetings, the newest first.
+- **One voice or none.** At least 4 parts. Three of four must fit the middle one, and most of the parts of each
+  meeting. If not, the person gets no voice. Also not when another person has that voice already. The limits
+  come from a measurement ([voices-again.md](docs/research/voices-again.md)).
+- **When.** One minute after the start of Margin, one time, in one thread with the lowest priority and a pause
+  between two parts. It waits during a recording, while a meeting is processed, on battery, without
+  the voice model and while speakers are not separated. Windows now says if the PC runs on battery.
+- **It goes on after a Quit or a crash.** A voice is saved in one step, and the database says who is done.
+  `state/voices-again.json` has the people with no voice, so nobody is tried two times.
+- **Nothing is lost.** No meeting file changes. The old voices stay in the database, so 0.0.15 still
+  works with them. Margin does not open audio that is only in iCloud or OneDrive.
+- **Privacy.** All of it runs on the computer. *Forget* deletes the old and the new voice of a person. Margin
+  looks again just before it saves, so a voice that was deleted meanwhile does not come back. Reset
+  removes the file in `state/`, and the voices when the user asks for that.
+- **What the user sees.** One line under the voices in Settings. While it runs: how many voices are made again,
+  and when. At the end: who must be named once more. No notification. With nothing to say, no line.
+- A person who is named now in a meeting of an earlier Margin gets the voice from the audio of that meeting,
+  by the same rules. Without clear audio, the note after the rename says so.
+- Cost: until a voice is made again, new meetings do not name that person. On a computer that is never
+  plugged in while Margin runs, the user must name the person again.
+- Cost: a phone recording that is kept as m4a or mp3 becomes a WAV in `state/` for a moment, up to
+  700 MB for two hours. A longer one does not count. WAV files are read first, and only the parts that count.
+- Cost: people who speak only in short lines, and people with less than two parts in each meeting, must be
+  named once more.
+- Cost: when two saved people are the same person with two names, only the first gets the voice.
 
 ### D145. Rolling transcription cuts with core's planner, and gives its plan to the job
 - New fact against D102: core v0.46 finds the speech of a meeting with Silero, a small model, and no longer

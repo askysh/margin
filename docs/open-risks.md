@@ -42,7 +42,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D97 | The Windows code (`SetThreadExecutionState`) is not checked with `powercfg /requests`. | Open. It compiles, and its unit test passes on Windows (2026-12-24). |
 | D97 | Not measured: the effect of the assertion on battery use and heat during a long job. | Open. |
 | D98 | Seconds asleep come from a gap between two clocks, checked every 5 s. A wall clock that is set forward counts as sleep. A gap under 2 s is ignored. | Open. Not compared with `pmset -g log` on a real sleep. |
-| D98 | Windows records no seconds asleep (`null`), and no power source or thermal state. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
+| D98 | Windows records no seconds asleep (`null`), and no thermal state. The power source is recorded since D144. | Open. Rust's `Instant` counts sleep there, so the same method does not work. |
 | D98 | The facts keep the engine that the config asks for, not the engine that core used. | Open. Core's `effective_batch_engine` is not public in the pin. |
 | D98 | Not run: the worker on a real job (the stage times, the sleep watch and the two core events were tested with injected clocks and a local subscriber only). | Open. The processing view, the meeting's Details and "Copy diagnostics" read these facts. They were not seen with facts of a real job. |
 | D98 | The facts files are never pruned. Reset removes them. | Known cost. They are small and hold no title. |
@@ -89,6 +89,9 @@ The state column uses only what the decisions, the issue texts and the field log
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
 | D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. |
 | D143 | The new lock also moves Tauri from 2.12 to 2.13 with its window crates. The windows, the chip and the menu bar were not looked at after it. | Open. |
+| D144 | The limits for "one voice" come from synthetic voices. Real voices on a call can be more alike, or one voice can sound different from one meeting to the next. | Open. A limit that is too strict costs a name. It does not make a wrong voice. |
+| D144 | Not tried on a real library, on a Mac, on a real battery, or with audio that is really only in iCloud or OneDrive. | Open. |
+| D144 | While the saved voices are made again, new meetings do not name these people. | Known cost. |
 | D145 | With *Transcribe during the meeting* off, core hears the whole recording after Stop to find the speech. 0.0.15 did not. | Known cost. |
 | D145 | The new cuts were compared on synthetic speech only. | Open. |
 

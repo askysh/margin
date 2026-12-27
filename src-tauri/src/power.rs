@@ -29,8 +29,9 @@
 //! have it. That is one observation on one Mac. The Windows case is not tested.
 //!
 //! The same module reads the power source (IOKit `IOPSGetProvidingPowerSourceType`) and
-//! the thermal state (`NSProcessInfo.thermalState`) for the job facts. Windows gives
-//! `None` for both.
+//! the thermal state (`NSProcessInfo.thermalState`) for the job facts. Windows gives the
+//! power source (`GetSystemPowerStatus`) and no thermal state. Work that can wait asks for the
+//! power source too (voicesagain.rs).
 
 use std::marker::PhantomData;
 
@@ -176,7 +177,13 @@ mod imp {
     }
 
     pub fn power_source() -> Option<String> {
-        None
+        use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        // SAFETY: the struct is plain numbers, and Windows fills it.
+        let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+        if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+            return None;
+        }
+        super::ac_line_name(status.ACLineStatus)
     }
 
     pub fn thermal_state() -> Option<String> {
@@ -226,6 +233,17 @@ fn power_source_name(os_name: &str) -> Option<String> {
     .map(str::to_string)
 }
 
+/// `ACLineStatus` of `SYSTEM_POWER_STATUS`: 255 is "unknown".
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ac_line_name(status: u8) -> Option<String> {
+    match status {
+        0 => Some("battery"),
+        1 => Some("ac"),
+        _ => None,
+    }
+    .map(str::to_string)
+}
+
 /// The values of `NSProcessInfoThermalState`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn thermal_name(state: isize) -> Option<String> {
@@ -248,6 +266,7 @@ mod tests {
         assert_eq!(power_source_name("AC Power").as_deref(), Some("ac"));
         assert_eq!(power_source_name("Battery Power").as_deref(), Some("battery"));
         assert_eq!(power_source_name("Something new"), None);
+        assert_eq!([0, 1, 255].map(ac_line_name), [Some("battery".into()), Some("ac".into()), None]);
         assert_eq!(thermal_name(0).as_deref(), Some("nominal"));
         assert_eq!(thermal_name(3).as_deref(), Some("critical"));
         assert_eq!(thermal_name(9), None);

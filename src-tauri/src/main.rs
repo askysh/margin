@@ -95,6 +95,7 @@ mod tray;
 mod trashcan;
 mod updater;
 mod voicenote;
+mod voicesagain;
 mod wall;
 mod wavfile;
 #[cfg(windows)]
@@ -216,6 +217,7 @@ fn main() {
             added::recover();
             processing::spawn_watcher();
             inbox::spawn();
+            voicesagain::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
             if prefs::load().onboarding_complete && !models::all_installed(&corecfg::load()) {

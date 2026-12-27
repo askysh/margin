@@ -9,10 +9,16 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Changed
 
+- Margin recognizes voices in a new and much better way. The saved voices of earlier versions do not
+  fit it, so Margin makes them again from the audio of your meetings, while your computer is plugged
+  in and has nothing else to do. It uses only names that you gave. Settings → Voices says how far it is,
+  and who you must name once more (D144).
 - The part that records and transcribes, minutes-core, is now version 0.46 (D143).
 
 ### Fixed
 
+- A voice is saved only when it fits the way in which Margin recognizes voices now. If you name a person
+  in an older meeting, Margin makes the voice from the audio of that meeting (D144).
 - When the audio of a meeting could not go beside its file, for example because the disk was full,
   Margin now tries again. Then it follows *Keep audio* (D143).
 

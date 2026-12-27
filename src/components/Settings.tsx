@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, type AppPrefs, type Backends, type Boot, type Permissions, type Settings, type SettingsOptions, type Voice } from "../api";
+import { api, errorText, on, type AppPrefs, type Backends, type Boot, type Permissions, type Settings, type SettingsOptions, type Voice } from "../api";
 import { withoutPatch } from "../util";
 import { isWindows } from "../platform";
 import type { SectionId } from "./SettingsNav";
@@ -95,11 +95,16 @@ function useSettingsState(boot: Boot, onSaved: (s: Settings) => void, notify: No
   useEffect(() => {
     api.summaryBackends().then(setBackends).catch(() => {});
     refreshPerms();
-    api.listVoices().then(setVoices).catch(() => {});
+    const refreshVoices = () => api.listVoices().then(setVoices).catch(() => {});
+    refreshVoices();
+    const voicesChange = on("voices", refreshVoices);
     api.settingsOptions().then(setOptions).catch(() => setOptions(NO_OPTIONS));
     // Permissions change in System Settings, so look again whenever the window comes back.
     window.addEventListener("focus", refreshPerms);
-    return () => window.removeEventListener("focus", refreshPerms);
+    return () => {
+      window.removeEventListener("focus", refreshPerms);
+      voicesChange.then((off) => off());
+    };
   }, []);
   // Task Manager and Windows Settings can turn open at login off and on again.
   useEffect(() => {

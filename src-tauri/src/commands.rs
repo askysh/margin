@@ -3,7 +3,7 @@
 //! `--dev serve` QA bridge calls the same functions over HTTP.
 
 use crate::recorder::{recorder, Kind, RecorderView, Stopped};
-use crate::{calendar, chat, claude_job, connect, connections, corecfg, extras, folders, forget, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, wall};
+use crate::{calendar, chat, claude_job, connect, connections, corecfg, extras, folders, forget, library, models, moves, paths, permissions, placement, prefs, processing, reset, speakers, summaries, voicesagain, wall};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -713,7 +713,7 @@ pub mod ops {
         library::set_action_item(&p, index, done, task.as_deref())
     }
 
-    pub fn list_voices() -> Res<Vec<speakers::VoiceProfileView>> {
+    pub fn list_voices() -> Res<Vec<voicesagain::Person>> {
         Ok(speakers::list_voices())
     }
 
@@ -1108,7 +1108,7 @@ pub mod tauri_cmds {
     cmd!(rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());
     cmd!(set_action_item(path: String, index: usize, done: bool, task: Option<String>) -> ());
-    cmd!(list_voices() -> Vec<speakers::VoiceProfileView>);
+    cmd!(list_voices() -> Vec<voicesagain::Person>);
     cmd!(forget_voice(slug: String) -> ());
     cmd!(reset_preview() -> reset::ResetPreview);
     cmd!(reset_app(options: reset::ResetOptions) -> reset::ResetReport);

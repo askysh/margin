@@ -23,7 +23,7 @@ Margin. Everything here is for people who work on it.
 | [open-risks.md](open-risks.md) | Every open risk, known cost and open measurement from the decisions, with its state today. |
 | [../UPSTREAM-PATCHES.md](../UPSTREAM-PATCHES.md) | minutes-core changes that Margin needs or would like, sent or to send upstream. |
 | [research.md](research.md) | The first survey of minutes-core, the choice of shell, the v1 scope and UI sketch. |
-| [research/](research/) | The detailed surveys, and [live-transcription.md](research/live-transcription.md): the research behind rolling transcription. |
+| [research/](research/) | The detailed surveys, and [live-transcription.md](research/live-transcription.md): the research behind rolling transcription. [voices-again.md](research/voices-again.md): when kept audio is surely one voice. |
 | [parity/](parity/) | Margin compared with the upstream Minutes app: [app.md](parity/app.md), [settings.md](parity/settings.md) and [chat.md](parity/chat.md). |
 
 ## History

@@ -5,12 +5,14 @@
 //! upstream binds that confirmation to the file's sha256.
 
 use crate::people::{self, Named};
+use crate::voicesagain::Person;
 use crate::{corecfg, library};
 use minutes_core::diarize::{AttributionSource, Confidence, SpeakerAttribution};
 use minutes_core::markdown::split_frontmatter;
 use minutes_core::voice::{self, TrustClass, VoiceSampleInput};
 use regex::Regex;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Serialize)]
@@ -23,19 +25,26 @@ pub struct RenameResult {
 /// (people.rs, D106), so every one of them gets the name.
 pub fn rename(path: &Path, labels: &[String], new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
     library::ensure_inside_output(path)?;
-    crate::fsutil::with_file_lock(path, || rename_locked(path, labels, new_name, remember_voice))
-}
-
-fn rename_locked(path: &Path, labels: &[String], new_name: &str, remember_voice: bool) -> Result<RenameResult, String> {
     let new_name = new_name.trim();
     if labels.iter().all(|l| l == new_name) {
         return Ok(RenameResult { voice_saved: false, note: None });
     }
+    let before = crate::fsutil::with_file_lock(path, || rename_locked(path, labels, new_name))?;
+    // Voice memory: outside the lock, because it can read the audio of the meeting.
+    if !remember_voice {
+        return Ok(RenameResult { voice_saved: false, note: None });
+    }
+    let note = remember(path, &before, labels, new_name)?;
+    Ok(RenameResult { voice_saved: note.is_none(), note: note.map(String::from) })
+}
+
+/// The name in the file and in core's overlay. Returns the file as it was before.
+fn rename_locked(path: &Path, labels: &[String], new_name: &str) -> Result<String, String> {
     // 1. The file.
     let before = rename_in_file(path, labels, new_name)?;
 
     // 2. The upstream overlay rows, so the CLI and MCP see the confirmation too.
-    let (turns, map) = library::transcript_of(&before);
+    let (_, map) = library::transcript_of(&before);
     for label in labels {
         for raw in origins(&map, label) {
             if let Err(error) = minutes_core::overlays::write_speaker_confirmation(path, &raw, new_name, Some(label), None) {
@@ -43,45 +52,71 @@ fn rename_locked(path: &Path, labels: &[String], new_name: &str, remember_voice:
             }
         }
     }
+    Ok(before)
+}
 
-    // 3. Voice memory: the sample of one voice, never of two that share the name.
-    if !remember_voice {
-        return Ok(RenameResult { voice_saved: false, note: None });
-    }
-    let not_saved = |note: &str| Ok(RenameResult { voice_saved: false, note: Some(note.into()) });
+const NO_VOICE_DATA: &str = "Renamed. This meeting has no voice data for that speaker, so the voice wasn't saved.";
+const EARLIER_MARGIN: &str = concat!(
+    "Renamed. This meeting is from an earlier version of ",
+    app_name!(),
+    ", and its audio is gone or not clear enough. So the voice wasn't saved. Name this person once more in a new meeting."
+);
+
+/// Save the sample of one voice, never of two that share the name. Returns why it was not saved.
+fn remember(path: &Path, before: &str, labels: &[String], new_name: &str) -> Result<Option<&'static str>, String> {
+    let (turns, map) = library::transcript_of(before);
     let Some(label) = people::one_voice(&turns, &map, labels) else {
-        return not_saved("Renamed. These lines don't come from one clear voice, so no voice was saved.");
+        return Ok(Some("Renamed. These lines don't come from one clear voice, so no voice was saved."));
     };
-    let mut embeddings = voice::load_meeting_embeddings(path).unwrap_or_default();
-    let Some((raw_label, embedding)) = origins(&map, label).into_iter().find_map(|raw| embeddings.remove(&raw).map(|e| (raw, e))) else {
-        return not_saved("Renamed. This meeting has no voice data for that speaker, so the voice wasn't saved.");
-    };
-    let (speech_seconds, segments) = speech_stats(&before, label);
-    let cfg = corecfg::load();
-    let conn = voice::open_db().map_err(|e| e.to_string())?;
-    voice::insert_voice_sample(
-        &conn,
-        &VoiceSampleInput {
-            person_slug: voice::person_slug(new_name),
-            name: new_name.to_string(),
-            embedding,
-            model_id: voice::model_version(&cfg).to_string(),
-            trust_class: TrustClass::ManuallyConfirmed,
-            meeting_path: Some(path.display().to_string()),
-            sidecar_speaker: Some(raw_label),
-            capture_source: Some("margin-rename".into()),
-            speech_seconds,
-            segment_count: segments,
-            quality_json: None,
-            similarity: None,
-            top2_margin: None,
-            threshold_version: None,
-            sensitivity: "normal".into(),
-            created_at: None,
+    let model = voice::model_version(&corecfg::load());
+    let sample = match voice::load_meeting_embeddings_sidecar(path) {
+        None => return Ok(Some(NO_VOICE_DATA)),
+        Some(data) => match voice_data(data, model) {
+            Some(mut voices) => {
+                let Some((raw_label, embedding)) = origins(&map, label).into_iter().find_map(|raw| voices.remove(&raw).map(|e| (raw, e))) else {
+                    return Ok(Some(NO_VOICE_DATA));
+                };
+                sample_of(path, before, label, new_name, raw_label, embedding, model)
+            }
+            // The numbers of another model say nothing to this one. So the audio must (D144).
+            None => match crate::voicesagain::from_meeting(path, new_name) {
+                Some(sample) => sample,
+                None => return Ok(Some(EARLIER_MARGIN)),
+            },
         },
-    )
-    .map_err(|e| format!("Renamed, but the voice couldn't be saved: {e}"))?;
-    Ok(RenameResult { voice_saved: true, note: None })
+    };
+    let _hold = crate::voicesagain::hold();
+    let conn = voice::open_db().map_err(|e| e.to_string())?;
+    voice::insert_voice_sample(&conn, &sample).map_err(|e| format!("Renamed, but the voice couldn't be saved: {e}"))?;
+    Ok(None)
+}
+
+/// The voices of a meeting, when they are of `model`. The file beside the meeting names its
+/// model since core v0.46. An older one has no name, and is of an earlier model.
+fn voice_data(data: voice::MeetingEmbeddingsSidecar, model: &str) -> Option<HashMap<String, Vec<f32>>> {
+    (data.model_id.as_deref() == Some(model)).then_some(data.embeddings)
+}
+
+fn sample_of(path: &Path, before: &str, label: &str, name: &str, raw_label: String, embedding: Vec<f32>, model: &str) -> VoiceSampleInput {
+    let (speech_seconds, segment_count) = speech_stats(before, label);
+    VoiceSampleInput {
+        person_slug: voice::person_slug(name),
+        name: name.to_string(),
+        embedding,
+        model_id: model.to_string(),
+        trust_class: TrustClass::ManuallyConfirmed,
+        meeting_path: Some(path.display().to_string()),
+        sidecar_speaker: Some(raw_label),
+        capture_source: Some("margin-rename".into()),
+        speech_seconds,
+        segment_count,
+        quality_json: None,
+        similarity: None,
+        top2_margin: None,
+        threshold_version: None,
+        sensitivity: "normal".into(),
+        created_at: None,
+    }
 }
 
 /// Write the name into the meeting file, and return the file as it was before.
@@ -265,25 +300,18 @@ pub fn parse_ts(ts: &str) -> f64 {
     ts.split(':').fold(0.0, |acc, part| acc * 60.0 + part.parse::<f64>().unwrap_or(0.0))
 }
 
-#[derive(Debug, Serialize)]
-pub struct VoiceProfileView {
-    pub slug: String,
-    pub name: String,
-    pub samples: u32,
-}
-
-pub fn list_voices() -> Vec<VoiceProfileView> {
+/// Every person with a saved voice, also the voices of an earlier model (D144).
+pub fn list_voices() -> Vec<Person> {
     let Ok(conn) = voice::open_db() else { return vec![] };
-    voice::list_profiles_for_display(&conn)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| VoiceProfileView { slug: p.person_slug, name: p.name, samples: p.sample_count })
-        .collect()
+    crate::voicesagain::people(&conn, voice::model_version(&corecfg::load()))
 }
 
 pub fn forget_voice(slug: &str) -> Result<(), String> {
+    let _hold = crate::voicesagain::hold();
     let conn = voice::open_db().map_err(|e| e.to_string())?;
-    voice::delete_profile(&conn, slug).map(|_| ()).map_err(|e| e.to_string())
+    voice::delete_profile(&conn, slug).map_err(|e| e.to_string())?;
+    crate::voicesagain::forget(slug);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -400,6 +428,22 @@ mod tests {
             assert!(out.contains(&format!("[Priya 0:00] hi{eol}")));
             assert_eq!(out.replace("Priya", "SPEAKER_1").replace(&format!("source: manual{eol}"), &format!("source: llm{eol}")).replace("confidence: high", "confidence: low"), file);
         }
+    }
+
+    /// Core v0.34 wrote no model name, and the numbers have the same length.
+    #[test]
+    fn voice_data_of_another_model_is_not_used() {
+        let dir = crate::audiofile::tests::temp_dir("voice-data");
+        let meeting = dir.join("m.md");
+        let voices = HashMap::from([("SPEAKER_2".to_string(), vec![0.5f32; 512])]);
+        let read = || voice_data(voice::load_meeting_embeddings_sidecar(&meeting).unwrap(), "now");
+        voice::save_meeting_embeddings(&meeting, &voices);
+        assert_eq!(read(), None);
+        voice::save_meeting_embeddings_for_model(&meeting, "before", &voices);
+        assert_eq!(read(), None);
+        voice::save_meeting_embeddings_for_model(&meeting, "now", &voices);
+        assert_eq!(read(), Some(voices));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

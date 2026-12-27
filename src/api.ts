@@ -428,6 +428,9 @@ export interface Voice {
   slug: string;
   name: string;
   samples: number;
+  /** An update can bring a new voice model. `waits`: Margin still makes this voice again from
+   * kept audio. `name-again`: it could not, so the user must name the person once more (D144). */
+  standing: "known" | "waits" | "name-again";
 }
 
 export interface ChatSource {
