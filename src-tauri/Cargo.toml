@@ -36,6 +36,9 @@ ureq = "3"
 which = "8"
 regex = "1"
 trash = "5"
+# Watches the meetings folder for changes from other apps (fswatch.rs, D211). minutes-core
+# already uses this release, so the lock does not change.
+notify = "8.2"
 tiny_http = "0.12"
 # Calendar links (calendar/): the iCalendar parser with its time zones, and the zones.
 calcard = { version = "0.3.14", default-features = false }
@@ -95,6 +98,13 @@ whisper-rs = { version = "0.16", default-features = false, features = ["openmp"]
 # The microphone question and the startup task of the Store package (win.rs). Tauri uses
 # the same release.
 windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Security_Authorization_AppCapabilityAccess", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+# Margin's patched minutes-core. Both minutes-core lines above name the askysh/minutes rev
+# that the vendored copy holds. This replaces that source with ../vendor/minutes-core: that
+# rev plus the patches of UPSTREAM-PATCHES.md "Desk patches". whisper-guard follows: core
+# reaches it by a path inside the vendored workspace.
+[patch."https://github.com/askysh/minutes"]
+minutes-core = { path = "../vendor/minutes-core/crates/core" }
 
 [features]
 # Whisper on the GPU, on Windows, through Vulkan. Off here, so the macOS build and a

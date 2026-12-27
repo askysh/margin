@@ -547,6 +547,12 @@ pub struct Watch {
     last_loss_notice: Option<Instant>,
     mic_back: Option<Instant>,
     levels: (u32, u32),
+    /// The microphone is muted on purpose (D206). Its track is digital silence then, so the
+    /// check waits.
+    mic_muted: bool,
+    /// The first time the peak may be read. After an unmute, the 20 s window must hold
+    /// only audio from after it.
+    mic_ready_at: Instant,
 }
 
 /// Core's level scale: the native call helper reports `min(100, rms * 2000)`.
@@ -602,7 +608,34 @@ impl Watch {
             last_loss_notice: None,
             mic_back: None,
             levels: (0, 0),
+            mic_muted: false,
+            mic_ready_at: now + MIC_CHECK_AFTER,
         }
+    }
+
+    /// The person muted or unmuted the microphone (D206). A mute takes back a dead
+    /// microphone warning, as the silence is now deliberate. An unmute starts the check
+    /// again, once the window holds `MIC_WINDOW_MS` of unmuted audio. A microphone found
+    /// working before the mute is not checked again. An unchanged state does nothing.
+    pub fn set_mic_muted(&mut self, muted: bool, now: Instant) {
+        if muted == self.mic_muted {
+            return;
+        }
+        self.mic_muted = muted;
+        if muted {
+            if matches!(self.mic, MicCheck::Warned { .. }) {
+                self.mic = MicCheck::Pending;
+            }
+        } else {
+            self.mic_ready_at = self.mic_ready_at.max(now + Duration::from_millis(MIC_WINDOW_MS));
+        }
+    }
+
+    /// The recording comes back from Hold (D205). No file grew while it was held, which
+    /// is no stall, so the stall time counts from now.
+    pub fn resumed(&mut self, now: Instant) {
+        self.last_growth = now;
+        self.last_observed = None;
     }
 
     /// The sentence for the chip and the live view now, or `None` when all is well. A stall
@@ -629,9 +662,10 @@ impl Watch {
     /// stall holds, as no file grows and the peak would be old data.
     pub fn wants_mic_peak(&self, now: Instant) -> bool {
         // A side that is lost says so already. After it comes back, the window of 20 s still
-        // holds zeros, and would say that the microphone is too low.
+        // holds zeros, and would say that the microphone is too low. A muted microphone (D206)
+        // is silent on purpose.
         let just_back = self.mic_back.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(MIC_WINDOW_MS));
-        if self.stalled || self.mine.lost.is_some() || just_back || now.saturating_duration_since(self.started) < MIC_CHECK_AFTER {
+        if self.stalled || self.mine.lost.is_some() || just_back || self.mic_muted || now < self.mic_ready_at {
             return false;
         }
         match self.mic {
@@ -678,7 +712,7 @@ impl Watch {
 
         // A peak read during a stall or after a gap is old data: no file grew. It is not read
         // or counted then.
-        if let Some(peak) = obs.mic_peak.filter(|_| !self.stalled && !gap) {
+        if let Some(peak) = obs.mic_peak.filter(|_| !self.stalled && !gap && !self.mic_muted) {
             let dead = peak < MIC_DEAD_PEAK;
             match (self.mic, dead) {
                 (MicCheck::Pending, true) | (MicCheck::Warned { .. }, true) => {
@@ -1913,5 +1947,58 @@ mod tests {
         assert_eq!(level_of_rms(0.001), 2);
         assert_eq!(level_of_rms(0.004), 8);
         assert_eq!(level_of_rms(0.5), 100);
+    }
+
+    /// D206: a deliberate mute is never a dead microphone. The check waits while muted, a
+    /// mute takes back a warning that was showing, and after an unmute the check waits for a
+    /// full window of unmuted audio.
+    #[test]
+    fn a_muted_microphone_never_warns() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        watch.set_mic_muted(true, clock.at(5));
+        for t in 0..120 {
+            assert!(!watch.wants_mic_peak(clock.at(t)), "tick {t}");
+            // A peak given anyway is not counted while muted.
+            let mut obs = clock.growing(0, 0);
+            obs.mic_peak = Some(0.0);
+            assert!(watch.observe(clock.at(t), obs).is_empty(), "tick {t}");
+        }
+        assert_eq!(watch.alert(), None);
+        // Unmuted at 120 s: the 20 s window holds muted audio until 140 s.
+        watch.set_mic_muted(false, clock.at(120));
+        for t in 120..140 {
+            assert!(!watch.wants_mic_peak(clock.at(t)), "tick {t}");
+            assert!(mic_tick(&mut watch, &mut clock, t, 0.0).is_empty());
+        }
+        assert_eq!(mic_tick(&mut watch, &mut clock, 140, 0.0), vec![Event::MicSilent { notify: true }]);
+        // Muting now takes the warning back at once.
+        watch.set_mic_muted(true, clock.at(141));
+        assert_eq!(watch.alert(), None);
+        assert!(!watch.wants_mic_peak(clock.at(150)));
+        // The same state again changes nothing.
+        watch.set_mic_muted(true, clock.at(160));
+        assert!(!watch.wants_mic_peak(clock.at(200)));
+    }
+
+    /// D205: a held recording grows no file. The recorder does not observe while held, and
+    /// after Resume the stall time counts from the Resume, not from the last growth.
+    #[test]
+    fn a_resume_after_a_long_hold_is_not_a_stall() {
+        let mut clock = Clock::new();
+        let mut watch = Watch::new(true, clock.at(0));
+        assert!(run(&mut watch, &mut clock, 0, 40, 30, 30).is_empty());
+        // Held from 40 s to 940 s: no observation. Resume, and the files do not grow for 10 s
+        // while the streams catch up.
+        watch.resumed(clock.at(940));
+        let still = clock.growing(30, 30);
+        let still = Observation { sizes: Sizes { mixed: Some(clock.bytes - 32_000), voice: Some(clock.bytes - 32_000), system: Some(clock.bytes - 32_000) }, ..still };
+        for t in 940..950 {
+            assert!(watch.observe(clock.at(t), still).is_empty(), "tick {t}");
+        }
+        assert_eq!(watch.alert(), None);
+        // A real stall after the Resume still counts: 15 s with no growth.
+        let events: Vec<Event> = (950..956).flat_map(|t| watch.observe(clock.at(t), still)).collect();
+        assert_eq!(events, vec![Event::Stalled { notify: true }]);
     }
 }

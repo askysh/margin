@@ -15,7 +15,9 @@
 //! minutes, so a piece can be much longer than the piece length. That is fine. A piece that
 //! core would reject is worse than a long one.
 
+use minutes_core::config::Config;
 use minutes_core::decode_groups::{DecodePlan, WHISPER_GROUP_TARGET_SAMPLES};
+use minutes_core::transcribe::MeetingChunking;
 
 /// Samples per second of the canonical audio.
 const RATE: usize = 16_000;
@@ -36,6 +38,13 @@ const QUIET_LOOK_BACK: usize = 15 * RATE;
 /// changes.
 pub fn group_target() -> usize {
     WHISPER_GROUP_TARGET_SAMPLES
+}
+
+/// The chunking of core's meeting path for `cfg`, the config the job runs with. Core plans
+/// the final pass with the same call, so a piece cut with another chunking never matches
+/// (UPSTREAM-PATCHES #61). corecfg.rs pins the values (`MEETING_CHUNKING`, D82).
+pub fn chunking(cfg: &Config) -> MeetingChunking {
+    MeetingChunking::from_config(cfg)
 }
 
 /// The (cut, pause after its group) pairs of a plan, as `span_cut` makes them. Every
@@ -61,13 +70,13 @@ fn cuts_with_pauses(plan: &DecodePlan, len: usize) -> Vec<(usize, usize)> {
 ///    window. A sparse stem has its first cut later.
 /// 6. Else, only when the window is full (`max_window`), take the quietest 100 ms. Core
 ///    rejects such a piece, and the final pass covers it. It is the last resort.
-pub fn cut(window: &[f32], piece: usize, max_window: usize) -> Option<usize> {
+pub fn cut(window: &[f32], piece: usize, max_window: usize, chunking: MeetingChunking) -> Option<usize> {
     if window.len() < piece {
         return None;
     }
     let look = (piece + piece / 2) / WINDOW * WINDOW;
     let view = &window[..window.len().min(look)];
-    let plan = DecodePlan::for_growing_source(view, group_target());
+    let plan = DecodePlan::for_growing_source(view, group_target(), chunking);
     if plan.groups().is_empty() {
         // No speech at all: any point on the grid is a pause.
         return Some(piece / WINDOW * WINDOW);
@@ -85,7 +94,7 @@ pub fn cut(window: &[f32], piece: usize, max_window: usize) -> Option<usize> {
         return Some(latest);
     }
     if window.len() > view.len() {
-        let plan = DecodePlan::for_growing_source(window, group_target());
+        let plan = DecodePlan::for_growing_source(window, group_target(), chunking);
         if let Some(first) = cuts_with_pauses(&plan, window.len()).iter().map(|c| c.0).min() {
             return Some(first);
         }
@@ -111,9 +120,9 @@ fn quiet_cut(samples: &[f32]) -> usize {
 /// enough to wait for at Stop, and core accepts it, because its groups are the groups of the
 /// whole stem. Whisper decodes each group on its own, so the words are the same as for the
 /// batch as one piece (DECISIONS.md D114).
-pub fn split(batch: &[f32]) -> Vec<usize> {
+pub fn split(batch: &[f32], chunking: MeetingChunking) -> Vec<usize> {
     let mut start = 0;
-    DecodePlan::for_source(batch, group_target())
+    DecodePlan::for_source(batch, group_target(), chunking)
         .cuts()
         .iter()
         .filter(|&&cut| cut <= batch.len())
@@ -129,12 +138,12 @@ pub fn split(batch: &[f32]) -> Vec<usize> {
 /// The batches that the rolling thread cuts `samples` into, when the source grows by `step`
 /// samples at a time. The window is capped at `max_window`, as the worker caps it. The
 /// last piece is the audio after the last cut, which the final pass transcribes.
-pub fn pieces(samples: &[f32], piece: usize, step: usize, max_window: usize) -> Vec<(usize, usize)> {
+pub fn pieces(samples: &[f32], piece: usize, step: usize, max_window: usize, chunking: MeetingChunking) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut len = piece;
     while start + len <= samples.len() {
-        match cut(&samples[start..start + len], piece, max_window) {
+        match cut(&samples[start..start + len], piece, max_window, chunking) {
             Some(at) => {
                 out.push((start, start + at));
                 start += at;
@@ -155,6 +164,38 @@ mod tests {
     use super::*;
 
     const PIECE: usize = 60 * RATE;
+
+    /// Core's chunking with its own defaults.
+    fn upstream() -> MeetingChunking {
+        MeetingChunking::default()
+    }
+
+    #[test]
+    fn the_chunking_follows_the_jobs_config() {
+        let mut cfg = Config::default();
+        assert_eq!(chunking(&cfg), upstream(), "core's defaults give core's chunking");
+        cfg.transcription.meeting_chunk_pad_ms = 300;
+        cfg.transcription.meeting_chunk_noise_multiplier = 2.5;
+        assert_eq!(chunking(&cfg), MeetingChunking::from_config(&cfg));
+        assert_ne!(chunking(&cfg), upstream());
+    }
+
+    /// With padded chunks, Margin still ends every piece at a cut of the whole stem's padded
+    /// plan. Core accepts fewer of them than with core's defaults (D82, measured here: 2 of 7
+    /// pieces with a 300 ms pad), which is a matter for core's span check, not for the cutter.
+    #[test]
+    fn with_padded_chunks_pieces_still_end_at_cuts_of_the_whole_plan() {
+        let mut cfg = Config::default();
+        cfg.transcription.meeting_chunk_pad_ms = 300;
+        let padded = chunking(&cfg);
+        let whole = talk(420);
+        let pieces = pieces(&whole, PIECE, 2 * RATE, MAX_WINDOW, padded);
+        assert!(pieces.len() >= 4, "{} pieces", pieces.len());
+        let plan = DecodePlan::for_source(&whole, group_target(), padded);
+        for &(start, end) in &pieces[..pieces.len() - 1] {
+            assert!(plan.cuts().contains(&end), "the piece {}..{} s does not end at a cut of the padded plan", start / RATE, end / RATE);
+        }
+    }
 
     fn ms(n: usize) -> usize {
         n * RATE / 1000
@@ -193,18 +234,18 @@ mod tests {
 
     #[test]
     fn it_waits_for_a_whole_piece() {
-        assert_eq!(cut(&tone(59), PIECE, MAX_WINDOW), None);
+        assert_eq!(cut(&tone(59), PIECE, MAX_WINDOW, upstream()), None);
     }
 
     #[test]
     fn silence_is_cut_at_the_piece_length() {
-        assert_eq!(cut(&vec![0.0; PIECE + RATE], PIECE, MAX_WINDOW), Some(PIECE));
+        assert_eq!(cut(&vec![0.0; PIECE + RATE], PIECE, MAX_WINDOW, upstream()), Some(PIECE));
     }
 
     #[test]
     fn speech_with_no_pause_is_cut_at_the_45_s_split() {
         // The chunker splits at 45 s. That group is finished, and the cut is in range.
-        assert_eq!(cut(&tone(60), PIECE, MAX_WINDOW), Some(45 * RATE));
+        assert_eq!(cut(&tone(60), PIECE, MAX_WINDOW, upstream()), Some(45 * RATE));
     }
 
     #[test]
@@ -215,10 +256,10 @@ mod tests {
         for (from, to) in [(0, 20), (23, 43), (46, 89)] {
             samples[from * RATE..to * RATE].copy_from_slice(&tone(to - from));
         }
-        assert_eq!(cut(&samples, PIECE, MAX_WINDOW), None);
+        assert_eq!(cut(&samples, PIECE, MAX_WINDOW, upstream()), None);
         samples.extend(tone(1));
         // Chunk end 43.5 s, and the chunker is back at its start 800 ms later.
-        assert_eq!(cut(&samples, PIECE, MAX_WINDOW), Some(ms(44_300)));
+        assert_eq!(cut(&samples, PIECE, MAX_WINDOW, upstream()), Some(ms(44_300)));
     }
 
     #[test]
@@ -227,8 +268,8 @@ mod tests {
         let mut samples = vec![0.003f32; 100 * RATE];
         samples[RATE..RATE + ms(300)].copy_from_slice(&tone(1)[..ms(300)]);
         samples[90 * RATE..90 * RATE + WINDOW].fill(0.0);
-        assert_eq!(cut(&samples[..99 * RATE], PIECE, 100 * RATE), None);
-        assert_eq!(cut(&samples, PIECE, 100 * RATE), Some(90 * RATE + WINDOW));
+        assert_eq!(cut(&samples[..99 * RATE], PIECE, 100 * RATE, upstream()), None);
+        assert_eq!(cut(&samples, PIECE, 100 * RATE, upstream()), Some(90 * RATE + WINDOW));
     }
 
     /// The group target for core's engine "whisper" is the Whisper target. The pinned
@@ -276,9 +317,9 @@ mod tests {
 
     /// Core's own check on each piece that Margin cuts: the whole stem's plan must match the
     /// piece (`accepted_spans` calls this). The last piece is the final pass's, not a span.
-    fn assert_core_accepts(whole: &[f32], pieces: &[(usize, usize)]) {
+    fn assert_core_accepts(whole: &[f32], pieces: &[(usize, usize)], chunking: MeetingChunking) {
         let target = group_target();
-        let plan = DecodePlan::for_source(whole, target);
+        let plan = DecodePlan::for_source(whole, target, chunking);
         let mut at = 0;
         for &(start, end) in pieces {
             assert_eq!(start, at, "a gap or an overlap");
@@ -294,10 +335,10 @@ mod tests {
     #[test]
     fn pieces_that_margin_cuts_pass_cores_check() {
         let whole = talk(420);
-        let pieces = pieces(&whole, PIECE, 2 * RATE, MAX_WINDOW);
+        let pieces = pieces(&whole, PIECE, 2 * RATE, MAX_WINDOW, upstream());
         assert!(pieces.len() >= 4, "{} pieces", pieces.len());
         assert!(pieces.iter().all(|&(a, _)| a % WINDOW == 0));
-        assert_core_accepts(&whole, &pieces);
+        assert_core_accepts(&whole, &pieces, upstream());
     }
 
     #[test]
@@ -306,7 +347,7 @@ mod tests {
         // test above can fail.
         let whole = talk(420);
         let target = group_target();
-        let plan = DecodePlan::for_source(&whole, target);
+        let plan = DecodePlan::for_source(&whole, target, upstream());
         let group = plan.groups().iter().find(|g| g.chunks.len() >= 2).expect("the test audio has no group of 2 chunks or more");
         let inside = group.chunks[0].1 + ms(800);
         assert!(inside <= group.chunks[1].0, "the reset is inside the pause");
@@ -324,10 +365,10 @@ mod tests {
             let at = (k * 20 + 5) * RATE;
             whole[at..at + ms(1500)].copy_from_slice(&tone(2)[..ms(1500)]);
         }
-        let pieces = pieces(&whole, PIECE, 2 * RATE, MAX_WINDOW);
+        let pieces = pieces(&whole, PIECE, 2 * RATE, MAX_WINDOW, upstream());
         assert!(pieces.len() >= 4, "{} pieces", pieces.len());
         assert!(pieces.iter().any(|&(a, b)| b - a > PIECE + PIECE / 2), "no piece is longer than 1.5 pieces");
         assert!(pieces.iter().all(|&(a, b)| b - a <= MAX_WINDOW));
-        assert_core_accepts(&whole, &pieces);
+        assert_core_accepts(&whole, &pieces, upstream());
     }
 }

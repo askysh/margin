@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
 import { Logo } from "./Logo";
-import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
+import { MicIcon, PermissionRow, ScreenIcon, SpeakerIcon } from "./PermissionRow";
 import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import { restart, useUpdateStatus } from "./Updates";
 import { NOT_ON_THE_WEB, OldEntries } from "./ConnectClaude";
@@ -75,6 +75,16 @@ export function PermissionsSection({ perms, refreshPerms }: SettingsView) {
             state={perms?.system_audio}
             onRequest={async () => { await api.requestPermission("system-audio"); await refreshPerms(); }}
             onSettings={() => api.openPrivacySettings("system-audio")}
+          />
+        )}
+        {hasSystemAudioPermission && (
+          <PermissionRow
+            title="Screen Recording"
+            body="Only for screen snapshots. Calls record without it."
+            icon={<ScreenIcon />}
+            state={perms?.screen_recording}
+            onRequest={async () => { await api.requestPermission("screen-recording"); await refreshPerms(); }}
+            onSettings={() => api.openPrivacySettings("screen-recording")}
           />
         )}
       </Card>

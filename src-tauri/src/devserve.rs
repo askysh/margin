@@ -8,7 +8,7 @@
 //!   GET  /events?since=N                              → [{"seq": n, "event": "...", "payload": ...}]
 //!   GET  /asset?path=<wav>                            → a meeting's recording, with Range support
 
-use crate::{audio, calldetect, commands, events, processing};
+use crate::{audio, calldetect, commands, events, fswatch, processing};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ pub fn serve(port: u16) -> Result<(), String> {
     processing::spawn_watcher();
     crate::inbox::spawn();
     calldetect::spawn();
+    // As the app does, so "Changed on disk" (D211) can be tested through the bridge.
+    fswatch::start();
     crate::calendar::start();
     crate::calendar_watch::spawn();
 

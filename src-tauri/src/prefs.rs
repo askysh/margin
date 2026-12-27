@@ -32,6 +32,20 @@ pub struct Prefs {
     /// transcript or stops the app (win.rs `whisper_on_cpu`). Stored inverted so a missing
     /// key means the graphics card is used.
     pub no_gpu: bool,
+    /// Ollama summaries: let the model think before it answers. Off unless you turn it on,
+    /// so a missing key sends `"think": false` through ollama_proxy.rs.
+    pub ollama_thinking: bool,
+    /// Do not snap the meeting window when its content changes (screens.rs, D207, D219).
+    /// Stored inverted so a missing key is on.
+    pub no_screen_auto_capture: bool,
+    /// Margin has asked macOS for Screen Recording at a first call recording (D219). macOS
+    /// shows its prompt once per app, so Margin does not ask again.
+    pub screen_access_asked: bool,
+    /// Move meeting audio out of the meetings folder into `<Margin>/audio` once the meeting
+    /// is ready (localaudio.rs, D213). Off unless you turn it on.
+    pub local_audio: bool,
+    /// Search by meaning (meaning.rs, D215). Off unless you turn it on.
+    pub meaning_search: bool,
     /// Phone recordings (inbox.rs): the folder that the user chose, and the switch. The
     /// folder stays when the switch goes off, so Settings can offer it again.
     pub phone_folder: Option<String>,
@@ -68,6 +82,9 @@ pub struct AppPrefs {
     /// Windows: Whisper runs on the graphics card. Off sends it to the CPU.
     #[serde(default = "yes")]
     pub use_gpu: bool,
+    /// Snap the meeting window during a call when its content changes (D207). On unless turned off.
+    #[serde(default = "yes")]
+    pub screen_auto_capture: bool,
     /// The text size in percent, one of `TEXT_SIZES`.
     #[serde(default = "standard")]
     pub text_size: u32,
@@ -103,6 +120,7 @@ impl Prefs {
             recording_chip: !self.no_recording_chip,
             live_transcript: self.live_transcript.clone().unwrap_or_else(whisper),
             use_gpu: !self.no_gpu,
+            screen_auto_capture: !self.no_screen_auto_capture,
             text_size: text_size_or_standard(self.text_size.unwrap_or(100)),
         }
     }

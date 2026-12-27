@@ -26,7 +26,7 @@ set -euo pipefail
 out="${1:?usage: make-fixtures.sh <out-dir>}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/margin-fixtures.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 # Each line: voice|text. Samantha is "you" on the call, Daniel the other side.

@@ -162,7 +162,7 @@ in an app of the computer.
   logs and state, then runs setup again.
   - "Keep my meetings", "Keep downloaded speech models" and "Keep recognized voices" are
     on by default.
-  - To delete meetings you must type `delete`. Margin moves only the files it recognises
+  - To delete meetings you must type `delete`. Margin moves only the files it recognizes
     as meetings to the Trash, so a vault keeps its other notes.
   - Audio that was not processed goes to `failed-captures/` and is never deleted.
   - With folders, a Reset that keeps the meetings keeps the folders, with no Claude account
@@ -222,7 +222,7 @@ you can turn off in Settings → Updates. Margin has no account and sends no ana
 - **The live You / Them labels are an estimate.** Margin compares the loudness of your
   microphone and the call audio for each line. Real speaker names come after processing.
   In-person meetings show no live labels.
-- **Call recordings are labelled by source first.** minutes-core labels lines
+- **Call recordings are labeled by source first.** minutes-core labels lines
   `MICROPHONE` (you) and `SYSTEM` (the call). Margin shows them as You / Them, and you can
   rename them. All voices on the call side share one label unless diarization separates
   them.

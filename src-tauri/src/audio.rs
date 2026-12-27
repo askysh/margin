@@ -16,7 +16,10 @@ pub struct Slice {
 
 /// The recording that `file` names, if it belongs to a meeting in the meetings folder.
 pub fn meeting_recording(file: &Path) -> Result<PathBuf, String> {
-    library::audio_path(&file.with_extension("md")).ok().filter(|found| found.extension() == file.extension()).ok_or_else(|| "Not a recording.".into())
+    // A recording that Margin moved to this Mac belongs to the meeting it came from (D213).
+    let local = crate::localaudio::local_dir();
+    let meeting = if file.starts_with(&local) { crate::localaudio::meeting_for(&library::output_dir(), &local, file) } else { None };
+    library::audio_path(&meeting.unwrap_or_else(|| file.with_extension("md"))).ok().filter(|found| found.extension() == file.extension()).ok_or_else(|| "Not a recording.".into())
 }
 
 /// Read the bytes a `Range: bytes=a-b` header asks for (at most 4 MB at a time, which is

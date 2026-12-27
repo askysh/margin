@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Settings, type SettingsOptions } from "../api";
+import { api, errorText, type BrainView, type Settings, type SettingsOptions } from "../api";
 import { tildify } from "../util";
-import { DownloadProgress, MODEL_CHOICES } from "./Models";
+import { DownloadProgress, MODEL_CHOICES, useLocalModel } from "./Models";
+import { HINGLISH, localModelLine } from "../localModel";
 import { SummaryChoice } from "./SummaryChoice";
+import { KnowledgeReview } from "./KnowledgeReview";
+import { MeaningSearch } from "./MeaningSearch";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
 import { TEXT_SIZES } from "../textSize";
 import { ClaudeAccountsCard } from "./ClaudeAccounts";
-import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
+import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, isWindows, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
 
@@ -54,6 +57,12 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
           value={s.keep_audio_days ?? 0}
           choices={(options?.keep_audio_days ?? [0]).map((d) => ({ value: d, label: d === 0 ? "Forever" : `For ${d} days` }))}
           onChange={(d) => save({ keep_audio_days: d })}
+        />
+        <ToggleRow
+          title={`Keep audio on this ${DEVICE}`}
+          help="When a meeting is ready, its audio moves out of the meetings folder into Margin's own folder, so a synced folder gets only the transcript and notes. The meeting still plays its audio here. Keep audio applies to it too."
+          checked={s.local_audio ?? false}
+          onChange={(on) => save({ local_audio: on })}
         />
       </Card>
       <Card title="Privacy">
@@ -162,12 +171,42 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
             onChange={(v) => changePrefs({ ...prefs, live_transcript: v })}
           />
         )}
+        {!isWindows && (
+          <ToggleRow
+            title="Snap the shared screen when it changes"
+            help="During a call, the app saves a picture of the call or browser window when its content changes, at most every 20 seconds, and reads its text into the meeting. Margin's own windows are never in it. macOS asks for Screen Recording at your first call."
+            checked={prefs.screen_auto_capture}
+            onChange={(on) => changePrefs({ ...prefs, screen_auto_capture: on })}
+          />
+        )}
       </Card>
     </>
   );
 }
 
+/** The Hindi + English model has no download, so it gets its own row with a file chooser
+ * beside the speech model buttons (D204). */
+function HinglishRow({ s, save, onAdded }: { s: Settings; save: Save; onAdded: () => void }) {
+  const inUse = s.model === HINGLISH.id;
+  const local = useLocalModel(() => {
+    onAdded();
+    save({ model: HINGLISH.id });
+  });
+  const line = localModelLine(local.status?.state, inUse);
+  return (
+    <Row
+      title={<>{HINGLISH.title} <span className="mono option-size">{HINGLISH.size}</span></>}
+      help={<>{HINGLISH.body} <span className={local.error ? "download-error" : undefined}>{local.error ?? line.status}</span></>}
+    >
+      {line.canUse && <button className="btn btn-quiet" onClick={() => save({ model: HINGLISH.id })}>Use it</button>}
+      <button className="btn btn-quiet" disabled={local.busy} onClick={local.choose}>{local.busy ? "Adding…" : line.action}</button>
+    </Row>
+  );
+}
+
 export function TranscriptionSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+  // A file added while its model is already chosen changes what the download shows.
+  const [filesAdded, setFilesAdded] = useState(0);
   return (
     <>
       <SectionHead title="Transcription" about={`Speech becomes text on this ${DEVICE}. Nothing is uploaded.`} />
@@ -181,8 +220,9 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
               </button>
             ))}
           </div>
-          <DownloadProgress compact key={s.model} />
+          <DownloadProgress compact key={`${s.model}-${s.speaker_model ?? "legacy"}-${filesAdded}`} />
         </div>
+        <HinglishRow s={s} save={save} onAdded={() => setFilesAdded((n) => n + 1)} />
         <RollingToggle s={s} save={save} />
         {hasGpuSwitch && (
           <ToggleRow
@@ -208,6 +248,16 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           checked={s.speaker_separation ?? true}
           onChange={(on) => save({ speaker_separation: on })}
         />
+        {(s.speaker_separation ?? true) && (
+          <SelectRow
+            id="set-speaker-model"
+            label="Speaker model"
+            help="Better tells similar voices apart, about 3 times fewer mix-ups. Slower: 7 min per hour of meeting. 32 MB download."
+            value={s.speaker_model ?? "legacy"}
+            choices={[{ value: "legacy", label: "Standard (faster)" }, { value: "community-1", label: "Better (slower)" }]}
+            onChange={(m) => save({ speaker_model: m })}
+          />
+        )}
         <TextRow
           id="set-vocabulary"
           label="Names and words to spell right"
@@ -249,6 +299,15 @@ export function SummariesSection({ s, save, options, backends, notify }: Setting
 function SummaryOptions({ s, options, save }: { s: Settings; options: SettingsOptions | null; save: Save }) {
   return (
     <Card>
+      {s.summary_engine === "ollama" && <BrainRow model={s.ollama_model} />}
+      {s.summary_engine === "ollama" && (
+        <ToggleRow
+          title="Answer without thinking first"
+          help="Models such as qwen3 think before they answer, and often run past the 2-minute limit for a summary. With this on, they answer at once."
+          checked={s.ollama_fast ?? true}
+          onChange={(on) => save({ ollama_fast: on })}
+        />
+      )}
       <SelectRow
         id="set-summary-language"
         label="Summary language"
@@ -272,4 +331,111 @@ function minutesLabel(m: number): string {
   if (m === 0) return "Never";
   if (m % 60 === 0) return m === 60 ? "After 1 hour" : `After ${m / 60} hours`;
   return `After ${m} minutes`;
+}
+
+const KNOWLEDGE_FORMATS: Choice<"obsidian" | "wiki" | "para">[] = [
+  { value: "obsidian", label: "Obsidian, with [[links]]" },
+  { value: "wiki", label: "Plain Markdown pages" },
+  { value: "para", label: "PARA folders" },
+];
+
+export function KnowledgeSection({ s, save, notify }: SettingsView) {
+  const chooseFolder = async () => {
+    const chosen = await open({ directory: true, multiple: false, title: "Choose a folder for the knowledge wiki", defaultPath: s.knowledge_path || s.output_dir });
+    if (typeof chosen === "string") save({ knowledge_path: chosen });
+  };
+  const useDesk = async () => {
+    try {
+      const found = await api.deskCommand();
+      if (found) save({ post_record: found });
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
+  };
+  return (
+    <>
+      <SectionHead title="Knowledge" about="What Margin keeps from each meeting beyond the meeting itself." />
+      <Card title="Knowledge wiki" note="Facts come from each meeting's people and, when Margin writes a summary, its decisions and action items. No model writes the wiki itself, so it holds nothing that is not in a meeting.">
+        <Row title="Wiki folder" help={s.knowledge_path ? <span className="path">{tildify(s.knowledge_path)}</span> : "Not chosen"}>
+          {s.knowledge_path && <button className="btn btn-quiet" onClick={() => api.reveal(s.knowledge_path!)}>{SHOW_IN_FILES}</button>}
+          <button className="btn btn-quiet" onClick={chooseFolder}>Choose…</button>
+        </Row>
+        <SelectRow
+          id="set-knowledge-format"
+          label="Format"
+          value={s.knowledge_adapter ?? "wiki"}
+          choices={KNOWLEDGE_FORMATS}
+          onChange={(a) => save({ knowledge_adapter: a })}
+        />
+        <ToggleRow
+          title="Update the wiki after each meeting"
+          help={s.knowledge_path ? "Adds a page for each person and a dated log entry for each meeting." : "Choose a wiki folder first."}
+          checked={s.knowledge_enabled ?? false}
+          disabled={!s.knowledge_path}
+          onChange={(on) => save({ knowledge_enabled: on })}
+        />
+      </Card>
+      {s.knowledge_enabled && <KnowledgeReview notify={notify} />}
+      <MeaningSearch />
+      <Card title="After each meeting">
+        <TextRow
+          id="set-post-record"
+          label="Run this command"
+          help="Margin runs it when a meeting is ready, with the meeting file's path added at the end. Leave it empty to run nothing."
+          placeholder="/path/to/script.sh"
+          value={s.post_record ?? ""}
+          onSave={(text) => save({ post_record: text })}
+        />
+        <Row title="Margin Desk" help="Turns each meeting into tasks, notes pages and a searchable brain on this Mac.">
+          <button className="btn btn-quiet" onClick={useDesk}>Use Margin Desk</button>
+        </Row>
+      </Card>
+    </>
+  );
+}
+
+const BRAIN_LINES: Record<BrainView["state"], string> = {
+  no_ollama: "Ollama isn't running.",
+  not_installed: "Not downloaded.",
+  ready: "Ready. It loads at the next summary.",
+  loaded: "Loaded and ready.",
+};
+
+/** The one Ollama model that writes summaries and titles (D210). A download starts only from the button. */
+function BrainRow({ model }: { model: string }) {
+  const [view, setView] = useState<BrainView | null>(null);
+  const [pulling, setPulling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => api.brainState(model).then((v) => live && setView(v)).catch(() => {});
+    read();
+    // Ollama loads and unloads the model on its own, so the line follows it.
+    const timer = window.setInterval(read, 15000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [model]);
+  const pull = async () => {
+    setPulling(true);
+    setError(null);
+    try {
+      setView(await api.pullBrainModel(model));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPulling(false);
+    }
+  };
+  if (!model) return null;
+  const line = view ? BRAIN_LINES[view.state] : "Checking…";
+  const kept = view && (view.state === "ready" || view.state === "loaded") ? ` Stays in memory for ${view.keep_alive.replace("m", " minutes")} after each use.` : "";
+  return (
+    <Row title={<>Model <span className="mono">{model}</span></>} help={<span className={error ? "download-error" : undefined}>{error ?? line + kept}</span>}>
+      {view?.state === "not_installed" && (
+        <button className="btn btn-quiet" disabled={pulling} onClick={pull}>{pulling ? "Downloading…" : "Download"}</button>
+      )}
+    </Row>
+  );
 }

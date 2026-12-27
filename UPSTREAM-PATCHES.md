@@ -4,6 +4,11 @@ Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v
 It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
 found no change. Margin did not check the rest. #26, #27, #29 and #37 to #50 are in the core that Margin pins
 now (DECISIONS.md D104). Line numbers are for the commit that the entry
+It shipped part of #12 and part of #16 in v0.34.0. We work around #1–#24 locally. #52
+onward are commits in Margin's vendored core, `vendor/minutes-core`, at v0.34.2 (DECISIONS.md
+D80). Each one is written to be sent upstream as a pull request, and each defaults to
+upstream's behaviour. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
+found no change. Margin did not check the rest. Line numbers are for the commit that the entry
 names.
 
 ## 1. `voice::db_path()` should honour `MINUTES_DATA_DIR`
@@ -41,6 +46,14 @@ names.
   Add `summarization.ollama_timeout_secs`, defaulting to the current 120.
 - **Workaround:** Margin's error message names the cause and suggests a non-thinking model
   or Claude.
+- **Also:** send `"keep_alive"` from a new `summarization.ollama_keep_alive` key. Without it,
+  Ollama unloads the model 5 minutes after a call, and the next meeting's summary waits for
+  the load. Core's own prewarm (`ollama.rs`) sends `"10m"`, but the summary calls send
+  nothing.
+- **Also:** send `options.num_ctx` big enough for a chunk. Core's 4000-token chunks are
+  counted at 4 characters per token, but a labelled transcript runs about 2.9, so a chunk
+  is about 5500 tokens and Ollama's default 4096 window cuts it without an error (D217).
+  Margin's forwarder sends 16384 until core does.
 
 ## 4. Rename a speaker in the Markdown itself
 - **Where:** `crates/core/src/overlays.rs` (`write_speaker_confirmation`) and the CLI's
@@ -658,3 +671,329 @@ names.
   reason, and a way for the host to turn off the notifications of core.
 - **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
   only (D142).
+
+## 52. VAD and decoding settings for the batch whisper pass
+- **In Margin's vendored core** (v0.34.2, DECISIONS.md D80). Applied without changes.
+- **Where:** `crates/core/src/config.rs` `TranscriptionConfig`. `transcribe.rs`
+  `transcribe_with_whisper` (new `apply_whisper_tuning`, `configured_vad_params`).
+- **Why:** `whisper_guard::default_whisper_params` always uses whisper.cpp's Silero
+  defaults (threshold 0.5, 250 ms shortest speech, 30 ms padding) and whisper.cpp's text
+  conditioning. On AMI, 77% of Margin's word errors are deletions, mostly short
+  backchannels that the VAD drops. Hosts cannot tune any of it.
+- **Patch:** optional `transcription.vad_threshold`, `vad_min_speech_ms`,
+  `vad_min_silence_ms`, `vad_speech_pad_ms` and `n_max_text_ctx`, plus `suppress_nst`
+  (default false). A missing key keeps whisper.cpp's value, so existing configs decode
+  exactly as before. The fields are part of `TranscriptionConfig`'s `Debug` output, so
+  transcript checkpoints made with other values are not reused.
+- **Caveat for the PR:** whisper.cpp passes the initial prompt through the same buffer as
+  the earlier text. `n_max_text_ctx = 0` therefore also drops the vocabulary prompt. The
+  doc comment says so.
+- **Tests:** `transcribe::tests::vad_tuning_is_absent_by_default_and_follows_the_config`.
+
+## 53. An opt-in bare-term vocabulary prompt (measured worse, off by default)
+- **In Margin's vendored core** (v0.34.2). Applied without changes. On the old branch the
+  bare list was first the default and then became opt-in. Here it is one commit.
+- **Where:** `crates/core/src/transcribe.rs` `DecodeHints::whisper_terms_prompt` and
+  `transcribe_with_whisper`. `config.rs` `transcription.prompt_terms_only`.
+- **Why:** Whisper's prompt is earlier transcript text that conditions spelling and style.
+  It does not follow the instruction in "Names and terms that may appear in this audio: …
+  Preserve spelling exactly when heard.", and reads that sentence back on noise.
+- **Measured (AMI, large-v3-turbo):** the bare list raised WER from 26.6% to 30.3% on
+  ES2004a (insertions 33 → 89) and from 26.2% to 26.7% on TS3003a. An unpunctuated list
+  conditions unpunctuated, fragmented output and repeated phrases. So the sentence stays
+  the default, and `prompt_terms_only = true` is only for experiments.
+- **Tests:** `transcribe::tests::decode_hints_build_whisper_prompt` checks both prompts.
+
+## 54. A speaker-count range for diarization, and a cap from the calendar
+- **In Margin's vendored core** (v0.34.2). Applied without changes.
+- **Where:** `crates/core/src/config.rs` `DiarizationConfig`. `diarize_tracks.rs`
+  `cluster_embeddings` (`SpeakerBounds`). `diarize_legacy.rs` (`cap_template_clusters`).
+  `pipeline.rs` (`config_with_attendee_speaker_cap`, at both diarization call sites).
+- **Why:** clustering stops at a fixed cosine threshold and knows nothing about how many
+  people were there. On AMI ES2004a, community-1 found 5 speakers for 4 people. The
+  matched calendar event already tells core who was invited.
+- **Patch:** `diarization.max_speakers` and `min_speakers` (both optional) and
+  `max_speakers_from_attendees` (default false).
+  - community-1: the agglomeration stops above the threshold once at the minimum. Above
+    the maximum after the threshold pass, it queues the remaining clusters' compatible
+    pairs (k²/2 for k clusters, never one per observation pair) and keeps merging. When
+    only same-window pairs are left, the closest clusters merge anyway, because the count
+    was asked for.
+  - legacy: the closest template clusters merge down to the maximum.
+  - With `max_speakers_from_attendees`, the cap is the attendees plus one, or
+    `max_speakers` if that is smaller. The count comes from the job's calendar event when
+    it has one, else from the attendee list saved with the transcript, with combined
+    entries ("Gert and Liam", "Bo & Cy") split.
+- **Tests:** `diarize_tracks::tests::a_maximum_*`, `a_minimum_stops_merging_above_the_threshold`,
+  `diarize_legacy::tests::template_clusters_merge_closest_first_down_to_the_cap`,
+  `pipeline::tests::the_attendee_cap_is_attendees_plus_one_and_never_raises_max_speakers`.
+
+## 55. Give short community-1 tracks a speaker instead of `UNKNOWN`
+- **In Margin's vendored core** (v0.34.2). Applied without changes. The diarize files are
+  the same at the old pin and at v0.34.2.
+- **Where:** `crates/core/src/diarize.rs` `diarize_with_pyannote_rs`. `diarize_tracks.rs`
+  `attach_short_tracks`. `config.rs` `diarization.attach_unknown`.
+- **Why:** a local track with under 1.5 s of clean audio is not clustered and is labelled
+  `UNKNOWN`. That covers most backchannels: 64 `UNKNOWN` lines in Margin's ES2004a
+  transcript.
+- **Patch:** with `attach_unknown` (default false), such a track takes:
+  1. the speaker of the nearest clustered speech on both sides, when it is the same
+     speaker and each side is within 1 s
+  2. else the nearest cluster to an embedding of its own clean audio (when it has at least
+     0.5 s), if the similarity is above the clustering threshold
+  3. else it stays `UNKNOWN`.
+
+  It never takes a speaker that another clustered track of the same window has, since
+  the segmentation model separated them. An attached track is recorded as speech of its
+  label with no embedded audio. When a label's attached speech is more than 10% of its
+  speech, it is reported as uncovered, so voice matching's coverage guard
+  (`diarize::segment_covers_its_speech`) does not auto-name that label. The default path
+  keeps upstream's strict guard. A short track whose embedding comes back invalid is
+  skipped, not an error.
+- **Tests:** `diarize_tracks::tests::a_short_track_*` (3 tests).
+
+## 56. Write the raw diarization as RTTM
+- **In Margin's vendored core** (v0.34.2). Applied without changes.
+- **Where:** `crates/core/src/diarize.rs` (`segments_to_rttm`, `write_meeting_rttm`).
+  `pipeline.rs`, next to the meeting embeddings sidecar, after any title rename.
+  `config.rs` `diarization.write_rttm`.
+- **Why:** transcript lines are a poor stand-in for speaker turns: no overlap, and a line
+  runs until the next one. Scoring tools (pyannote.metrics, dscore, md-eval) read RTTM.
+- **Patch:** with `write_rttm` (default false), `<meeting>.diarization.rttm` sits beside
+  the meeting `.md`, one `SPEAKER <file> 1 <start> <dur> <NA> <NA> <spk> <NA> <NA>` line
+  per segment. The first line is the comment `;; written by Margin`. Core replaces only a
+  regular file (not a symlink) that starts with that line. It writes a 0600 temp file and
+  renames it into place. The temp name is unique per write (`<target>.<pid>-<n>.tmp`), and
+  only files of exactly that shape left more than a minute ago are cleaned up. The marker
+  check reads 64 bytes. A foreign file is logged and left alone. The name is core's own,
+  so a user's `<meeting>.rttm` is never touched.
+- **Tests:** `diarize::tests::rttm_has_one_speaker_line_per_segment_and_skips_empty_ones`,
+  `the_rttm_has_its_own_private_name_beside_the_meeting`.
+
+## 57. A fuller community-1 pipeline: overlapping windows and frame aggregation
+- **In Margin's vendored core** (v0.34.2). Applied without changes.
+- **Where:** `crates/core/src/diarize.rs` (`segmentation_classes`, `diarize_community_full`).
+  `diarize_tracks.rs` (`decode_window_slots`, `aggregate_windows`). `config.rs`
+  `diarization.speaker_pipeline`.
+- **Why:** core's community-1 path uses non-overlapping 10 s windows and labels each local
+  track on its own. pyannote's pipeline slides the window, clusters every window's local
+  speakers, and decides each frame from all the windows that cover it.
+- **Patch:** `speaker_pipeline = "full"` (default `"simplified"`):
+  - a 10 s window every 2.5 s, longer steps when needed to stay within clustering's
+    observation budget
+  - an embedding per local speaker with at least 1 s of clean audio
+  - the existing centroid agglomeration, with the configured threshold and bounds
+  - per frame, the speaker count is the rounded mean count of active local speakers over
+    the covering windows, and the frame goes to that many speakers with the most votes.
+
+  No VBx: it needs PLDA parameters that the ONNX model set does not include. The value is
+  read without regard to case. An unknown value is logged and means "simplified". Each
+  observation reports its whole track as speech. Aggregated speech that no observed track
+  covers, compared on the same frame grid, is reported as uncovered, so the voice-matching
+  coverage guard holds and a fully embedded speaker can still be named.
+- **Tests:** `diarize_tracks::tests::decoding_keeps_each_tracks_local_slot`,
+  `aggregation_votes_across_overlapping_windows_and_keeps_overlap`.
+
+## 58. The summary prompt forbids a lead-in and a closing offer
+- **In Margin's vendored core** (v0.34.2). Adapted: v0.34.2 builds every summary system
+  prompt in `build_system_prompt_for_config`, which also adds the recorder block. The
+  switch goes through that function instead of each engine's call.
+- **Where:** `crates/core/src/summarize.rs` `build_system_prompt_for_config`,
+  `build_base_system_prompt`. `config.rs` `summarization.no_lead_in`.
+- **Why:** small local models (qwen3.5:4b) open with "Based on the transcript provided,
+  here is a structured summary…" and close with "Let me know if…". Those lines land in the
+  meeting note.
+- **Patch:** `summarization.no_lead_in` (default false: upstream's prompt). When it is on,
+  one paragraph goes before the format block: start with the TITLE line, end with the last
+  section, nothing before or after. Margin also strips such lines afterwards (D94).
+- **Tests:** `summarize::tests::the_system_prompt_forbids_a_lead_in_and_a_closing_offer`.
+
+## 59. A model that is not one of ggerganov's files
+- **Not patched.** A workaround entry. The code is the same at v0.34.2.
+- **Where:** `crates/core/src/health.rs` and `transcribe.rs` resolve
+  `model_path/ggml-{model}.bin`. The CLI's setup downloads only from
+  `huggingface.co/ggerganov/whisper.cpp`.
+- **Why:** fine-tuned whisper models, such as Trelis/whisper-hinglish-preview converted to
+  ggml, load in stock whisper.cpp. A host can offer one only by naming the file
+  `ggml-<id>.bin` and handling the download itself.
+- **Patch:** an optional `transcription.model_file` (a path), used instead of the derived
+  name when set, and a `ModelSpec` with a URL and checksum in the download API from #2.
+- **Workaround:** pull request 25's "hinglish" model id expects `ggml-hinglish.bin` in the
+  models folder and offers no download. It is not on this branch yet.
+
+## 60. Fallback models for a missing model file
+- **In Margin's vendored core** (v0.34.2). Adapted: v0.34.2 has no per-chunk whisper loop.
+  `MeetingGroupDecoder` loads the model once per meeting, so it keeps the fallback's
+  config, decodes every group with it, and puts the fallback record on the lines it
+  returns. v0.34.2 already writes processing warnings at the transcript write (for
+  Sherpa's engine fallback) and copies them into the summarized file, so the model
+  fallback joins that list.
+- **Where:** `crates/core/src/transcribe.rs` `load_whisper_context`, `MeetingGroupDecoder`,
+  `ModelFallback`, `FilterStats::model_fallback`. `config.rs`
+  `transcription.missing_model_fallbacks`, `missing_model_fallback_language`,
+  `TranscriptionConfig::language_for`, `Config::live_language`, `Config::dictation_language`.
+  `pipeline.rs` (both writers of `processing_warnings`). `live_transcript.rs`,
+  `apple_speech_shadow.rs`. `process_trace.rs` `update_language`. `dictation.rs`.
+  `source_transcript.rs` (merges the record of both tracks). `summarize.rs`
+  `config_for_transcript`. `resummarize.rs`.
+- **Why:** a host that offers a model it cannot download (#59) needs the meeting
+  transcribed anyway when the file goes missing, without rewriting the user's choice.
+- **Patch:** `missing_model_fallbacks: Vec<String>` (default empty, which keeps upstream's
+  error). When `model`'s file is missing, empty or fails to load, the next entry that
+  loads is used, with a warning.
+  - **Language.** With fallbacks set, `language` belongs to `model` alone. Every other
+    model runs with `missing_model_fallback_language` (default `None`: detect): a
+    fallback, the live transcript's model, whatever the live backend, and dictation. The
+    process trace records the fallback's language. With no fallbacks, every reader gets
+    `language`, as upstream.
+  - **Record.** The meeting file gets a processing warning `{step: transcribe, reason:
+    model_fallback, message: "used <model> because <model> missing|empty|failed to
+    load"}`, and `status: degraded`. `ModelFallback::from_warning` and `recorded_in` read
+    it back, so a host need not parse the message.
+  - **Summary and title.** After a fallback the transcript is in the fallback's language,
+    so `summarize::config_for_transcript` gives the summary and the LLM title
+    `language_for(<model that ran>)`, in both pipeline paths and in `resummarize_meeting`.
+    Without a fallback the config is passed through unchanged.
+  - **Gap.** A rolling checkpoint span does not carry the record. A meeting that is built
+    only from accepted spans has no `model_fallback` warning, although each span decoded
+    with the fallback's model and language.
+- **Tests:** `transcribe::tests::missing_empty_or_broken_models_fall_back_with_the_fallback_language`,
+  `the_process_trace_records_the_fallback_language`, `a_model_fallback_warning_reads_back`,
+  `chunk_stats_keep_the_model_fallback`,
+  `pipeline::tests::the_meeting_file_records_which_fallback_model_transcribed`,
+  `the_llm_title_follows_the_language_of_the_model_that_transcribed`,
+  `summarize::tests::an_auto_summary_follows_the_language_of_the_model_that_transcribed`,
+  `resummarize::tests::after_a_model_fallback_the_summary_language_follows_the_fallback`,
+  `config::*::dictation_gets_the_language_only_when_it_runs_the_configured_model`,
+  `without_fallbacks_every_model_and_the_live_transcript_keep_the_language`,
+  `with_fallbacks_only_the_configured_model_gets_the_language`,
+  `live_transcript::tests::the_live_transcript_beside_a_hinglish_model_uses_the_fallback_language`.
+  The tests that load a model need `MINUTES_TEST_WHISPER_MODEL`, the path of a real ggml
+  model, and return early without it.
+
+## 61. Meeting chunks: a speech threshold and padding
+- **In Margin's vendored core** (v0.34.2). Rebuilt: from v0.34 the chunker feeds
+  `DecodePlan`, the decode groups and the cuts between them, for the whole-file pass,
+  checkpoint spans and the recording-time cutter. The settings now reach every plan.
+- **Where:** `crates/core/src/transcribe.rs` `MeetingChunking`, `detect_meeting_vad_chunks`,
+  `pad_meeting_chunks`. `decode_groups.rs` `DecodePlan::for_source`,
+  `for_growing_source`, `chunker_reset_after`. `capture_checkpoint.rs` (`feed`,
+  `span_cut`). `transcript_checkpoint.rs` (`SpanTranscriber`, `SourcePass`). `config.rs`
+  `transcription.meeting_chunk_noise_multiplier`, `meeting_chunk_pad_ms`.
+- **Why:** before whisper runs, the energy chunker decides which audio of a meeting is
+  transcribed at all. A 100 ms window counts as speech only above 4× the adaptive noise
+  floor. The gaps between chunks are dropped, and a chunk starts exactly at its first loud
+  window. On AMI, 5.9% (ES2004a) and 15.8% (TS3003a) of the reference speech lies outside
+  the chunks, so no decoder or Silero setting can recover it.
+- **Patch:** `meeting_chunk_noise_multiplier` (default 4.0, a value that is not finite and
+  positive means 4.0) and `meeting_chunk_pad_ms` (default 0).
+  - With a pad, each chunk grows by that much on both sides, within the audio. Chunks that
+    then overlap are merged, so no sample is transcribed twice. A merge that would pass the
+    45 s chunk limit meets halfway between the two chunks instead. A padded chunk can pass
+    45 s by up to twice the pad.
+  - `MeetingChunking::from_config` is public, and `DecodePlan::for_source` and
+    `for_growing_source` take it. Every plan of a meeting must use the same value. The
+    plan keeps it, so `matches_span` checks a span with the same chunking.
+  - A cut after a padded chunk is the pad closer to the chunk's end, never before it. That
+    is where the unpadded chunker resets. A span that starts there gets the whole-source
+    chunks when the pause before the next chunk is at least 0.8 s plus the pad. After a
+    shorter pause the final pass finds other groups at that edge, rejects the span, and
+    decodes that range again. Padding is clamped to the audio a span holds, so it never
+    reads across a span edge.
+  - The defaults give upstream's chunks, groups and cuts exactly. Both fields are in
+    `TranscriptionConfig`'s `Debug` output, which the checkpoint fingerprint hashes, so
+    spans made with other values are not reused.
+- **Tests:** `transcribe::tests::default_meeting_chunking_is_upstreams`,
+  `padded_meeting_chunks_widen_clamp_and_merge`,
+  `padded_chunks_never_overlap_and_keep_the_45_second_limit`,
+  `a_lower_noise_multiplier_keeps_quieter_speech`,
+  `decode_groups::tests::with_padded_chunks_a_span_between_cuts_still_matches`.
+
+## 62. The full speaker pipeline falls back on very long recordings
+- **In Margin's vendored core** (v0.34.2). Applied without changes.
+- `speaker_pipeline = "full"` lengthens its window step so three local speakers per window
+  fit clustering's observation budget. Past about two hours the step would exceed the 10 s
+  window and leave audio between windows unsegmented, so such a recording takes the
+  simplified path, with a warning in the log (`diarize.rs` `full_pipeline_fits`). Also in
+  this commit: #61's doc says a padded chunk may pass 45 s by up to twice the padding, and
+  its test asserts that bound. The `write_rttm` doc names the real file,
+  `<meeting>.diarization.rttm`.
+
+## 63. Hold: the capture keeps its streams open and writes nothing
+- **In Margin's vendored core** (v0.34.2). Margin-only: upstream has no hold.
+- **Where:** `crates/core/src/capture.rs` `set_capture_held`, `capture_held`,
+  `safety_check_for_turn`, `CaptureWriterPump::start` (a `held` function), `flush_through`
+  (a `held` flag), `record_to_wav_with_lifecycle` (clears the flag at start).
+- **What:** while held, the single-source pump drains and drops its samples, and the
+  dual-source mixer skips `write_slot` for both stems, so they stay aligned. The safety
+  guard counts no silence and no call-ended time while held, and still checks the time and
+  disk limits. The level reads 0.
+- **Dual source:** a slot is held when either source delivers it while held
+  (`DualSourceSlots::held_slots`), not when it is written. A slot waits for both sources,
+  and can wait seconds when one source lags, so the state at write time would record held
+  audio after Resume. A slot that neither source delivered follows the state at write time.
+  On the fork's mixer (`d5d083e`) a slot that waited by time, not for a source, also follows
+  the state when it is placed, so the held edge there is approximate.
+- **Why:** D205. The recording skips the held span, so the duration, rolling transcription
+  and the final pass agree with no change to them.
+- **Tests:** `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
+  `a_hold_follows_arrival_when_the_voice_source_lags`,
+  `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`.
+
+## 64. A voice watchdog restarts a stalled or zeroed mic (dropped)
+- Dropped on 2026-12-27, when Margin moved to the minutes fork at `d5d083e`. That core
+  brings its own microphone recovery (`MicrophoneRecovery`), so `VoiceWatchdog` and
+  `request_source_restart` are gone, and so is the app's D209 restart on a silent
+  microphone. The number stays so later references hold.
+
+## 65. A review list for knowledge facts, and person merges on request
+- **In Margin's vendored core** (v0.34.2). New module `knowledge_review.rs`, a
+  `knowledge.review` key (default `false`) and one call in `knowledge.rs`
+  `write_authorized_meeting`.
+- **Why:** a fact below `knowledge.min_confidence` (a person only mentioned, for example)
+  is counted in `facts_skipped` and then lost. A host has no way to let a person confirm
+  it. `entity_cluster` can tell that two names may be one person, but it is
+  `pub(crate)` and nothing can act on it.
+- **Patch:** with `knowledge.review = true`, each fact below the threshold is kept in
+  `<minutes_dir>/knowledge-review.json` (file-locked, written by rename). `pending`,
+  `decide` (accept with text, or reject) and `merge_people` are public. A decision and a
+  merge take effect through `refresh_after_source_change`, so the normal authorized write
+  retracts and rewrites the meeting's derivatives. An accepted fact is written at
+  `Explicit`. `suggest_person_merges` wraps the clustering and never merges. With the key
+  off, nothing is stored and the write is as upstream.
+- **Stale items:** a fact's id holds its text, and the text can hold the meeting title, so
+  a renamed or edited meeting no longer makes the fact. `decide` first re-extracts the
+  meeting's facts (`knowledge::current_facts_for_review`, the same extraction and source
+  key as the authorized write) and refuses a decision on an id that no current fact has.
+  It removes that item, so a decision is never stored without taking effect.
+- **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
+  through the wiki adapter.
+
+## 66. A summary request for Ollama has its own time limit, and a lost chunk is asked for again
+- **In Margin's vendored core** (v0.34.2). `config.rs` `SummarizationConfig::ollama_timeout_secs`
+  (default `120`, the old fixed limit) and `summarize.rs` `summarize_with_ollama`
+  (`http_post_within`, `with_retries`).
+- **Why:** core sends each chunk of a long transcript as one non-streaming request with a
+  fixed 120 s limit, and one failed chunk drops the whole summary. A local model writes a
+  chunk's summary at about 12 tokens per second, so one chunk took 67 to 71 s with nothing
+  else running (6000 and 16000 characters: 67 s and 71 s, so the time is the summary being
+  written, not the transcript being read) and passed 120 s when the model was shared.
+  Margin recorded 66 Ollama summaries from 24 Nov to 19 Dec, and 9 finished. A meeting of
+  an hour has about 6 chunks.
+- **Patch:** the Ollama request uses `ollama_timeout_secs` (at least 10), and a chunk that
+  fails for any reason is asked for up to 3 times, 3 s apart, before the summary fails. With
+  the default, a first try behaves as upstream.
+- **Margin:** `corecfg` pins `ollama_timeout_secs` to at least 600 and the forwarder
+  (`ollama_proxy.rs`) gives up 5 s before core does.
+- **Tests:** `summarize::tests::with_retries_asks_again_and_stops_at_the_limit` and
+  `an_ollama_chunk_that_fails_once_is_asked_again` (a local server that answers 500 once).
+
+## 67. Calendar "access not granted" warning at most once an hour
+
+- **File:** `crates/core/src/calendar.rs`.
+- **Why:** the reminder poll runs every 30 s, and the helper's "access not granted" answer
+  logged a warning each time: 12,428 lines of about 13,000 warnings in Margin's log, 6 Nov
+  to 20 Dec, with Calendars access off.
+- **Patch:** the warning repeats at most once an hour (`warn_access_not_granted`); in between
+  it is logged at debug. Behaviour is unchanged (an empty list, no second prompt).
+- **Test:** `calendar::access_warning_tests::the_access_warning_repeats_at_most_once_an_hour`.

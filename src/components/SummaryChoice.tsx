@@ -28,22 +28,24 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
         aria-checked={engine === "claude"}
         disabled={!claude}
         className={`option ${engine === "claude" ? "on" : ""}`}
+        title={claude ?? undefined}
         onClick={() => onChange({ ...value, summary_engine: "claude", claude_path: claude ?? null })}
       >
         <span className="option-title">Claude, through your Claude Code CLI</span>
         <span className="option-body">
           {claude ? "Uses your own Claude account. The transcript is sent to Anthropic to summarize." : "Not found. Install Claude Code to use this."}
         </span>
-        {claude && <span className="option-path path">{claude}</span>}
+        {claude && <span className="option-body">Claude Code (found)</span>}
       </button>
       <button type="button"
         role="radio"
         aria-checked={engine === "ollama"}
-        disabled={!ollama || !backends?.ollama_models.length}
+        disabled={!ollama}
         className={`option ${engine === "ollama" ? "on" : ""}`}
         onClick={() => {
           const installed = backends?.ollama_models ?? [];
-          const model = value.ollama_model && installed.includes(value.ollama_model) ? value.ollama_model : installed[0] ?? "";
+          // With nothing downloaded, the saved model stays, and Settings offers its download (D210).
+          const model = value.ollama_model && installed.includes(value.ollama_model) ? value.ollama_model : installed[0] ?? value.ollama_model ?? "";
           onChange({ ...value, summary_engine: "ollama", ollama_model: model });
         }}
       >
@@ -55,7 +57,7 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
               ? cloud
                 ? "This is a cloud model. Ollama sends the text to its own servers."
                 : `Runs on this ${DEVICE} with a local model. Nothing leaves this ${DEVICE}.`
-              : "Ollama has no models yet. Run `ollama pull llama3.2` first."}
+              : "Ollama has no models yet. Choose this, then click Download."}
         </span>
       </button>
       {started && engine === "ollama" && (
@@ -72,6 +74,7 @@ export function SummaryChoice({ backends, value, onChange }: Props) {
             value={value.ollama_model}
             onChange={(e) => onChange({ ...value, ollama_model: e.target.value })}
           >
+            {value.ollama_model && !(backends?.ollama_models ?? []).some((m) => m === value.ollama_model || m === `${value.ollama_model}:latest`) && <option value={value.ollama_model}>{value.ollama_model} (not downloaded)</option>}
             {(backends?.ollama_models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
         </label>

@@ -180,6 +180,12 @@ pub fn start(call: bool, wav: &Path, title: Option<String>, started_at: DateTime
         tracing::info!("rolling transcription off: \"Transcribe during the meeting\" is off in Settings");
         return None;
     }
+    if !corecfg::rolling_supported(&cfg.transcription.model) {
+        // Pieces from a lighter model would not match the final pass, and core would
+        // transcribe their ranges again (D81).
+        tracing::info!(model = %cfg.transcription.model, "rolling transcription off: this model is too slow to keep up live");
+        return None;
+    }
     if !model_path(&cfg).exists() {
         tracing::info!(model = %cfg.transcription.model, "rolling transcription off: the model is not installed yet");
         return None;
@@ -582,7 +588,7 @@ impl Worker {
     fn next_unit(&self) -> Option<Unit> {
         // (start sample, 0 for a new piece and 1 for a piece again, index)
         let cap = self.window_cap();
-        let fresh = self.sources.iter().enumerate().filter_map(|(i, t)| Some(((t.next_start, 0u8, i), Unit::New { i, cut: t.next_cut(self.piece, cap)? })));
+        let fresh = self.sources.iter().enumerate().filter_map(|(i, t)| Some(((t.next_start, 0u8, i), Unit::New { i, cut: t.next_cut(self.piece, cap, piece_cut::chunking(&self.cfg))? })));
         let shared = lock(&self.shared);
         let again = shared
             .done
@@ -596,7 +602,7 @@ impl Worker {
     /// Transcribes the next piece of source `i`: the first decode group of its first `cut`
     /// samples. False when the piece failed.
     fn transcribe_next(&mut self, i: usize, cut: usize) -> bool {
-        let (samples, start) = self.sources[i].take_group(cut);
+        let (samples, start) = self.sources[i].take_group(cut, piece_cut::chunking(&self.cfg));
         let source = self.sources[i].source;
         let inputs = self.inputs.clone();
         let t = Instant::now();
@@ -810,7 +816,7 @@ impl Tail {
 
     /// Where the next piece ends, as a count of samples from `next_start`, or `None` when
     /// the window has no piece yet. `max_window` is the cap of the window.
-    fn next_cut(&self, piece: usize, max_window: usize) -> Option<usize> {
+    fn next_cut(&self, piece: usize, max_window: usize, chunking: minutes_core::transcribe::MeetingChunking) -> Option<usize> {
         if let Some(&next) = self.groups.front() {
             return Some(next);
         }
@@ -819,16 +825,16 @@ impl Tail {
         if len < piece || (len < max_window && len < self.checked_len.get() + SR) {
             return None;
         }
-        let cut = piece_cut::cut(&self.window, piece, max_window);
+        let cut = piece_cut::cut(&self.window, piece, max_window, chunking);
         self.checked_len.set(if cut.is_some() { 0 } else { len });
         cut
     }
 
     /// Takes the next piece: the first decode group of the first `cut` samples of the
     /// window. Returns it with its start sample.
-    fn take_group(&mut self, cut: usize) -> (Vec<f32>, u64) {
+    fn take_group(&mut self, cut: usize, chunking: minutes_core::transcribe::MeetingChunking) -> (Vec<f32>, u64) {
         if self.groups.is_empty() {
-            self.groups = piece_cut::split(&self.window[..cut]).into();
+            self.groups = piece_cut::split(&self.window[..cut], chunking).into();
         }
         let len = self.groups.pop_front().unwrap_or(cut);
         self.take(len)
@@ -902,7 +908,7 @@ pub fn bench(cfg: &Config, args: &[String]) -> Result<(), String> {
     let mut segments = Vec::new();
     for (stem, path) in [("MICROPHONE", &stems.voice), ("SYSTEM", &stems.system)] {
         let samples = read_i16(path)?;
-        for (start, end) in cut_points(&samples, (segment_secs * SR as f64) as usize) {
+        for (start, end) in cut_points(&samples, (segment_secs * SR as f64) as usize, piece_cut::chunking(&cfg)) {
             let piece = tmp.join(format!("{}-{start}.wav", stem.to_lowercase()));
             write_i16(&piece, &samples[start..end])?;
             let t = Instant::now();
@@ -959,9 +965,9 @@ pub fn bench(cfg: &Config, args: &[String]) -> Result<(), String> {
 
 /// Segment boundaries, as the rolling thread cuts them (piece_cut.rs): the source grows by
 /// `READ_EVERY` at a time, and each cut is a cut of core's decode plan.
-fn cut_points(samples: &[i16], target: usize) -> Vec<(usize, usize)> {
+fn cut_points(samples: &[i16], target: usize, chunking: minutes_core::transcribe::MeetingChunking) -> Vec<(usize, usize)> {
     let samples: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
-    piece_cut::pieces(&samples, target, READ_EVERY.as_secs() as usize * SR, piece_cut::MAX_WINDOW)
+    piece_cut::pieces(&samples, target, READ_EVERY.as_secs() as usize * SR, piece_cut::MAX_WINDOW, chunking)
 }
 
 /// `[m:ss] text` → (seconds + offset, text).
@@ -1505,10 +1511,10 @@ mod tests {
         let tone: Vec<f32> = (0..cap).map(|i| if i % 32 < 16 { 0.3 } else { -0.3 }).collect();
         let mut tail = Tail::new(CheckpointSource::Voice, PathBuf::from("unused.wav"));
         tail.window = tone[..cap - SR / 2].to_vec();
-        assert_eq!(tail.next_cut(piece, cap), None);
+        assert_eq!(tail.next_cut(piece, cap, Default::default()), None);
         // Half a second more fills the window. It can't grow, so it is planned now, not after a second more.
         tail.window = tone.clone();
-        assert!(tail.next_cut(piece, cap).is_some());
+        assert!(tail.next_cut(piece, cap, Default::default()).is_some());
     }
 
     #[test]
@@ -2026,7 +2032,7 @@ mod tests {
         // Core's own check, on the whole recording.
         let whole: Vec<f32> = read_i16(&dir.join("a.wav")).unwrap().iter().map(|&s| s as f32 / 32768.0).collect();
         let target = piece_cut::group_target();
-        let plan = minutes_core::decode_groups::DecodePlan::for_source(&whole, target);
+        let plan = minutes_core::decode_groups::DecodePlan::for_source(&whole, target, Default::default());
         for span in &spans {
             let (start, end) = (span.start_sample as usize, span.end_sample as usize);
             assert!(plan.matches_span(&whole[start..end], start, target), "core rejects {start}..{end}");

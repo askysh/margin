@@ -270,3 +270,4 @@ The state column uses only what the decisions, the issue texts and the field log
 | D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
 | D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
 | D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |
+| D80 | A meeting can come out with no speaker labels (`worker_busy`): core's diarization lease is process-wide, and a diarization still finishing in the worker refuses the next job's. | Open. Seen once in the e2e pass on 2026-12-07 (check 34, a second meeting right after a voice was saved). The same build passed the check on the next run. Not traced: the run's logs were cleared by the Reset check. |

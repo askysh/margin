@@ -779,6 +779,34 @@ minutes-core's loose `ort` range resolves to a release that breaks `pyannote-rs`
 `--no-build` stops the script after the file edits, before step 3. The workflow below uses
 it.
 
+### Margin's patched copy of core
+
+Since D80, `vendor/minutes-core/` holds core's crates at the pinned tag, with Margin's
+patches on top, one commit each (UPSTREAM-PATCHES.md #52 to #62). The `[patch]` table at
+the end of `src-tauri/Cargo.toml` points both `minutes-core` lines at that copy. Their tag
+stays the one the copy was taken from. `build.rs` and the job facts read the tag and the
+commit from `[workspace.metadata.upstream]` in `vendor/minutes-core/Cargo.toml`, so
+Settings shows "v0.34.2 + Margin patches".
+
+The bump script moves the pin, but the `[patch]` table still builds the copy in `vendor/`.
+So a bump, and a pull request from the workflow below, test the old copy until the copy is
+rebased onto the new ref. DECISIONS.md D80 has the steps of a rebase:
+
+1. List the patch commits: `git log --oneline -- vendor/minutes-core`.
+2. Run `scripts/bump-upstream.sh --no-build <ref>`.
+3. Replace the crates and the extra files with the copies at `<ref>`, update
+   `[workspace.metadata.upstream]` and the pruned `Cargo.lock`, and commit that alone.
+4. Apply each patch commit in order. Where the code moved, adapt the patch, keep its
+   default equal to upstream's, and say so in its entry.
+5. Run `cargo build` and `cargo test` in `src-tauri`, and core's tests of the touched
+   modules with their own `CARGO_TARGET_DIR`.
+6. Drop a patch that upstream merged. With none left, delete `vendor/`, the `[patch]`
+   table and `[workspace.metadata.upstream]`.
+
+Margin turns a patch on in `corecfg.rs` only. Each patch is off by default, so a config
+from another host decodes as upstream does. The patch values that Margin sets are in
+D81 (fallback models), D82 (meeting chunks, text context) and D94 (no lead-in).
+
 ### The upstream-bump workflow
 
 [`.github/workflows/upstream-bump.yml`](../.github/workflows/upstream-bump.yml) does the
@@ -856,6 +884,10 @@ Margin's copy wrong. Do these steps for each move of the pin:
      rewords a log line, a rejection reason or an error text that the job facts count.
    - `the_core_pin_in_cargo_toml_matches_the_lock` in `jobfacts.rs`. It fails when
      `Cargo.toml` and `Cargo.lock` name different refs.
+   - `the_chunking_follows_the_jobs_config` and
+     `with_padded_chunks_pieces_still_end_at_cuts_of_the_whole_plan` in `piece_cut.rs`,
+     and `the_rolling_chunking_reads_the_pinned_values` in `corecfg.rs`. They fail when
+     the rolling cutter and the final pass would plan with different chunking (D82).
 5. Check by hand what no test checks. A green `cargo test` does not prove that core accepts
    Margin's pieces in a real run. Run `margin --dev rolling-job <wav> 4` in a sandbox.
    Then run the end-to-end pass (see "The end-to-end pass" above), with `--simulate` for a

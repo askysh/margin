@@ -17,9 +17,62 @@ pub const MODELS: &[(&str, &str, u64)] = &[
     ("base", "Fast", 147_951_465),
     ("small", "Balanced", 487_601_967),
     ("large-v3-turbo", "Best", 1_624_555_275),
+    ("hinglish", "Hindi + English (Devanagari)", 1_081_140_203),
     // The id starts with "large", so the live transcript uses Balanced (`live_model`).
     (HINDI_MODEL, "Hindi and English", 874_207_906),
 ];
+
+/// Models with no public download: the user puts `ggml-<id>.bin` in the models folder.
+/// "hinglish" is Trelis/whisper-hinglish-preview (Apache-2.0) converted to ggml q5_0.
+pub const LOCAL_ONLY_MODELS: &[&str] = &["hinglish"];
+
+/// Smallest local-only model file that counts as installed, so a half-copied file does not.
+pub const MIN_LOCAL_MODEL_BYTES: u64 = 500_000_000;
+
+/// What transcribes, in order, when a local-only model's file is missing or broken.
+pub const MISSING_LOCAL_MODEL_FALLBACKS: &[&str] = &["large-v3-turbo", "small"];
+
+/// The language a model must run with. The Hinglish model writes Devanagari only, English
+/// words included, so it is for Hindi-heavy calls and always runs as Hindi (DECISIONS.md D81).
+pub fn model_language(model: &str) -> Option<&'static str> {
+    (model == "hinglish").then_some("hi")
+}
+
+/// Rolling transcription must use the final pass's model, or core rejects its pieces. The
+/// Hinglish model is large-v3 sized and cannot keep up during a meeting, so rolling is off
+/// with it (D81).
+pub fn rolling_supported(model: &str) -> bool {
+    model != "hinglish"
+}
+
+/// The language the user had before choosing a model with a fixed language. `save` keeps
+/// it here and puts it back when they choose another model.
+fn language_stash_path() -> PathBuf {
+    paths::config_path().with_file_name("language-before-hinglish")
+}
+
+/// Settles the transcription language on save. `previous` is the config on disk before
+/// this save and `stash` the remembered language (`Some(None)` is auto-detect). Returns
+/// the stash to keep. `None` deletes it.
+fn settle_language(cfg: &mut Config, previous: Option<&Config>, stash: Option<Option<String>>) -> Option<Option<String>> {
+    if let Some(forced) = model_language(&cfg.transcription.model) {
+        cfg.transcription.language = Some(forced.into());
+        let before = previous
+            .filter(|p| model_language(&p.transcription.model).is_none())
+            .map(|p| p.transcription.language.clone())
+            .unwrap_or(None);
+        return Some(stash.unwrap_or(before));
+    }
+    if let Some(before) = stash {
+        // Settings showed the forced language, so an unchanged "hi" is not a choice.
+        if previous.is_some_and(|p| model_language(&p.transcription.model).is_some())
+            && cfg.transcription.language == previous.and_then(|p| p.transcription.language.clone())
+        {
+            cfg.transcription.language = before;
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -68,7 +121,35 @@ pub struct AppSettings {
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
+    /// Ollama summaries answer without thinking first (ollama_proxy.rs). Kept in prefs.json.
+    #[serde(default)]
+    pub ollama_fast: Option<bool>,
+    /// Keep meeting audio on this Mac, out of the synced meetings folder (localaudio.rs,
+    /// D213). Kept in prefs.json.
+    #[serde(default)]
+    pub local_audio: Option<bool>,
+    /// Core's speaker model set: "legacy" or "community-1" (D72).
+    #[serde(default)]
+    pub speaker_model: Option<String>,
+    /// Core's knowledge wiki after each meeting, with engine "none": no model (D70).
+    #[serde(default)]
+    pub knowledge_enabled: Option<bool>,
+    /// "obsidian" | "wiki" | "para"
+    #[serde(default)]
+    pub knowledge_adapter: Option<String>,
+    #[serde(default)]
+    pub knowledge_path: Option<String>,
+    /// A shell command run after each processed meeting, with the meeting path appended
+    /// (core's `hooks.post_record`). "" turns it off.
+    #[serde(default)]
+    pub post_record: Option<String>,
 }
+
+/// Adapters core's knowledge wiki accepts.
+pub const KNOWLEDGE_ADAPTERS: &[&str] = &["obsidian", "wiki", "para"];
+
+/// Speaker model sets core supports: Standard and Better in Settings (D72).
+pub const SPEAKER_MODELS: &[&str] = &["legacy", "community-1"];
 
 /// Choices offered for "Stop after silence", in minutes. 30 is core's default.
 pub const SILENCE_STOP_CHOICES: &[u64] = &[0, 5, 15, 30, 60];
@@ -119,7 +200,8 @@ pub fn load() -> Config {
 /// transcription (D52) needs the GPU too. Balanced is the next best model: 9.3% WER live,
 /// against 11.7% for Fast (docs/research/live-transcription.md).
 pub fn live_model(model: &str) -> String {
-    if model.starts_with("large") { "small".into() } else { model.into() }
+    // The Hinglish model is large-v3 sized: too slow live, as large is.
+    if model.starts_with("large") || model == "hinglish" { "small".into() } else { model.into() }
 }
 
 pub fn exists() -> bool {
@@ -150,6 +232,20 @@ fn fresh_with(prefs: &crate::prefs::Prefs) -> Config {
 /// at the upstream app's directories.
 fn pin_owned_keys(cfg: &mut Config) {
     pin_with(cfg, &crate::prefs::load());
+    cfg.transcription.missing_model_fallback_language = fallback_language(&cfg.transcription.model, read_language_stash);
+}
+
+/// The language a fallback model runs with: never the forced language of the model it
+/// stands in for, but the user's own from before (`stash`), auto-detect by default.
+fn fallback_language(model: &str, stash: impl FnOnce() -> Option<Option<String>>) -> Option<String> {
+    model_language(model).and_then(|_| stash().flatten())
+}
+
+/// The remembered language (`Some(None)` is auto-detect), or `None` without one.
+fn read_language_stash() -> Option<Option<String>> {
+    std::fs::read_to_string(language_stash_path())
+        .ok()
+        .map(|code| Some(code.trim().to_string()).filter(|c| !c.is_empty() && c != "auto"))
 }
 
 fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
@@ -157,15 +253,77 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // says `true`, so the file cannot tell a choice from a default.
     cfg.privacy.hide_from_screen_share = prefs.hide_from_screen_share;
     cfg.transcription.model_path = paths::models_dir();
+    // With the wiki on, facts below the threshold wait in Settings → Knowledge → Review
+    // instead of being only counted (D214, UPSTREAM-PATCHES #65).
+    cfg.knowledge.review = cfg.knowledge.enabled;
+    // A local-only model's file can go missing. Core then transcribes with the first of these
+    // that loads (UPSTREAM-PATCHES #60), and Start says so (commands.rs). With any other
+    // model the list is empty, and core behaves as upstream.
+    cfg.transcription.missing_model_fallbacks = if LOCAL_ONLY_MODELS.contains(&cfg.transcription.model.as_str()) {
+        MISSING_LOCAL_MODEL_FALLBACKS.iter().map(|m| m.to_string()).collect()
+    } else {
+        Vec::new()
+    };
     cfg.diarization.model_path = paths::diarization_models_dir();
+    pin_transcription_defaults(&mut cfg.transcription, crate::extras::has_any_vocabulary());
     cfg.vault.enabled = false;
     cfg.live_transcript.recording_sidecar = true;
     cfg.live_transcript.model = live_model(&cfg.transcription.model);
     // Summaries run after the meeting is shown (D40), so a long one can take its time:
     // core's 5-minute default cut off Claude on an 80-minute meeting.
     cfg.summarization.agent_timeout_secs = cfg.summarization.agent_timeout_secs.max(900);
+    // One Ollama request may take 10 minutes (D218). A chunk is 70 s alone on an idle Mac and
+    // longer when Margin Desk asks the same model at the same moment; core's 2 minutes lost
+    // 34 of 42 meetings' summaries.
+    cfg.summarization.ollama_timeout_secs = cfg.summarization.ollama_timeout_secs.max(OLLAMA_REQUEST_SECS);
+    // A meeting is rarely more than a handful of people, but clustering found 15, 28 and 35
+    // speakers in three real ones. Cap it unless a hand edit sets another limit (D220), and
+    // also at the calendar's attendees plus one when the event lists them.
+    if cfg.diarization.max_speakers.is_none() {
+        cfg.diarization.max_speakers = Some(MAX_SPEAKERS);
+    }
+    cfg.diarization.max_speakers_from_attendees = true;
+    // The vendored core's prompt rule (UPSTREAM-PATCHES #58): no "Here is a summary" lead-in
+    // and no closing offer. Margin still strips such lines afterwards (D94).
+    cfg.summarization.no_lead_in = true;
     if cfg.summarization.engine.trim().is_empty() {
         cfg.summarization.engine = "none".into();
+    }
+}
+
+/// Most speakers one meeting is split into when nothing else limits it (D220).
+pub const MAX_SPEAKERS: usize = 10;
+
+/// Seconds one Ollama summary request may take (UPSTREAM-PATCHES #66).
+pub const OLLAMA_REQUEST_SECS: u64 = 600;
+
+/// Margin's meeting chunk settings (UPSTREAM-PATCHES #61): the noise multiplier above which
+/// a 100 ms window is speech, and the padding on each side of a chunk. They stay at core's
+/// defaults until they are measured again on v0.34.2 (D82). `piece_cut::chunking` reads
+/// them back from the config, so rolling pieces and the final pass use the same values.
+const MEETING_CHUNKING: (f32, u32) = (4.0, 0);
+
+/// `n_max_text_ctx = 0`: Whisper decodes each window without the text before it. Off until
+/// it is measured again (D82).
+const NO_TEXT_CONTEXT: bool = false;
+
+/// Margin's transcription settings replace only core's own defaults, so a value someone set
+/// in config.toml stays. `has_vocabulary`: the vocabulary store has any entry (typed in
+/// Settings or added by core). whisper.cpp passes the initial prompt through the
+/// conditioning buffer, so `n_max_text_ctx = 0` would drop the words and the name and title
+/// hints (UPSTREAM-PATCHES #52), and then the context stays upstream's. A 0 in config.toml
+/// counts as Margin's own value, since the pull request saved it there. Any other number is
+/// the user's and stays.
+fn pin_transcription_defaults(t: &mut minutes_core::config::TranscriptionConfig, has_vocabulary: bool) {
+    let core = minutes_core::config::TranscriptionConfig::default();
+    if t.meeting_chunk_noise_multiplier == core.meeting_chunk_noise_multiplier {
+        t.meeting_chunk_noise_multiplier = MEETING_CHUNKING.0;
+    }
+    if t.meeting_chunk_pad_ms == core.meeting_chunk_pad_ms {
+        t.meeting_chunk_pad_ms = MEETING_CHUNKING.1;
+    }
+    if matches!(t.n_max_text_ctx, None | Some(0)) {
+        t.n_max_text_ctx = (NO_TEXT_CONTEXT && !has_vocabulary).then_some(0);
     }
 }
 
@@ -173,6 +331,14 @@ pub fn save(cfg: &mut Config) -> Result<(), String> {
     pin_owned_keys(cfg);
     if let Some(parent) = paths::config_path().parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let previous = Config::load_strict_from(&paths::config_path()).ok();
+    let stash_path = language_stash_path();
+    match settle_language(cfg, previous.as_ref(), read_language_stash()) {
+        Some(language) => std::fs::write(&stash_path, language.unwrap_or_else(|| "auto".into())).map_err(|e| format!("Could not save settings: {e}"))?,
+        None => {
+            let _ = std::fs::remove_file(&stash_path);
+        }
     }
     cfg.save_to(&paths::config_path())
         .map_err(|e| format!("Could not save settings: {e}"))
@@ -204,6 +370,13 @@ pub fn settings(cfg: &Config) -> AppSettings {
         open_at_login: None,
         open_at_login_blocked: None,
         rolling_transcription: None,
+        ollama_fast: None,
+        local_audio: None,
+        speaker_model: Some(cfg.diarization.model.clone()),
+        knowledge_enabled: Some(cfg.knowledge.enabled),
+        knowledge_adapter: Some(cfg.knowledge.adapter.clone()),
+        knowledge_path: Some(cfg.knowledge.path.display().to_string()),
+        post_record: Some(cfg.hooks.post_record.clone().unwrap_or_default()),
     }
 }
 
@@ -215,6 +388,12 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     cfg.output_dir = out;
     if !MODELS.iter().any(|(id, _, _)| *id == s.model) {
         return Err(format!("Unknown model {}", s.model));
+    }
+    if LOCAL_ONLY_MODELS.contains(&s.model.as_str()) && s.model != cfg.transcription.model {
+        let file = cfg.transcription.model_path.join(format!("ggml-{}.bin", s.model));
+        if !crate::models::local_model_installed(&file) {
+            return Err(format!("Copy ggml-{}.bin to {} first. This model has no download.", s.model, file.parent().unwrap_or(&file).display()));
+        }
     }
     cfg.transcription.model = s.model.clone();
     match s.summary_engine.as_str() {
@@ -239,8 +418,18 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     cfg.identity.name = (!name.is_empty()).then(|| name.to_string());
     apply_recording(cfg, s)?;
     apply_languages(cfg, s)?;
+    if let Some(language) = model_language(&cfg.transcription.model) {
+        // `save` remembers the language this replaces (settle_language).
+        cfg.transcription.language = Some(language.into());
+    }
     if let Some(on) = s.speaker_separation {
         cfg.diarization.engine = if on { "auto" } else { "none" }.into();
+    }
+    if let Some(model) = s.speaker_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        if !SPEAKER_MODELS.contains(&model) {
+            return Err(format!("Unknown speaker model {model}"));
+        }
+        cfg.diarization.model = model.into();
     }
     if let Some(days) = s.keep_audio_days {
         apply_keep_audio(cfg, days)?;
@@ -251,7 +440,101 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     if let Some(on) = s.hide_from_screen_share {
         cfg.privacy.hide_from_screen_share = on;
     }
+    apply_knowledge(cfg, s)?;
+    if let Some(command) = &s.post_record {
+        let command = command.trim();
+        if !command.is_empty() && !command_runs(command) {
+            let program = command_program(command).unwrap_or_else(|| command.to_string());
+            return Err(format!("Margin can't find the program “{program}”. Use its full path, or click Use Margin Desk."));
+        }
+        cfg.hooks.post_record = (!command.is_empty()).then(|| command.to_string());
+    }
     Ok(())
+}
+
+fn apply_knowledge(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
+    if let Some(adapter) = s.knowledge_adapter.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        if !KNOWLEDGE_ADAPTERS.contains(&adapter) {
+            return Err(format!("Unknown knowledge format {adapter}"));
+        }
+        cfg.knowledge.adapter = adapter.into();
+    }
+    if let Some(path) = s.knowledge_path.as_deref().map(str::trim) {
+        let path = PathBuf::from(expand_tilde(path));
+        if !path.as_os_str().is_empty() && !path.is_absolute() {
+            return Err("Choose a knowledge folder with a full path.".into());
+        }
+        cfg.knowledge.path = path;
+    }
+    if let Some(on) = s.knowledge_enabled {
+        if on && cfg.knowledge.path.as_os_str().is_empty() {
+            return Err("Choose a folder for the knowledge wiki first.".into());
+        }
+        cfg.knowledge.enabled = on;
+        // Facts from the meeting's frontmatter only. A model would write facts nobody can
+        // check against the transcript, so Margin never sets another engine here.
+        cfg.knowledge.engine = "none".into();
+    }
+    Ok(())
+}
+
+/// True when the command's program can run from Margin: a full path to an executable file,
+/// or a name on Margin's PATH. Core runs the hook with `sh -c` in the processing worker, so a
+/// name that only an interactive shell knows (an alias, a profile PATH) would fail there,
+/// silently, after every meeting.
+fn command_runs(command: &str) -> bool {
+    let Some(program) = command_program(command) else { return false };
+    if program.contains(['/', '\\']) {
+        let path = std::path::Path::new(&program);
+        return path.is_file() && crate::summaries::is_executable(path);
+    }
+    which::which(&program).is_ok()
+}
+
+/// The first word of a command line as the hook's shell reads it, quotes removed: `sh -c`
+/// (a backslash escapes the next character outside single quotes, and an unquoted `~/` is
+/// the home folder) or, on Windows, `cmd.exe` (a backslash is a path separator). None for an
+/// unclosed quote.
+fn command_program(command: &str) -> Option<String> {
+    let command = command.trim_start();
+    let mut program = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in command.chars() {
+        match (quote, c) {
+            _ if escaped => {
+                program.push(c);
+                escaped = false;
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') | (None, '\\') if !cfg!(windows) => escaped = true,
+            (Some(_), c) => program.push(c),
+            // cmd.exe quotes only with ", so O'Brien in a Windows path is a plain letter.
+            (None, '"') => quote = Some(c),
+            (None, '\'') if !cfg!(windows) => quote = Some(c),
+            (None, c) if c.is_whitespace() => break,
+            (None, c) => program.push(c),
+        }
+    }
+    if program.is_empty() || quote.is_some() {
+        return None;
+    }
+    // Only a tilde that the shell sees expands. A quoted '~/x' stays as typed.
+    Some(if !cfg!(windows) && command.starts_with("~/") { expand_tilde(&program) } else { program })
+}
+
+/// `path` as one word of a hook command line, which core runs with `sh -c`, or with
+/// `cmd.exe` on Windows, where "C:\Program Files\nodejs\node.exe" would split at the space.
+pub fn shell_word(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        // A Windows path cannot hold a double quote, so nothing inside needs escaping.
+        return format!("\"{text}\"");
+    }
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@:,=".contains(c)) {
+        return text;
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn apply_recording(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
@@ -322,7 +605,15 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
     if !removal.removed.is_empty() {
         tracing::info!(count = removal.removed.len(), "deleted old meeting audio");
     }
-    removal.removed.len()
+    // Screen snapshots follow the audio of their meeting (D207).
+    for dir in crate::capturelog::screens_of_removed_audio(&removal.removed) {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => tracing::info!(path = %dir.display(), "deleted the screen snapshots of a meeting with its audio"),
+            Err(error) => tracing::warn!(path = %dir.display(), %error, "could not delete old screen snapshots"),
+        }
+    }
+    // The audio that Margin moved out of the meetings folder follows the same setting (D213).
+    removal.removed.len() + crate::localaudio::cleanup(cfg)
 }
 
 pub fn expand_tilde(path: &str) -> String {
@@ -357,9 +648,130 @@ mod tests {
         // A full path on each platform. The tests write nothing there.
         cfg.output_dir = PathBuf::from(if cfg!(windows) { r"C:\margin-test-meetings" } else { "/tmp/margin-test-meetings" });
         cfg.transcription.model = "small".into();
+        cfg.transcription.model_path = PathBuf::from(if cfg!(windows) { r"C:\margin-test-models" } else { "/tmp/margin-test-models" });
         cfg.summarization.engine = "none".into();
         let s = settings(&cfg);
         (cfg, s)
+    }
+
+    #[test]
+    fn speakers_are_capped_unless_a_hand_edit_sets_another_limit() {
+        let mut cfg = Config::default();
+        pin_with(&mut cfg, &crate::prefs::Prefs::default());
+        assert_eq!(cfg.diarization.max_speakers, Some(MAX_SPEAKERS));
+        assert!(cfg.diarization.max_speakers_from_attendees);
+        let mut edited = Config::default();
+        edited.diarization.max_speakers = Some(4);
+        pin_with(&mut edited, &crate::prefs::Prefs::default());
+        assert_eq!(edited.diarization.max_speakers, Some(4), "a hand edit stays");
+    }
+
+    #[test]
+    fn knowledge_and_hook_settings_round_trip() {
+        let (mut cfg, mut s) = base();
+        s.knowledge_adapter = Some("obsidian".into());
+        s.knowledge_path = Some("/tmp/margin-test-wiki".into());
+        s.knowledge_enabled = Some(true);
+        s.post_record = Some("  /bin/echo /opt/desk.mjs run  ".into());
+        apply(&mut cfg, &s).unwrap();
+        assert!(cfg.knowledge.enabled);
+        assert_eq!(cfg.knowledge.engine, "none", "Margin never asks a model for wiki facts");
+        assert_eq!(cfg.knowledge.adapter, "obsidian");
+        assert_eq!(cfg.hooks.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
+        let back = settings(&cfg);
+        assert_eq!(back.knowledge_enabled, Some(true));
+        assert_eq!(back.knowledge_path.as_deref(), Some("/tmp/margin-test-wiki"));
+        assert_eq!(back.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
+        let mut off = back.clone();
+        off.post_record = Some("".into());
+        apply(&mut cfg, &off).unwrap();
+        assert_eq!(cfg.hooks.post_record, None, "an empty command turns the hook off");
+    }
+
+    #[test]
+    fn a_post_record_command_must_name_a_program_that_runs() {
+        let (mut cfg, mut s) = base();
+        s.post_record = Some("desk run".into());
+        let err = apply(&mut cfg, &s).unwrap_err();
+        assert!(err.contains("can't find the program “desk”"), "{err}");
+        s.post_record = Some("/no/such/node /x.mjs run".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        s.post_record = Some("sh -c true".into());
+        assert!(apply(&mut cfg, &s).is_ok(), "a name on PATH runs");
+        s.post_record = Some("".into());
+        assert!(apply(&mut cfg, &s).is_ok(), "empty turns the hook off");
+    }
+
+    #[test]
+    fn knowledge_settings_are_checked() {
+        let (mut cfg, mut s) = base();
+        s.knowledge_adapter = Some("notion".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        let (mut cfg, mut s) = base();
+        s.knowledge_path = Some("relative/wiki".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        let (mut cfg, mut s) = base();
+        s.knowledge_path = Some("".into());
+        s.knowledge_enabled = Some(true);
+        assert!(apply(&mut cfg, &s).unwrap_err().contains("folder"), "on with no folder is refused");
+    }
+
+    #[test]
+    fn a_hook_command_with_spaces_in_its_paths_runs() {
+        let dir = std::env::temp_dir().join(format!("margin-hook-{}", std::process::id())).join("Program Files");
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("node js");
+        std::fs::write(&node, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let desk = dir.join("Akash's desk.mjs");
+        let command = format!("{} {} run", shell_word(&node), shell_word(&desk));
+        assert_eq!(command_program(&command).as_deref(), Some(node.to_str().unwrap()));
+        assert!(command_runs(&command), "{command}");
+        assert!(!command_runs(&format!("{} run", node.display())), "unquoted, the space splits the program");
+        assert_eq!(shell_word(std::path::Path::new("/opt/homebrew/bin/node")), "/opt/homebrew/bin/node");
+        assert_eq!(command_program("'/a b/c"), None, "an unclosed quote");
+        #[cfg(unix)]
+        {
+            // The words that sh itself reads.
+            let words = std::process::Command::new("sh").arg("-c").arg(format!("printf '%s|' {command}")).output().unwrap();
+            assert_eq!(String::from_utf8(words.stdout).unwrap(), format!("{}|{}|run|", node.display(), desk.display()));
+        }
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn an_unquoted_tilde_is_the_home_folder_as_sh_reads_it() {
+        let home = paths::home().join("bin/after.sh");
+        assert_eq!(command_program("~/bin/after.sh x").as_deref(), home.to_str());
+        assert_eq!(command_program("'~/bin/after.sh'").as_deref(), Some("~/bin/after.sh"), "a quoted ~ is not expanded");
+        assert_eq!(command_program(r"/a\ b/c run").as_deref(), Some("/a b/c"));
+        assert_eq!(command_program("  \"/a b/c\" run").as_deref(), Some("/a b/c"));
+        assert_eq!(command_program("   "), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_windows_command_reads_as_cmd_reads_it() {
+        let path = std::path::Path::new(r"C:\Program Files\nodejs\node.exe");
+        assert_eq!(command_program(&format!("{} run", shell_word(path))).as_deref(), Some(r"C:\Program Files\nodejs\node.exe"));
+        assert_eq!(command_program(r"C:\tools\after.bat x").as_deref(), Some(r"C:\tools\after.bat"));
+    }
+
+    #[test]
+    fn the_speaker_model_round_trips_and_is_checked() {
+        let (mut cfg, mut s) = base();
+        s.speaker_model = Some("community-1".into());
+        apply(&mut cfg, &s).unwrap();
+        assert_eq!(cfg.diarization.model, "community-1");
+        assert_eq!(settings(&cfg).speaker_model.as_deref(), Some("community-1"));
+        s.speaker_model = Some("pyannote-cloud".into());
+        assert!(apply(&mut cfg, &s).is_err());
+        assert_eq!(cfg.diarization.model, "community-1", "a refused model changes nothing");
     }
 
     #[test]
@@ -368,6 +780,126 @@ mod tests {
         assert_eq!(live_model("small"), "small");
         assert_eq!(live_model("large-v3-turbo"), "small");
         assert_eq!(live_model(HINDI_MODEL), "small");
+        assert_eq!(live_model("hinglish"), "small");
+    }
+
+    #[test]
+    fn the_hinglish_model_needs_its_file_and_always_transcribes_hindi() {
+        let (mut cfg, mut s) = base();
+        s.model = "hinglish".into();
+        let err = apply(&mut cfg, &s).unwrap_err();
+        assert!(err.contains("ggml-hinglish.bin") && err.contains("no download"), "{err}");
+        assert_eq!(cfg.transcription.model, "small", "a refused choice changes nothing");
+        // Already selected (the file was there when it was chosen): kept, and Hindi.
+        cfg.transcription.model = "hinglish".into();
+        s.transcription_language = Some("en".into());
+        apply(&mut cfg, &s).unwrap();
+        assert_eq!(cfg.transcription.language.as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn leaving_hinglish_gives_back_the_language_from_before() {
+        let with = |model: &str, language: Option<&str>| {
+            let mut cfg = Config::default();
+            cfg.transcription.model = model.into();
+            cfg.transcription.language = language.map(String::from);
+            cfg
+        };
+        // small (German) -> hinglish: Hindi, and German is remembered.
+        let mut cfg = with("hinglish", Some("de"));
+        let stash = settle_language(&mut cfg, Some(&with("small", Some("de"))), None);
+        assert_eq!(cfg.transcription.language.as_deref(), Some("hi"));
+        assert_eq!(stash, Some(Some("de".into())));
+        // Saved again while on hinglish: the stash stays.
+        let mut again = with("hinglish", Some("hi"));
+        assert_eq!(settle_language(&mut again, Some(&cfg), stash.clone()), stash);
+        // hinglish -> small, Settings still showing "hi": German comes back.
+        let mut back = with("small", Some("hi"));
+        assert_eq!(settle_language(&mut back, Some(&cfg), stash), None);
+        assert_eq!(back.transcription.language.as_deref(), Some("de"));
+        // From auto-detect, the default: auto comes back.
+        let mut cfg = with("hinglish", None);
+        let stash = settle_language(&mut cfg, Some(&with("small", None)), None);
+        let mut back = with("small", Some("hi"));
+        settle_language(&mut back, Some(&cfg), stash);
+        assert_eq!(back.transcription.language, None);
+        // A language picked while switching away is the user's choice.
+        let mut picked = with("small", Some("fr"));
+        settle_language(&mut picked, Some(&cfg), Some(None));
+        assert_eq!(picked.transcription.language.as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn an_empty_hinglish_file_is_not_installed_and_only_hinglish_gets_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("margin-hinglish-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ggml-hinglish.bin"), b"").unwrap();
+        let (mut cfg, mut s) = base();
+        cfg.transcription.model_path = dir.clone();
+        s.model = "hinglish".into();
+        assert!(apply(&mut cfg, &s).is_err(), "an empty file is not installed, as in models.rs");
+        std::fs::write(dir.join("ggml-hinglish.bin"), crate::models::GGML_MAGIC).unwrap();
+        assert!(apply(&mut cfg, &s).is_err(), "a half-copied file is not installed");
+        // Sparse: the size rule reads the length, not the blocks.
+        std::fs::File::options().write(true).open(dir.join("ggml-hinglish.bin")).unwrap().set_len(MIN_LOCAL_MODEL_BYTES).unwrap();
+        apply(&mut cfg, &s).unwrap();
+        pin_with(&mut cfg, &crate::prefs::Prefs::default());
+        assert_eq!(cfg.transcription.missing_model_fallbacks, vec!["large-v3-turbo", "small"]);
+        cfg.transcription.model = "small".into();
+        pin_with(&mut cfg, &crate::prefs::Prefs::default());
+        assert!(cfg.transcription.missing_model_fallbacks.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fallback_model_gets_the_users_language_not_hindi() {
+        assert_eq!(fallback_language("hinglish", || Some(Some("de".into()))).as_deref(), Some("de"));
+        assert_eq!(fallback_language("hinglish", || Some(None)), None, "auto-detect");
+        assert_eq!(fallback_language("hinglish", || None), None);
+        assert_eq!(fallback_language("small", || Some(Some("de".into()))), None);
+    }
+
+    #[test]
+    fn transcription_defaults_replace_only_cores_defaults() {
+        let mut t = minutes_core::config::TranscriptionConfig::default();
+        pin_transcription_defaults(&mut t, false);
+        assert_eq!((t.meeting_chunk_noise_multiplier, t.meeting_chunk_pad_ms), MEETING_CHUNKING);
+        assert_eq!(t.n_max_text_ctx, NO_TEXT_CONTEXT.then_some(0));
+        for has_vocabulary in [false, true] {
+            let mut chosen = minutes_core::config::TranscriptionConfig { meeting_chunk_noise_multiplier: 3.0, meeting_chunk_pad_ms: 150, n_max_text_ctx: Some(64), ..Default::default() };
+            pin_transcription_defaults(&mut chosen, has_vocabulary);
+            assert_eq!((chosen.meeting_chunk_noise_multiplier, chosen.meeting_chunk_pad_ms, chosen.n_max_text_ctx), (3.0, 150, Some(64)));
+        }
+    }
+
+    #[test]
+    fn vocabulary_words_keep_whispers_text_context() {
+        let mut t = minutes_core::config::TranscriptionConfig::default();
+        pin_transcription_defaults(&mut t, true);
+        assert_eq!(t.n_max_text_ctx, None, "a 0 would drop the words from Whisper's prompt");
+        // A config.toml that the pull request saved with its 0.
+        let mut saved = minutes_core::config::TranscriptionConfig { n_max_text_ctx: Some(0), ..Default::default() };
+        pin_transcription_defaults(&mut saved, true);
+        assert_eq!(saved.n_max_text_ctx, None);
+        pin_transcription_defaults(&mut saved, false);
+        assert_eq!(saved.n_max_text_ctx, NO_TEXT_CONTEXT.then_some(0), "an empty word list follows the setting");
+    }
+
+    #[test]
+    fn the_rolling_chunking_reads_the_pinned_values() {
+        let mut cfg = Config::default();
+        pin_with(&mut cfg, &crate::prefs::Prefs::default());
+        let (multiplier, pad) = MEETING_CHUNKING;
+        let mut expected = Config::default();
+        expected.transcription.meeting_chunk_noise_multiplier = multiplier;
+        expected.transcription.meeting_chunk_pad_ms = pad;
+        assert_eq!(crate::piece_cut::chunking(&cfg), minutes_core::transcribe::MeetingChunking::from_config(&expected));
+    }
+
+    #[test]
+    fn rolling_is_off_only_for_the_hinglish_model() {
+        assert!(rolling_supported("large-v3-turbo"));
+        assert!(!rolling_supported("hinglish"));
     }
 
     #[test]

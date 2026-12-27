@@ -135,6 +135,12 @@ pub mod ops {
         p.no_auto_update = !prefs.auto_update;
         p.no_recording_chip = !prefs.recording_chip;
         p.no_gpu = !prefs.use_gpu;
+        // Turning auto-capture on is the moment to ask for Screen Recording (D207). The
+        // Settings row explains why first.
+        if prefs.screen_auto_capture && p.no_screen_auto_capture {
+            crate::screens::ensure_access_or_explain();
+        }
+        p.no_screen_auto_capture = !prefs.screen_auto_capture;
         p.text_size = Some(crate::prefs::text_size_or_standard(prefs.text_size));
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
@@ -214,6 +220,15 @@ pub mod ops {
         models::download_missing()
     }
 
+    pub fn local_model_status(id: String) -> Res<models::LocalModelStatus> {
+        models::local_model_status(&id)
+    }
+
+    pub fn add_local_model(id: String, path: String) -> Res<models::LocalModelStatus> {
+        tracing::info!("add_local_model {id}");
+        models::add_local_model(&id, Path::new(&path))
+    }
+
     pub fn permissions_state() -> Res<permissions::PermissionState> {
         Ok(permissions::state())
     }
@@ -221,6 +236,7 @@ pub mod ops {
     pub fn request_permission(which: String) -> Res<&'static str> {
         Ok(match which.as_str() {
             "microphone" => permissions::request_microphone(),
+            "screen-recording" => permissions::request_screen_recording(),
             _ => permissions::request_system_audio(),
         })
     }
@@ -246,16 +262,43 @@ pub mod ops {
         Ok(summaries::detect(&corecfg::load().summarization.ollama_url))
     }
 
+    /// The brain model's state (D210). `model` is the one Settings shows, saved or not.
+    pub fn brain_state(model: String) -> Res<crate::brain::BrainView> {
+        Ok(crate::brain::view(&corecfg::load().summarization.ollama_url, model.trim()))
+    }
+
+    /// Download the brain model. Only the Download button calls this.
+    pub fn pull_brain_model(model: String) -> Res<crate::brain::BrainView> {
+        let url = corecfg::load().summarization.ollama_url;
+        crate::brain::pull(&url, model.trim())?;
+        Ok(crate::brain::view(&url, model.trim()))
+    }
+
     pub fn start_recording(kind: Kind, title: Option<String>) -> Res<RecorderView> {
         start_recording_of(kind, title, None)
     }
 
     /// `offer` is the calendar event that the person clicked (calendar_watch.rs).
     pub fn start_recording_of(kind: Kind, title: Option<String>, offer: Option<crate::calendar::Event>) -> Res<RecorderView> {
-        if !models::ready_to_record(&corecfg::load()) {
-            return Err("The speech models aren't downloaded yet. Open Settings → Transcription.".into());
+        let cfg = corecfg::load();
+        let mut fallback_notice = None;
+        if let Some(file) = models::missing_local_model(&cfg) {
+            if models::local_model_fallback(&cfg).is_none() {
+                return Err(format!("{} has no download. Copy its file to {}, or choose another model in Settings → Transcription.", file.label, file.dest.display()));
+            }
+            // Core transcribes with a fallback and its own language (corecfg pins
+            // missing_model_fallbacks and missing_model_fallback_language).
+            fallback_notice = Some(models::local_model_fallback_notice(&cfg, &file));
+        }
+        if !models::ready_to_record(&cfg) {
+            let missing: Vec<String> = models::required(&cfg).into_iter().filter(|f| !f.installed && !f.live).map(|f| f.label.to_lowercase()).collect();
+            return Err(format!("Margin is still getting the {} model. Open Settings → Transcription to see the download.", missing.join(" and ")));
         }
         let view = recorder().start(kind, title, offer)?;
+        // Once per recording: a refused or failed start says nothing yet.
+        if let Some(notice) = fallback_notice {
+            crate::events::notify(notice);
+        }
         // However the recording started, the window makes room for the call (D53).
         if prefs::load().recording_chip() {
             crate::events::emit(crate::events::SHRINK_TO_CHIP, ());
@@ -398,6 +441,24 @@ pub mod ops {
         Ok(recorder().view())
     }
 
+    /// Hold (`held` true) or Resume, from the chip, the live view or the menu bar (D205).
+    pub fn hold_recording(held: bool) -> Res<RecorderView> {
+        if held {
+            recorder().hold()
+        } else {
+            recorder().resume()
+        }
+    }
+
+    pub fn set_mic_muted(muted: bool) -> Res<RecorderView> {
+        recorder().set_mic_muted(muted)
+    }
+
+    /// Snap the shared screen now (D207). The first snap asks for Screen Recording.
+    pub fn snap_screen() -> Res<crate::capturelog::Snap> {
+        crate::screens::snap_now()
+    }
+
     pub fn set_draft_notes(text: String) -> Res<()> {
         recorder().set_notes(text);
         Ok(())
@@ -441,6 +502,8 @@ pub mod ops {
 
     pub fn retry_job(id: String) -> Res<()> {
         minutes_core::jobs::requeue_job(&id).map_err(|e| e.to_string())?;
+        // The run rewrites the meeting file, so its transcript is cleaned again.
+        processing::mark_for_cleaning(&id);
         processing::spawn_worker();
         Ok(())
     }
@@ -577,6 +640,69 @@ pub mod ops {
         Ok(())
     }
 
+    /// Both files of a sync conflict copy, for the compare view (D212).
+    pub fn conflict_pair(path: String) -> Res<crate::conflicts::Pair> {
+        crate::conflicts::pair(Path::new(&path))
+    }
+
+    /// Keeps one file of a conflict pair. The other goes to the Trash. Returns the path the
+    /// kept meeting has now.
+    pub fn keep_conflict(path: String, keep_copy: bool) -> Res<String> {
+        let copy = PathBuf::from(&path);
+        if let Some(original) = crate::conflicts::original_of(&copy) {
+            processing::ensure_not_processing(&original)?;
+        }
+        crate::conflicts::keep(&copy, keep_copy)
+    }
+
+    #[derive(Serialize)]
+    pub struct KnowledgeReview {
+        /// Facts below the confidence threshold that wait for Accept, Edit or Reject.
+        facts: Vec<minutes_core::knowledge_review::ReviewItem>,
+        /// Names from the library that may be one person. Nothing merges without a click.
+        people: Vec<Vec<String>>,
+    }
+
+    /// Settings → Knowledge → Review (D214). Reads core's review list.
+    pub fn knowledge_review() -> Res<KnowledgeReview> {
+        let cfg = corecfg::load();
+        let mut names: Vec<String> = library::list().into_iter().flat_map(|m| m.people).collect();
+        names.sort();
+        names.dedup();
+        Ok(KnowledgeReview {
+            facts: minutes_core::knowledge_review::pending(&cfg)?,
+            people: minutes_core::knowledge_review::suggest_person_merges(&names),
+        })
+    }
+
+    /// Accept (with the text shown, edited or not) or reject one fact, through core.
+    pub fn knowledge_decide(id: String, accept: bool, text: Option<String>) -> Res<KnowledgeReview> {
+        use minutes_core::knowledge_review::Decision;
+        let decision = if accept { Decision::Accepted { text: text.unwrap_or_default() } } else { Decision::Rejected };
+        minutes_core::knowledge_review::decide(&corecfg::load(), &id, decision)?;
+        knowledge_review()
+    }
+
+    /// Files one person's facts under another, through core. Only a click calls this.
+    pub fn knowledge_merge(from: String, into: String) -> Res<KnowledgeReview> {
+        minutes_core::knowledge_review::merge_people(&corecfg::load(), &from, &into)?;
+        knowledge_review()
+    }
+
+    /// Search by meaning: the switch, the helper, the model and the index (D215).
+    pub fn meaning_state() -> Res<crate::meaning::MeaningView> {
+        Ok(crate::meaning::view())
+    }
+
+    pub fn set_meaning_search(on: bool) -> Res<crate::meaning::MeaningView> {
+        crate::meaning::set_on(on)
+    }
+
+    /// Downloads the meaning model. Only the Download button calls this.
+    pub fn download_meaning_model() -> Res<crate::meaning::MeaningView> {
+        crate::meaning::download()
+    }
+
     /// Windows: show the file in Explorer.
     #[cfg(windows)]
     pub fn reveal_in_finder(path: String) -> Res<()> {
@@ -609,15 +735,36 @@ pub mod ops {
         })
     }
 
+    /// The post-record command for Margin Desk when it is installed in the usual place, so
+    /// Settings → Knowledge can fill it in. Both paths are quoted for the hook's shell.
+    pub fn desk_command() -> Res<Option<String>> {
+        let desk = paths::home().join("margin-desk").join("bin").join("desk.mjs");
+        if !desk.is_file() {
+            return Err("Margin Desk is not in ~/margin-desk. Put it there (see its README), then click this again.".into());
+        }
+        let node = summaries::find_node(&paths::home()).ok_or("Margin can't find Node.js, which Margin Desk needs. Install it (brew install node), then click this again.")?;
+        Ok(Some(format!("{} {} run", corecfg::shell_word(&node), corecfg::shell_word(&desk))))
+    }
+
     /// Writes the summary. A move, or a new Claude account for the folder, stops the run, and
     /// it starts again with the folder of that moment (D107).
     pub fn summarize_meeting(path: String) -> Res<()> {
-        while !summarize_once(Path::new(&path))? {}
+        summarize_meeting_with(path, false, None)
+    }
+
+    /// `after_processing`: the automatic first summary of a newly finished meeting. Only it
+    /// updates the knowledge wiki, because core appends a log entry on every update, so
+    /// Summarize again would add a duplicate line (D70). Only it may replace a machine title
+    /// (D92): a title the user typed can match the opening words, and a Summarize they click
+    /// must not rename it. `fallback_title`: the title Stop left on a meeting that had none
+    /// (D59).
+    pub fn summarize_meeting_with(path: String, after_processing: bool, fallback_title: Option<String>) -> Res<()> {
+        while !summarize_once(Path::new(&path), after_processing, fallback_title.as_deref())? {}
         Ok(())
     }
 
     /// False when a move stopped the run.
-    fn summarize_once(path: &Path) -> Res<bool> {
+    fn summarize_once(path: &Path, after_processing: bool, fallback_title: Option<&str>) -> Res<bool> {
         // Until the run is registered, no meeting moves.
         let gate = moves::gate();
         let p = moves::follow(path);
@@ -648,7 +795,7 @@ pub mod ops {
             _ => None,
         };
         let Some(_running) = summaries::start(&p.display().to_string()) else {
-            return Err(concat!(app_name!(), " is already writing this meeting's summary.").into());
+            return Err(summaries::ALREADY_WRITING.into());
         };
         let registered = claude_job::register(&p);
         let _before_wall = claude_job::before_wall();
@@ -679,6 +826,9 @@ pub mod ops {
                         Ok(false) => {}
                         Err(error) => tracing::warn!(%error, "could not clean the summary"),
                     }
+                    // Core wrote the file itself, so the folder watcher must not take it
+                    // for another app's change (D211). The summary event reloads the view.
+                    crate::fswatch::note_written_file(&p);
                 }
             }
             applied
@@ -689,8 +839,15 @@ pub mod ops {
         let applied = report
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
+                // With the switch on, the model already answers without thinking first.
+                let next = if crate::prefs::load().ollama_thinking {
+                    "Turn on \u{201c}Answer without thinking first\u{201d} in Settings \u{2192} Summaries, or try"
+                } else {
+                    "Try"
+                };
+                let minutes = cfg.summarization.ollama_timeout_secs / 60;
                 format!(
-                    "Ollama didn't finish the summary. Summaries must finish within 2 minutes, and local models that think before answering (such as qwen3) are often slower than that. Try llama3.2 or gemma3, or Claude. ({e})"
+                    "Ollama didn't finish the summary. Margin waits up to {minutes} minutes for each part of the meeting, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({e})"
                 )
             } else {
                 format!("Summary failed: {e}")
@@ -698,6 +855,16 @@ pub mod ops {
         })?;
         if !applied {
             return Err("The summary engine returned nothing. Check that it's running, then try again.".into());
+        }
+        // The title is its own run, so Summarize again and a move can go on beside it (D107).
+        drop((_running, registered, _before_wall));
+        summaries::title_from_summary(&p, after_processing, fallback_title);
+        // After the title, because core's wiki log is append-only and keeps the title it saw.
+        if after_processing && summaries::wiki_open(&cfg) {
+            let refresh = minutes_core::derived::refresh_derived_views(&p, &cfg, &minutes_core::derived::RefreshOptions { ingest_knowledge: true });
+            for warning in refresh.warnings {
+                tracing::warn!(%warning, "knowledge wiki update after the summary");
+            }
         }
         Ok(true)
     }
@@ -893,11 +1060,15 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "complete_onboarding" => out(ops::complete_onboarding()),
         "models_status" => out(ops::models_status()),
         "download_models" => out(ops::download_models()),
+        "local_model_status" => out(ops::local_model_status(arg(a, "id")?)),
+        "add_local_model" => out(ops::add_local_model(arg(a, "id")?, arg(a, "path")?)),
         "permissions_state" => out(ops::permissions_state()),
         // The QA bridge must never raise a macOS permission prompt.
         "request_permission" => Err("Permission prompts are disabled in the QA bridge.".into()),
         "open_privacy_settings" => Ok(serde_json::Value::Null),
         "summary_backends" => out(ops::summary_backends()),
+        "brain_state" => out(ops::brain_state(arg(a, "model")?)),
+        "pull_brain_model" => out(ops::pull_brain_model(arg(a, "model")?)),
         "vocabulary" => out(ops::vocabulary()),
         "save_vocabulary" => out(ops::save_vocabulary(arg(a, "words")?)),
         "start_recording" => out(ops::start_recording(arg(a, "kind")?, arg(a, "title")?)),
@@ -923,6 +1094,10 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "set_calendar" => out(ops::set_calendar(arg(a, "source")?, arg(a, "calendar")?, arg(a, "on")?, arg(a, "folder")?)),
         "today_events" => out(ops::today_events()),
         "recorder_view" => out(ops::recorder_view()),
+        "hold_recording" => out(ops::hold_recording(arg(a, "held")?)),
+        "set_mic_muted" => out(ops::set_mic_muted(arg(a, "muted")?)),
+        // A snap can raise the Screen Recording prompt, which the QA bridge must never do.
+        "snap_screen" => Err("Screen snapshots work only in the app.".into()),
         "login_state" => out(ops::login_state()),
         "shrink_to_chip" => out(ops::shrink_to_chip()),
         "toggle_notepad" => out(ops::toggle_notepad()),
@@ -956,9 +1131,18 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?, arg(a, "place")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
+        "conflict_pair" => out(ops::conflict_pair(arg(a, "path")?)),
+        "keep_conflict" => out(ops::keep_conflict(arg(a, "path")?, arg(a, "keepCopy")?)),
+        "knowledge_review" => out(ops::knowledge_review()),
+        "knowledge_decide" => out(ops::knowledge_decide(arg(a, "id")?, arg(a, "accept")?, arg(a, "text")?)),
+        "knowledge_merge" => out(ops::knowledge_merge(arg(a, "from")?, arg(a, "into")?)),
+        "meaning_state" => out(ops::meaning_state()),
+        "set_meaning_search" => out(ops::set_meaning_search(arg(a, "on")?)),
+        "download_meaning_model" => out(ops::download_meaning_model()),
         "reveal_in_finder" | "open_in_obsidian" | "open_third_party_notices" => Ok(serde_json::Value::Null),
         "rename_speaker" => out(ops::rename_speaker(arg(a, "path")?, arg(a, "labels")?, arg(a, "name")?, arg(a, "rememberVoice")?)),
         "summarize_meeting" => out(ops::summarize_meeting(arg(a, "path")?)),
+        "desk_command" => out(ops::desk_command()),
         "set_action_item" => out(ops::set_action_item(arg(a, "path")?, arg(a, "index")?, arg(a, "done")?, arg(a, "task")?)),
         // The app adds the file to the asset scope; the bridge serves it at /asset.
         "meeting_audio" => out(library::audio_path(&PathBuf::from(arg::<String>(a, "path")?)).map(|p| p.display().to_string())),
@@ -1048,10 +1232,14 @@ pub mod tauri_cmds {
     cmd!(complete_onboarding() -> ());
     cmd!(models_status() -> Vec<models::ModelFile>);
     cmd!(download_models() -> ());
+    cmd!(local_model_status(id: String) -> models::LocalModelStatus);
+    cmd!(add_local_model(id: String, path: String) -> models::LocalModelStatus);
     cmd!(permissions_state() -> permissions::PermissionState);
     cmd!(request_permission(which: String) -> &'static str);
     cmd!(open_privacy_settings(pane: String) -> ());
     cmd!(summary_backends() -> summaries::SummaryBackends);
+    cmd!(brain_state(model: String) -> crate::brain::BrainView);
+    cmd!(pull_brain_model(model: String) -> crate::brain::BrainView);
     cmd!(vocabulary() -> Vec<String>);
     cmd!(save_vocabulary(words: Vec<String>) -> Vec<String>);
     cmd!(start_recording(kind: Kind, title: Option<String>) -> RecorderView);
@@ -1059,6 +1247,9 @@ pub mod tauri_cmds {
     cmd!(today_events() -> Vec<crate::events::CalendarOffer>);
     cmd!(stop_recording(notes: Option<String>, title: Option<String>) -> Stopped);
     cmd!(recorder_view() -> RecorderView);
+    cmd!(hold_recording(held: bool) -> RecorderView);
+    cmd!(set_mic_muted(muted: bool) -> RecorderView);
+    cmd!(snap_screen() -> crate::capturelog::Snap);
     cmd!(login_state() -> extras::LoginState);
     cmd!(shrink_to_chip() -> ());
     cmd!(toggle_notepad() -> ());
@@ -1088,6 +1279,14 @@ pub mod tauri_cmds {
     cmd!(search_meetings(query: String, place: Option<String>) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
+    cmd!(conflict_pair(path: String) -> crate::conflicts::Pair);
+    cmd!(keep_conflict(path: String, keep_copy: bool) -> String);
+    cmd!(knowledge_review() -> ops::KnowledgeReview);
+    cmd!(knowledge_decide(id: String, accept: bool, text: Option<String>) -> ops::KnowledgeReview);
+    cmd!(knowledge_merge(from: String, into: String) -> ops::KnowledgeReview);
+    cmd!(meaning_state() -> crate::meaning::MeaningView);
+    cmd!(set_meaning_search(on: bool) -> crate::meaning::MeaningView);
+    cmd!(download_meaning_model() -> crate::meaning::MeaningView);
     cmd!(reveal_in_finder(path: String) -> ());
     /// Settings → About. The file is in the app's resources, so this needs the app handle. A
     /// text editor opens it: a computer can have no program for `.md` files.
@@ -1107,6 +1306,7 @@ pub mod tauri_cmds {
     cmd!(open_in_obsidian(path: String) -> ());
     cmd!(rename_speaker(path: String, labels: Vec<String>, name: String, remember_voice: bool) -> speakers::RenameResult);
     cmd!(summarize_meeting(path: String) -> ());
+    cmd!(desk_command() -> Option<String>);
     cmd!(set_action_item(path: String, index: usize, done: bool, task: Option<String>) -> ());
     cmd!(list_voices() -> Vec<speakers::VoiceProfileView>);
     cmd!(forget_voice(slug: String) -> ());

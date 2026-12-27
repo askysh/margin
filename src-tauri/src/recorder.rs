@@ -67,6 +67,14 @@ pub struct RecorderView {
     /// Rolling transcription, while it runs: how far it is behind, and why it stopped, if
     /// it did. The UI does not show it yet.
     pub rolling: Option<crate::rolling::Progress>,
+    /// The alert is the dead microphone one, so the live view offers Change microphone.
+    pub capture_alert_mic: bool,
+    /// On Hold: nothing is recorded until Resume (D205).
+    pub held: bool,
+    /// The microphone is muted. Only a call can mute it (D206).
+    pub muted: bool,
+    /// Screen snapshots taken so far (D207).
+    pub snaps: usize,
     /// What the check of the audio says now (capturewatch.rs): a sentence about a problem,
     /// and the levels of the two sides (D99, D117).
     #[serde(flatten)]
@@ -106,6 +114,20 @@ struct Active {
     apple: Option<crate::applespeech::Session>,
     /// Power source and thermal state at Start, for the job facts (jobfacts.rs, D98).
     machine_at_start: crate::jobfacts::Machine,
+    /// On Hold since then (D205). Core writes nothing while held.
+    held_since: Option<DateTime<Local>>,
+    /// The spans that were on Hold, for the meeting file.
+    holds: Vec<crate::capturelog::Hold>,
+    /// The time of every finished hold, so the clock shows recorded time.
+    held_total: chrono::Duration,
+    /// A Resume the ticker has not told its watch about yet.
+    resumed: bool,
+    /// The microphone stem gets digital silence (D206). Calls only.
+    muted: bool,
+    /// Screen snapshots of this recording (D207), and the folder their images wait in.
+    snaps: Vec<crate::capturelog::Snap>,
+    screens_dir: PathBuf,
+    snap_policy: crate::screens::AutoPolicy,
     /// What the ticker's check of the files says now.
     capture: capturewatch::Shown,
     /// When the call output was lost, for the finished meeting (D117).
@@ -121,6 +143,24 @@ struct Active {
     asked: Asked,
     /// When the sides of a call last had sound (calldetect.rs).
     heard: crate::calldetect::Sound,
+}
+
+impl Active {
+    /// Recorded time: wall time since Start, less the time on Hold. The audio and the
+    /// transcript count this time, so the clock does too.
+    fn recorded_secs(&self, now: DateTime<Local>) -> u64 {
+        recorded_secs(self.started_at, self.held_total, self.held_since, now)
+    }
+}
+
+fn recorded_secs(started_at: DateTime<Local>, held_total: chrono::Duration, held_since: Option<DateTime<Local>>, now: DateTime<Local>) -> u64 {
+    let held_now = held_since.map_or(chrono::Duration::zero(), |since| now - since);
+    (now - started_at - held_total - held_now).num_seconds().max(0) as u64
+}
+
+/// Closes the hold that started at `since`. `at_secs` is the recorded time where it sits.
+fn close_hold(since: DateTime<Local>, now: DateTime<Local>, at_secs: u64) -> crate::capturelog::Hold {
+    crate::capturelog::Hold { from: since, to: now.max(since), at_secs }
 }
 
 #[derive(Default)]
@@ -217,27 +257,40 @@ impl Recorder {
                 lines: vec![],
                 notes: String::new(),
                 rolling: None,
+                capture_alert_mic: false,
+                held: false,
+                muted: false,
+                snaps: 0,
                 capture: Default::default(),
                 question: None,
             },
-            Some(a) => RecorderView {
-                recording: true,
-                stopping: a.stopping,
-                finishing: a.finishing,
-                kind: Some(a.kind),
-                title: a.title.clone(),
-                started_at: Some(a.started_at.to_rfc3339()),
-                elapsed_secs: (Local::now() - a.started_at).num_seconds().max(0) as u64,
-                level: if a.stopping || a.capture.dead { 0 } else { capture::audio_level() },
-                lines: a.lines.clone(),
-                notes: a.notes.clone(),
-                rolling: a.rolling.as_ref().map(|r| r.progress()),
-                capture: if a.stopping { Default::default() } else { a.capture.clone() },
-                question: match &a.asked {
-                    Asked::Open(question) if !a.stopping => Some(question.clone()),
-                    _ => None,
-                },
-            },
+            Some(a) => {
+                let held = a.held_since.is_some();
+                // An alert about the audio says nothing while nothing is recorded.
+                let capture = if a.stopping || held { Default::default() } else { a.capture.clone() };
+                RecorderView {
+                    recording: true,
+                    stopping: a.stopping,
+                    finishing: a.finishing,
+                    kind: Some(a.kind),
+                    title: a.title.clone(),
+                    started_at: Some(a.started_at.to_rfc3339()),
+                    elapsed_secs: a.recorded_secs(Local::now()),
+                    level: if a.stopping || held || a.capture.dead { 0 } else { capture::audio_level() },
+                    lines: a.lines.clone(),
+                    notes: a.notes.clone(),
+                    rolling: a.rolling.as_ref().map(|r| r.progress()),
+                    capture_alert_mic: capture.alert.as_deref() == Some(capturewatch::MIC_TEXT),
+                    capture,
+                    question: match &a.asked {
+                        Asked::Open(question) if !a.stopping => Some(question.clone()),
+                        _ => None,
+                    },
+                    held,
+                    muted: a.muted,
+                    snaps: a.snaps.len(),
+                }
+            }
         }
     }
 
@@ -304,6 +357,114 @@ impl Recorder {
             // The sidebar and menu bar show the title.
             self.tell();
         }
+    }
+
+    /// Hold (D205): the devices stay open and nothing is written until Resume, so the break
+    /// is not in the audio or the transcript. Holding twice is not an error.
+    pub fn hold(&self) -> Result<RecorderView, String> {
+        self.set_held(true)
+    }
+
+    /// Resume after Hold, in the same meeting file. Resuming when not held is not an error.
+    pub fn resume(&self) -> Result<RecorderView, String> {
+        self.set_held(false)
+    }
+
+    fn set_held(&self, held: bool) -> Result<RecorderView, String> {
+        {
+            let mut guard = self.active.lock().unwrap();
+            let a = guard.as_mut().ok_or("Not recording.")?;
+            if a.stopping {
+                return Err(ALREADY_STOPPING.into());
+            }
+            let now = Local::now();
+            match (held, a.held_since) {
+                (true, None) => {
+                    capture::set_capture_held(true);
+                    a.held_since = Some(now);
+                    tracing::info!("recording on hold");
+                }
+                (false, Some(since)) => {
+                    let at_secs = a.recorded_secs(now);
+                    capture::set_capture_held(false);
+                    a.holds.push(close_hold(since, now, at_secs));
+                    a.held_total += now - since;
+                    a.held_since = None;
+                    a.resumed = true;
+                    tracing::info!(held_secs = (now - since).num_seconds(), "recording resumed");
+                }
+                _ => {}
+            }
+        }
+        let view = self.view();
+        events::emit("recorder", &view);
+        events::refresh_tray();
+        Ok(view)
+    }
+
+    /// Mute or unmute the microphone of a call (D206). Core writes digital silence to the
+    /// microphone stem while muted, so the two stems stay aligned and the speaker pipeline
+    /// sees a silent "you". A recording in the room has only the microphone: muting it
+    /// would record nothing, which Hold already does, so it is refused.
+    pub fn set_mic_muted(&self, muted: bool) -> Result<RecorderView, String> {
+        {
+            let mut guard = self.active.lock().unwrap();
+            let a = guard.as_mut().ok_or("Not recording.")?;
+            if a.stopping {
+                return Err(ALREADY_STOPPING.into());
+            }
+            if a.kind != Kind::Call {
+                return Err("Mute works on a call. To pause a meeting in the room, use Hold.".into());
+            }
+            if a.muted != muted {
+                minutes_core::streaming::set_mic_muted_with_sentinel(muted);
+                a.muted = muted;
+                tracing::info!(muted, "microphone mute changed");
+            }
+        }
+        let view = self.view();
+        events::emit("recorder", &view);
+        events::refresh_tray();
+        Ok(view)
+    }
+
+    /// True while recording `session` runs and is not stopping.
+    pub fn is_session(&self, session: u64) -> bool {
+        self.active.lock().unwrap().as_ref().is_some_and(|a| a.session == session && !a.stopping)
+    }
+
+    /// Where a snapshot goes now, and the recorded time it sits at (D207). Not while held:
+    /// the break is not part of the meeting.
+    pub fn snap_target(&self) -> Result<(PathBuf, u64), String> {
+        let guard = self.active.lock().unwrap();
+        let a = guard.as_ref().ok_or("Not recording.")?;
+        if a.stopping {
+            return Err(ALREADY_STOPPING.into());
+        }
+        if a.held_since.is_some() {
+            return Err("The recording is on hold. Resume it to snap the screen.".into());
+        }
+        Ok((a.screens_dir.clone(), a.recorded_secs(Local::now())))
+    }
+
+    /// Auto-capture asks whether a screen with this hash is worth keeping.
+    pub fn snap_due(&self, hash: u64, now: Instant) -> bool {
+        let guard = self.active.lock().unwrap();
+        guard.as_ref().is_some_and(|a| !a.stopping && a.held_since.is_none() && a.snap_policy.due(now, hash))
+    }
+
+    /// False when the snapshot came too late to keep: Stop took the log, or Hold began while
+    /// the helper ran. The caller then deletes the image, so nothing from a held span or
+    /// after Stop stays on disk.
+    pub fn add_snap(&self, snap: crate::capturelog::Snap, hash: Option<u64>, now: Instant) -> bool {
+        {
+            let mut guard = self.active.lock().unwrap();
+            let Some(a) = guard.as_mut().filter(|a| !a.stopping && a.held_since.is_none()) else { return false };
+            a.snap_policy.kept(now, hash);
+            a.snaps.push(snap);
+        }
+        events::emit("recorder", self.view());
+        true
     }
 
     /// `offer` is the calendar event whose offer the person clicked.
@@ -391,6 +552,10 @@ impl Recorder {
         let _ = notes::save_recording_start();
         notes::clear_consent();
         let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
+        // Core reads the mute sentinel when the capture opens. One left by a crash would
+        // mute this call from its first second (D206).
+        minutes_core::streaming::clear_mic_mute_for_new_recording();
+        capture::set_capture_held(false);
 
         // A warning that the last recording left is not about this one.
         let _ = silencewatch::take();
@@ -460,6 +625,14 @@ impl Recorder {
             rolling,
             apple,
             machine_at_start,
+            held_since: None,
+            holds: Vec::new(),
+            held_total: chrono::Duration::zero(),
+            resumed: false,
+            muted: false,
+            snaps: Vec::new(),
+            screens_dir: paths::drafts_dir().join(format!("screens-{}", started_at.format("%Y%m%d-%H%M%S"))),
+            snap_policy: Default::default(),
             capture: Default::default(),
             call_lost: Vec::new(),
             core_log_from,
@@ -472,6 +645,10 @@ impl Recorder {
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
         spawn_ticker(session);
+        // A shared screen is a call's (D219); an in-person meeting has none to snap.
+        if kind == Kind::Call {
+            crate::screens::spawn_auto(session);
+        }
         let view = self.tell();
         events::refresh_tray();
         Ok(view)
@@ -494,6 +671,15 @@ impl Recorder {
                 return Err(ALREADY_STOPPING.into());
             }
             a.stopping = true;
+            // Stop during a hold ends the hold there. Core stays held until the capture
+            // thread ends, so its last flush writes no held audio.
+            if let Some(since) = a.held_since {
+                let now = Local::now();
+                let at_secs = a.recorded_secs(now);
+                a.holds.push(close_hold(since, now, at_secs));
+                a.held_total += now - since;
+                a.held_since = None;
+            }
             if let Some(n) = notes {
                 a.notes = n;
             }
@@ -516,6 +702,7 @@ impl Recorder {
             .map(|h| h.join().unwrap_or_else(|_| Err("The recorder crashed.".into())))
             .unwrap_or(Ok(()));
         let finished_at = Local::now();
+        capture::set_capture_held(false);
         *self.capture_error.lock().unwrap() = capture_result.as_ref().err().cloned();
         // The last Apple Speech lines come once the helpers have the end of the audio.
         if let Some(apple) = apple {
@@ -530,13 +717,14 @@ impl Recorder {
         // The event that the hints of the pieces came from.
         let event = rolling_done.as_ref().filter(|done| done.checkpoint.is_some()).and_then(|done| done.event.clone());
         let rolling_progress = rolling_done.map(|done| done.progress);
-        let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut lost, core_log_from, timeline, calendar, asked) = {
+        let (wav, titles, started_at, draft, lines, kind, machine_at_start, mut lost, core_log_from, timeline, calendar, asked, capture_log) = {
             let mut guard = self.active.lock().unwrap();
             let a = guard.as_mut().expect("active while stopping");
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line), &a.loudness);
             append_lines(&mut a.lines, tail);
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.timeline.clone(), a.calendar.clone(), std::mem::take(&mut a.asked))
+            let capture_log = crate::capturelog::CaptureLog { holds: a.holds.clone(), screens_dir: Some(a.screens_dir.clone()), snaps: a.snaps.clone() };
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.timeline.clone(), a.calendar.clone(), std::mem::take(&mut a.asked), capture_log)
         };
         // Core writes the last lost part when the capture ends, so read its log once more.
         lost.extend(capturewatch::CoreLog::at(minutes_core::logging::log_path(), core_log_from).parts().into_iter().map(|p| timeline.lost(p)));
@@ -606,6 +794,7 @@ impl Recorder {
                 None if job.title.is_none() => processing::mark_untitled(&job.id),
                 None => {}
             }
+            processing::mark_for_cleaning(&job.id);
             // What rolling transcription did for this job. A later step keeps it with the job.
             if let Some(progress) = &rolling_progress {
                 tracing::info!(job = %job.id, behind_secs = progress.behind_secs, recorded_secs = progress.recorded_secs, stopped = ?progress.stopped, "rolling transcription at Stop");
@@ -629,6 +818,7 @@ impl Recorder {
             crate::calendar::suggest::remember(&job.id, &pending);
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
+            crate::capturelog::save(&job.id, &capture_log);
             processing::save_lost(&job.id, &lost);
             let _ = pid::set_processing_status(
                 job.stage.as_deref(),
@@ -853,12 +1043,18 @@ fn spawn_ticker(session: u64) {
             let mut last_watch = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (kind, wav, ended, loudness) = {
-                    let guard = r.active.lock().unwrap();
-                    match guard.as_ref() {
-                        Some(a) if a.session == session && !a.stopping => {
-                            (a.kind, a.wav.clone(), a.handle.as_ref().is_some_and(|h| h.is_finished()), a.loudness.clone())
-                        }
+                let (kind, wav, ended, loudness, held, muted, resumed) = {
+                    let mut guard = r.active.lock().unwrap();
+                    match guard.as_mut() {
+                        Some(a) if a.session == session && !a.stopping => (
+                            a.kind,
+                            a.wav.clone(),
+                            a.handle.as_ref().is_some_and(|h| h.is_finished()),
+                            a.loudness.clone(),
+                            a.held_since.is_some(),
+                            a.muted,
+                            std::mem::take(&mut a.resumed),
+                        ),
                         _ => return,
                     }
                 };
@@ -885,10 +1081,19 @@ fn spawn_ticker(session: u64) {
                     events::emit("error-toast", format!("{title}. {body}"));
                     events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
                 }
-                if last_watch.elapsed() >= capturewatch::EVERY {
+                // While held no file grows, which the watch would take for a stall (D205).
+                if !held && last_watch.elapsed() >= capturewatch::EVERY {
                     last_watch = Instant::now();
                     let watch = watch.get_or_insert_with(|| capturewatch::Watch::new(kind == Kind::Call, Instant::now()));
+                    if resumed {
+                        watch.resumed(Instant::now());
+                    }
+                    watch.set_mic_muted(muted, Instant::now());
                     watch_capture(r, session, watch, &mut core_log, kind, &wav);
+                } else if resumed {
+                    if let Some(watch) = watch.as_mut() {
+                        watch.resumed(Instant::now());
+                    }
                 }
                 let new_lines = read_live_lines(kind, &wav, since, &loudness);
                 if let Some(last) = new_lines.last() {
@@ -900,7 +1105,7 @@ fn spawn_ticker(session: u64) {
                 }
                 let (elapsed, dead, sides) = {
                     let guard = r.active.lock().unwrap();
-                    guard.as_ref().map_or((0, false, None), |a| ((Local::now() - a.started_at).num_seconds().max(0), a.capture.dead, a.capture.sides))
+                    guard.as_ref().map_or((0, false, None), |a| (a.recorded_secs(Local::now()) as i64, a.capture.dead || a.held_since.is_some(), a.capture.sides))
                 };
                 // Core keeps the last level when no audio comes in. A dead meter must look dead.
                 let level = if dead { 0 } else { capture::audio_level() };
@@ -1163,7 +1368,9 @@ fn simulate_capture(source: &Path, dest: &Path, stop: &AtomicBool, write_lines: 
     let total = tracks[0].0.len();
     while written < total && !stop.load(Ordering::SeqCst) {
         let chunk = 1600.min(total - written); // 100 ms
-        for (samples, writer) in tracks.iter_mut() {
+        // Held, like core: the source plays on and nothing is written (D205).
+        let held = capture::capture_held();
+        for (samples, writer) in tracks.iter_mut().filter(|_| !held) {
             for &s in samples.iter().skip(written).take(chunk) {
                 writer.write_sample(s).map_err(|e| e.to_string())?;
             }
@@ -1322,6 +1529,25 @@ mod tests {
         let failed = "Recording failed: no device".to_string();
         let (title, body) = ended_by_itself_notice(false, None, Some(&failed));
         assert_eq!((title.as_str(), body.as_str()), ("The recording was not saved", "Recording failed: no device"));
+    }
+
+    /// D205: the clock counts recorded time. A finished hold and the hold now both come off,
+    /// and a hold records the recorded time where the transcript goes on.
+    #[test]
+    fn the_clock_skips_the_time_on_hold() {
+        use chrono::TimeZone;
+        let t = |m: u32, s: u32| Local.with_ymd_and_hms(2026, 12, 7, 10, m, s).unwrap();
+        let start = t(0, 0);
+        assert_eq!(recorded_secs(start, chrono::Duration::zero(), None, t(10, 0)), 600);
+        // Held at 10:00 for 5 minutes, and held again since 20:00.
+        let held_total = chrono::Duration::minutes(5);
+        assert_eq!(recorded_secs(start, held_total, None, t(15, 0)), 600);
+        assert_eq!(recorded_secs(start, held_total, Some(t(20, 0)), t(25, 30)), 900);
+        let hold = close_hold(t(20, 0), t(25, 30), recorded_secs(start, held_total, Some(t(20, 0)), t(25, 30)));
+        assert_eq!((hold.from, hold.to, hold.at_secs), (t(20, 0), t(25, 30), 900));
+        // A clock that went back never gives a negative time or a span that ends first.
+        assert_eq!(recorded_secs(t(5, 0), chrono::Duration::zero(), None, t(4, 0)), 0);
+        assert_eq!(close_hold(t(5, 0), t(4, 0), 0).to, t(5, 0));
     }
 
     #[test]

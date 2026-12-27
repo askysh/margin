@@ -1,0 +1,231 @@
+//! Meetings that have no summary yet get one in the background (D218).
+//!
+//! The first summary of a new meeting runs right after processing (summaries.rs) and used to
+//! be the only try. Between 24 Nov and 19 Dec, 34 of the 42 meetings Margin recorded stayed
+//! transcript-only, 32 of them with 300 words or more, because one chunk of one
+//! request ran past a fixed 2 minutes and core dropped the whole summary.
+//!
+//! This queue finds such meetings at every launch and every two minutes after, newest first,
+//! and writes their summaries one at a time with the same call as the Summarize button. It
+//! waits while a recording, a transcription or another summary is running, and while Ollama
+//! is not answering, so it never competes with the work the user is waiting for. A meeting is
+//! tried three times, 10 minutes and then an hour apart, and then left to the Summarize
+//! button. The tries are kept in `state/summary-queue.json`.
+
+use crate::{corecfg, library, paths, processing, recorder::recorder, summaries};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// A transcript with fewer words than this is a stray start, not a meeting.
+const MIN_WORDS: usize = 150;
+pub const MAX_ATTEMPTS: u32 = 3;
+const FIRST_LOOK: Duration = Duration::from_secs(90);
+const LOOK_EVERY: Duration = Duration::from_secs(120);
+
+/// How long to wait before the next try, after `attempts` failed ones. None: stop trying.
+fn wait_after(attempts: u32) -> Option<Duration> {
+    match attempts {
+        0 => Some(Duration::ZERO),
+        1 => Some(Duration::from_secs(10 * 60)),
+        2 => Some(Duration::from_secs(60 * 60)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    attempts: u32,
+    last_try: u64,
+    last_error: String,
+}
+
+type State = BTreeMap<String, Entry>;
+
+fn is_due(entry: Option<&Entry>, now: u64) -> bool {
+    let Some(entry) = entry else { return true };
+    wait_after(entry.attempts).is_some_and(|wait| now >= entry.last_try + wait.as_secs())
+}
+
+/// The first meeting, in the order given (newest first), that is due a try.
+fn pick<'a>(paths: &'a [String], state: &State, now: u64) -> Option<&'a String> {
+    paths.iter().find(|p| is_due(state.get(*p), now))
+}
+
+fn record_failure(state: &mut State, path: &str, error: &str, now: u64) {
+    let entry = state.entry(path.to_string()).or_default();
+    entry.attempts += 1;
+    entry.last_try = now;
+    entry.last_error = error.chars().take(300).collect();
+}
+
+/// True for a finished meeting with a real transcript and no summary: transcript-only or
+/// degraded, no `## Summary`. Imported notes, meetings with no speech and meetings that
+/// have a summary are left alone.
+pub fn needs_summary(content: &str) -> bool {
+    let (front, body) = minutes_core::markdown::split_frontmatter(content);
+    let front: serde_yaml::Value = serde_yaml::from_str(front).unwrap_or(serde_yaml::Value::Null);
+    let status = front.get("status").and_then(|s| s.as_str());
+    if !matches!(status, Some("transcript-only" | "degraded")) {
+        return false;
+    }
+    if body.lines().any(|l| l.trim_end() == "## Summary") {
+        return false;
+    }
+    let transcript = body.split_once("\n## Transcript").map_or("", |(_, t)| t);
+    transcript.split_whitespace().count() >= MIN_WORDS
+}
+
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
+fn state_path() -> std::path::PathBuf {
+    paths::state_dir().join("summary-queue.json")
+}
+
+fn load_state() -> State {
+    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn change_state(change: impl FnOnce(&mut State)) {
+    let _one_at_a_time = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_state();
+    change(&mut state);
+    let Ok(bytes) = serde_json::to_vec_pretty(&state) else { return };
+    if let Err(error) = crate::fsutil::write_atomic(&state_path(), &bytes, None) {
+        tracing::warn!(%error, "could not save the summary queue");
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The automatic summary of a new meeting failed. It counts as the first try, so the queue
+/// looks again in 10 minutes.
+pub fn note_failure(path: &str, error: &str) {
+    change_state(|state| record_failure(state, path, error, now_secs()));
+}
+
+/// Meetings that need a summary, newest first.
+fn meetings_without_summary() -> Vec<String> {
+    library::list()
+        .into_iter()
+        .filter(|m| m.conflict_of.is_none() && matches!(m.status.as_deref(), Some("transcript-only" | "degraded")))
+        .filter(|m| std::fs::read_to_string(&m.path).is_ok_and(|c| needs_summary(&c)))
+        .map(|m| m.path)
+        .collect()
+}
+
+/// The user is waiting for something else, or the model is not there to ask.
+fn busy_elsewhere() -> bool {
+    if recorder().is_recording() || processing::busy() || summaries::any_running() {
+        return true;
+    }
+    let cfg = corecfg::load();
+    match cfg.summarization.engine.as_str() {
+        "none" => true,
+        "ollama" => !summaries::ollama_models(&cfg.summarization.ollama_url)
+            .is_some_and(|installed| installed.iter().any(|m| m == &cfg.summarization.ollama_model || m.trim_end_matches(":latest") == cfg.summarization.ollama_model)),
+        _ => false,
+    }
+}
+
+fn work_once() {
+    if busy_elsewhere() {
+        return;
+    }
+    let waiting = meetings_without_summary();
+    let Some(path) = pick(&waiting, &load_state(), now_secs()).cloned() else { return };
+    tracing::info!(path, waiting = waiting.len(), "summary queue: writing a summary");
+    // `true`: the meeting's first summary, which may also name an untitled meeting (D92).
+    match crate::commands::ops::summarize_meeting_with(path.clone(), true, None) {
+        Ok(()) => change_state(|state| {
+            state.remove(&path);
+        }),
+        Err(error) if error == summaries::ALREADY_WRITING => {}
+        Err(error) => {
+            tracing::warn!(%error, path, "summary queue: the summary failed");
+            change_state(|state| record_failure(state, &path, &error, now_secs()));
+            crate::events::emit("summary-status", serde_json::json!({ "path": path, "running": false, "error": error }));
+        }
+    }
+    crate::events::refresh_tray();
+}
+
+pub fn start() {
+    let spawned = std::thread::Builder::new().name("margin-summary-queue".into()).spawn(|| {
+        std::thread::sleep(FIRST_LOOK);
+        loop {
+            work_once();
+            std::thread::sleep(LOOK_EVERY);
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the summary queue did not start; Summarize still works by hand");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(status: &str, summary: bool, words: usize) -> String {
+        let said = vec!["word"; words].join(" ");
+        let summary = if summary { "## Summary\n\n- Done.\n\n" } else { "" };
+        format!("---\ntitle: T\ntype: meeting\nstatus: {status}\n---\n\n{summary}## Transcript\n\n[SPEAKER_0 0:00] {said}\n")
+    }
+
+    #[test]
+    fn a_long_transcript_without_a_summary_needs_one() {
+        assert!(needs_summary(&file("transcript-only", false, 400)));
+        assert!(needs_summary(&file("degraded", false, 400)));
+    }
+
+    #[test]
+    fn finished_imported_short_and_summarized_meetings_are_left_alone() {
+        assert!(!needs_summary(&file("complete", false, 400)), "complete");
+        assert!(!needs_summary(&file("imported", false, 400)), "a Granola import");
+        assert!(!needs_summary(&file("no-speech", false, 400)), "no speech");
+        assert!(!needs_summary(&file("transcript-only", true, 400)), "already has a summary");
+        assert!(!needs_summary(&file("transcript-only", false, 20)), "a stray start");
+        assert!(!needs_summary("no frontmatter here\n## Transcript\nword word"), "not a meeting file");
+    }
+
+    #[test]
+    fn a_failed_meeting_waits_10_minutes_then_an_hour_then_stops() {
+        let mut state = State::new();
+        assert!(is_due(state.get("a"), 1000), "never tried: due now");
+        record_failure(&mut state, "a", "timeout", 1000);
+        assert!(!is_due(state.get("a"), 1000 + 599), "10 minutes after the first failure");
+        assert!(is_due(state.get("a"), 1000 + 600));
+        record_failure(&mut state, "a", "timeout", 2000);
+        assert!(!is_due(state.get("a"), 2000 + 3599));
+        assert!(is_due(state.get("a"), 2000 + 3600));
+        record_failure(&mut state, "a", "timeout", 9000);
+        assert!(!is_due(state.get("a"), u64::MAX / 2), "three tries are all it gets");
+        assert_eq!(state["a"].attempts, MAX_ATTEMPTS);
+    }
+
+    #[test]
+    fn the_newest_due_meeting_goes_first_and_a_waiting_one_is_skipped() {
+        let paths: Vec<String> = ["new", "mid", "old"].iter().map(|s| s.to_string()).collect();
+        let mut state = State::new();
+        assert_eq!(pick(&paths, &state, 5).map(String::as_str), Some("new"));
+        record_failure(&mut state, "new", "x", 5);
+        assert_eq!(pick(&paths, &state, 6).map(String::as_str), Some("mid"), "new waits 10 minutes");
+        record_failure(&mut state, "mid", "x", 6);
+        record_failure(&mut state, "old", "x", 7);
+        assert_eq!(pick(&paths, &state, 8), None, "everything is waiting");
+        assert_eq!(pick(&paths, &state, 5 + 600).map(String::as_str), Some("new"));
+    }
+
+    #[test]
+    fn the_state_survives_a_save_and_a_long_error_is_cut() {
+        let mut state = State::new();
+        record_failure(&mut state, "/m/a.md", &"e".repeat(1000), 42);
+        assert_eq!(state["/m/a.md"].last_error.len(), 300);
+        let back: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(back, state);
+    }
+}

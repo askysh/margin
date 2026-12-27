@@ -7,6 +7,121 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.16] - Unreleased
 
+### Added
+
+- *Summaries finish by themselves.* A meeting whose summary failed, or never ran, gets one in
+  the background: Margin tries again 10 minutes later and an hour after that, one meeting at
+  a time, only while it is not recording or transcribing (D218).
+- *Screenshots of a call are on by default.* During a call, Margin saves a picture of the
+  call or browser window when its content changes and reads its text into the meeting, as
+  Granola does. macOS asks for Screen Recording at your first call. Turn it off in Settings
+  (D219).
+- *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
+  thing in other words, ranked together with word matches. Off by default. The model
+  (about 310 MB) downloads only when you click Download. It needs a helper that release
+  builds do not have yet (D215, D216).
+- Settings → Knowledge → Review: facts that Margin is not sure of wait for Accept, Edit or
+  Reject before they go into the wiki, and names that may be one person can be merged on a
+  click (D214).
+- *Keep audio on this Mac* in Settings → General: when a meeting is ready, its audio moves
+  out of the meetings folder, so Google Drive or iCloud gets only the transcript and
+  notes. The meeting still plays it, and *Keep audio* still applies. Off by default (D213).
+- A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
+  library. The meeting compares both versions and keeps the one you pick. The other goes
+  to the Trash (D212).
+- A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
+  once. With unsaved notes, Margin asks "Changed on disk. Reload?" and saves nothing until
+  you answer (D211).
+- Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
+  downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
+  after each use, so the next summary starts at once (D210).
+- *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
+  qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
+- *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a
+  test with four people it found all four and gave a third as many wrong speaker labels,
+  and it takes about 7 minutes per hour of meeting instead of 2. Choosing it downloads its
+  32 MB set at once (D72).
+- Settings → Knowledge: keep core's knowledge wiki after each meeting, with the meeting's
+  people and, when Margin writes a summary, its decisions and action items. No model
+  writes the wiki. A meeting whose summary fails still goes in, without the summary's
+  decisions and action items. Also a command to run after each meeting, with *Use Margin
+  Desk*, which quotes the paths of Node and Margin Desk (D70).
+- The last setup step says that Margin Desk is in Settings → Knowledge (D74).
+- A Hindi + English model for Hindi-heavy calls, from a file you add: `ggml-hinglish.bin`
+  in the models folder. Margin refuses it until the file is there and complete. While it is
+  selected, meetings are transcribed as Hindi, and transcribing during the meeting is off.
+  When the file goes missing or breaks, core uses another installed model with your earlier
+  language, and Margin says so at Start and when the meeting is ready (D81, D83).
+- Settings → Transcription and setup add the Hindi + English model with a file chooser.
+  Margin checks the file, copies it into the models folder, and shows whether it is added,
+  ready or not a whole model (D204).
+- Hold and Resume on the recording chip, in the live view and in the menu bar. Nothing is
+  recorded while on hold, and the note lists each hold under *Held* with its clock times
+  (D205).
+- Mute your microphone during a call, from the chip, the live view or the menu bar. The
+  call audio is still recorded, and the silent-microphone warning stays quiet while you
+  are muted (D206).
+- Snap the shared screen from the chip or the live view. The image and its text go in the
+  note under *Screens*, and the images sit in a folder beside the meeting file. *Snap the
+  shared screen when it changes* in Settings → Recording does it by itself, at most every
+  20 seconds. Off by default. Margin asks for Screen Recording on the first snap, and
+  Settings → Permissions shows it (D207, D208).
+
+### Changed
+
+- The live view's warning about a silent microphone offers *Change microphone*, which opens
+  Settings → Recording. During a recording, Settings opens on Recording, and the toolbar
+  says *Recording* beside the timer while Settings is open (D68).
+- Setup and Settings say that ⌘⇧R works in Margin, and that a shortcut in Settings starts
+  a recording from any app (D74).
+- In a narrow window, Settings keeps the section names while they fit. Below 560 px it
+  shows the icons, each with its name as a tooltip.
+- In Settings, an error shows at the top, away from the control that caused it. It goes
+  away when that setting saves, or when you move to another view or section, and after 6 s
+  in place of 9 s.
+- Setup keeps its header in the same place on each step.
+- The Claude choice for summaries says *Claude Code (found)* and shows the path as a tooltip.
+- The speaker rename field says "Type the person's name", and the app writes "recognize"
+  and "labeling".
+- The download says *Models ready*, or which models it still downloads. Record says which
+  models Margin is still getting (D72).
+- A text in Settings that Margin refuses stays in its box, marked invalid, with the reason
+  under it, instead of being cleared (D75).
+- Margin builds a patched copy of minutes-core v0.34.2, kept in `vendor/minutes-core`. The
+  patches add the settings that the Hindi + English model and the meeting chunk settings
+  need, each off unless Margin turns it on. Settings → About says "v0.34.2 + Margin
+  patches" (D80).
+
+### Fixed
+
+- Fixed: a meeting is split into at most 10 speakers (fewer when the calendar lists fewer
+  attendees); three meetings had been split into 15, 28 and 35 (D220).
+- Fixed: the log no longer fills with the "calendar access not granted" warning; it says so
+  once an hour (core patch #67).
+- A long meeting's summary with Ollama no longer fails when one part takes longer than 2
+  minutes: each part may take 10 minutes and is asked for again up to 3 times (D218).
+- Summaries made with Ollama no longer lose part of a long meeting: Margin asks Ollama for
+  a 16384-token window instead of its default 4096, which cut each part of the transcript
+  short without saying so (D217).
+- Search excerpts no longer show `**`, `__` and backticks.
+- The ruling of the notes now sits under each line of text, also under the placeholder.
+- Lines that Whisper makes up on silence or noise are removed from a new meeting's
+  transcript before its summary: "Thanks for watching", "Продолжение следует...", subtitle
+  credits, and its own prompt read back ("Preserve spelling exactly when heard"). Each
+  removed line is kept in a hidden `.<meeting>.scrubbed.txt` beside the meeting, and Delete
+  takes that file too. A silence phrase goes only when it is the whole line, so "Thank you
+  for listening, any questions?" stays. A line in another script goes only when it is the
+  one short stray line of a longer meeting, and Indic scripts never go (D71, D90).
+- A recording with nothing real left is marked *no speech*, and an untitled one is named
+  "No speech recorded", instead of getting an invented title and summary (D91).
+- A meeting that finished while Margin was closed is cleaned and summarized at the next
+  launch. Meetings that were already done are never rewritten (D90).
+- Meeting titles no longer end with "...": a title that core cut is cut at a word. A
+  meeting named from the first words spoken is renamed by its first summary, unless it came
+  from your calendar. *Summarize* and *Summarize again* never rename a meeting (D92).
+- The summary prompt now asks the model not to open with "Here is a summary" or close with
+  an offer (D94).
+
 ## [0.0.15] - 2026-12-26
 
 ### Added

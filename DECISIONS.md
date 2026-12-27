@@ -1925,6 +1925,73 @@ come after D102, in their own section. The other numbers stay reserved for pull 
     a real meeting takes.
 - Not tested: a real calendar, and a signed build.
 
+### D80. A vendored minutes-core with patches, at v0.34.2
+- From pull request 25, where the copy was at `209265f`. Differs: the copy is v0.34.2, the
+  pin of 0.0.13, and #61 is rebuilt for v0.34's decode plan.
+- New fact: the next transcription and speaker gains need changes inside core: VAD and
+  decoding settings, the vocabulary prompt, the speaker count, short speaker tracks, RTTM
+  output, the speaker pipeline, model fallbacks, and the meeting chunker. Core has no
+  settings for any of them (UPSTREAM-PATCHES.md #52–#62). The owner chose to vendor again
+  on top of 0.0.13.
+- Options: (a) wait for upstream. (b) A fork repository, as in D46. (c) The pristine crates
+  at the pinned tag, vendored into this repository, with a Cargo `[patch]` pointing at them,
+  and one commit per patch.
+- Pick: **(c)**. It needs no second repository, every patch is reviewable in this
+  repository's history, and the pin stays the same.
+  - `vendor/minutes-core/` holds `crates/core` and `crates/whisper-guard` from
+    silverstein/minutes at tag `v0.34.2` (`1eeef6d`), unchanged in its first commit. It also
+    holds the files that core's build script and tests read from outside those crates: the
+    Calendar helper sources, two test fixtures, an integration test that the manifest
+    names, `assets/demo.wav`, `mcp/src/index.ts` and `tauri/src/audio/cue-start.wav`.
+  - Its root `Cargo.toml` is upstream's `[workspace.package]` and `[workspace.dependencies]`,
+    with only the two crates as members, and `[workspace.metadata.upstream]` with the tag
+    and the commit. Its `Cargo.lock` is upstream's lock, pruned to those crates, so core's
+    own tests build with upstream's versions.
+  - `src-tauri/Cargo.toml` keeps both `minutes-core` lines on the upstream tag and adds
+    `[patch."https://github.com/silverstein/minutes"] minutes-core = { path = ... }`.
+    `Cargo.lock` then lists minutes-core and whisper-guard without a source. `build.rs` and
+    the pin test read the tag and the commit from `[workspace.metadata.upstream]` instead.
+    Settings shows "v0.34.2 + Margin patches".
+  - Every patch defaults to upstream's behaviour. Margin turns patches on in `corecfg.rs`.
+    Each patch has an entry in UPSTREAM-PATCHES.md, written to be sent upstream as a pull
+    request.
+  - The core build script compiles the Calendar helper from the vendored `scripts/`, so D67's
+    helper now comes from the vendored copy.
+- The rebase onto v0.34.2 (2026-12-01):
+  - None of the 11 patches is in v0.34.2. #52 to #57, #59 and #62 applied without changes.
+  - #58: v0.34.2 builds every summary prompt in `build_system_prompt_for_config`, so the
+    switch goes through that function. The old branch first added the rule for everyone.
+    Here the switch comes with the rule.
+  - #60: the per-chunk whisper loop is gone. `MeetingGroupDecoder` loads the model once per
+    meeting, keeps the fallback's config and puts the fallback record on its lines. The
+    record joins v0.34.2's list of processing warnings. A meeting built only from accepted
+    rolling spans has no record (UPSTREAM-PATCHES.md #60, "Gap").
+  - #61: rebuilt. The chunker now feeds `DecodePlan`, so `MeetingChunking` goes into every
+    plan: the whole-file pass, checkpoint spans, the recording-time cutter and Margin's
+    `piece_cut`. A cut after a padded chunk is the pad closer to the chunk's end. A rolling
+    piece after a pause shorter than 0.8 s plus the pad does not match, and core decodes it
+    again after Stop.
+  - The old branch's two review-fix commits stay separate commits. Their summary part is
+    in #58.
+- How to rebase onto a new upstream ref:
+  1. List Margin's patch commits: `git log --oneline -- vendor/minutes-core`.
+  2. Run `scripts/bump-upstream.sh --no-build <ref>`. It moves the pin and re-seeds
+     `Cargo.lock`.
+  3. Replace `crates/core`, `crates/whisper-guard` and the extra files with the new ref's
+     copies (`git -C <checkout> archive <ref> <paths>`), copy upstream's root
+     `[workspace.package]` and `[workspace.dependencies]` and its `Cargo.lock`, set
+     `[workspace.metadata.upstream]`, and commit that alone ("vendor pristine minutes-core
+     <ref>"). `cargo metadata --offline` in `vendor/minutes-core` prunes the lock.
+  4. Cherry-pick each patch commit in order (`git diff A B | git apply --directory=...`
+     works across repositories), and fix any conflicts. Where the code moved, adapt the
+     patch, keep its default equal to upstream, and say so in its entry.
+  5. Run `cargo build` and `cargo test` in `src-tauri`, and core's lib tests for the touched
+     modules with their own `CARGO_TARGET_DIR`. Run any failing core test on the pristine
+     copy too. Cargo drops the source lines for the two patched crates from the lock again.
+  6. A patch that upstream has merged is dropped. When none are left, delete `vendor/`, the
+     `[patch]` table and `[workspace.metadata.upstream]`, and Margin is back on plain
+     upstream.
+
 ## Ported from pull request 25 (0.0.12)
 
 Each decision in this section comes from pull request #25 (author Sumanth Udupi). Margin
@@ -2050,6 +2117,11 @@ decision says what differs from the pull request.
   for a check. A microphone that stops after the first check is not found by this rule.
 - Not tested on a real device. The tests drive `Watch` with a fake clock and given peaks,
   and read the peak of a small WAV file.
+- Revised (pull request 25's banner parts, 1 Dec 2026): the live view's alert has *Change
+  microphone* when the alert is this one (`capture_alert_mic`), and it opens Settings →
+  Recording. While a recording runs, Settings opens on Recording, not on the section shown
+  last, and the toolbar says *Recording* beside the timer. No separate banner and no
+  `MicWatch`: `Watch` already reads the peak again and takes the warning back.
 
 ### D73. The notes get the keyboard back after Settings, and a stray key goes to them
 - Ported from pull request 25. Differs: there is no microphone banner in this code, so only
@@ -2070,6 +2142,10 @@ decision says what differs from the pull request.
 ### D74. Setup offers the calendar switch
 - Ported from pull request 25, the calendar part only. The Margin Desk and Knowledge lines
   and the new shortcut wording are not ported.
+- Revised (1 Dec 2026): the shortcut wording is ported. The last step says "In Margin. ⌘⇧R
+  records a call, ⌘⇧I a meeting in the room. To start from any app, turn on a shortcut in
+  Settings." The shortcut switch in Settings says that ⌘⇧R and ⌘⇧I work inside Margin
+  without it. The last step also says that Margin Desk is in Settings → Knowledge (D70).
 - New fact: the calendar switch (D67) is off on a new install, so nobody would find it.
 - Pick: the last setup step has the switch *Start notes from my calendar*, off, with the
   line that macOS asks to read the calendar when it is switched on. It saves at once
@@ -2142,6 +2218,11 @@ decision says what differs from the pull request.
   save made general) refuses a write that would change any byte outside `## Summary`. The
   silence scrub, the no-speech rule and the title rules of the pull request (D71, D90, D91,
   D92) are not ported.
+- Revised (1 Dec 2026): the silence scrub, the no-speech rule and the title rules are now
+  ported (D71, D90, D91, D92). The scrub runs before the summary, and the chatter rule here
+  runs after it. The vendored core's prompt rule (UPSTREAM-PATCHES #58,
+  `summarization.no_lead_in`) is now on as well, so the model is asked not to write the
+  lines that this rule removes.
 - New fact: a summary began "Based on the transcript provided, here is a structured summary
   of ...". The model answered in free text, and core stores that as `## Summary`. The prompt
   is core's, so Margin does not edit it.
@@ -3831,3 +3912,828 @@ cost that nobody had measured.
 - Not changed: core has more messages that only macOS shows, the reminders after 5, 15 and 30
   silent minutes and the warning before the limit of 8 hours. A reminder that comes again and again
   in a quiet meeting is not calm, and nobody asked for it.
+
+## The rest of pull request 25 (0.0.13)
+
+Each decision in this section comes from pull request #25 (author Sumanth Udupi), ported by
+hand onto 0.0.13 with the vendored core of D80. The first line says what differs from the
+pull request, which also drew on its last unmerged session (`wip/ship-session-2026-11-28`).
+
+### D69. Ollama summaries ask the model not to think first, through a local forwarder
+- From pull request 25. Differs: the timeout message suggests the switch only while it is
+  off, from the unmerged session.
+- New fact: core's Ollama request has no `think` field and a fixed 2-minute limit, also at
+  v0.34.2. qwen3.5:4b with thinking off extracts a 13-minute meeting in 42 to 50 seconds.
+  With thinking on, Margin's summaries failed on both test meetings.
+- Options: tell people to pick another model (the old message), an Ollama Modelfile (it
+  cannot set `think`), a core patch, or a forwarder.
+- Pick: **a forwarder** (`ollama_proxy.rs`). For one summary or title call, Margin starts
+  it on a free local port and points an in-memory copy of the config at it. It adds
+  `"think": false` to `/api/generate` and `/api/chat` and passes everything else through.
+  It gives up after 115 s, before core's 2 minutes, so a timed-out summary does not leave
+  the model busy for the next try. The config file does not change.
+- Settings → Summaries → *Answer without thinking first*, on by default, kept in prefs.json.
+  When a summary times out with the switch off, the message suggests it. With the switch
+  on, it suggests another model or Claude.
+- Why not a core patch: the vendored core could take one, but the forwarder already works
+  and needs no change to the patch set. Remove the forwarder when core sends `think`.
+
+### D72. A choice of speaker model in Settings → Transcription
+- From pull request 25. Differs: none in the choice. Start names the models it still waits
+  for, and the download header names the files.
+- New fact (benchmark on the core of pull request 25, `209265f`, AMI ES2004a, four
+  speakers): the legacy model found 2 speakers and gave the wrong speaker for 37.9% of
+  speech. Raising the threshold split voices into 8. Core's `community-1` set found 4 and
+  gave the wrong speaker for 14.0%. It took 118 seconds for 17.5 minutes of audio, against
+  26.
+- Pick: *Speaker model*, Standard (legacy) or Better (community-1). The default stays
+  Standard, so no one gets a 32 MB download or slower processing without asking. A change
+  starts the download of the chosen set at once, through the existing model download, not
+  at the next Record.
+- The download header says *Models ready*, or *Downloading* and the labels of the missing
+  files, since the speaker files are not speech models. Start refuses with "Margin is still
+  getting the <labels> model".
+- Margin sets only `diarization.model`. The speaker patches of the vendored core (D80, #54 to
+  #57) stay at upstream's defaults.
+- Not measured on v0.34.2.
+
+### D70. Settings → Knowledge: the wiki with no model, and a command after each meeting
+- From pull request 25, with its final review (28 Nov 2026). Differs: the wiki update after
+  the first summary runs after the title step, from the unmerged session, so the wiki log
+  names the meeting with its final title. The command parser also expands an unquoted `~/`,
+  as `sh` does.
+- Pick: core's knowledge wiki with `engine = "none"` only. Facts come from the meeting's
+  frontmatter. A model would write facts nobody can check against the transcript.
+- Core takes decisions and action items from the summary, and Margin's worker runs with
+  summaries off (D40). So with a summary engine on, the worker leaves the wiki alone and
+  the first summary after processing updates it, with one log entry per meeting. With
+  summaries off, the worker updates it with the people only. *Summarize again* does not
+  update the wiki, because core appends a log entry on every update.
+- When that first summary fails (Ollama not running, a timeout, an empty answer), or the
+  meeting has no speech so no summary runs, the app updates the wiki without a summary, as
+  the worker would with summaries off. When a *Summarize* click is already writing the
+  summary, the first-summary step waits for it (at most 30 minutes) and then updates the
+  wiki. Every meeting reaches the wiki once.
+- *After each meeting, run this command* sets core's `hooks.post_record`. Save refuses a
+  command whose program Margin cannot find: a full path must be an executable file, and a
+  bare name must be on Margin's PATH, since core runs the hook with `sh -c` in the worker,
+  where a name from an interactive shell fails without a word. The parser reads the first
+  word as `sh` does (quotes, backslashes, an unquoted `~/`), or as `cmd.exe` does on
+  Windows.
+- *Use Margin Desk* fills the command when `~/margin-desk/bin/desk.mjs` and Node are found.
+  Node comes from PATH, then Homebrew's `node` and `node@NN` (newest first), then nvm, then
+  a login shell, because an app opened from Finder has a short PATH. Both paths are quoted
+  for the shell (`shell_word`), so a folder with a space or an apostrophe works.
+- Semantic search stays out of Settings. Core's `embed-worker` is not in the app bundle,
+  so the switch would do nothing. Margin Desk has its own search.
+
+### D75. A command that Margin refuses stays in the box
+- From pull request 25. Differs: none.
+- New fact: a refused *Run this command* was cleared from the box. The toast said why, but
+  the text was gone. The refusal puts the old value back in the settings, and the box
+  followed.
+- Pick: `save` answers with the refusal text, or null when it saved. A text box that gets a
+  refusal keeps the text, is marked invalid (`aria-invalid`, a red border, the reason below
+  the box), and does not follow the settings back. Editing the text clears the mark. Nothing
+  is saved until the backend accepts the text. This holds for every text box in Settings.
+- The refusal's toast closes when the same setting saves.
+
+### D71. Whisper's prompt echoes are removed from the transcript
+- From pull request 25. Differs: the scrub is its own module (`scrub.rs`), and it runs when
+  a job has just finished, by the clean marker of D90.
+- New fact (benchmark, 26 Nov 2026): on room tone, keyboard noise and hum, Whisper wrote
+  "Silence test. Preserve spelling exactly when hearing." 8 times in 225 seconds. Core gives
+  Whisper the prompt "Names and terms that may appear in this audio: <title, names>.
+  Preserve spelling exactly when heard." and Whisper reads it back on noise. Digital silence
+  gave no text.
+- Pick: when a meeting is ready, before the summary, Margin removes transcript lines that
+  hold the prompt's fixed words, and title-only lines that occur two or more times. One
+  title-only line stays, since it can be real speech. Notes and frontmatter do not change.
+  The dev CLI's `process` does the same, so a benchmark measures what the app shows.
+- Not measured again on v0.34.2, which changed how core feeds Whisper (D102).
+
+### D90. Lines Whisper makes up on silence are removed, once, and kept beside the meeting
+- From pull request 25, with its final review (28 Nov 2026). Differs, from the unmerged
+  session: silence phrases are taken out of a line one by one and the line goes only when
+  nothing is left (the owner's whole-line rule, below), subtitle credits go at any length, and a clean marker decides which meetings are new. The
+  rule of that session for lines in another script (its D95, which clashes with D95 here) is
+  not taken: the review's rule for a single short stray line stays.
+- New fact (Grug round H2): a 3-second near-silent recording came back as `[SPEAKER_1 0:00]
+  [SYSTEM] Продолжение следует...` ("To be continued") and `...of royal descent in zoos
+  across the world.`. The meeting got an invented title, a project page and a summary.
+- Options: a phrase list only (misses what nobody lists), a model that judges each line
+  (slow, and it would run on speech too), or the scrub of D71 with a few rules.
+- Pick: the D71 scrub also drops a line when:
+  - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
+  - it holds a subtitle credit ("Amara.org", "Субтитры сделал", "字幕由" and others), at any
+    length. Nobody says these in a meeting.
+  - the whole line is silence phrases ("Thanks for watching", "Продолжение следует", in 12
+    languages): case, punctuation and spacing are ignored, every phrase is taken out, and
+    not one word may be left. Each Chinese, Japanese or Thai letter counts as a word, since
+    those scripts have no spaces. So "Thank you for watching. Please subscribe." goes, and
+    "Thank you for listening, any questions?" stays.
+  - Owner's pick (1 Dec 2026, #63), over the first rule of this entry, which allowed up to 3
+    other words: a cleanup must never remove real speech, and a phrase with even one real
+    word around it can be someone talking. The cost is accepted: Whisper lines padded with
+    other words ("Thank you for watching. Please subscribe and like.") stay in the
+    transcript.
+  - it is the meeting's single line in another script (not Indic, not Latin), has at most 6
+    words, and the meeting has more than 10 other lines. Two or more such lines are someone
+    speaking that language. Indic scripts are mixed into English speech by real speakers,
+    so they are never foreign.
+  - it is a `...` fragment left in a transcript of 12 words or fewer after something else
+    went, or core's trailing-noise marker when no speech is left.
+  - "Thank you", "bye" and one-word lines go only when nothing else real is left.
+- The `[SYSTEM]` and `[MICROPHONE]` tags are core's capture-source tags on call lines, so a
+  line is judged by what follows the tag.
+- Every removed line is appended, under a timestamp, to `.<meeting file>.scrubbed.txt`
+  beside the meeting: 0600, a regular file only, never through a symlink (`O_NOFOLLOW`), and
+  Delete takes it too (D10). When it cannot be written, the meeting is not changed. A
+  `processing_warnings` entry (`reason: lines_removed`) gives the count. The frontmatter
+  edit goes through `frontmatter.rs`, so keys that core does not know stay.
+- When the scrub runs: Stop, a retry and the dev CLI's `queue` write a clean marker
+  `<job>.clean` in the drafts folder, and the launch writes one for every job still active.
+  `finish` cleans the meeting when it removes the marker. A meeting from before, or one that
+  the first poll after launch finds in the archive, has no marker and is never rewritten. A
+  meeting that finished while Margin was closed has one, so it is cleaned and summarized at
+  the next launch, without a second "Meeting ready".
+- Cost: a real "Thank you" as the only thing said is dropped (kept in the sidecar). A real
+  line that is only a silence phrase ("Thank you for listening.") is dropped too, and kept
+  in the sidecar. A Whisper line padded with other words stays. Whisper sentences that are plain
+  English in a longer recording, and credits that are not on the list, are not seen. A job
+  that never finishes leaves its marker behind.
+- Not measured on v0.34.2 output, which changed decoding (D102). The tests use the text
+  fixtures of pull request 25.
+
+### D91. A meeting with no speech says so, and gets no title or summary from nothing
+- From pull request 25. Differs: none in the rule.
+- When the scrub removed lines and no words are left, Margin writes `status: no-speech` (the
+  meeting view explains it), a `processing_warnings` entry (`step: transcribe`, `reason:
+  no_speech`), and, for a meeting that had no title at Stop, the title "No speech recorded"
+  with its entities cleared. A title that the user chose stays. No summary or title model
+  runs, and the meeting still reaches the wiki without a summary (D70).
+- The scrub's count gates this, so a transcript that was already empty for another reason
+  is not touched here. A meeting core already marked `no-speech` also gets no summary.
+
+### D203. Known gap: the command after each meeting sees the transcript before Margin cleans it
+- From the unmerged session of pull request 25, where it was D96.
+- New fact (code review of pull request 25): core runs `hooks.post_record` (Use Margin Desk)
+  in the processing worker, and with summaries off the worker also updates the wiki. Margin
+  cleans the transcript later, in the app (D71, D90, D91). So on a silent recording the hook
+  and the wiki can read a line that Whisper made up.
+- Options: move the cleaning into the worker before core's hook, run the hook and the wiki
+  update from the app after the cleaning, or leave it and say so.
+- Pick for now: leave it. Both fixes change when the hook runs or patch core's pipeline, and
+  need their own test pass. A meeting with a summary already reaches the wiki after the
+  cleaning (D70).
+- Cost: Margin Desk can make tasks from a made-up line, and with summaries off the wiki can
+  get its people. Fix this before the hook is on by default.
+
+### D92. A title is the event's, the user's, or the summary's, and a machine title never ends in "..."
+- From pull request 25, with its final review (28 Nov 2026). Differs: a title the user types
+  is kept as typed, also with "..." at its end. The pull request also cut it in `set_title`.
+  The cut title is written through `frontmatter.rs`, so keys that core does not know stay.
+- Verified by reading: Start notes (D67) records under the calendar event's title, so the
+  job has a title at Stop and keeps it. Core titles an untitled meeting with the first words
+  spoken and cuts it at 57 characters plus "..." (`finalize_title`).
+- Renames are not tracked anywhere: `set_title` writes the frontmatter. D59's guard was "the
+  title still equals what Stop left".
+- Pick: only the automatic first summary of a newly finished meeting replaces a title, and
+  only when it is the Stop fallback, core's 60-character cut, or two or more words that are
+  the opening words of the transcript. A meeting with a calendar event keeps the event's
+  title. *Summarize* and *Summarize again* never rename, since the user may have typed a
+  title that matches the opening words. The title is checked again after the model runs,
+  and the title call goes through the forwarder of D69.
+- Margin cuts a title that core ended with "..." at a word boundary when the meeting is
+  ready (also with summaries off), and the library shows it cut. A title from the summary
+  loses a trailing "..." or "…".
+- Cost: a title typed as the opening words of the speech before the first summary is taken
+  for the machine's.
+
+### D81. A Hindi + English model, from a file the user adds
+- From pull request 25. Differs: the fallback comes from the vendored core at v0.34.2,
+  where #60 was adapted to its decode plan (D80).
+- New fact (Hinglish trial, 26 Nov 2026): Trelis/whisper-hinglish-preview (Apache-2.0),
+  converted to ggml, loads as a normal large-v3 model in stock whisper.cpp. On FLEURS Hindi
+  (25 clips) its WER was 12.1, against 20.8 for large-v3-turbo with language `hi`. It writes
+  Devanagari only, English words included.
+- Pick: a fourth transcription model, `hinglish`, "Hindi + English (Devanagari)". It is for
+  Hindi-heavy calls and is never the default.
+  - No public URL hosts the converted file. Margin offers no download: the model is ready
+    when `ggml-hinglish.bin` (q5_0, 1.08 GB) is in the models folder. A download attempt says
+    where to put the file (`models::fetch`, `local_only`).
+  - Margin refuses to select it until `ggml-hinglish.bin` is in the models folder and at
+    least 500 MB, so a half-copied file does not count. If the file goes missing, or breaks,
+    later, core transcribes with large-v3-turbo if installed, else small (UPSTREAM-PATCHES
+    #60). Margin sets `missing_model_fallbacks` only while Hinglish is selected. A missing
+    file never blocks the other downloads.
+  - While it is selected, the transcription language is `hi`. `save` remembers the language
+    from before (`language-before-hinglish` next to config.toml), and gives it back when
+    another model is chosen.
+  - Rolling transcription is off with it (`corecfg::rolling_supported`). Rolling pieces must
+    come from the final pass's model, and this one cannot keep up live.
+  - The live transcript uses Balanced (`small`), as with Best.
+- The model is not on the speech model buttons in Settings or setup, as in the pull
+  request. Settings and setup add it with a file chooser beside them (D204).
+- Not measured on v0.34.2.
+
+### D83. Hinglish: which language each model runs with, and what the notices say
+- From pull request 25. Differs: none in the rule.
+- New fact (review of D81, 27 Nov 2026): core read `transcription.language` (`hi`) where the
+  Hinglish model never runs: the live transcript, which uses `small`, and the process trace
+  of a meeting that fell back. Core skips a fallback that fails to load, and a broken file of
+  500 MB or more passes Margin's size check.
+- Rule in core (UPSTREAM-PATCHES #60): while `missing_model_fallbacks` is set, `language`
+  belongs to `transcription.model` alone. Every other whisper model, a fallback or the live
+  model, runs with `missing_model_fallback_language`, which Margin sets to the user's
+  language from before Hinglish (auto-detect by default).
+- Notices:
+  - At Start, with the file missing or under 500 MB: "Hindi + English model file is missing
+    or unreadable", "This meeting uses another installed model, language <name>." It names
+    no model, since only core knows which one loads. With no fallback installed, Start
+    refuses and says where the file goes.
+  - After processing: core writes `{step: transcribe, reason: model_fallback, message: "used
+    <model> because hinglish missing|empty|failed to load"}` into the meeting file. With
+    "Meeting ready", Margin shows "Hindi + English model failed to load" (or "file was
+    missing", "file was empty") and "This meeting used <model>." Like "Meeting ready", it
+    comes once.
+- Summary and title: after a fallback they follow the language the fallback ran with, read
+  from the meeting's `model_fallback` record (core's resummarize, and Margin's title step).
+- Gap (UPSTREAM-PATCHES #60): a meeting built only from accepted rolling spans has no
+  record. With Hinglish, rolling is off, so this gap does not apply to it.
+
+### D82. Meeting chunks and text conditioning: the settings exist, the values are pending measurement
+- From pull request 25. Differs: the values stay at core's defaults (4.0, 0 ms, conditioning
+  on) until they are measured again, and the rolling cutter asks core's plan for its cuts
+  (D102) instead of a copy of the chunker.
+- Why not the pull request's values: it measured 2.5 / 300 ms and `n_max_text_ctx = 0` on
+  core `209265f` (AMI ES2004a and TS3003a: WER 26.6% / 26.2% down to 21.8% / 20.5%).
+  v0.34 changed what the chunker feeds Whisper (decode groups, the lost-speech guard, echo
+  suppression, D102), so those numbers do not hold for v0.34.2.
+- Pick for now:
+  - `corecfg::MEETING_CHUNKING` holds the noise multiplier and the pad, one pair, at core's
+    defaults (4.0, 0 ms). `NO_TEXT_CONTEXT` is off. `pin_transcription_defaults` writes
+    them only over core's own defaults, so a value set in config.toml stays.
+  - `n_max_text_ctx = 0` applies only while the vocabulary store is empty, when it is on.
+    whisper.cpp feeds the initial prompt through the same buffer as the earlier text, so a
+    0 also drops the vocabulary and the name and title hints (UPSTREAM-PATCHES #52). The
+    pull request saved its 0 into config.toml, so a 0 counts as Margin's value and follows
+    the setting. Any other number is the user's.
+  - `piece_cut::chunking` is `MeetingChunking::from_config` of the job's config, so rolling
+    pieces are cut with the chunking that the final pass uses.
+- New fact (synthetic speech in the piece_cut tests, 1 Dec 2026): with a 300 ms pad, every
+  piece still ends at a cut of the whole stem's padded plan, but core accepted only 2 of 7
+  pieces. With core's defaults it accepts all of them. Before padding goes on, the span
+  check of UPSTREAM-PATCHES #61 must be measured on real recordings, or rolling work is
+  thrown away at Stop.
+- Measurement (7 Dec 2026, 12:55 to 15:45 IST, scored at 15:55): the runs are done and
+  scored. Each of 10 runs (5 variants on AMI ES2004a, 17.5 min, and TS3003a, 25.1 min) went through the
+  release build's `margin --dev process` in its own sandbox: `large-v3-turbo`, no summary,
+  `community-1` with `write_rttm = true`. The transcripts (`.md`) and raw segments
+  (`.diarization.rttm`) are kept under
+  `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/<variant>/`, with each
+  run's config and log under `measure/sbx/<variant>-<meeting>/`. A later session scored
+  each variant folder with Margin Desk's `bench/run.mjs --ami <AMI annotations> --meetings
+  <variant folder>` (its normaliser drops fillers and expands contractions, and leaves
+  numbers as they are).
+
+  | Variant | Settings | Applied? |
+  |---|---|---|
+  | base | 4.0 / 0 ms / conditioning on | yes |
+  | c25p300 | 2.5 / 300 ms | yes, transcripts differ from base on both meetings |
+  | c3p300 | 3.0 / 300 ms | yes, transcripts differ from base and from c25p300 |
+  | ctx0 | `n_max_text_ctx = 0` | **no**, transcripts are identical to base |
+  | c25p300ctx0 | 2.5 / 300 ms and 0 | **no for the 0**, transcripts are identical to c25p300 |
+
+  - New fact (EVIDENCE: transcripts compared line by line, `pin_transcription_defaults`
+    read): a 0 in config.toml never reaches Whisper while `NO_TEXT_CONTEXT` is off. The
+    pin counts a 0 as Margin's own value and puts it back to core's default in memory,
+    and config.toml keeps the 0, which hides it. So `ctx0` and `c25p300ctx0` measured
+    base and c25p300 again, and say nothing about conditioning. Measuring it needs a
+    build with `NO_TEXT_CONTEXT = true`.
+  - Counts in the transcript sections (EVIDENCE, `wc`, not WER): ES2004a 197 lines
+    (base), 182 (c25p300), 181 (c3p300); TS3003a 227, 245, 246. Padding changes how the
+    speech is cut, as the pull request said, so the scores can differ.
+  - Wall time per run, 478 s to 959 s, is not comparable between variants: the load
+    average on this Mac went from 3 to 150 while other agents compiled. The first attempt
+    inside the Bash sandbox crashed at once (Metal could not allocate a buffer), so every
+    run was made outside it.
+  - Scores (EVIDENCE, `bench/run.mjs`). WER over 2676 (ES2004a) and 2521 (TS3003a)
+    reference words, content WER without backchannels, and RTTM strict DER with UNKNOWN
+    dropped:
+
+    | Variant | WER ES2004a | WER TS3003a | Pooled WER | Pooled content WER | RTTM strict DER ES2004a / TS3003a |
+    |---|---|---|---|---|---|
+    | base | 26.9% | 26.9% | 26.9% | 25.2% | 32.2% / 33.3% |
+    | c25p300 | 25.0% | 23.7% | 24.4% | 22.5% | 32.2% / 33.3% |
+    | c3p300 | 25.3% | 24.8% | 25.1% | 23.2% | 32.2% / 33.3% |
+
+    `ctx0` and `c25p300ctx0` score the same as base and c25p300, because their transcripts
+    are the same. The RTTM files of every variant are byte for byte the same as base:
+    diarization reads the whole stem and does not use the chunker, so DER cannot move.
+    Padding cuts deletions (TS3003a: 403 to 282) and adds insertions (73 to 129).
+  - The runs are deterministic: the two pairs that ran the same settings (ctx0 and base,
+    c25p300ctx0 and c25p300) wrote the same transcript on both meetings. So the gain of
+    c25p300 (1.9 and 3.2 points) is not noise between runs. It is still 2 meetings of 1 corpus.
+
+  Decision: no change yet, the values stay at 4.0 / 0 ms / off. Against the rule fixed
+  before the scoring, c25p300 passes the WER leg (better on both meetings) and the DER leg
+  (no change). It does not pass the padding leg: the live rolling check that shows no loss
+  (the span check of UPSTREAM-PATCHES #61) was not run, and the 1 Dec synthetic test above
+  lost 5 of 7 rolling pieces with a 300 ms pad. c25p300 is the candidate. It goes in when
+  that check passes on real recordings. Conditioning needs its own runs on a build where
+  the setting applies.
+- To do: run the live rolling check with c25p300 and set the pair from it. Measure
+  conditioning on a build with `NO_TEXT_CONTEXT = true`, set the switch from the result, and
+  add the line under *Names and words to spell right* that the word list turns conditioning
+  back on.
+
+### D204. The Hindi + English model gets a file chooser in Settings and setup
+- New fact (owner, 1 Dec 2026, #62): with D81 the model worked only from a file copied by
+  hand into the models folder, and was chosen by editing `config.toml`. Nobody finds that.
+- Options: a fourth speech model button (it would need a download that does not exist, and
+  the setup control has room for three), a hidden setting, or a row with a file chooser
+  beside the speech model buttons.
+- Pick: a row under the speech model buttons in Settings → Transcription, and a line under
+  *Transcript quality* in setup. Both use the dialog plugin Margin already has.
+  - The row shows the file's state: *Not added*, *Ready* (or *Ready. In use.*), or that the
+    file is not a whole model. *Choose file…* opens the chooser, and *Use it* selects a
+    ready model. Choosing a good file also selects the model.
+  - `add_local_model` checks the chosen file before it writes anything: a regular file, at
+    least 500 MB (D81), and starting with ggml's magic number, which whisper.cpp checks
+    first when it loads a model. It copies the file to `ggml-hinglish.bin.part` in the
+    models folder and renames it at the end, so a refused or broken copy never replaces a
+    working file and never counts as installed. The original stays where it was.
+  - The installed check of D81 now asks for the magic number too, so a large file that is
+    not a model is not taken as ready and the D83 fallback runs at Start instead.
+- Cost: a 1 GB copy uses that much disk again when the source is on another volume. APFS
+  clones it on the same volume. A file with the right header but a broken body still
+  passes, and core's fallback (D83) catches it at load.
+
+### D205. Hold skips the held time: the recording and its times leave out the gap
+- New need (owner, 6 Dec 2026): pause a recording during a private stretch of a meeting and
+  go on after it, from the chip, the live view and the menu bar.
+- Options: keep wall-clock time (write silence for the held span, so every time in the
+  transcript is a real clock time), or skip the held span (write nothing, so the recording
+  is the recorded time only).
+- Pick: skip the held span, and say so in the note.
+  - EVIDENCE (read): core's meeting duration is the audio duration (`pipeline.rs`
+    `format_duration_secs(audio_duration_secs)`), and rolling transcription measures
+    `recorded_secs` from the samples in the file. Writing silence would make a 15-minute
+    hold 15 minutes of audio that Whisper decodes, that rolling work transcribes, and that
+    counts in the duration. Skipping keeps all three true with no change to them.
+  - Core (UPSTREAM-PATCHES #63): `set_capture_held(true)` makes the writer drop the
+    samples it gets. In the dual-source mixer the held slots are not written for either
+    stem, so voice and call audio stay aligned. The silence and call-ended checks of the
+    safety guard do not count held time, and the time and disk limits still apply.
+  - The capture streams stay open while held, so Resume is instant and no device is
+    reopened. The level shows 0 and the call audio alerts are hidden while held.
+  - Margin's clock (`recorded_secs`) is wall time minus the held time, so the chip, the
+    live view and the tray show recorded time, which matches the file. The capture watch
+    gets `resumed`, so a long hold is never taken as a stall.
+  - The note gets a *## Held* section before the transcript, one line per hold: "10:32 to
+    10:47 (15 min). Not recorded. The transcript goes on at 12:30." The wall times and the
+    recording time where it goes on are written by `capturelog.rs` when the job finishes.
+  - Snap is refused while held.
+- Test: `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
+  `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`,
+  `recorder::tests::the_clock_skips_the_time_on_hold`,
+  `capturewatch::tests::a_resume_after_a_long_hold_is_not_a_stall`, and the capturelog
+  tests of the Held section.
+- Cost: a transcript time is recording time, not clock time, after a hold. The Held section
+  is the map back. A stop while held closes the hold at the stop.
+
+### D206. Mute the microphone of a call, without the silent-microphone warning
+- New need (owner, 6 Dec 2026): mute only my side of a call mid-call, flippable.
+- Pick: reuse core's mute. Core already had it: `streaming::set_mic_muted_with_sentinel`
+  writes `~/.minutes/mic_mute`, and the dual-source mixer zero-fills the voice stem while
+  the sentinel is there, so the mic stem gets digital silence and the call audio goes on.
+  Margin clears the sentinel at every Start, so a mute never carries into the next meeting.
+  - Calls only. In the room there is one stem, so a mute would be a hold with worse
+    wording. The command says "Mute works on a call. To pause a meeting in the room, use
+    Hold."
+  - The D68 check (`capturewatch.rs`) asks for no mic peak while muted, and muting takes
+    back a warning already shown. After Unmute it waits its full 30 s window again before it
+    can warn, so the mic gets time to deliver.
+  - The core watchdog of D209 counts digital zeros before the mute fill, so a mute never
+    restarts the mic.
+  - Shown clearly: a struck mic on the chip face and a pressed Mute button, a red Unmute
+    in the toolbar, *Unmute* in the menu bar.
+- Test: `capturewatch::tests::a_muted_microphone_never_warns`.
+
+### D207. Screen snapshots: a Swift helper with ScreenCaptureKit and Vision
+- New need (owner, 6 Dec 2026): keep what was on the shared screen, with its text, in the
+  note.
+- Pick: `margin-screens`, a Swift helper built by `build.rs` like `calendar-events`, shipped
+  as an `externalBin`. New dependency: none beyond Apple's own frameworks
+  (ScreenCaptureKit, Vision, CoreGraphics), and the helper is allowed by the brief.
+  - It picks the frontmost normal window not owned by Margin (`--exclude-pid`), larger than
+    a toolbar, optionally only of the call apps (`--apps`). It captures it with
+    `SCScreenshotManager.captureImage`, writes a PNG, runs `VNRecognizeTextRequest` at the
+    accurate level, and prints one JSON line (sorted keys). `--hash-only` returns only a
+    64-bit difference hash of a small thumbnail and writes nothing.
+  - Snap on the chip and the toolbar takes one now. The images go to
+    `drafts/screens-<start>` during the recording and move to `<meeting>.screens/` beside
+    the meeting file when it is written. The note gets a *## Screens* section before the
+    transcript: time, app and window title, "At m:ss in the recording.", the image, and the
+    recognized text quoted.
+  - Snapshots follow the meeting's audio retention: `audio_cleanup` removes the screens
+    folder with the audio, and a meeting's files (`library::meeting_files`) include it, so
+    Move to Trash takes it.
+  - The QA bridge refuses `snap_screen`, since a snap can raise the Screen Recording
+    prompt. screenshare.rs (hiding Margin's own windows from a share) is unchanged, and the
+    helper never picks a Margin window.
+- Test: `screens::tests` (JSON answer and hash parsing, the auto policy, image names),
+  `capturelog::tests` (the Screens section, links, insert and replace, moving the images),
+  `screens-tests.swift` with swiftc (window choice, the difference hash, argument parsing,
+  the JSON answer, reading order). The OCR and capture themselves were not run: that would
+  capture this Mac's real screen.
+- Cost: a browser-based call (Meet in Chrome) matches auto-capture only when the browser is
+  in the call apps list. Snap works on any window.
+
+### D208. Screen Recording is asked for only when needed, and auto-capture is off by default
+- Pick: Margin asks macOS for Screen Recording on the first Snap, or when *Snap the shared
+  screen when it changes* is turned on in Settings, never at setup or Start. Settings →
+  Permissions shows the state with a Screen Recording row.
+  - `CGPreflightScreenCaptureAccess` first. When it says no, `CGRequestScreenCaptureAccess`
+    runs once, and Margin says to allow it in System Settings and reopen Margin, since macOS
+    applies the grant at the next launch.
+- Auto-capture: off by default. Every 10 s the helper hashes the frontmost call window. A
+  snapshot is kept only when at least 20 s passed since the last kept one and at least 10 of
+  the 64 hash bits changed, so a moving cursor or a talking-head video does not fill the
+  folder. Turning it on or off mid-call takes effect within 10 s.
+- Test: `screens::tests::auto_capture_keeps_a_changed_screen_at_most_every_20_seconds`,
+  `the_errors_say_what_to_do`.
+
+### D209. B7: a Bluetooth headset left the mic stem silent for a whole call
+- Report (owner, Sony WH-CH720N, 75-minute call): the mic stem was silent throughout and the
+  D68 warning showed.
+- EVIDENCE (read and measured):
+  - D68's facts: the mic stem peaked at 0.002 for the whole call. That is a faint signal,
+    not digital zeros, so the stream was delivering.
+  - cpal 0.18.2 on macOS pauses the stream and reports `StreamInvalidated` when the
+    device's nominal sample rate changes (what a headset does when it switches from A2DP to
+    HFP for a call), and `DeviceNotAvailable` when the device goes. Core's `resample.rs`
+    takes those as fatal, sets `has_error()`, and the dual loop restarts the streams.
+  - A pinned voice device (Margin passes the mic from Settings as `sources.voice`) ignores
+    default-device changes, so the device monitor never moves it.
+  - A voice stream that stops delivering freezes `safe_slot` (the minimum of the two
+    sources), so no file grows. Before this change nothing restarted it.
+- INFERENCE: the headset's HFP route, or macOS voice processing on it, left an open stream
+  delivering a near-silent floor. A rate change would have restarted core's streams, so it
+  was not one of the error cases above.
+- UNKNOWN: the actual cause. To check in the owner's capture log: `voice_source_restarted`,
+  the "stopped delivering audio" warning, and "zero-stuffed".
+- Fixes the code can make:
+  - Core (UPSTREAM-PATCHES #64): a voice watchdog in the dual loop restarts the capture
+    streams when the mic source lags 8 s behind the call audio (stalled) or delivers 10 s of
+    digital zeros. It waits 30 s after a restart, doubles up to 10 min, and resets after
+    60 s healthy. Each restart is logged as `voice_source_restarted`.
+  - Margin: when D68 warns about a silent mic during a call, it asks core for one restart
+    (`capture::request_source_restart`). That covers the faint-floor case, which neither
+    digital-zero nor stall checks see.
+- Test: `capture::tests::the_slots_measure_a_stalled_and_a_zeroed_voice_source`,
+  `the_voice_watchdog_restarts_and_backs_off`.
+- Not done: a restart reopens the same pinned device, so it cannot fix a headset whose mic
+  route macOS gives only a floor. If the log shows restarts with no change, the next step
+  is to offer the built-in mic in the warning, which D68's *Change microphone* already
+  points to.
+
+### D210. One resident Ollama brain model, kept in memory by the forwarder
+- New fact (owner, 6 Dec 2026): the brain is a resident Ollama model, not Apple's on-device
+  model. Core's summary calls (`summarize.rs` `/api/generate`, three places) send no
+  `keep_alive`, so Ollama unloads the model 5 minutes after each call. Core's prewarm
+  (`ollama.rs`) sends `"10m"`, and Margin does not call it.
+- Options: a core patch for a `keep_alive` key, Margin's own prewarm call before each
+  summary, or the D69 forwarder for every Ollama call.
+- Pick: **the forwarder for every Ollama call.** `ollama_proxy::route_ollama` now starts it
+  whenever the summary engine is Ollama, not only when thinking is off. It adds
+  `"keep_alive": "30m"` to `/api/generate` and `/api/chat`, and `"think": false` only while
+  *Answer without thinking first* is on. A key that the caller sets stays.
+- Why 30 minutes: one meeting makes up to three calls within minutes (summary, title, a
+  Summarize click), and meetings of a normal day often follow each other within half an
+  hour. A longer value holds several GB of memory through an idle afternoon. Core's 10
+  minutes runs out between two meetings.
+- One choice: Settings → Summaries → *Ollama* and its model write `summarization.engine`
+  and `summarization.ollama_model`, which every Ollama call reads (summary and title). Ask
+  has no local mode (`chat.rs` runs only the `claude` CLI), so there is nothing else to
+  write.
+- State: a *Model* row shows *Not downloaded*, *Ready* or *Loaded*, from Ollama's
+  `/api/tags` and `/api/ps` (`brain.rs`), and checks again every 15 seconds while
+  Settings is open. *Download* calls `/api/pull` for the model shown. Nothing downloads
+  without that click. A name that is not an Ollama library name is refused before the call.
+- The knowledge engine stays `"none"`. Core accepts `"ollama"` there, but
+  `knowledge.rs` `write_authorized_meeting` has only a comment for that path ("Phase 2 …
+  Not implemented yet"), so a model choice would change nothing. D70's reason holds too:
+  a model would write facts that nobody can check against the transcript.
+- Gap: the Download button waits for the whole pull and shows no progress. Ollama's
+  streamed progress is not read.
+
+### D211. Margin reloads when another app changes a meeting file
+- New fact: the meetings folder is often a Google Drive or iCloud folder, and Obsidian and
+  the minutes CLI write the same files. Margin read a file again only at window focus, so
+  a change from a sync showed late, or never while the window kept focus.
+- Options: poll every few seconds, or watch the folder. Margin already has `notify` 8.2.2
+  in the lock, through minutes-core, so watching adds no new code to the build.
+- Pick: **watch the folder** (`fswatch.rs`), recursively, and report a meeting file (a
+  visible `.md` file at the depth the library reads) once it has been quiet for 600 ms, or
+  after 3 s for a file that never goes quiet. The page gets `meetings-changed` with the
+  changed and removed paths. The library reads again. The open meeting reads again, or,
+  with unsaved notes, shows *Changed on disk. Reload?* and holds the autosave until you
+  answer: *Reload* drops the unsaved notes, *Keep mine* saves them over the file's notes
+  section. During processing or a summary the view leaves the change to those, which
+  reload it themselves. A removed open meeting closes.
+- Margin's own saves: `fsutil::write_atomic` records a hash of each file it writes, and a
+  summary records the file that core wrote. A change whose file still has that hash is
+  dropped. A hash, not a time window, so a sync client that rewrites the file a second
+  after Margin's save still reaches the page. Temp files are hidden names and never count.
+- The watcher checks every 5 seconds that it watches the folder in the settings, and moves
+  when the folder changes.
+- `notify` goes into Margin's Cargo.toml at "8.2", the release minutes-core already locks.
+- Not measured: how a large Drive folder behaves with FSEvents. The library list cache
+  (by size and time) keeps the reread cheap.
+
+### D212. Sync conflict copies: a badge, a compare, and keep one
+- New fact: Google Drive keeps both versions when a meeting file changes on two computers:
+  `<name>.md` and `<name> (1).md`, then ` (2)`. Margin listed both with the same title,
+  and nothing said which was which.
+- Pick (`conflicts.rs`): a file is a conflict copy when its name ends in ` (N).md`, N from 1
+  to 99 with no leading zero, and `<name>.md` is beside it. A numbered name with no
+  original is a real name ("Plan (2)"). The check runs at each read of the library and the
+  meeting, not from the list cache, because the original can go.
+- The library row says *conflict copy*. The meeting view says *Conflict copy* and offers
+  *Compare*: both files in full, side by side, with their change times, and the parts that
+  differ (the frontmatter, and each section by heading).
+- *Keep the original* moves the copy to the Trash. *Keep this copy* moves the original
+  `.md` to the Trash and renames the copy to the original's name, so the audio, the job
+  record and links still find the meeting. Only the `.md` goes: the audio belongs to the
+  meeting that stays. Each asks first. The Trash step comes before the rename, so a failed
+  rename leaves both texts: one in the Trash, one under the numbered name. Nothing is
+  deleted for good (D10).
+- Not done: iCloud's `<name> 2.md` form. Its rule differs, and no copy was seen to check it.
+
+### D213. Audio can stay on this Mac while transcripts go to Drive
+- New fact (owner, 6 Dec 2026): audio stays local, transcripts go to Drive. Core writes the
+  audio beside the meeting file (`<meeting>.wav` or `.mov`, and its voice and system
+  stems, `capture::meeting_audio_artifact_paths`), so a synced meetings folder uploads
+  every recording, about 100 MB an hour.
+- Options: a second output folder in core (a patch to every place that finds audio beside
+  the file), a link instead of a move (a synced folder follows some links), or a move after
+  the meeting is ready, with the new place in the frontmatter.
+- Pick: **a move after the meeting is ready** (`localaudio.rs`), behind *Keep audio on this
+  Mac* in Settings → General, off by default and kept in prefs.json.
+  - When a job that this Margin just finished is complete, the recording and its stems
+    move to `<Margin>/audio/<same relative path>`, and the meeting's frontmatter gets
+    `local_audio: "<path>"` as its last key, under the file lock. The other keys keep
+    their bytes, and a summary keeps the key (D24, unknown keys). A move across volumes
+    copies, keeps the change time, checks the length and then removes the source.
+  - The meeting plays the moved file, and Move to Trash takes it with the meeting. A
+    `local_audio` path outside Margin's audio folder is ignored, so a synced file cannot
+    make Margin play or delete anything else.
+  - *Keep audio* applies to the moved files with the same switch and days as core's
+    cleanup (`auto_cleanup`, `successful_audio_days`), by each file's change time. A
+    meeting with `audio_retention: pinned` keeps its audio, as in core.
+  - The voice embeddings sidecar stays beside the meeting: *Remember this voice* reads it
+    there, and it is a few KB.
+- Not done: meetings recorded before the switch was turned on keep their audio where it
+  is. Reprocessing a meeting from its moved audio is not tested. Another computer that
+  syncs the folder sees the `local_audio` key and no audio, and plays nothing.
+
+### D214. Settings → Knowledge → Review: Accept, Edit or Reject, and merges on a click
+- New fact: core counts the facts below `min_confidence` ("strong") and drops them, for
+  example "Mentioned in meeting" for a person who was discussed. Its name clustering
+  (`entity_cluster`) finds likely duplicates but is private, and core has no merge.
+- Options: keep a review list in Margin and write the wiki itself (a second writer beside
+  core's provenance manifest, which would retract Margin's lines as unowned), or a core
+  patch that keeps the list and applies decisions inside core's own authorized write.
+- Pick: **the core patch** (UPSTREAM-PATCHES #65). Margin sets `knowledge.review` with the
+  wiki switch, and only calls core: `pending`, `decide`, `suggest_person_merges` and
+  `merge_people`.
+  - Settings → Knowledge shows *Review* while the wiki is on: each fact with its person and
+    date, and *Accept*, *Edit* (then Accept with the new text, one line) and *Reject*.
+    Accept writes the fact at Explicit, because a person confirmed it.
+  - *Maybe one person* lists names from the library's attendees that core finds alike.
+    *Merge <name>* files that person's facts under the first name and refreshes the
+    meetings that name them. Nothing merges without the click.
+- Gaps: a merge cannot be undone from the app. A merge matches people by core's slug of
+  the name, so a name that core resolves to another slug is not merged. Decisions are kept
+  by a hash of the source, the person and the fact text, so a fact whose text changes
+  comes back for review.
+
+### D215. Search by meaning: core's embed worker as a helper, off until you turn it on
+- New fact: core has semantic search (`semantic`, `semantic_search`) that runs
+  EmbeddingGemma through a separate helper, `minutes-embed-worker`. The helper is upstream's
+  `crates/embed-worker`. Its build downloads and builds a pinned llama.cpp (tag b11889)
+  with cmake. A release build here took 2 m 34 s and gives a 10.7 MB binary. The model is
+  309,855,520 bytes, and core checks its sha256 when it installs it.
+- Options: bundle the helper through tauri's `externalBin` now, or ship the code with the
+  helper found through `MINUTES_EMBED_WORKER` or beside the app binary, and ask first.
+- Pick: **ship the code, ask before bundling.** C5 needs the maintainer's approval,
+  because bundling adds a native llama.cpp build (cmake and the network at build time) to
+  every release and about 11 MB to the app.
+  - `scripts/build-embed-worker.sh` builds the helper from the upstream commit that
+    `vendor/minutes-core/Cargo.toml` names, into `src-tauri/binaries/` under the sidecar
+    name. `tauri.conf.json` does not list it, because tauri then needs the file for every
+    build (INFERENCE from the two Swift sidecars, which are listed and always built).
+    Approval means one more `externalBin` line and a step in the release build.
+  - Settings → Knowledge → *Search by meaning* is off by default. The model downloads only
+    from its Download button, and a good download turns the switch on. The switch refuses
+    to turn on without the helper and the model, and says which is missing.
+  - With the switch on, Margin brings core's index up to date at start, after each meeting
+    is ready and after another app changes a meeting file (D211). Core keeps one helper
+    process warm for all searches. The index and the model stay on this computer.
+- Tested: core's two real-worker tests pass with the helper built here and the downloaded
+  model (`real_worker_ranks_the_meant_document_first`,
+  `real_sync_and_search_follow_content_and_sensitivity`). Margin's own path from the
+  switch to a fused result is tested with a fake meaning list, not with the real helper.
+- No new dependency in Margin's Cargo.lock: `semantic` and `semantic_search` are already in
+  the vendored core.
+
+### D216. Hybrid search: word hits and meaning hits by reciprocal rank fusion
+- New fact: Margin's word search is a substring search over whole files (D79, D93), not
+  core's FTS5 index. Core's semantic search gives a list ranked by cosine similarity.
+- Pick: **reciprocal rank fusion** with k = 60: score = sum of 1 / (k + rank) over the
+  lists that hold the meeting (Cormack, Clarke and Büttcher, "Reciprocal Rank Fusion
+  outperforms Condorcet and individual Rank Learning Methods", SIGIR 2009). Ties keep the
+  word list's order. RRF needs only ranks, so the two scores never have to be on one scale.
+  - The word side is Margin's substring search, with the typo search and the *Showing
+    results for* line unchanged. A meeting found only by meaning shows *by meaning*, and
+    the sidebar then shows one *Best matches* group in fused order in place of the date
+    groups. Word hits keep their excerpts.
+  - Meaning hits are the top 10 above a cosine floor of 0.3. The floor is not measured on
+    real meetings. It only keeps unrelated meetings out of a short library.
+  - With the switch off, or with no helper or model, search is word search only, as before.
+
+### D217. A 27-minute meeting on resident Ollama: the summary ran, but its context is 4096 tokens
+- New fact (7 Dec 2026, EVIDENCE unless marked): AMI IS1003b, 27 min 26 s, 4 speakers, run
+  through the release build in a sandbox. Transcription `large-v3-turbo`, speakers
+  `community-1`, then the summary the way the app makes it (`margin --dev process` with the
+  summary off, then `--dev summarize <md> ollama`, so the D69 forwarder sends
+  `"think": false`). Model `qwen3.5:4b` on resident Ollama 0.32.14.
+
+  | Stage | Time | Machine load average (1 / 5 / 15 min) |
+  |---|---|---|
+  | Transcribe | 315 s | 6.1 / 32.6 / 56.5 at start |
+  | Diarize | 115 s | |
+  | Save | under 1 s | 21.2 / 46.1 / 54.9 at the end |
+  | Summary | 105 s | 17.0 / 43.9 / 54.0 at start, 48.8 / 45.3 / 53.2 at the end |
+  | Whole pipeline | 430 s transcript, 535 s with the summary | |
+
+  The Mac was shared with other agents compiling, so every time is slower than an idle
+  machine would give. Audio 1646 s: transcript and speakers at 0.26 of real time.
+- The transcript: 2899 spoken words (317 lines), 15453 characters without labels, 20473
+  with the `[SPEAKER 0:00]` labels. The speaker model found 8 voices where the meeting has 4,
+  and 92 of 295 segments stayed UNKNOWN, which is the known state of D72, not this
+  decision's subject.
+- Token size. The estimate the brief asked for, words x 1.3, is 3770 tokens
+  (**an estimate**). Ollama's own count of the text with labels (`prompt_eval_count`, one
+  call each, nothing generated): 2000 characters 763 tokens, 6000 2081, 10000 3454,
+  20473 characters (the whole transcript) 7032 tokens. So labels and timestamps make it
+  about 1.9 times the words x 1.3 figure, roughly 2.9 characters per token, not 4.
+- Context. `ollama show qwen3.5:4b` says 262144, the model's limit. While the summary ran,
+  `ollama ps` said **CONTEXT 4096** (a sample every 5 s, all the same), Ollama's default,
+  because core's `/api/generate` request sets no `num_ctx` and Margin's forwarder only adds
+  `think`.
+- What follows:
+  - Core cuts the transcript into chunks of `chunk_max_tokens` = 4000, counted as 4
+    characters per token (16000 characters), and summarizes each chunk in its own request,
+    then joins the answers (vendored `summarize.rs`, `build_prompt`,
+    `summarize_with_ollama`). It does not shorten a chunk for the model's real context.
+  - At 2.9 characters per token a 16000-character chunk is about 5500 tokens, over 4096.
+    Ollama then drops part of the prompt: asked for 16000 and for 20473 characters with
+    the default context, it evaluated 2050 tokens both times, and with `num_ctx` 16384 it
+    evaluated all 7032. The cause of the cut is INFERENCE (no server log was available),
+    the equal counts are EVIDENCE. So this meeting's transcript, 20473 characters, goes in
+    two chunks (INFERENCE: the Ollama path logs no chunk count) and the first one loses
+    part of its text unseen.
+  - Chunking exists, so a long meeting does not need a new chunked mode. What it needs is
+    chunks that fit: either `num_ctx` in the forwarder's body (it already rewrites the
+    JSON), or a smaller `chunk_max_tokens` for Ollama. The time of one chunk was about
+    half of the 105 s here (INFERENCE, 2 chunks), well under the forwarder's 115 s limit.
+    A 90-minute meeting is about 70000 characters, 5 chunks, 4 to 5 minutes at this load,
+    and every chunk must finish in 115 s on its own. A slower model or a loaded machine can
+    fail a chunk, and the whole summary with it.
+  - Each chunk is summarized alone and the answers are joined, with no merge pass. The
+    output of this run read as one summary, but it said "in this segment", the words of a
+    chunk. UNKNOWN how it reads at 5 chunks.
+- Pick: nothing changed in code. The numbers above stay here so the next change is made on
+  them. Follow-up to decide: add `options.num_ctx` (16384 holds 7032 tokens with room) to
+  the body that `ollama_proxy.rs` rewrites, and measure a 60-minute meeting. The output of
+  the run is at
+  `/private/tmp/claude-501/s/413589561194/scratchpad/measure/out/b3/summarized.md`.
+- Follow-up done (7 Dec 2026, on `feature/v2-integrated`): the forwarder now adds
+  `options.num_ctx` = 16384 (`ollama_proxy::NUM_CTX`) to every request that has none, and
+  keeps a caller's own `num_ctx` and other options. Unit tests pass (EVIDENCE). Not yet
+  re-run on a real meeting with `ollama ps` (UNKNOWN whether the 16384 window costs more
+  time or memory on this Mac). The 60-minute measurement is still open.
+
+### D218. A summary is tried again, in the background, until it is written
+- Report (owner, 19 Dec 2026): "look at all the meetings recorded on Margin, see how many
+  failed summary creation, have summary creation automatic after the meeting end".
+- EVIDENCE, the meetings folder on 19 Dec: 42 meetings Margin recorded since 24 Nov (the 15
+  `-granola.md` notes are imports). **8 have a summary, 34 do not**: 30 `transcript-only`
+  and 4 `degraded`. 32 of the 34 have 300 words or more, most of them meetings of 20 to 98 minutes. The other 2
+  have under 300 words. Margin's log lists 66 Ollama summary runs from 24 Nov to 19 Dec and 9
+  `summarization complete`. So the summary already ran by itself after every meeting
+  (`summaries::summarize_in_background`); it had one try, and it failed.
+- Why it failed (EVIDENCE: core's source, Ollama's log, one measured chunk):
+  - Core sends each chunk as one request with a fixed 120 s limit (`HTTP_TIMEOUT`), and one
+    failed chunk drops the whole summary (`summarize_with_ollama`, `?` in the loop). The
+    forwarder gave up at 115 s. The error was "HTTP 502: timeout: global".
+  - One chunk, `qwen3.5:4b`, `num_ctx` 16384, idle Mac: 6000 characters 67 s, 16000
+    characters 71 s. About 55 s of that is writing about 700 tokens at 12 tokens per
+    second. So a smaller chunk does not help; it only makes more chunks. A meeting of 75
+    minutes has about 6.
+  - Margin Desk starts at the same moment (the `post_record` hook) and asks the same
+    Ollama model, with `num_ctx` 12288 where Margin asked 16384. Ollama runs one request
+    at a time (`OLLAMA_NUM_PARALLEL` 1) and loaded the model again at each change of
+    context: 14 loads on 19 Dec, about 18 s each, and a summary chunk waited behind each
+    Desk request. Ollama's log shows chunks at 1m29s to 1m55s and 500 at 1m55s.
+- Pick:
+  - **Time and retry** (UPSTREAM-PATCHES #66): one Ollama request may take 600 s, and a
+    chunk is asked for up to 3 times. The forwarder follows the limit.
+  - **A queue** (`summary_queue.rs`): at launch and every 2 minutes, the newest meeting
+    that is `transcript-only` or `degraded`, has no `## Summary` and has at least 150 words
+    gets the same call as the Summarize button, one at a time. It waits while a recording, a
+    transcription or a summary runs, and while Ollama does not answer with the model. A
+    failure counts: the second try is 10 minutes later, the third an hour later, then the
+    Summarize button is left. The tries are in `state/summary-queue.json`. A failed
+    automatic summary after a meeting is the first try. This writes the 34 meetings' summaries
+    without a click, and also names an untitled one from its summary (D92, only the
+    frontmatter title changes, never the file name, so links and Desk keep working).
+  - Desk's `numCtx` in `~/.margin-desk/config.json` is 16384 now, so the two stop
+    unloading each other. Not a code change; the old file is `config.json.bak-2026-12-19`.
+- Cost: the 34 meetings are about 258000 words, so about 110 chunks (a 16000 character chunk is
+  about 2300 spoken words) at 70 s, two hours of the model, one meeting at a time, only while Margin is idle. With the knowledge wiki on
+  (it is off here), a meeting whose first try failed was already put in the wiki without a
+  summary (D70), and a queue success adds one more log line for it.
+- UNKNOWN: whether Margin Desk waiting on the model still pushes a chunk past 600 s. It
+  would take a Desk call of more than 9 minutes. Not measured with a live meeting.
+- Test: `summary_queue::tests`, `summarize::tests::an_ollama_chunk_that_fails_once_is_asked_again`.
+  The queue's loop and the real summaries were not run here (they would write to the
+  meetings folder on Drive).
+
+### D219. Screenshots of a call are on by default, and Google Meet in Chrome counts
+- Report (owner, 19 Dec 2026): "the screenshots should be taken automatically, look at the
+  Granola feature where it takes screenshots automatically".
+- EVIDENCE, Granola's own record of one call (25 Nov, 79 minutes, someone sharing ERPNext):
+  16 screenshots in about 6.5 minutes, 10 to 60 seconds apart, only while a screen was
+  shared. Each has a time (minutes and seconds after the first) and a machine-written
+  description of the visible text. Nothing is clicked.
+- What Margin already had (D207, D208): the helper, the change test (10 of 64 hash bits,
+  20 s apart) and the `## Screens` section with the text. What kept it from behaving like
+  Granola's:
+  1. It was off by default and macOS was asked only when the user found the setting.
+  2. It looked only at the apps in `call_detection.apps`. This Mac's list is Zoom, Teams
+     and Webex, so a Google Meet call in Chrome, the common call here, never matched.
+  3. It ran in in-person recordings too, where no screen is shared.
+- Pick:
+  - On by default, stored inverted (`no_screen_auto_capture`, a missing key is on, like
+    the recording chip), so an existing prefs file gets it. Turning it off in Settings
+    works as before.
+  - Call recordings only.
+  - The windows it may snap are the call apps and `BROWSER_APPS` (Chrome, Safari, Arc, Edge,
+    Brave, Firefox, "Google Meet" app windows). The change test stays, so a browser the
+    owner reads alone during a call keeps a snapshot only when its content changes.
+  - The first call recording asks macOS for Screen Recording once (`screen_access_asked`).
+    This reverses D208's "never at Start". macOS applies a new grant at the next launch, so
+    the first call may have no snapshots, and Margin says so in the toast.
+- Cost: Margin cannot tell a shared tab from a private one, and Granola can. With Chrome in
+  the list, a snapshot may hold a browser window that was not shared. It stays on this Mac
+  and in the meeting's folder on Drive, and Settings turns it off. A shared-screen signal
+  (the call app's "you are sharing" window) would narrow this; it was not built because it
+  cannot be tried without a live share.
+- UNKNOWN: the capture itself. D207's OCR and capture were never run on a real call, and
+  this change did not run them either (a test would snap this Mac's real screen). It needs
+  one call with a screen shared, Screen Recording allowed and Margin reopened.
+- Test: `screens::tests::auto_capture_looks_at_the_call_apps_and_the_browsers_once_each`,
+  `access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off`.
+
+## D220 - A meeting has at most 10 speakers, and fewer when the calendar says so
+
+- Found in the log: clustering split three real meetings into 15, 28 and 35 speakers.
+- `corecfg` sets `diarization.max_speakers` to 10 when the config has none, so a hand-edited
+  limit stays, and turns on `max_speakers_from_attendees` (the smaller of that and the cap
+  wins when the matched event lists attendees). Both diarizers honour it: they merge the
+  closest clusters until the cap is met.
+- Cost: a meeting of more than 10 people has some voices merged. Raise it in `config.yaml`
+  (`diarization.max_speakers`).
+- Not changed: live-transcript drops (324 warnings) lose lines only in the live view, because
+  the final transcript is built from the recording; they come from the live model keeping up
+  with the call. Silent or empty stems (14 recordings) are already reported to the person by
+  `capturenotice`; they come from the audio setup (a Bluetooth headset, system audio).
+- Test: `corecfg::tests::speakers_are_capped_unless_a_hand_edit_sets_another_limit`.
+
+## D221 - Margin's own work moves onto next-release 0.0.16
+
+- **What:** the branch merges upstream `next-release`. The vendored core is now the minutes
+  fork at `d5d083e` with Margin's core patches on it. Margin's decisions D103 to D120 are
+  now D203 to D220, and core patches #25 to #40 are now #52 to #67, because upstream uses
+  the old numbers.
+- **Upstream replaces:** the core microphone watchdog (#64 and the D209 restart), the
+  calendar offer that closed after five minutes (upstream's offer ends with its meeting),
+  and the library's title tidy (upstream's `titles::shown`).
+- **Why a merge:** 80 commits of ours against 334 of theirs. A merge keeps every commit of
+  both sides, so nothing can drop out unseen.
+- **Wiki and folders:** once folders are in use, the knowledge wiki is off, in the worker
+  (upstream, D107) and in the app's own update after a summary.

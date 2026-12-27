@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { FirstCopy } from "./added";
-import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type RecorderView, type Settings, type Tick } from "./api";
+import { api, errorText, on, type AppPrefs, type Boot, type CalendarOffer, type Job, type Kind, type LiveLine, type MeetingSummary, type MeetingsChanged, type RecorderView, type Settings, type Tick } from "./api";
 import { openOffers } from "./calendars";
 import { Sidebar } from "./components/Sidebar";
 import { FoldersProvider, useFolders } from "./components/Folders";
@@ -102,8 +102,14 @@ export default function App() {
 
   const notify = useCallback((text: string, tone: "info" | "error" = "info") => {
     setToast({ text, tone });
-    window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), tone === "error" ? 9000 : 4000);
+    window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), tone === "error" ? 6000 : 4000);
   }, []);
+  const dismissToast = useCallback((text: string) => setToast((t) => (t?.text === text ? null : t)), []);
+  // An error belongs to the screen it came from: moving to another view or Settings section
+  // closes it, so it never shows up next to something unrelated.
+  useEffect(() => {
+    setToast((t) => (t?.tone === "error" ? null : t));
+  }, [selection, settings]);
 
   // Focus, saves and finished jobs all refresh the list. Most refreshes change nothing, and
   // then the sidebar is left alone.
@@ -172,6 +178,13 @@ export default function App() {
       on<Job[]>("jobs", setJobs),
       // A summary changes the list's snippet, and can give an untitled meeting its title (D59).
       on<{ path: string; running: boolean }>("summary-status", (e) => !e.running && refreshMeetings()),
+      // Another app changed the meetings folder (D211). The open meeting reads its own file
+      // again, or asks first (MeetingView). One that is gone closes.
+      on<MeetingsChanged>("meetings-changed", ({ removed }) => {
+        refreshMeetings();
+        const sel = selectionRef.current;
+        if (sel.type === "meeting" && removed.includes(sel.path)) setSelection({ type: "home" });
+      }),
       on<{ job_id: string; path: string }>("meeting-ready", ({ job_id, path }) => {
         refreshMeetings();
         const sel = selectionRef.current;
@@ -219,7 +232,7 @@ export default function App() {
       }),
       // The menu bar's "Settings…": the same as ⌘,.
       // Setup has no Settings yet, so the item waits until it is done.
-      on<null>("open-settings", () => onboardedRef.current && setSettings((now) => now ?? lastSection.current)),
+      on<null>("open-settings", () => onboardedRef.current && setSettings((now) => now ?? sectionToOpen())),
       on<AppPrefs>("app-prefs", (prefs) => setBoot((b) => b && { ...b, prefs })),
       // A click on the recording chip: back to the live notes, with the caret in them.
       on<null>("open-live", () => {
@@ -257,6 +270,11 @@ export default function App() {
 
   const goHome = useCallback(() => {
     setSelection({ type: "home" });
+    refreshMeetings();
+  }, [refreshMeetings]);
+  // A conflict copy resolved in the meeting view opens the meeting that stays (D212).
+  const showMeeting = useCallback((path: string) => {
+    setSelection({ type: "meeting", path });
     refreshMeetings();
   }, [refreshMeetings]);
   // Stable, because Sidebar is memoised against the ticking clock. In a narrow window a
@@ -308,11 +326,13 @@ export default function App() {
   });
   const openAsk = useCallback(() => setAskOpen(true), []);
   const closeAsk = useCallback(() => setAskOpen(false), []);
-  // ⌘, opens the section you were on last, as System Settings does; a deep link (a
-  // permission error, say) picks one.
+  // ⌘, opens the section you were on last, as System Settings does. A deep link (a
+  // permission error, say) picks one. While you record, Settings opens on Recording: the
+  // microphone and the call are what you came to look at.
+  const sectionToOpen = (): SectionId => (recorderRef.current?.recording ? "recording" : lastSection.current);
   const openSettings = useCallback((section?: SectionId) => {
     setDrawer(false);
-    setSettings((now) => section ?? now ?? lastSection.current);
+    setSettings((now) => section ?? now ?? sectionToOpen());
   }, []);
   const closeSettings = useCallback(() => {
     if (resettingRef.current) return;
@@ -358,6 +378,15 @@ export default function App() {
       setBusy(false);
     }
   };
+
+  const holdOrResume = () =>
+    api.holdRecording(!recorder?.held).then(setRecorder).catch((e) => notify(errorText(e), "error"));
+  const muteOrUnmute = () =>
+    api.setMicMuted(!recorder?.muted).then(setRecorder).catch((e) => notify(errorText(e), "error"));
+  const snap = () =>
+    api.snapScreen()
+      .then((s) => notify(`Snapped ${s.app || "the screen"}. It goes in the note under Screens.`))
+      .catch((e) => notify(errorText(e), "error"));
 
   if (bootError) return <div className="fatal">{APP_NAME} couldn't start: {bootError}</div>;
   if (!boot) return <div className="splash" />;
@@ -431,6 +460,7 @@ export default function App() {
         selection={selection}
         recording={recording}
         recordingTitle={recorder?.title ?? null}
+        held={!!recorder?.held}
         elapsed={tick.elapsed_secs}
         onSelect={select}
         onHome={openHome}
@@ -462,9 +492,55 @@ export default function App() {
           )}
           {!showOffer && !showCall && <UpdateBanner recording={recording} notify={notify} />}
           {recording ? (
-            <div className="rec-control">
+            <div className={`rec-control${recorder?.held ? " held" : ""}`}>
               <span className="rec-dot" aria-hidden />
+              {recorder?.held
+                ? <span className="rec-label" role="status">On hold</span>
+                : settings && <span className="rec-label">Recording</span>}
               <span className="rec-time mono">{clock(tick.elapsed_secs)}</span>
+              {!recorder?.stopping && (
+                <>
+                  <button
+                    className="icon-btn"
+                    aria-label="Hold recording"
+                    aria-pressed={!!recorder?.held}
+                    title={recorder?.held ? "Resume. Margin records again." : "Hold. Nothing is recorded until you resume."}
+                    onClick={holdOrResume}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                      {recorder?.held
+                        ? <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
+                        : <path d="M7 4.5v11M13 4.5v11" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />}
+                    </svg>
+                  </button>
+                  {recorder?.kind === "call" && (
+                    <button
+                      className={`icon-btn${recorder.muted ? " muted" : ""}`}
+                      aria-label="Mute your microphone"
+                      aria-pressed={recorder.muted}
+                      title={recorder.muted ? "Unmute. Your microphone is muted." : "Mute your microphone. The call audio is still recorded."}
+                      onClick={muteOrUnmute}
+                    >
+                      <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                        <path d="M10 2.5a2.8 2.8 0 0 0-2.8 2.8v4.4a2.8 2.8 0 0 0 5.6 0V5.3A2.8 2.8 0 0 0 10 2.5Z M4.8 9.6a5.2 5.2 0 0 0 10.4 0 M10 14.8v2.7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        {recorder.muted && <path d="M3 3l14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
+                      </svg>
+                    </button>
+                  )}
+                  <button
+                    className="icon-btn"
+                    aria-label="Snap the shared screen"
+                    title={recorder?.held ? "Resume to snap the screen" : "Snap the shared screen into the note"}
+                    disabled={!!recorder?.held}
+                    onClick={snap}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden>
+                      <path d="M3 6.5h2.8l1.5-2.2h5.4l1.5 2.2H17v9H3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                      <circle cx="10" cy="10.8" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    </svg>
+                  </button>
+                </>
+              )}
               {boot.prefs.recording_chip && !recorder?.stopping && (
                 <button
                   className="icon-btn shrink-btn"
@@ -498,11 +574,12 @@ export default function App() {
                 onResetBusy={setResetting}
                 onReset={() => { setResetting(false); lastSection.current = "general"; setSettings(null); setAskOpen(false); setSelection({ type: "home" }); lastList.current = ""; setMeetings([]); reboot(); }}
                 notify={notify}
+                dismissToast={dismissToast}
               />
             </Suspense>
           )}
           {selection.type === "live" && recorder?.recording && (
-            <LiveView notify={notify} recorder={recorder} lines={lines} tick={tick} active={!settings} />
+            <LiveView notify={notify} recorder={recorder} lines={lines} tick={tick} active={!settings} onChangeMic={() => openSettings("recording")} />
           )}
           {selection.type === "processing" && (
             <ProcessingView
@@ -530,6 +607,7 @@ export default function App() {
               notify={notify}
               onChanged={refreshMeetings}
               onDeleted={goHome}
+              onOpen={showMeeting}
               onOpenCopy={openCopy}
               job={finishing}
               onPerson={showPerson}

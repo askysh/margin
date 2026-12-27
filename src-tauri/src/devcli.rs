@@ -88,6 +88,15 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             })
             .map_err(|e| e.to_string())?;
             let done = minutes_core::jobs::load_job(&job.id);
+            // The app removes what Whisper made up when a meeting is ready (D71, D90). The
+            // harness does the same, so it measures what the app shows.
+            if let Some(out) = done.as_ref().and_then(|j| j.output_path.clone()) {
+                match crate::scrub::clean_file(std::path::Path::new(&out)) {
+                    Ok(n) if n > 0 => eprintln!("removed {n} line(s) that Whisper made up"),
+                    Ok(_) => {}
+                    Err(error) => eprintln!("could not check for lines Whisper made up: {error}"),
+                }
+            }
             eprintln!("finished in {:.1}s", t.elapsed().as_secs_f32());
             println!("{}", serde_json::to_string_pretty(&done.map(|j| (j.state, j.output_path, j.error))).unwrap());
             Ok(())
@@ -140,6 +149,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if job.title.is_none() {
                 crate::processing::mark_untitled(&job.id);
             }
+            crate::processing::mark_for_cleaning(&job.id);
             crate::processing::save_draft(&job.id, &notes);
             crate::processing::spawn_worker();
             println!("{}", job.id);

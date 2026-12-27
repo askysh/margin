@@ -116,6 +116,10 @@ already there without a new fact. Say what the new fact is.
   capture, the fix for Hindi lines, and a recording that goes on when an audio device goes
   away. Add no other change there without a decision. The pin goes back to upstream when
   upstream has them all.
+  this repository, with one exception: the patched v0.34.2 copy in `vendor/minutes-core`,
+  which a `[patch]` entry in `src-tauri/Cargo.toml` points at (DECISIONS.md D80). It
+  changes only as the patches recorded in [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md), and
+  it goes once upstream carries them.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.
 - `.github/workflows/upstream-bump.yml` opens a pull request for each new upstream release

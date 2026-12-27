@@ -48,8 +48,12 @@ fn write_when(path: &Path, bytes: &[u8], mode: Option<u32>, may: impl Fn() -> st
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
         replace(&tmp, path, may)
     })();
-    if !matches!(written, Ok(true)) {
-        let _ = std::fs::remove_file(&tmp);
+    match &written {
+        // The folder watcher drops a change that is only this write (fswatch.rs, D211).
+        Ok(true) => crate::fswatch::note_written(path, bytes),
+        _ => {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
     written
 }

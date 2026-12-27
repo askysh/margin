@@ -7,12 +7,14 @@ mod addedlist;
 mod adts;
 mod applespeech;
 mod audio;
+mod brain;
 mod audiofile;
 mod calendar;
 mod calendar_access;
 mod calendar_lookup;
 mod calendar_watch;
 mod calldetect;
+mod capturelog;
 mod capturenotice;
 mod capturewatch;
 mod chat;
@@ -25,6 +27,7 @@ mod chip;
 mod chip_rules;
 mod claude_job;
 mod commands;
+mod conflicts;
 mod connect;
 mod connections;
 mod corecfg;
@@ -40,6 +43,7 @@ mod folders;
 mod forget;
 mod frontmatter;
 mod fsutil;
+mod fswatch;
 mod growing;
 mod hinttitle;
 mod homenotes;
@@ -49,6 +53,8 @@ mod jsonedit;
 mod keepaudio;
 mod launch;
 mod library;
+mod localaudio;
+mod meaning;
 mod locks;
 mod logs;
 mod loudness;
@@ -69,6 +75,7 @@ mod notepad;
 mod notepad;
 mod nooverwrite;
 mod notify;
+mod ollama_proxy;
 mod opusfile;
 mod paths;
 mod people;
@@ -85,11 +92,14 @@ mod records;
 mod relaunch;
 mod reset;
 mod rolling;
+mod screens;
 mod screenshare;
+mod scrub;
 mod shortcut;
 mod silencewatch;
 mod speakers;
 mod summaries;
+mod summary_queue;
 mod syncfolder;
 mod titles;
 mod tray;
@@ -216,6 +226,11 @@ fn main() {
             summaries::recover_notes_drafts();
             added::recover();
             processing::spawn_watcher();
+            fswatch::start();
+            // The meaning index catches up with meetings changed while Margin was closed.
+            meaning::index_in_background();
+            // Meetings whose summary failed or never ran get one now (D218).
+            summary_queue::start();
             inbox::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
@@ -262,15 +277,22 @@ fn main() {
             commands::tauri_cmds::complete_onboarding,
             commands::tauri_cmds::models_status,
             commands::tauri_cmds::download_models,
+            commands::tauri_cmds::local_model_status,
+            commands::tauri_cmds::add_local_model,
             commands::tauri_cmds::permissions_state,
             commands::tauri_cmds::request_permission,
             commands::tauri_cmds::open_privacy_settings,
             commands::tauri_cmds::summary_backends,
+            commands::tauri_cmds::brain_state,
+            commands::tauri_cmds::pull_brain_model,
             commands::tauri_cmds::vocabulary,
             commands::tauri_cmds::save_vocabulary,
             commands::tauri_cmds::start_recording,
             commands::tauri_cmds::stop_recording,
             commands::tauri_cmds::recorder_view,
+            commands::tauri_cmds::hold_recording,
+            commands::tauri_cmds::set_mic_muted,
+            commands::tauri_cmds::snap_screen,
             commands::tauri_cmds::shrink_to_chip,
             commands::tauri_cmds::toggle_notepad,
             commands::tauri_cmds::chip_open_notes,
@@ -324,11 +346,20 @@ fn main() {
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
+            commands::tauri_cmds::conflict_pair,
+            commands::tauri_cmds::keep_conflict,
+            commands::tauri_cmds::knowledge_review,
+            commands::tauri_cmds::knowledge_decide,
+            commands::tauri_cmds::knowledge_merge,
+            commands::tauri_cmds::meaning_state,
+            commands::tauri_cmds::set_meaning_search,
+            commands::tauri_cmds::download_meaning_model,
             commands::tauri_cmds::reveal_in_finder,
             commands::tauri_cmds::open_third_party_notices,
             commands::tauri_cmds::open_in_obsidian,
             commands::tauri_cmds::rename_speaker,
             commands::tauri_cmds::summarize_meeting,
+            commands::tauri_cmds::desk_command,
             commands::tauri_cmds::set_action_item,
             audio::meeting_audio,
             commands::tauri_cmds::list_voices,

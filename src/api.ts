@@ -31,6 +31,18 @@ export interface Settings {
   open_at_login_blocked?: "user" | "policy";
   /** Transcribe during the meeting. On by default, for every model. */
   rolling_transcription?: boolean;
+  /** Ollama summaries answer without thinking first. On by default (D69). */
+  ollama_fast?: boolean;
+  /** Move meeting audio out of the meetings folder to this Mac once it is ready. Off by default (D213). */
+  local_audio?: boolean;
+  /** Core's speaker model set: Standard or Better (D72). */
+  speaker_model?: "legacy" | "community-1";
+  /** Core's knowledge wiki after each meeting, facts from the frontmatter only (D70). */
+  knowledge_enabled?: boolean;
+  knowledge_adapter?: "obsidian" | "wiki" | "para";
+  knowledge_path?: string;
+  /** A command run after each processed meeting, with the meeting path appended. "" is off. */
+  post_record?: string;
 }
 
 /** A meeting that Margin offers to record. `start` reads "YYYY-MM-DD HH:MM". */
@@ -118,6 +130,14 @@ export interface RecorderView {
   rolling: RollingProgress | null;
   /** A sentence to show as it is while the call audio has a problem now. Null when all is well. */
   capture_alert: string | null;
+  /** The alert is about a silent microphone: the live view offers Change microphone. */
+  capture_alert_mic?: boolean;
+  /** On Hold: nothing is recorded until Resume (D205). */
+  held: boolean;
+  /** The microphone of a call is muted (D206). */
+  muted: boolean;
+  /** Screen snapshots taken so far (D207). */
+  snaps: number;
   /** From when a side that was not recorded works again (D117). Shown for a minute. */
   capture_note: string | null;
   /** The levels of the two sides of a call. Null in person. */
@@ -152,6 +172,16 @@ export interface Tick {
   capture_dead: boolean;
 }
 
+/** One screen snapshot of a recording (capturelog.rs `Snap`, D207). */
+export interface Snap {
+  at: string;
+  at_secs: number;
+  file: string;
+  app: string;
+  title: string;
+  text: string;
+}
+
 /** Transcribing during the meeting, as rolling.rs reports it. */
 export interface RollingProgress {
   pieces: number;
@@ -179,6 +209,8 @@ export interface AppPrefs {
   live_transcript: string;
   /** Windows: Whisper runs on the graphics card. Off sends it to the CPU (D63). */
   use_gpu: boolean;
+  /** Snap the meeting window when its content changes (D207). */
+  screen_auto_capture: boolean;
   /** The text size of the main window in percent (D126). */
   text_size?: number;
 }
@@ -226,6 +258,8 @@ export interface MeetingSummary {
   status: string | null;
   snippet: string;
   people: string[];
+  /** The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md` (D212). */
+  conflict_of?: string | null;
   /** The folder's id, "hidden", or "" for Not sorted (D107). */
   folder: string;
 }
@@ -392,6 +426,18 @@ export interface ModelFile {
   installed: boolean;
   /** The live transcript model. Recording does not wait for it. */
   live: boolean;
+  /** No download exists: the user copies the file into the models folder (D81). */
+  local_only: boolean;
+}
+
+/** A model with no download (D81): no file, a file Margin can use, or one it cannot. */
+export type LocalModelState = "missing" | "ready" | "invalid";
+
+export interface LocalModelStatus {
+  id: string;
+  state: LocalModelState;
+  /** Where Margin keeps the file: `ggml-<id>.bin` in the models folder. */
+  dest: string;
 }
 
 export interface ModelProgress {
@@ -407,12 +453,62 @@ export type PermState = "granted" | "denied" | "not-determined" | "unknown";
 export interface Permissions {
   microphone: PermState;
   system_audio: PermState;
+  /** For screen snapshots only (D207). */
+  screen_recording: PermState;
 }
 
 export interface Backends {
   claude_path: string | null;
   ollama_running: boolean;
   ollama_models: string[];
+}
+
+/** A fact below the wiki's confidence threshold, waiting for Accept, Edit or Reject (D214). */
+export interface ReviewFact {
+  id: string;
+  meeting_path: string;
+  person_name: string;
+  text: string;
+  category: string;
+  confidence: string;
+  source_date: string;
+}
+
+export interface KnowledgeReview {
+  facts: ReviewFact[];
+  /** Groups of names from the library that may be one person. */
+  people: string[][];
+}
+
+/** One file of a sync conflict pair (D212). */
+export interface ConflictSide {
+  path: string;
+  name: string;
+  text: string;
+  modified: string | null;
+  bytes: number;
+  /** This file's text of each part in `ConflictPair.differs`, in that order. null: the file has no such section. */
+  parts: { heading: string; text: string | null }[];
+}
+
+export interface ConflictPair {
+  original: ConflictSide;
+  copy: ConflictSide;
+  /** Section headings that differ, and "Frontmatter". Empty when the files are the same. */
+  differs: string[];
+}
+
+/** The `meetings-changed` event: meeting files that another app changed, added or removed (D211). */
+export interface MeetingsChanged {
+  changed: string[];
+  removed: string[];
+}
+
+/** The brain model (D210): from Ollama's downloaded list and its in-memory list. */
+export interface BrainView {
+  model: string;
+  state: "no_ollama" | "not_installed" | "ready" | "loaded";
+  keep_alive: string;
 }
 
 export interface ResetPreview {
@@ -542,6 +638,8 @@ export interface JobFacts {
 export interface SearchHit {
   path: string;
   excerpt: string;
+  /** Search by meaning found this meeting (D216). Hits then come in rank-fusion order, not by date. */
+  by_meaning?: boolean;
   /** The line of the excerpt, to open the meeting at it (D121). */
   at?: SearchAt;
 }
@@ -555,6 +653,14 @@ export interface SearchDates {
   word?: string;
   /** No meeting of these days matched, so the hits are for the words as typed. */
   none: boolean;
+}
+
+/** Search by meaning (D215). `indexing` is [checked, total] while the index catches up. */
+export interface MeaningView {
+  on: boolean;
+  helper: boolean;
+  model: boolean;
+  indexing: [number, number] | null;
 }
 
 /** What `search_meetings` answers (D93). `corrected` is the spelling that it searched for
@@ -611,10 +717,15 @@ export const api = {
   completeOnboarding: () => invoke<void>("complete_onboarding"),
   modelsStatus: () => invoke<ModelFile[]>("models_status"),
   downloadModels: () => invoke<void>("download_models"),
+  localModelStatus: (id: string) => invoke<LocalModelStatus>("local_model_status", { id }),
+  /** Checks the chosen file and copies it into the models folder (D204). */
+  addLocalModel: (id: string, path: string) => invoke<LocalModelStatus>("add_local_model", { id, path }),
   permissions: () => invoke<Permissions>("permissions_state"),
-  requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),
-  openPrivacySettings: (pane: "microphone" | "system-audio") => invoke<void>("open_privacy_settings", { pane }),
+  requestPermission: (which: "microphone" | "system-audio" | "screen-recording") => invoke<PermState>("request_permission", { which }),
+  openPrivacySettings: (pane: "microphone" | "system-audio" | "screen-recording") => invoke<void>("open_privacy_settings", { pane }),
   summaryBackends: () => invoke<Backends>("summary_backends"),
+  brainState: (model: string) => invoke<BrainView>("brain_state", { model }),
+  pullBrainModel: (model: string) => invoke<BrainView>("pull_brain_model", { model }),
   /** "Names and words to spell right", as Settings has them. */
   vocabulary: () => invoke<string[]>("vocabulary"),
   /** The answer is the list as Margin keeps it. */
@@ -643,10 +754,17 @@ export const api = {
   googleSignIn: (again: string | null) => invoke<CalendarState>("google_sign_in", { again }),
   cancelSignIn: () => invoke<void>("cancel_sign_in"),
   /** Record a call under the event's title. The backend opens its call link only when it is https. */
+  deskCommand: () => invoke<string | null>("desk_command"),
   startCalendarNotes: (offer: CalendarOffer) => invoke<RecorderView>("start_calendar_notes", { offer }),
   stopRecording: (notes: string | null, title: string | null) =>
     invoke<{ job_id: string; title: string | null }>("stop_recording", { notes, title }),
   recorderView: () => invoke<RecorderView>("recorder_view"),
+  /** Hold (true) or Resume (false) the recording, in the same meeting file (D205). */
+  holdRecording: (held: boolean) => invoke<RecorderView>("hold_recording", { held }),
+  /** Mute the microphone of a call: its stem gets digital silence (D206). */
+  setMicMuted: (muted: boolean) => invoke<RecorderView>("set_mic_muted", { muted }),
+  /** Snap the frontmost window that is not Margin's. The first snap asks for Screen Recording (D207). */
+  snapScreen: () => invoke<Snap>("snap_screen"),
   /** Hide the window during a recording, so only the recording chip shows. */
   shrinkToChip: () => invoke<void>("shrink_to_chip"),
   /** Enter or leave the notepad view: the window goes narrow, or back to its last wide frame (D57). */
@@ -682,6 +800,15 @@ export const api = {
   /** The meetings of today that are still to come, when the calendars are on. */
   todayEvents: () => invoke<CalendarOffer[]>("today_events"),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
+  conflictPair: (path: string) => invoke<ConflictPair>("conflict_pair", { path }),
+  keepConflict: (path: string, keepCopy: boolean) => invoke<string>("keep_conflict", { path, keepCopy }),
+  knowledgeReview: () => invoke<KnowledgeReview>("knowledge_review"),
+  knowledgeDecide: (id: string, accept: boolean, text: string | null) => invoke<KnowledgeReview>("knowledge_decide", { id, accept, text }),
+  knowledgeMerge: (from: string, into: string) => invoke<KnowledgeReview>("knowledge_merge", { from, into }),
+  meaningState: () => invoke<MeaningView>("meaning_state"),
+  setMeaningSearch: (on: boolean) => invoke<MeaningView>("set_meaning_search", { on }),
+  /** Downloads the meaning model. Call it only from the Download button (D215). */
+  downloadMeaningModel: () => invoke<MeaningView>("download_meaning_model"),
   reveal: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openThirdPartyNotices: () => invoke<void>("open_third_party_notices"),
   openInObsidian: (path: string) => invoke<void>("open_in_obsidian", { path }),
