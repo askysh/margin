@@ -40,7 +40,7 @@ const meetings = path.join(home, "Documents", "Meetings");
 const margin = path.join(base, "margin");
 fs.mkdirSync(path.join(base, "bin"), { recursive: true });
 fs.mkdirSync(home, { recursive: true });
-fs.cpSync(seed, path.join(margin, "state/models"), { recursive: true });
+fs.cpSync(seed, path.join(margin, "state/models"), { recursive: true, dereference: true });
 
 // ---------------------------------------------------------------- the providers
 

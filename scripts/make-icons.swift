@@ -6,7 +6,7 @@
 // It writes:
 //   src-tauri/icons/  app-icon.png (1024), icon.png (512), 32x32.png, 128x128.png,
 //                     128x128@2x.png, icon.icns (all 10 sizes, through iconutil),
-//                     tray-template.png (menu bar, 36 px = 18 pt @2x)
+//                     tray-template.png (menu bar, 44 px = 22 pt @2x, with a drawing of 18 pt)
 //   docs/images/      app-icon-light.png, app-icon-dark.png (256), social-preview.png (1280x640)
 //   src/components/logoMark.ts   the mark as SVG path data, for <Logo />
 //   src-tauri/icons/icon.ico     the Windows program icon (16 to 256 px)
@@ -203,10 +203,13 @@ func drawIcon(_ c: CGContext, _ pal: Palette) {
     c.restoreGState()
 }
 
-/// Menu bar template: black on transparent, which macOS tints. 18 units a side. It is the same
+/// Menu bar template: black on transparent, which macOS tints. It is the same
 /// while Margin records: the red dot is in the title next to it (tray.rs), because a template
 /// image has no colour of its own.
+/// The drawing has 18 units a side, in the middle of 22. The tray crate draws the image as high
+/// as the menu bar, 22 points, so the free space around the drawing is part of the image.
 func drawTray(_ c: CGContext) {
+    c.translateBy(x: 2, y: 2)
     drawMark(c, .small, rule: rgb(0x000000), ink: rgb(0x000000))
 }
 
@@ -345,7 +348,7 @@ try! iconutil.run(); iconutil.waitUntilExit()
 precondition(iconutil.terminationStatus == 0, "iconutil failed")
 try? FileManager.default.removeItem(atPath: iconset)
 
-render(36, 36, "\(iconsDir)/tray-template.png", unit: 18, drawTray)
+render(44, 44, "\(iconsDir)/tray-template.png", unit: 22, drawTray)
 
 icon(256, "\(docsDir)/app-icon-light.png", light)
 icon(256, "\(docsDir)/app-icon-dark.png", dark)

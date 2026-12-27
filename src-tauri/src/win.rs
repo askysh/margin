@@ -37,7 +37,7 @@ use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, InitializeProcThreadAttributeList, SetThreadPriority,
     UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, THREAD_PRIORITY_BELOW_NORMAL,
+    STARTUPINFOEXW, THREAD_MODE_BACKGROUND_BEGIN, THREAD_PRIORITY_BELOW_NORMAL,
 };
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -367,6 +367,12 @@ fn environment(command: &Command) -> std::io::Result<Vec<u16>> {
 pub fn lower_thread_priority() -> bool {
     // SAFETY: GetCurrentThread gives a pseudo-handle that is always valid.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) != 0 }
+}
+
+/// The lowest priority for the calling thread, for its reads from the disk too.
+pub fn background_thread() -> bool {
+    // SAFETY: GetCurrentThread gives a pseudo-handle that is always valid.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != 0 }
 }
 
 // ---------------------------------------------------------------- the shell

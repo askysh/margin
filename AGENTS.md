@@ -23,7 +23,9 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/silencewatch.rs` | The warning before core stops a silent recording, on Windows (D142). |
 | `src-tauri/src/calendar/`, `calendar_watch.rs`, `calendar_lookup.rs` | Calendar links, Google accounts and the calendars of the Mac (D118). A link or a key goes only through `calendar/secrets.rs`. |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
+| `src-tauri/src/speakermodel.rs` | Which speaker model a meeting gets, and the change from the old one to the new one (D149). |
 | `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |
+| `src-tauri/src/voicesagain.rs` | Makes the saved voices again from kept audio, after an update with a new voice model (D144). |
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |
 | `src-tauri/src/wall.rs`, `claude_job.rs` | Which folder and which Claude account a `claude` run gets, and the process that runs a summary (D107). Every start of `claude` asks `wall.rs` first. |
 | `src-tauri/src/folders.rs`, `moves.rs`, `placement.rs` | The folders, moving a meeting with all its files, and the rules for new meetings (D107). |
@@ -33,6 +35,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |
 | `src-tauri/Cargo.toml`, `Cargo.lock` | The minutes-core pin and the lock seeded from upstream. |
 | `windows/` | The Microsoft Store package for Windows: the MSIX manifest, its logos and the listing images (D61). |
+| `site/` | The product site. `bun site/build.mjs` makes it from the files here, and the policy page from `PRIVACY.md`. |
 | `scripts/` | `build-app.sh`, `release.sh`, `bump-version.sh`, `bump-upstream.sh`, the Homebrew renderer and `e2e/`. |
 | `docs/` | Development, releasing, research and parity notes. [docs/README.md](docs/README.md) is the map. |
 | `docs/open-risks.md` | Every open risk and "not measured" line from DECISIONS.md, in one table. |
@@ -112,10 +115,10 @@ already there without a new fact. Say what the new fact is.
   `src-tauri/Cargo.toml`. Margin keeps no fork, and minutes-core code is never copied into
   this repository.
 - One exception now (DECISIONS.md D104): the pin is a commit of `askysh/minutes`, branch
-  `margin/v0.34.2-patches`. It is `v0.34.2` plus the changes that D104 lists: the Windows call
-  capture, the fix for Hindi lines, and a recording that goes on when an audio device goes
-  away. Add no other change there without a decision. The pin goes back to upstream when
-  upstream has them all.
+  `margin/v0.46-patches`. It is upstream `main` just after `v0.46.0`, plus the changes that
+  D104 and D143 list: the Windows call capture, the fix for Hindi lines, a recording that goes
+  on when an audio device goes away, and what Margin needs from v0.46. Add no other change
+  there without a decision. The pin goes back to upstream when upstream has them all.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.
 - `.github/workflows/upstream-bump.yml` opens a pull request for each new upstream release

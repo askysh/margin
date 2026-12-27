@@ -823,6 +823,7 @@ The full comparison is in `docs/parity/app.md`.
   - `diarization.model = "community-1"` and `diarization.embedding_model = "cam++-lm"`:
     opt-in in core, not in upstream's own Settings, and not measured on Margin's audio.
     A new embedding model changes voice match scores, so saved voices can stop matching.
+    Since D149 Margin uses `community-1`.
   - `diarization.stem_correlation_threshold`: a number to tune, not a choice. If the
     laptop-mic case needs a change, Margin should change the default after a measurement.
   - `call_detection.stop_when_call_ends`: core does not read it. Upstream's app
@@ -3831,3 +3832,274 @@ cost that nobody had measured.
 - Not changed: core has more messages that only macOS shows, the reminders after 5, 15 and 30
   silent minutes and the warning before the limit of 8 hours. A reminder that comes again and again
   in a quiet meeting is not calm, and nobody asked for it.
+
+### D143. minutes-core v0.46, and what Margin does not take from it
+- New fact: upstream is at v0.46.0, and Margin was at v0.34.2 (D102, D104). The new core has a
+  correct voice model, a language lock, names on the live lines, its own warning for a silent
+  microphone and a larger cleanup of old audio.
+- Options: (a) stay at v0.34.2, (b) take v0.46.0 as it is, (c) take v0.46.0 with the changes of
+  D104, and keep what the user has now. Pick: **(c)**. (a) keeps a voice model that mixes people
+  up. (b) loses the Hindi lines and the fixes for lost devices.
+- The pin is `5e2acf19` of `askysh/minutes`, the branch `margin/v0.46-patches`. It is upstream `main` at
+  `be4fff81` (v0.46.0 plus 31 commits, with the call recording on Windows), then the three commits of
+  silverstein/minutes#1629 for lost devices, and Margin's commits on top: the other changes of D104 that
+  upstream does not have yet, and small ones that Margin needs for this step (UPSTREAM-PATCHES.md #16 and
+  #52 to #55). The rest of the rule of D104 stays: no other change
+  without a decision, and back to upstream when upstream has them all.
+- `scripts/bump-upstream.sh` takes only a ref of upstream, so its steps were done by hand: the lock of
+  this commit, the two lines in `Cargo.toml`, the check of `ort`, then `cargo` for Margin's own crates.
+  `rusqlite` went to 0.44, because only one SQLite can be in the app.
+- Four switches of core are off. All of them are on by default, also for a config file that does not
+  have them, so `corecfg.rs` sets them at each load and save. Existing users get them too.
+  - `voice.live_names`. A name on a live line is a guess, and nobody can correct it there. The live
+    view shows You and Them. `recorder.rs` also takes no other name from a live line.
+  - `recording.mic_silence_notice`. Margin has its own warning (D117, D138), and two of them
+    would come together.
+  - `transcription.lock_detected_language`. Core would keep the first language that it hears for the
+    whole meeting. A call in Hindi and English then loses one of them (D104).
+  - `transcription.correct_own_name`. After "This is Ana", core would write the name of the user when
+    the two sound alike. Another person can have such a name, and the transcript must say what was said.
+- Core can now send audio to a server that works like the one of OpenAI, when the config says so. Margin
+  never says so, and `corecfg.rs` changes that engine back to Whisper after an edit by hand.
+- "Keep audio" deletes only audio that lies beside its meeting (`keepaudio.rs`). Core can now also
+  choose the copy that a finished job left behind, the audio of a job that failed, audio that no job
+  names, and the audio of an interrupted recording. Margin 0.0.15 keeps all of these, and each one can
+  be the only copy. The first one was the only class that Margin's rule did not stop already.
+- Before the cleanup, Margin now asks core to bring audio to its meeting when an earlier try failed, for
+  example because the disk was full. Before, that audio stayed hidden in `state/jobs/` and the meeting
+  had none. The meeting is often older than "Keep audio" allows, and then the same cleanup would delete the
+  audio that it just brought. So the days count from the day on which the audio arrives. Margin notes
+  that day in `drafts/<job>.arrived` before core moves the audio. If it cannot write the note, the audio
+  stays where it is. The time of the file does not help, because a copy or a sync of the folder changes
+  it.
+- The same is true for a job that ends long after its meeting, for example when the user tries a failed
+  one again. The days count from the end of the job. In 0.0.15 that audio went at once.
+- Core 0.46 wraps the error of a job in a longer sentence. Margin reads the cause behind it, so each
+  message says the same as before.
+- Core 0.46 writes the headings of the notes in another way. Margin takes the notes as typed only when it
+  knows the text that core wrote. Without a change, it would take each heading for an edit in another
+  program and keep core's version. It knows both ways now (`processing.rs`).
+- The voices that an earlier Margin saved do not fit the new model. D144 is about them. The voice
+  data beside a meeting now names its model, and Margin saves a voice only when it is the model of
+  now. Before, an old voice would have gone in under the new name.
+- Cost: the audio of failed jobs stays until the user removes it, as before.
+
+### D144. After the update, Margin makes the saved voices again from kept audio
+- New fact: a saved voice of 0.0.15 is useless to core v0.46. With 20 synthetic voices, the old voices
+  matched 0 of 20 people in new meetings. The old model was also the bad one: with old voices and old
+  meetings, 3 of 20 names were right and 17 were wrong. Voices of the new model gave 20 of 20.
+- Options:
+  - (a) Say that the voices are gone, and let the user name everybody again.
+  - (b) Process the old meetings again, so that each one gets new voice data.
+  - (c) Make each voice again from the audio of a few meetings where the user already named the person.
+  - Pick: **(c)**, decided by the owner on 2026-12-27. (a) throws away work of the user. (b) takes hours,
+    and it changes meeting files.
+- **Who.** Only people who have a saved voice. A person whom the user named without *Recognize this voice*
+  gets none.
+- **Which meetings.** The user must have given the name there: `speaker_map` says `manual` with high
+  confidence, or an entry that somebody wrote by hand. If Margin guessed the name for any label of the
+  meeting, or a label has two names, the meeting does not count. 0.0.15 guessed many wrong names, and a wrong
+  guess must not become a voice. A name on a whole side of a call is not one voice. Restricted meetings do not count.
+- **Which parts.** Lines of that person only, from one second after the time of the line to the next line.
+  A part has 3 to 6 seconds. Of the 12 longest, the 6 with the most speech count. For a call they come
+  from the file of that side. Margin takes up to three meetings, the newest first.
+- **One voice or none.** At least 4 parts. Three of four must fit the middle one, and most of the parts of each
+  meeting. If not, the person gets no voice. Also not when another person has that voice already. The limits
+  come from a measurement ([voices-again.md](docs/research/voices-again.md)).
+- **When.** One minute after the start of Margin, and only when the speaker model of D149 is in use, one time, in one thread with the lowest priority and a pause
+  between two parts. It waits during a recording, while a meeting is processed, on battery, without
+  the voice model and while speakers are not separated. Windows now says if the PC runs on battery.
+- **It goes on after a Quit or a crash.** A voice is saved in one step, and the database says who is done.
+  `state/voices-again.json` has the people with no voice, so nobody is tried two times.
+- **A crash of the voice model does not come back at each start.** The same file says for whom the model
+  works at this moment. When Margin ended two times at that point, the person must be named once more. One
+  time is not enough, because it can be a Quit.
+- **A fault of the computer is no answer.** When a file cannot be read, the disk is full or the list of
+  meetings is empty, nobody is marked. Those people wait for the next start.
+- **Nothing is lost.** No meeting file changes. The old voices stay in the database, so 0.0.15 still
+  works with them. Margin does not open audio that is only in iCloud or OneDrive.
+- **Privacy.** All of it runs on the computer. *Forget* deletes the old and the new voice of a person. Margin
+  looks again just before it saves, so a voice that was deleted meanwhile does not come back. Reset
+  removes the file in `state/`, and the voices when the user asks for that.
+- **What the user sees.** One line under the voices in Settings. While it runs: how many voices are made again,
+  and when. At the end: who must be named once more. No notification. With nothing to say, no line.
+- A person who is named now in a meeting of an earlier Margin gets the voice from the audio of that meeting,
+  by the same rules. The user waits for this, so Margin reads only a WAV, and never during a recording.
+  Without a voice, the note after the rename says so.
+- Cost: until a voice is made again, new meetings do not name that person. On a computer that is never
+  plugged in while Margin runs, the user must name the person again.
+- Cost: a phone recording that is kept as m4a or mp3 becomes a WAV in `state/` for a moment, up to
+  700 MB for two hours. A longer one does not count. WAV files are read first, and only the parts that count.
+  When Margin ends during this, the next start removes the WAV.
+- Cost: people who speak only in short lines, and people with less than two parts in each meeting, must be
+  named once more.
+- Cost: when two saved people are the same person with two names, only the first gets the voice.
+
+### D145. Rolling transcription cuts with core's planner, and gives its plan to the job
+- New fact against D102: core v0.46 finds the speech of a meeting with Silero, a small model, and no longer
+  from the level of the sound. `DecodePlan::for_growing_source` does not know Silero. With the old cuts,
+  core refuses the pieces, and transcribes the whole meeting after Stop.
+- New fact: Silero must hear the whole recording. For one hour with two sides, that is a wait after Stop
+  that 0.0.15 did not have.
+- Options:
+  - (a) Turn Silero off, and find speech from the level as before. It misses quiet people, and it takes
+    noise for speech.
+  - (b) Copy core's new rules into Margin.
+  - (c) Let core say where a piece ends, while it records. Give what it knows at Stop to the job.
+- Pick: **(c)**. The core that Margin pins has `SpanPlanner` for this (UPSTREAM-PATCHES.md #16). (b) is what
+  D49 and D102 moved away from.
+- Each source has a planner, and it hears all new audio. A piece is still one decode group (D114). It
+  is made as soon as no later audio can change it. Only the first piece waits for two minutes, because it
+  fixes the title (D96). `piece_cut.rs` with its window, its batches and its quietest 100 ms is gone.
+- Audio in which nobody speaks needs no piece. It counts as done in the facts of a job.
+- The planner holds a few words back until more speech follows. For a person who then only listens, the
+  silence after those words is not "not transcribed yet". The planner holds at most 90 s of speech, so
+  all audio over that is silence.
+- At Stop, the checkpoint has the pieces and the plan of each source. Core goes on from there, when the audio
+  until that place, the Silero file, the rules and the group size are the same. If one of them differs, core
+  plans everything again.
+- When the Silero file arrives during a meeting, or the settings change how core cuts, all pieces are
+  made again, as in D60.
+- Cost: with *Transcribe during the meeting* off, there is no plan, and core hears the whole
+  recording after Stop.
+
+### D146. A piece that still runs at Stop goes to the job when it ends
+- New fact against D114: Stop waits 20 s at most for the piece that runs, and then queued the job
+  without it. The worker must wait for the model until that piece ends, and then it transcribed the
+  same audio again. On an M4 on battery, one real call lost a piece in this way.
+- Options:
+  - (a) Wait longer at Stop. The person waits too, and D114 set the limit for that reason.
+  - (b) Keep the limit, and let the thread add the piece to the checkpoint of the job.
+  - (c) Leave it. The work is done two times.
+- Pick: **(b)**. The person sees no change: "Finishing the last minutes" for 20 s at most, then the
+  meeting is in the list.
+- The order: Stop queues the job and tells the thread which one. The thread ends its piece, takes the
+  model out of memory, writes the checkpoint, and only then releases `model.lock`. The worker reads the
+  checkpoint after it has the lock. So only one of them writes the file, and there is never a second
+  model.
+- The job then gets the title and the calendar event that the piece was made with, as for a piece that
+  ended in time (D96, D105).
+- The piece is dropped, as before, when the job is gone, when the recording was not queued, or when the
+  piece needs more than 20 minutes. The worker goes on without the lock after 25 minutes.
+- A Quit in this time ends the thread, and the system frees the lock. The worker transcribes the piece.
+  The Quit does not wait for it.
+
+### D147. A line of a call gets the voice that covers most of it
+- New fact: in a real call of 85 minutes with five people on the other side, 439 of 1343 lines of that side
+  had a speaker. The engine knew the voice in most of the others. Core gave a line its voice only when one
+  voice covered the whole line within half a second, and the turns have gaps for breaths and pauses.
+- The rule now: a line gets the voice with the largest overlap. It stays open when that voice covers less
+  than half of the line, or speaks less than twice as long in it as the next voice. A wrong name is
+  worse than no name.
+- UNKNOWN means that two people speak at once, or that the engine is not sure. Its time counts as the
+  time of another voice. So a short piece no longer takes the voice of a long line, and a line that is
+  mostly UNKNOWN stays open.
+- The limits come from 1049 lines of that call and 856 lines of 14 synthetic meetings, where the
+  true voice of each line is known.
+
+  | Rule | Call: lines with a voice, wrong | Synthetic: lines with a voice, wrong |
+  |---|---|---|
+  | before | 404, 63 | 385, 192 |
+  | 0.3 of the line, two times the next voice | 976, 132 | 776, 389 |
+  | **0.5 of the line, two times the next voice** | 931, 127 | 720, 356 |
+  | 0.7 of the line, two times the next voice | 817, 116 | 651, 321 |
+
+- The share of wrong lines is about the same for each rule: 14 to 16 % in the call. So these come from the
+  engine, which takes two people for one, and not from the rule. A stricter rule only hides them together
+  with right ones.
+- Also in the pinned core: a fast read of the audio, UNKNOWN is no person, more than 64 groups no longer
+  end without speakers, the last word of a sentence stays with its speaker, and no second run on the user's
+  side when the user has no saved voice (UPSTREAM-PATCHES.md #56 to #61).
+- The pin is `7333b05e` on the branch `margin/v0.46-speakers` of `askysh/minutes`. It is `5e2acf19` (D143) plus
+  these six commits. The rest of D143 stays.
+- Not measured: a Mac, and a real call with more than one language per person.
+
+### D148. The lines of one sentence become one line
+- New fact: the model for Hindi and English cuts the text of a call into very short lines. In the call of
+  D147 a line has 5.6 words, and 56 % of the lines end in the middle of a sentence. The cause is the model:
+  the same model without rolling transcription gives the same lines. The app shows each line as it is.
+- The options: join the lines on the screen, join them in the file, or leave them. On the screen only, a search
+  hit, *Ask* and other programs still get the short lines. So core joins them when it writes the
+  speakers.
+- The rule: the next line of the same speaker joins until a sentence ends. A pause of more than 0.3
+  seconds, 30 words or 20 seconds also end the line. A line of another person, also one on the other side of
+  the call, always ends it. A line without a speaker never joins, also not with another one: two of them can
+  be two people.
+- In that call, with the speaker model of D149: 2399 lines become 1707, and 5.6 words become 7.9. Lines that end
+  in the middle of a sentence go from 1336 to 644. Three lines have the words of two people, and four had
+  before.
+- The cost: where the engine takes two people for one, their lines can join. In 14 synthetic meetings with 30 %
+  of the turns open at the end, as in the call, this is 0.4 % of the lines. With a limit of one second for the
+  pause it was 1.7 %, and only 28 more lines of the call joined.
+- A click on the time of a line plays from the start of the joined line. That is at most 20 seconds before
+  the word.
+- Lines join only in a recording that has both sides of a call. The meeting file has the same format.
+- The pin is `720e4511` on the branch `margin/v0.46-speakers` of `askysh/minutes`: `7333b05e` (D147) plus this change.
+
+### D149. The speaker model is community-1, and nobody waits for it
+- New fact against D54, which left this model out because nobody had measured it: it is measured now, on the real
+  call of D147 (85 minutes) and on the 14 synthetic meetings.
+
+  | | Model until 0.0.15 (`legacy`, 0.4) | community-1 at 0.55 |
+  |---|---|---|
+  | Call: lines with the wrong person, of the lines that could be checked | 138 of 942 | 10 of 898 |
+  | Call: speech with a wrong person or none | 20 % | 10 % |
+  | Call: lines of the other side with a person | 1060 of 1343 | 971 of 1343 |
+  | Call: time for the speakers, 8 CPU cores | 105 s | 191 s |
+  | Synthetic: people recognized by a saved voice | 9 of 10, none wrong | 8 of 10, none wrong |
+  | Files | 35 MB | 32 MB |
+
+- The old model takes two people of that call for one. Another limit does not help: it then finds 12 to 37 people.
+- Pick: **community-1 with the limit 0.55**, decided on 2026-12-27. With 0.4 it joins people too,
+  and with 0.65 it gives no result for the call.
+- **Nobody waits.** `ready_to_record` no longer asks for the speaker files, so a missing file never stops a recording,
+  and setup never opens again. This is also so for a new user: when only the speaker files fail, Margin can record.
+- **The files on the disk are the state** (`speakermodel.rs`). With the two old files, Margin uses the old
+  model. Without them it uses the new one, and when that is not there either, a meeting ends without speakers. No
+  other record can be wrong.
+- **The change.** The thread `margin-speakers` downloads the new files. After a failure it tries again after one
+  minute, and then less often, down to each hour. Then it waits until nothing records and no meeting is
+  processed. It runs the new model once on three seconds of made-up sound. When that works, it
+  deletes the old files, and this is the change. If the new model does not work, the old one stays.
+- **One meeting, one model.** A worker reads the choice once and can do many meetings. So it holds
+  `state/speakers.lock` until it ends, and the old files stay until then. More than one worker can hold it.
+- **Saved voices are only of the new model.** While the old one works, Margin saves no voice, and the note after a
+  rename says so. The rebuild of D144 waits for the change and then runs once. Core compares only voices of the
+  same model, so a meeting that the old model finished gets no name from a new voice.
+- **What the user sees.** One note under *Tell speakers apart* in Settings, until the change is done. No notification.
+- **The download.** The authors of the model give no ONNX files. These are a copy on Hugging Face by another person
+  (`altunenes`). So Margin takes one fixed commit, and each file must have the SHA-256 that is in the code. Core has the
+  address with `main`, but Margin downloads its models itself, so core needs no change.
+- **The license** of both files is CC-BY-4.0, read at the pages of pyannote and WeSpeaker on 2026-12-27. The page of the copy
+  adds no terms. The numbers in the copy were compared with the files of the authors: they are the same, or
+  the same after a known step that joins two layers into one. 4256 small numbers of that step were not compared. The third-party
+  notices name both.
+- **A linked folder.** The e2e fixtures of a Mac link the models of the real Margin. A test copy must not
+  delete files there, so Margin changes nothing in a folder that is a link, and the e2e scripts copy the files.
+- **Long meetings.** Core refuses more than two hours of audio, with both models. A call of three hours then ends with
+  *You* and *Them* and no other people. It took 3 seconds to say so. That was so in 0.0.15. The other limit of
+  core is 15 minutes of work for the speakers. Two hours of audio took 155 s on a Windows laptop with 8 cores. At the
+  slower speed of the table it is 270 s. So a computer that is three times slower needs 8 to 14 minutes, by
+  calculation, and stays inside the limit. After the limit, core tries one more time with the whole audio. Without a result the lines stay *You* and *Them*, and
+  the meeting says that it has no speakers. The transcript is complete in each case.
+- Cost: until the change, on a computer that stays offline, a saved voice of 0.0.15 is of no use, as D144 says.
+- A Mac, measured on 2026-12-28 before the release (Air M4, 16 GB, hot from other work): 294 s for the
+  speakers of a real call of 84 minutes, and 97 s with the old model. The peak memory was 1.7 GB with
+  both. In a synthetic meeting of four people it was worse than the old model: 92.8 % of the words had the
+  right voice, and 100 % before. The real call decides, as for the choice itself.
+- Not measured: a second real call, and a computer that is really three times slower.
+
+### D150. A product site on GitHub Pages, built from this repository
+
+- The owner asked for a small product site with the privacy policy, and not for a site with docs. Google
+  sign-in and the Store listing also need a policy page on a domain of the publisher.
+- Options for the content: a site framework as BenchBar has, a page written by hand in another
+  repository, or one page and a small build script here. The last one: there is one page to show, and
+  the policy page comes from PRIVACY.md. So the two cannot say different things.
+- Options for the host: the owner's server, or GitHub Pages. The owner chose Pages, as for BenchBar.
+  There is no server to update, and `margin.akashmishra.com` is one CNAME record.
+- `.github/workflows/site.yml` builds it from `main`, and again when a release is published. The download
+  links name the files of the last published release, so a draft is never on the site.
+- The site has no analytics, no cookies and no request to another server. Its rules for the browser
+  (Content-Security-Policy) allow only its own files.
+- Known cost: the text of the site and the README say the same things in two places.

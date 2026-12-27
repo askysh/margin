@@ -126,8 +126,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(windows)]
     let icon = icon(app, false)?;
     let builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .tooltip(APP_NAME)
         .menu(&menu(app, &MenuState::default())?)
         .show_menu_on_left_click(!cfg!(windows))

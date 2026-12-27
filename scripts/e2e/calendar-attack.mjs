@@ -25,7 +25,7 @@ const base = fs.mkdtempSync(path.join(os.tmpdir(), "margin-calendar-attack-"));
 const [home, margin] = [path.join(base, "home"), path.join(base, "margin")];
 fs.mkdirSync(path.join(base, "bin"), { recursive: true });
 fs.mkdirSync(home, { recursive: true });
-fs.cpSync(seed, path.join(margin, "state/models"), { recursive: true });
+fs.cpSync(seed, path.join(margin, "state/models"), { recursive: true, dereference: true });
 
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, "");
 const vevent = (uid, title, start, extra = "") => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(start + 30 * 60000)}\r\n${extra}END:VEVENT\r\n`;

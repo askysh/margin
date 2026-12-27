@@ -1,0 +1,165 @@
+<section class="row hero">
+  <div class="main">
+    <h1>Notes in your words. Transcripts on the side.</h1>
+    <p class="lead">A free notepad for calls, on Mac and Windows. You write what matters. Margin records the call and writes down who said what, on your own computer.</p>
+    <p class="actions">
+      <a class="btn btn-main" data-os="mac" href="{{MAC_URL}}">Download for Mac</a>
+      <a class="btn" data-os="windows" href="{{WINDOWS_URL}}">Download for Windows</a>
+    </p>
+    <p class="small">Version {{VERSION}}, for macOS 14.4 on Apple Silicon and for Windows 11. No account.</p>
+    <div class="pad">
+      <label class="label" for="notes">Your notes</label>
+      <textarea id="notes" rows="5" spellcheck="false" aria-describedby="notes-help">- beta moves to Thursday, not Tuesday
+- import fix is done, needs one more review
+- people leave at the permissions step (30%)
+- pricing: wait for the survey</textarea>
+      <p class="small" id="notes-help">This page is a notepad too. Type on the lines, and nothing you type leaves the page.</p>
+    </div>
+  </div>
+  <aside class="side" aria-label="A sample call transcript">
+    <div class="tape">
+      <div class="tape-bar">
+        <span class="label" id="tape-state">Transcript</span>
+        <span class="tape-time" id="tape-time">1:14</span>
+        <button class="btn btn-small" id="tape-button" type="button" hidden>Stop</button>
+      </div>
+      <ol class="lines" id="lines">
+        <li data-at="4" data-who="you"><b>You</b><p><time>0:04</time> Okay, let's start with the beta. Are we still on for Tuesday?</p></li>
+        <li data-at="9" data-who="them"><b>Daniel Okafor</b><p><time>0:09</time> I'd push it to Thursday. The import fix is done, but I want one more review before it goes out.</p></li>
+        <li data-at="18" data-who="you"><b>You</b><p><time>0:18</time> Thursday works. Better one good build than two rushed ones.</p></li>
+        <li data-at="33" data-who="you"><b>You</b><p><time>0:33</time> Next, onboarding. The funnel shows most people leave at the permissions step.</p></li>
+        <li data-at="41" data-who="them"><b>Daniel Okafor</b><p><time>0:41</time> About thirty percent. I think the prompt comes as a surprise.</p></li>
+        <li data-at="57" data-who="them"><b>Daniel Okafor</b><p><time>0:57</time> And pricing? Do we change the page this week?</p></li>
+        <li data-at="62" data-who="you"><b>You</b><p><time>1:02</time> Let's wait for the survey. Then we decide with real numbers.</p></li>
+        <li data-at="70" data-who="them"><b>Daniel Okafor</b><p><time>1:10</time> Sounds good. That's everything on my list.</p></li>
+      </ol>
+    </div>
+  </aside>
+</section>
+
+<section class="row" id="how">
+  <div class="main">
+    <h2>When you press Stop, the meeting is ready to use</h2>
+    <p>The transcript opens first. Names fill in next, and a summary with action items if you switched summaries on. Click any time in the transcript to hear that moment again.</p>
+    <p>Name a voice once, and Margin can put that name on the person in later meetings.</p>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b class="old">Speaker 2</b><b>Daniel Okafor</b><p><time>12:40</time> Can you send me what we decided?</p></li>
+    <li data-who="you"><b>You</b><p><time>12:44</time> Copying the summary now.</p></li>
+  </ol></aside>
+  <picture class="window">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.webp">
+    <img class="shot" src="assets/screenshot-light.webp" width="1640" height="1056" alt="A finished meeting in Margin: the summary, the action items and your notes on the left, and the transcript with speaker names on the right.">
+  </picture>
+</section>
+
+<section class="row">
+  <div class="main">
+    <h2>Every meeting is one file you own</h2>
+    <p>Margin saves a meeting as plain Markdown in a folder you choose. Open it in Obsidian, in any editor, or in ten years. The notes in this file are the ones on the lines above. Change them there, and the file changes too.</p>
+    <figure class="file">
+      <figcaption>Meetings / 2026-12-24-weekly-product-sync.md</figcaption>
+<pre><code><span class="k">---
+title: Weekly product sync
+date: 2026-12-24T20:00:00+05:30
+duration: 32m 10s
+attendees:
+- Maya Chen
+- Daniel Okafor
+---</span>
+
+<span class="h">## Notes</span>
+
+<span id="file-notes">- beta moves to Thursday, not Tuesday
+- import fix is done, needs one more review
+- people leave at the permissions step (30%)
+- pricing: wait for the survey</span>
+
+<span class="h">## Transcript</span>
+
+[Maya Chen 0:04] Okay, let's start with the beta. …
+[Daniel Okafor 0:09] I'd push it to Thursday. …</code></pre>
+    </figure>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b>Daniel Okafor</b><p><time>8:31</time> Where do these notes go if you stop using the app?</p></li>
+    <li data-who="you"><b>You</b><p><time>8:36</time> Nowhere. They're text files in my own folder.</p></li>
+  </ol></aside>
+</section>
+
+<section class="row">
+  <div class="main">
+    <h2>Work stays at work</h2>
+    <p>Put meetings in folders, and give each folder its own Claude account, or none. A client call never reaches your personal account, and a private one reaches no account at all.</p>
+    <dl class="folders">
+      <div><dt><i style="--c: var(--folder-blue)"></i>Client work</dt><dd>Your work account</dd></div>
+      <div><dt><i style="--c: var(--folder-gold)"></i>Side project</dt><dd>Your personal account</dd></div>
+      <div><dt><i style="--c: var(--folder-plum)"></i>Family and health</dt><dd>No Claude</dd></div>
+    </dl>
+    <p>Ask Claude about one folder from inside Margin, or connect Claude Code and Claude Desktop to it. They can read that folder and change nothing.</p>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b>Daniel Okafor</b><p><time>19:26</time> Does my review end up next to the client calls?</p></li>
+    <li data-who="you"><b>You</b><p><time>19:31</time> No. That folder has no Claude.</p></li>
+  </ol></aside>
+</section>
+
+<section class="row" id="privacy">
+  <div class="main">
+    <h2>What leaves your computer</h2>
+    <p>Nothing from your meetings, until you switch something on. Margin has no account, no analytics and no server of its own.</p>
+    <dl class="ledger">
+      <div><dt>Audio, transcripts, notes, voices</dt><dd><strong>Stay.</strong> If you keep the folder in iCloud Drive, OneDrive or another synced folder, that service uploads it.</dd></div>
+      <div><dt>Summaries and Ask</dt><dd><strong>Off at first.</strong> With Claude, the text goes to Anthropic under your own account. Summaries can also use Ollama on your computer.</dd></div>
+      <div><dt>Claude apps</dt><dd><strong>Off at first.</strong> An app reads only the folder that you connect.</dd></div>
+      <div><dt>Calendar</dt><dd><strong>Off at first.</strong> Margin asks your calendar provider directly.</dd></div>
+      <div><dt>Speech models and updates</dt><dd><strong>Downloaded</strong> from Hugging Face and GitHub. These requests carry nothing about your meetings.</dd></div>
+    </dl>
+    <p><a href="privacy/">Read the full privacy policy</a></p>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b>Daniel Okafor</b><p><time>24:51</time> Who else can listen to this recording?</p></li>
+    <li data-who="you"><b>You</b><p><time>24:55</time> Nobody. It never left this laptop.</p></li>
+  </ol></aside>
+</section>
+
+<section class="row">
+  <div class="main">
+    <h2>Made for real calls</h2>
+    <ul class="facts">
+      <li><b>It tells you when something is wrong.</b> If your side of the call is not being recorded, Margin tells you while the call is still going on.</li>
+      <li><b>It stays out of the way.</b> The window hides while you talk, and a small chip at the edge of the screen shows the time.</li>
+      <li><b>It knows your calendar, if you let it.</b> Margin offers to record when a meeting starts, with its title and people.</li>
+      <li><b>It takes recordings you already have.</b> Drop in a voice note or an audio file from your phone.</li>
+      <li><b>It follows Hindi and English.</b> One of the models is made for calls that mix both.</li>
+      <li><b>It finds the sentence you remember.</b> Search covers titles, notes and transcripts, also when you make a typo.</li>
+    </ul>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b>Daniel Okafor</b><p><time>28:14</time> Main kal subah bhej dunga, before the standup.</p></li>
+    <li data-who="you"><b>You</b><p><time>28:19</time> Perfect. I wrote it down anyway.</p></li>
+  </ol></aside>
+</section>
+
+<section class="row" id="download">
+  <div class="main">
+    <h2>Download Margin</h2>
+    <div class="get">
+      <h3>Mac</h3>
+      <p><a class="btn btn-main" href="{{MAC_URL}}">Download for Mac</a></p>
+      <p class="small">macOS 14.4 or later, Apple Silicon. Signed and notarized by Apple. With Homebrew:</p>
+      <p class="cmd"><code id="brew">brew install --cask askysh/tap/margin</code><button class="btn btn-small" type="button" id="copy" hidden>Copy</button></p>
+    </div>
+    <div class="get">
+      <h3>Windows</h3>
+      <p><a class="btn btn-main" href="{{WINDOWS_URL}}">Download for Windows</a></p>
+      <p class="small">Windows 11, 64-bit. The app is called Margin Notes there. The installer has no signing certificate yet, so Windows warns you the first time: choose <b>More info</b>, then <b>Run anyway</b>. The <a href="{{RELEASE_URL}}">release page</a> has the checksums.</p>
+    </div>
+    <p class="small">Setup downloads a speech model, from 150 MB to 1.6 GB, depending on the one you choose. Tell people when you record them. In many places the law requires it.</p>
+  </div>
+  <aside class="side"><ol class="lines">
+    <li data-who="them"><b>Daniel Okafor</b><p><time>31:52</time> What does it cost?</p></li>
+    <li data-who="you"><b>You</b><p><time>31:55</time> Nothing. The code is open, too.</p></li>
+    <li class="end"><p><time>32:10</time> Stopped</p></li>
+  </ol></aside>
+</section>

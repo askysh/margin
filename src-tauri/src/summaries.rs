@@ -375,7 +375,7 @@ pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -
     minutes_core::resummarize::resummarize_meeting(
         path,
         cfg,
-        &minutes_core::resummarize::ResummarizeOptions { apply: true, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
+        &minutes_core::resummarize::ResummarizeOptions { apply: true, wait_for_reset: false, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
     )
 }
 

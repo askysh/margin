@@ -5,6 +5,39 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
+## [0.0.16] - 2026-12-28
+
+### Changed
+
+- Margin recognizes voices in a new and much better way. The saved voices of earlier versions do not
+  fit it, so Margin makes them again from the audio of your meetings, while your computer is plugged
+  in and has nothing else to do. It uses only names that you gave. Settings → Voices says how far it is,
+  and who you must name once more (D144).
+- The part that records and transcribes, minutes-core, is now version 0.46 (D143).
+- Margin tells speakers apart with a new model. In a test with a real call, one line in 90 had the wrong
+  person, and before it was one in 7. The model comes by itself in the background, 32 MB. Until then Margin
+  records and finishes meetings as before, also offline. Settings → Transcription says when it is still on
+  its way. Margin deletes the old model, 35 MB, when the new one works (D149).
+- A speaker model that cannot be downloaded no longer stops you from recording (D149).
+
+### Fixed
+
+- A voice is saved only when it fits the way in which Margin recognizes voices now. If you name a person
+  in an older meeting, Margin makes the voice from the audio of that meeting (D144).
+- When the audio of a meeting could not go beside its file, for example because the disk was full,
+  Margin now tries again. The audio then stays for the full time of *Keep audio*, counted from the day
+  it arrives, also when the meeting is older (D143).
+- The audio of an old meeting no longer goes away at once when you try a failed transcription again
+  (D143).
+- Most lines of a call now have a speaker. Before, a short pause in a line was enough to leave it without
+  one (D147).
+- The step after the transcript that finds the speakers is much faster on Windows (D147).
+- The last word of a sentence no longer goes to the next speaker (D147).
+- In a call, the short lines of one sentence are now one line. The transcript is easier to read, and Ask gets
+  whole sentences (D148).
+- On a slow computer, Margin no longer transcribes the last part of a meeting two times. The transcript
+  is ready sooner after Stop (D146).
+
 ## [0.0.15] - 2026-12-26
 
 ### Added

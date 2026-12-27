@@ -40,6 +40,19 @@ const MAX_FAULTS: u32 = 1000;
 /// The samples in one packet of Apple Lossless. Its encoder writes 4096.
 const MAX_ALAC_FRAMES: u32 = 1 << 16;
 
+/// When a decoder must stop.
+#[derive(Clone, Copy)]
+struct Limit {
+    end: Instant,
+    go_on: fn() -> bool,
+}
+
+impl Limit {
+    fn is_over(&self) -> bool {
+        Instant::now() > self.end || !(self.go_on)()
+    }
+}
+
 fn refused(reason: &str) -> Fault {
     Fault::Refused(reason.into())
 }
@@ -47,7 +60,13 @@ fn refused(reason: &str) -> Fault {
 /// Decode `source` into the new file `wav` and return the length in seconds. A file longer
 /// than `max_secs` is refused. The caller removes `wav` after a fault.
 pub fn to_wav(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
-    let apple = if cfg!(target_os = "macos") { afconvert(source, wav, max_secs)? } else { None };
+    to_wav_while(source, wav, max_secs, || true)
+}
+
+/// The same for work that can wait (voicesagain.rs). It fails soon after `go_on` says no.
+pub fn to_wav_while(source: &Path, wav: &Path, max_secs: f64, go_on: fn() -> bool) -> Result<f64, Fault> {
+    let limit = Limit { end: Instant::now() + TIME_LIMIT, go_on };
+    let apple = if cfg!(target_os = "macos") { afconvert(source, wav, max_secs, limit)? } else { None };
     let stated = audiofile::stated_secs(source);
     let secs = match apple {
         Some(secs) if !stated.is_some_and(|stated| audiofile::is_short(secs, stated)) => secs,
@@ -55,7 +74,7 @@ pub fn to_wav(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
         // after it. Keep the one that has more.
         _ => {
             let second = wav.with_extension("again.part");
-            let other = symphonia(source, &second, max_secs);
+            let other = symphonia_while(source, &second, max_secs, Limit { end: Instant::now() + TIME_LIMIT, go_on });
             let better = matches!((&other, apple), (Ok(secs), first) if *secs > first.unwrap_or(0.0));
             let kept = if better { std::fs::rename(&second, wav) } else { Ok(()) };
             let _ = std::fs::remove_file(&second);
@@ -80,7 +99,7 @@ pub fn to_wav(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
 
 /// The length of the WAV that `afconvert` made. None when it cannot read the file. It stops
 /// when the output is over `max_secs`, whatever the header of the source says.
-fn afconvert(source: &Path, wav: &Path, max_secs: f64) -> Result<Option<f64>, Fault> {
+fn afconvert(source: &Path, wav: &Path, max_secs: f64, limit: Limit) -> Result<Option<f64>, Fault> {
     use std::process::{Command, Stdio};
     // `--mix` mixes the channels. `-c 1` alone keeps the first channel and drops the rest.
     let mut command = Command::new("/usr/bin/afconvert");
@@ -106,12 +125,11 @@ fn afconvert(source: &Path, wav: &Path, max_secs: f64) -> Result<Option<f64>, Fa
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let end = Instant::now() + TIME_LIMIT;
     let done = loop {
         if let Some(done) = child.try_wait()? {
             break done;
         }
-        if Instant::now() > end {
+        if limit.is_over() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(refused(TOO_SLOW));
@@ -133,14 +151,18 @@ fn length_of(wav: &Path) -> Option<f64> {
 
 /// Decode with Symphonia, and return the length. The WAV keeps the rate of the source. Core
 /// resamples when it reads it.
+#[cfg(test)]
 pub(crate) fn symphonia(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
+    symphonia_while(source, wav, max_secs, Limit { end: Instant::now() + TIME_LIMIT, go_on: || true })
+}
+
+fn symphonia_while(source: &Path, wav: &Path, max_secs: f64, limit: Limit) -> Result<f64, Fault> {
     // Numbers in a damaged header make its reader panic.
-    let decoded = catch_unwind(AssertUnwindSafe(|| decode(source, wav, max_secs)));
+    let decoded = catch_unwind(AssertUnwindSafe(|| decode(source, wav, max_secs, limit)));
     decoded.unwrap_or_else(|_| Err(refused(DAMAGED)))
 }
 
-fn decode(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
-    let end = Instant::now() + TIME_LIMIT;
+fn decode(source: &Path, wav: &Path, max_secs: f64, limit: Limit) -> Result<f64, Fault> {
     let mut out = Out { wav, writer: None, rate: 0, frames: 0, lost: 0.0, max_secs };
     let mut file = File::open(source)?;
     let mut start = [0u8; 12];
@@ -150,13 +172,13 @@ fn decode(source: &Path, wav: &Path, max_secs: f64) -> Result<f64, Fault> {
         return Err(refused(DAMAGED));
     }
     file.seek(SeekFrom::Start(0))?;
-    let file = Timed { file, end };
+    let file = Timed { file, limit };
     if adts::is_start(&start[..n]) {
         raw_aac(file, &mut out)?;
     } else {
         container(file, &mut out)?;
     }
-    if Instant::now() > end {
+    if limit.is_over() {
         return Err(refused(TOO_SLOW));
     }
     out.finish()
@@ -298,15 +320,15 @@ impl Out<'_> {
     }
 }
 
-/// A file that gives an error after `end`, so that a search in a made-up file ends too.
+/// A file that gives an error after its limit, so that a search in a made-up file ends too.
 struct Timed {
     file: File,
-    end: Instant,
+    limit: Limit,
 }
 
 impl Read for Timed {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if Instant::now() > self.end {
+        if self.limit.is_over() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
         self.file.read(buffer)

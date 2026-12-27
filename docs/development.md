@@ -102,7 +102,8 @@ and `afconvert`). The same command makes the same files on each Mac:
   has faint noise where nobody speaks, as most working microphones do.
 - `models/`: links to `ggml-small.bin`, `ggml-silero-v6.2.0.bin` and `diarization/` in
   your Margin install, if they exist. Links use no disk space. Give this folder to
-  `--seed-models` to skip the download.
+  `--seed-models` to skip the download. The pass copies the files. When your Margin still has
+  the old speaker model, the pass downloads the new one, 32 MB (D149).
 
 ```bash
 bun run build && (cd src-tauri && cargo build)     # build what the e2e run uses
@@ -758,7 +759,7 @@ Margin uses minutes-core from upstream,
 the transcript checkpoint patch, which upstream merged in
 [PR #1316](https://github.com/silverstein/minutes/pull/1316) and shipped in v0.33.0.
 `src-tauri/Cargo.toml` pins minutes-core by tag or commit. The pin now is a commit of
-`askysh/minutes`: `v0.34.2` (commit `1eeef6d`) plus the changes that DECISIONS.md D104 lists.
+`askysh/minutes`: upstream `main` just after `v0.46.0`, plus the changes that DECISIONS.md D104 and D143 list.
 The script and the workflow below move the pin to upstream. Before you use them, check that the
 new ref has all of these changes (UPSTREAM-PATCHES.md).
 

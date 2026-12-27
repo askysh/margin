@@ -67,13 +67,13 @@ jobs:
           cargo test --locked
           cargo build --locked
 
-      # The speech models: about 190 MB from Hugging Face and GitHub (models.rs has the list).
+      # The speech models: about 190 MB from Hugging Face and GitHub (models.rs and speakermodel.rs have the list).
       # The pass uses Fast (`base`). It waits for pieces during a recording, and four cores
       # with no graphics card do not keep up with Balanced.
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/models-sandbox/margin/state/models
-          key: speech-models-base-${{ hashFiles('src-tauri/src/models.rs') }}
+          key: speech-models-base-${{ hashFiles('src-tauri/src/models.rs', 'src-tauri/src/speakermodel.rs') }}
 
       - name: Fixtures and models
         run: |
