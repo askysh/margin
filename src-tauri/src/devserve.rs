@@ -39,6 +39,7 @@ pub fn serve(port: u16) -> Result<(), String> {
     crate::added::recover();
     processing::spawn_watcher();
     crate::inbox::spawn();
+    crate::speakermodel::spawn();
     calldetect::spawn();
     crate::calendar::start();
     crate::calendar_watch::spawn();

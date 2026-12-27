@@ -6,7 +6,7 @@
 
 use crate::people::{self, Named};
 use crate::voicesagain::Person;
-use crate::{corecfg, library};
+use crate::library;
 use minutes_core::diarize::{AttributionSource, Confidence, SpeakerAttribution};
 use minutes_core::markdown::split_frontmatter;
 use minutes_core::voice::{self, TrustClass, VoiceSampleInput};
@@ -62,15 +62,23 @@ const EARLIER_MARGIN: &str = concat!(
     ", and it gave no clear voice from the audio. So the voice wasn't saved. Name this person once more in a new meeting."
 );
 
+const NEW_MODEL_COMES: &str = concat!(
+    "Renamed. ",
+    app_name!(),
+    " still downloads its new speaker model, so the voice wasn't saved. Name this person once more when the note about it is gone from Settings → Transcription."
+);
+
 /// Save the sample of one voice, never of two that share the name. Returns why it was not saved.
 fn remember(path: &Path, before: &str, labels: &[String], new_name: &str) -> Result<Option<&'static str>, String> {
     let (turns, map) = library::transcript_of(before);
     let Some(label) = people::one_voice(&turns, &map, labels) else {
         return Ok(Some("Renamed. These lines don't come from one clear voice, so no voice was saved."));
     };
-    let model = voice::model_version(&corecfg::load());
+    let model = crate::voicesagain::voice_model();
     let sample = match voice::load_meeting_embeddings_sidecar(path) {
         None => return Ok(Some(NO_VOICE_DATA)),
+        // A voice of the old model would not fit the voices that Margin makes soon.
+        Some(_) if !crate::speakermodel::in_use() => return Ok(Some(NEW_MODEL_COMES)),
         Some(data) => match voice_data(data, model) {
             Some(mut voices) => {
                 let Some((raw_label, embedding)) = origins(&map, label).into_iter().find_map(|raw| voices.remove(&raw).map(|e| (raw, e))) else {
@@ -303,7 +311,7 @@ pub fn parse_ts(ts: &str) -> f64 {
 /// Every person with a saved voice, also the voices of an earlier model (D144).
 pub fn list_voices() -> Vec<Person> {
     let Ok(conn) = voice::open_db() else { return vec![] };
-    crate::voicesagain::people(&conn, voice::model_version(&corecfg::load()))
+    crate::voicesagain::people(&conn, crate::voicesagain::voice_model())
 }
 
 pub fn forget_voice(slug: &str) -> Result<(), String> {

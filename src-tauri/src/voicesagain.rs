@@ -135,6 +135,11 @@ fn note_work(file: &Path, model: &str, slug: &str, starts: bool) {
     keep(file, &tried);
 }
 
+/// The name of the model that every saved voice must have.
+pub fn voice_model() -> &'static str {
+    voice::model_version(&crate::speakermodel::for_voices(minutes_core::config::Config::default()))
+}
+
 /// Every person with a saved voice, one time each.
 pub fn people(conn: &VoiceConnection, model: &str) -> Vec<Person> {
     people_with(conn, model, &tried(&tried_path(), model))
@@ -162,7 +167,7 @@ fn people_with(conn: &VoiceConnection, model: &str, tried: &Tried) -> Vec<Person
 /// The user deleted this voice.
 pub fn forget(slug: &str) {
     let file = tried_path();
-    let model = voice::model_version(&corecfg::load());
+    let model = voice_model();
     let mut tried = tried(&file, model);
     if tried.name_again.remove(slug) | tried.started.remove(slug).is_some() {
         keep(&file, &tried);
@@ -631,7 +636,7 @@ fn may_work() -> bool {
     let plugged_in = || crate::power::power_source().is_none_or(|source| source == "ac");
     let ready = || {
         let cfg = corecfg::load();
-        cfg.diarization.engine != "none" && minutes_core::diarize::models_installed(&cfg) && cfg.output_dir.is_dir()
+        cfg.diarization.engine != "none" && crate::speakermodel::in_use() && cfg.output_dir.is_dir()
     };
     !busy && plugged_in() && ready()
 }
@@ -663,7 +668,7 @@ fn ear() -> impl FnMut(&[i16]) -> Result<Vec<f32>, String> {
     let mut session = None;
     move |window| {
         if session.is_none() {
-            session = Some(SpeakerEmbeddingSession::load(&corecfg::load()).map_err(|e| e.to_string())?);
+            session = Some(SpeakerEmbeddingSession::load(&crate::speakermodel::for_voices(corecfg::load())).map_err(|e| e.to_string())?);
         }
         session.as_mut().map_or_else(|| Err("no voice model".into()), |s| s.extract_window(window).map_err(|e| e.to_string()))
     }
@@ -699,7 +704,7 @@ pub fn spawn() {
         let scratch = Some(paths::state_dir().join(format!("{SCRATCH}.wav")));
         let Some(db) = database() else { return };
         lower_priority();
-        let cfg = corecfg::load();
+        let cfg = crate::speakermodel::for_voices(corecfg::load());
         let mut ear = ear();
         let mut work = Work {
             db,
@@ -746,15 +751,14 @@ fn lower_priority() {}
 /// waits for this, so it reads only a WAV. A recording comes first: then there is no voice.
 pub fn from_meeting(path: &Path, name: &str) -> Option<VoiceSampleInput> {
     let no_recording = || !crate::recorder::recorder().is_recording();
-    let cfg = corecfg::load();
-    if !no_recording() || !minutes_core::diarize::models_installed(&cfg) {
+    if !no_recording() || !crate::speakermodel::in_use() {
         return None;
     }
     let slug = voice::person_slug(name);
     let mut ear = ear();
     let mut listener = Listener { ear: &mut ear, turn: &no_recording, go_on: || true, scratch: None, failed: false };
     match listener.make(&slug, &[path.to_path_buf()]) {
-        Ok(Outcome::Voice(made)) => Some(made.sample(&slug, name, voice::model_version(&cfg))),
+        Ok(Outcome::Voice(made)) => Some(made.sample(&slug, name, voice_model())),
         _ => None,
     }
 }

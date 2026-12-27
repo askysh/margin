@@ -12,7 +12,7 @@ export const MODEL_CHOICES = [
 
 interface Props {
   compact?: boolean;
-  /** Show nothing once every model is installed. */
+  /** Show nothing once recording works. Settings still shows the rest. */
   hideWhenReady?: boolean;
   /** A line shown under the bar until the download is done. */
   pendingNote?: string;
@@ -47,8 +47,8 @@ export function DownloadProgress({ compact, hideWhenReady, pendingNote }: Props)
   const total = files.reduce((n, f) => n + (progress[f.id]?.total || f.approx_bytes), 0);
   const done = files.reduce((n, f) => n + (f.installed ? progress[f.id]?.total || f.approx_bytes : progress[f.id]?.downloaded ?? 0), 0);
   const all = files.every((f) => f.installed);
-  const recordingWaits = files.some((f) => !f.installed && !f.live);
-  if (all && hideWhenReady) return null;
+  const recordingWaits = files.some((f) => !f.installed && !f.optional);
+  if (!recordingWaits && hideWhenReady) return null;
   const pct = all ? 100 : Math.min(99, Math.floor((done / Math.max(1, total)) * 100));
 
   return (

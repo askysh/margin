@@ -23,6 +23,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/silencewatch.rs` | The warning before core stops a silent recording, on Windows (D142). |
 | `src-tauri/src/calendar/`, `calendar_watch.rs`, `calendar_lookup.rs` | Calendar links, Google accounts and the calendars of the Mac (D118). A link or a key goes only through `calendar/secrets.rs`. |
 | `src-tauri/src/library.rs`, `speakers.rs` | Meeting files: read, edit notes and titles, rename speakers. |
+| `src-tauri/src/speakermodel.rs` | Which speaker model a meeting gets, and the change from the old one to the new one (D149). |
 | `src-tauri/src/people.rs` | Who is who: which transcript labels are one person, and the name the app shows (D106). |
 | `src-tauri/src/voicesagain.rs` | Makes the saved voices again from kept audio, after an update with a new voice model (D144). |
 | `src-tauri/src/chat.rs` | Ask: runs the `claude` CLI with read-only tools. |

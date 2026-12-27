@@ -158,6 +158,7 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     cfg.privacy.hide_from_screen_share = prefs.hide_from_screen_share;
     cfg.transcription.model_path = paths::models_dir();
     cfg.diarization.model_path = paths::diarization_models_dir();
+    crate::speakermodel::choose(cfg);
     cfg.vault.enabled = false;
     cfg.live_transcript.recording_sidecar = true;
     cfg.live_transcript.model = live_model(&cfg.transcription.model);

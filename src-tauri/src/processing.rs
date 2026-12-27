@@ -84,6 +84,8 @@ pub fn run_worker_mode() -> i32 {
     if let Err(error) = crate::win::take_children_along() {
         tracing::warn!(%error, "the worker does not hold its children");
     }
+    // The speaker model of this worker stays on the disk until it ends (D149).
+    let _speakers = crate::speakermodel::hold(&paths::state_dir());
     let cfg = worker_config(corecfg::load());
     // The first folder and the first Hide do not wait for this worker (D133).
     let _safe = crate::claude_job::safe_worker(&cfg);

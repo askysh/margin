@@ -87,6 +87,7 @@ mod rolling;
 mod screenshare;
 mod shortcut;
 mod silencewatch;
+mod speakermodel;
 mod speakers;
 mod summaries;
 mod syncfolder;
@@ -217,6 +218,7 @@ fn main() {
             added::recover();
             processing::spawn_watcher();
             inbox::spawn();
+            speakermodel::spawn();
             voicesagain::spawn();
             // A model that this version needs and an earlier one did not, such as the live
             // transcript model for Best (D52), downloads in the background.
@@ -262,6 +264,7 @@ fn main() {
             commands::tauri_cmds::folder_sync_service,
             commands::tauri_cmds::complete_onboarding,
             commands::tauri_cmds::models_status,
+            commands::tauri_cmds::speaker_model,
             commands::tauri_cmds::download_models,
             commands::tauri_cmds::permissions_state,
             commands::tauri_cmds::request_permission,

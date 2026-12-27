@@ -390,9 +390,12 @@ export interface ModelFile {
   url: string;
   approx_bytes: number;
   installed: boolean;
-  /** The live transcript model. Recording does not wait for it. */
-  live: boolean;
+  /** Recording does not wait for this file: the live transcript model, and the speaker model. */
+  optional: boolean;
 }
+
+/** The speaker model that new meetings get. "old" and "missing" end when the new one is here (D149). */
+export type SpeakerModel = "ready" | "old" | "missing";
 
 export interface ModelProgress {
   id: string;
@@ -613,6 +616,7 @@ export const api = {
   folderSyncService: (path: string) => invoke<SyncService | null>("folder_sync_service", { path }),
   completeOnboarding: () => invoke<void>("complete_onboarding"),
   modelsStatus: () => invoke<ModelFile[]>("models_status"),
+  speakerModel: () => invoke<SpeakerModel>("speaker_model"),
   downloadModels: () => invoke<void>("download_models"),
   permissions: () => invoke<Permissions>("permissions_state"),
   requestPermission: (which: "microphone" | "system-audio") => invoke<PermState>("request_permission", { which }),

@@ -210,6 +210,10 @@ pub mod ops {
         Ok(models::required(&corecfg::load()))
     }
 
+    pub fn speaker_model() -> Res<crate::speakermodel::State> {
+        Ok(crate::speakermodel::state())
+    }
+
     pub fn download_models() -> Res<()> {
         models::download_missing()
     }
@@ -892,6 +896,7 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "folder_sync_service" => out(ops::folder_sync_service(arg(a, "path")?)),
         "complete_onboarding" => out(ops::complete_onboarding()),
         "models_status" => out(ops::models_status()),
+        "speaker_model" => out(ops::speaker_model()),
         "download_models" => out(ops::download_models()),
         "permissions_state" => out(ops::permissions_state()),
         // The QA bridge must never raise a macOS permission prompt.
@@ -1047,6 +1052,7 @@ pub mod tauri_cmds {
     cmd!(folder_sync_service(path: String) -> Option<crate::syncfolder::SyncService>);
     cmd!(complete_onboarding() -> ());
     cmd!(models_status() -> Vec<models::ModelFile>);
+    cmd!(speaker_model() -> crate::speakermodel::State);
     cmd!(download_models() -> ());
     cmd!(permissions_state() -> permissions::PermissionState);
     cmd!(request_permission(which: String) -> &'static str);
