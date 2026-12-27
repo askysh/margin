@@ -97,7 +97,7 @@ fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(home, { recursive: true });
 if (seed) {
   const dest = path.join(marginHome, "state/models");
-  fs.cpSync(seed, dest, { recursive: true });
+  fs.cpSync(seed, dest, { recursive: true, dereference: true });
 }
 const meetingsDir = path.join(home, "Documents/Meetings");
 // With --simulate, rolling transcription asks for 8 s pieces. A piece still ends only where
@@ -388,7 +388,8 @@ await check("calendar step: nothing is added, the QA bridge refuses the calendar
 await check("ready step shows how to record, then setup finishes", async () => {
   await page.getByText(`From the ${ON.tray}.`).waitFor();
   await page.getByText(ON.recordKeys).first().waitFor();
-  await page.getByText("Speech models ready").waitFor({ timeout: seed ? 15000 : 600000 });
+  // A seed from a Margin before 0.0.16 has no files of the new speaker model (D149).
+  await page.getByText("Speech models ready").waitFor({ timeout: seed ? 120000 : 600000 });
   await button("Start using Margin").click();
   await page.getByText(/Your first meeting starts here/).waitFor({ timeout: 8000 });
   assert(JSON.parse(fs.readFileSync(path.join(marginHome, "prefs.json"), "utf8")).onboarding_complete, "prefs not saved");
@@ -597,7 +598,7 @@ if (simulate) {
     const sb = path.join(base, "batch");
     fs.rmSync(sb, { recursive: true, force: true });
     fs.mkdirSync(path.join(sb, "home"), { recursive: true });
-    fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true });
+    fs.cpSync(seed, path.join(sb, "margin/state/models"), { recursive: true, dereference: true });
     const benv = { ...process.env, HOME: path.join(sb, "home"), MARGIN_HOME: path.join(sb, "margin"), ...(windows ? { USERPROFILE: path.join(sb, "home") } : {}) };
     // This run has its own config. It must use the same model.
     if (fast) fs.writeFileSync(path.join(sb, "margin/config.toml"), fs.readFileSync(path.join(marginHome, "config.toml"), "utf8").replace(meetingsDir, path.join(sb, "home/Documents/Meetings")));

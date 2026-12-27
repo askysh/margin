@@ -102,7 +102,8 @@ and `afconvert`). The same command makes the same files on each Mac:
   has faint noise where nobody speaks, as most working microphones do.
 - `models/`: links to `ggml-small.bin`, `ggml-silero-v6.2.0.bin` and `diarization/` in
   your Margin install, if they exist. Links use no disk space. Give this folder to
-  `--seed-models` to skip the download.
+  `--seed-models` to skip the download. The pass copies the files. When your Margin still has
+  the old speaker model, the pass downloads the new one, 32 MB (D149).
 
 ```bash
 bun run build && (cd src-tauri && cargo build)     # build what the e2e run uses

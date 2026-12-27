@@ -28,7 +28,7 @@ const home = path.join(base, "home");
 const marginHome = path.join(base, "margin");
 fs.rmSync(base, { recursive: true, force: true });
 fs.mkdirSync(home, { recursive: true });
-fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true });
+fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true, dereference: true });
 const env = { ...process.env, HOME: home, MARGIN_HOME: marginHome };
 const bin = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "src-tauri/target"), "debug/margin");
 const port = { bridge: process.env.E2E_BRIDGE_PORT || "4555", ui: process.env.E2E_UI_PORT || "4184" };

@@ -86,7 +86,7 @@ function scenario(name, byHand) {
   fs.rmSync(dir, { recursive: true, force: true });
   const [home, marginHome, bin] = ["home", "margin", "bin"].map((d) => path.join(dir, d));
   for (const d of [home, bin, path.join(marginHome, "state/calendars")]) fs.mkdirSync(d, { recursive: true });
-  fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true });
+  fs.cpSync(seed, path.join(marginHome, "state/models"), { recursive: true, dereference: true });
   // Windows finds the DLLs of the exe beside it.
   const programs = windows ? ["margin.exe", ...fs.readdirSync(built).filter((f) => f.endsWith(".dll"))] : ["margin", "margin-speech"];
   for (const f of programs) if (fs.existsSync(path.join(built, f))) fs.copyFileSync(path.join(built, f), path.join(bin, f));
