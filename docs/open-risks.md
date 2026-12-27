@@ -89,6 +89,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
 | D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. |
 | D143 | The new lock also moves Tauri from 2.12 to 2.13 with its window crates. The windows, the chip and the menu bar were not looked at after it. | Open. |
+| D143 | While core brings late audio to its meeting, a move, a summary and Ask wait for it. With the meetings folder on another disk this is a copy, so the wait can be long. | Known cost. It protects the file, and it happens only after a fault. |
 | D144 | The limits for "one voice" come from synthetic voices. Real voices on a call can be more alike, or one voice can sound different from one meeting to the next. | Open. A limit that is too strict costs a name. It does not make a wrong voice. |
 | D144 | Not tried on a real library, on a Mac, on a real battery, or with audio that is really only in iCloud or OneDrive. | Open. |
 | D144 | While the saved voices are made again, new meetings do not name these people. | Known cost. |
