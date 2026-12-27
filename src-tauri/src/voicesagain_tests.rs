@@ -74,7 +74,7 @@ impl Lab {
     }
 
     fn run_with(&self, ear: Ear, turn: &dyn Fn() -> bool) -> bool {
-        let listener = Listener { ear, turn, go_on: || true, scratch: self.dir.join("part.wav") };
+        let listener = Listener { ear, turn, go_on: || true, scratch: Some(self.dir.join("part.wav")), failed: false };
         let mut work = Work { db: self.dir.join("voices.db"), tried: self.dir.join("tried.json"), model: NEW.into(), limit: 0.65, meetings: self.meetings.borrow().clone(), listener };
         work.run().is_ok()
     }
@@ -227,6 +227,90 @@ fn a_model_that_does_not_work_marks_nobody() {
     assert_eq!(lab.standing("Priya"), Some(Standing::Waits));
 }
 
+/// A crash in the voice model ends the whole program. It must not come back at each start.
+#[test]
+fn a_model_that_ends_the_program_is_not_asked_for_ever() {
+    let lab = Lab::new("crash");
+    ["Priya", "Sam"].iter().for_each(|n| { lab.saved(n); });
+    let (map, lines) = two_people();
+    lab.meeting("a", &map, &lines);
+    // A Quit while it waits is no crash, however often it happens.
+    for _ in 0..3 {
+        let heard = Cell::new(0);
+        assert!(!lab.run_with(&mut |w| { heard.set(heard.get() + 1); Ok(tone(w)) }, &|| heard.get() < 2));
+    }
+    let start = || {
+        let mut ear = |w: &[i16]| if tone(w)[2] == 1.0 { panic!("the model crashed") } else { Ok(tone(w)) };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lab.run_with(&mut ear, &|| true)))
+    };
+    assert!(start().is_err());
+    assert_eq!(lab.standing("Priya"), Some(Standing::Waits), "one end of the program can be a Quit");
+    assert!(start().is_err());
+    assert_eq!((lab.standing("Priya"), lab.standing("Sam")), (Some(Standing::NameAgain), Some(Standing::Waits)));
+    assert!(start().unwrap());
+    assert_eq!((lab.standing("Priya"), lab.standing("Sam")), (Some(Standing::NameAgain), Some(Standing::Known)));
+}
+
+/// The sound of a phone recording needs space on the disk for a moment.
+#[test]
+fn a_file_that_cannot_be_written_now_marks_nobody() {
+    let lab = Lab::new("disk");
+    lab.saved("Priya");
+    let (map, lines) = two_people();
+    let md = lab.meeting("a", &map, &lines);
+    std::fs::remove_file(md.with_extension("wav")).unwrap();
+    std::fs::write(md.with_extension("m4a"), include_bytes!("../testdata/tone.m4a")).unwrap();
+    // A folder with the name of the file: the system refuses to write it.
+    std::fs::create_dir(lab.dir.join("part.wav")).unwrap();
+    lab.run();
+    assert_eq!(lab.standing("Priya"), Some(Standing::Waits));
+    // Now it can be written, and there is no speech of Priya in it.
+    std::fs::remove_dir(lab.dir.join("part.wav")).unwrap();
+    lab.run();
+    assert_eq!(lab.standing("Priya"), Some(Standing::NameAgain));
+}
+
+/// Another program can keep a file for itself.
+#[cfg(windows)]
+#[test]
+fn audio_that_cannot_be_read_now_marks_nobody() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let lab = Lab::new("locked");
+    lab.saved("Priya");
+    let (map, lines) = two_people();
+    let md = lab.meeting("a", &map, &lines);
+    for file in [md.with_extension("wav"), md] {
+        let alone = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        lab.run();
+        assert_eq!(lab.standing("Priya"), Some(Standing::Waits), "{file:?}");
+        drop(alone);
+    }
+    lab.run();
+    assert_eq!(lab.standing("Priya"), Some(Standing::Known));
+}
+
+/// The folder of the meetings can be on a disk that is not there.
+#[test]
+fn a_list_with_no_meeting_marks_nobody() {
+    let lab = Lab::new("no-list");
+    lab.saved("Priya");
+    lab.run();
+    assert_eq!(lab.standing("Priya"), Some(Standing::Waits));
+}
+
+#[test]
+fn the_sound_that_a_crash_left_goes_at_the_next_start() {
+    let lab = Lab::new("left");
+    let decoder_makes = lab.dir.join(format!("{SCRATCH}.wav")).with_extension("again.part");
+    for file in [lab.dir.join(format!("{SCRATCH}.wav")), decoder_makes, lab.dir.join("voices-again.json"), lab.dir.join("other.part")] {
+        std::fs::write(file, "x").unwrap();
+    }
+    remove_old_scratch(&lab.dir);
+    let mut left: Vec<_> = std::fs::read_dir(&lab.dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["other.part", "voices-again.json"]);
+}
+
 #[test]
 fn a_person_with_no_kept_audio_is_named_once_more() {
     let lab = Lab::new("no-audio");
@@ -315,12 +399,12 @@ fn a_part_of_any_wav_becomes_16_khz_mono() {
     }
     out.finalize().unwrap();
     let heard = |from: f64| {
-        let part = read_part(&wav, from, 1.5).unwrap();
+        let part = read_part(&wav, from, 1.5).unwrap().unwrap();
         assert_eq!(part.len(), 24_000);
         tone(&part.iter().map(|x| (x * 32_767.0) as i16).collect::<Vec<_>>()).iter().position(|x| *x == 1.0)
     };
     assert_eq!((heard(0.2), heard(2.2)), (Some(2), Some(5)));
-    assert!(read_part(&wav, 3.0, 1.5).is_none(), "the file ends before the part does");
+    assert!(read_part(&wav, 3.0, 1.5).unwrap().is_none(), "the file ends before the part does");
 }
 
 #[test]
@@ -362,7 +446,7 @@ fn voices_lab() {
     for path in &files {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         for person in names(path) {
-            let mut listener = Listener { ear: &mut |w| session.extract_window(w).map_err(|e| e.to_string()), turn: &|| true, go_on: || true, scratch: lab.dir.join("part.wav") };
+            let mut listener = Listener { ear: &mut |w| session.extract_window(w).map_err(|e| e.to_string()), turn: &|| true, go_on: || true, scratch: Some(lab.dir.join("part.wav")), failed: false };
             let parts = parts(&fsutil::read_meeting(path).unwrap(), &voice::person_slug(&person));
             let Ok((_, voices)) = listener.hear(path, &parts) else { panic!() };
             heard.extend(voices.into_iter().map(|v| (name.clone(), person.clone(), v)));

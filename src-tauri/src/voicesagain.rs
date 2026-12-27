@@ -13,12 +13,16 @@
 //!   meeting that is processed and on battery.
 //! - The database says what is done. So after a Quit or a crash it goes on with the next
 //!   person. One small file has the people with no voice, so that nobody is tried two times.
+//! - A file that cannot be read now, or a full disk, says nothing about a person. They wait for
+//!   the next start. A voice model that ends the whole program is a reason to give up: the
+//!   small file also says for whom the model works at this moment.
 //! - It reads the meetings and their audio, and it changes neither. The voices of the earlier
 //!   model stay, so an earlier Margin still knows them.
 
 use crate::library::{self, Turn};
 use crate::people::{self, Named, Source};
 use crate::speakers::parse_ts;
+use crate::opusfile::Fault;
 use crate::{corecfg, decode, events, fsutil, inbox, moves, paths, processing};
 use minutes_core::diarize::SpeakerEmbeddingSession;
 use minutes_core::voice::{self, TrustClass, VoiceConnection, VoiceSampleInput};
@@ -32,6 +36,8 @@ use std::time::{Duration, Instant};
 const AFTER_START: Duration = Duration::from_secs(60);
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(250);
+/// Margin ended so many times while the model listened to this person. One time can be a Quit.
+const MOST_ENDS: u32 = 2;
 
 /// The time of a line has no part of a second. So its speech can start up to one second later,
 /// and before that it can still be the person of the line before.
@@ -90,6 +96,15 @@ pub struct Person {
 struct Tried {
     model: String,
     name_again: BTreeSet<String>,
+    /// How often the model started on a person and did not come back.
+    #[serde(default)]
+    started: BTreeMap<String, u32>,
+}
+
+impl Tried {
+    fn gave_up(&self, slug: &str) -> bool {
+        self.name_again.contains(slug) || self.started.get(slug).is_some_and(|times| *times >= MOST_ENDS)
+    }
 }
 
 fn tried_path() -> PathBuf {
@@ -108,6 +123,18 @@ fn keep(file: &Path, tried: &Tried) {
     }
 }
 
+/// Before (`true`) and after (`false`) the model listens to a person.
+fn note_work(file: &Path, model: &str, slug: &str, starts: bool) {
+    let _hold = hold();
+    let mut tried = tried(file, model);
+    if starts {
+        *tried.started.entry(slug.into()).or_default() += 1;
+    } else {
+        tried.started.remove(slug);
+    }
+    keep(file, &tried);
+}
+
 /// Every person with a saved voice, one time each.
 pub fn people(conn: &VoiceConnection, model: &str) -> Vec<Person> {
     people_with(conn, model, &tried(&tried_path(), model))
@@ -117,7 +144,7 @@ fn people_with(conn: &VoiceConnection, model: &str, tried: &Tried) -> Vec<Person
     let mut out: Vec<Person> = Vec::new();
     for p in voice::list_profiles_for_display(conn).unwrap_or_default() {
         let known = p.model_version == model;
-        let standing = match (known, tried.name_again.contains(&p.person_slug)) {
+        let standing = match (known, tried.gave_up(&p.person_slug)) {
             (true, _) => Standing::Known,
             (_, true) => Standing::NameAgain,
             _ => Standing::Waits,
@@ -137,7 +164,7 @@ pub fn forget(slug: &str) {
     let file = tried_path();
     let model = voice::model_version(&corecfg::load());
     let mut tried = tried(&file, model);
-    if tried.name_again.remove(slug) {
+    if tried.name_again.remove(slug) | tried.started.remove(slug).is_some() {
         keep(&file, &tried);
     }
 }
@@ -202,27 +229,34 @@ fn is_here(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && !inbox::is_only_in_cloud(&m))
 }
 
+/// The system could not read or write a file. It can work at the next start. An error with no
+/// number of the system is about a damaged file, and that stays.
+fn can_work_later(error: &std::io::Error) -> bool {
+    error.raw_os_error().is_some()
+}
+
 /// `secs` seconds of a WAV from `from`, as mono at 16 kHz. Only this part of the file is read.
-fn read_part(wav: &Path, from: f64, secs: f64) -> Option<Vec<f32>> {
-    let mut reader = hound::WavReader::open(wav).ok()?;
+/// None when the file has no such part.
+fn read_part(wav: &Path, from: f64, secs: f64) -> Result<Option<Vec<f32>>, hound::Error> {
+    let mut reader = hound::WavReader::open(wav)?;
     let spec = reader.spec();
     let rate = f64::from(spec.sample_rate.max(1));
     let (at, frames) = ((from * rate) as u32, (secs * rate) as u32);
-    if at.checked_add(frames)? > reader.duration() {
-        return None;
+    if at.checked_add(frames).is_none_or(|end| end > reader.duration()) {
+        return Ok(None);
     }
-    reader.seek(at).ok()?;
+    reader.seek(at)?;
     let channels = usize::from(spec.channels.max(1));
     let count = frames as usize * channels;
     let samples: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => reader.samples::<f32>().take(count).collect::<Result<_, _>>().ok()?,
+        hound::SampleFormat::Float => reader.samples::<f32>().take(count).collect::<Result<_, _>>()?,
         hound::SampleFormat::Int => {
             let full = 2f32.powi(i32::from(spec.bits_per_sample) - 1);
-            reader.samples::<i32>().take(count).map(|s| s.map(|s| s as f32 / full)).collect::<Result<_, _>>().ok()?
+            reader.samples::<i32>().take(count).map(|s| s.map(|s| s as f32 / full)).collect::<Result<_, _>>()?
         }
     };
     let mono: Vec<f32> = samples.chunks_exact(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
-    Some(at_16k(mono, rate))
+    Ok(Some(at_16k(mono, rate)))
 }
 
 fn at_16k(mono: Vec<f32>, rate: f64) -> Vec<f32> {
@@ -332,6 +366,8 @@ enum Outcome {
     Voice(Made),
     /// No kept audio, too little of it, or parts that do not fit together.
     NoVoice,
+    /// The same, but a file could not be read or written now.
+    NotNow,
     /// The user changed a meeting while it was read.
     Changed,
 }
@@ -345,8 +381,10 @@ struct Listener<'a> {
     turn: &'a dyn Fn() -> bool,
     /// The same question for the decoder, which cannot wait: it stops.
     go_on: fn() -> bool,
-    /// The WAV of a compressed recording, for a moment.
-    scratch: PathBuf,
+    /// The WAV of a compressed recording, for a moment. None: read no compressed recording.
+    scratch: Option<PathBuf>,
+    /// A file could not be read or written while this person was heard.
+    failed: bool,
 }
 
 impl Listener<'_> {
@@ -356,13 +394,20 @@ impl Listener<'_> {
 
     /// The voice of one person from these meetings, the newest first.
     fn make(&mut self, slug: &str, meetings: &[PathBuf]) -> Result<Outcome, Stopped> {
+        self.failed = false;
         let mut heard: Vec<Vec<Vec<f32>>> = Vec::new();
         let mut made = Made { embedding: vec![], secs: 0.0, parts: 0, from: vec![] };
         // To decode a compressed recording is most of the work, so those come last.
         let (plain, compressed): (Vec<_>, Vec<_>) = meetings.iter().map(|p| moves::follow(p)).partition(|p| is_here(&p.with_extension("wav")));
         for path in plain.into_iter().chain(compressed) {
             self.wait()?;
-            let Ok(content) = fsutil::read_meeting(&path) else { continue };
+            let content = match fsutil::read_meeting(&path) {
+                Ok(content) => content,
+                Err(error) => {
+                    self.failed |= can_work_later(&error);
+                    continue;
+                }
+            };
             let parts = parts(&content, slug);
             let (secs, voices) = self.hear(&path, &parts)?;
             if voices.len() < MIN_PARTS_IN_MEETING {
@@ -376,7 +421,9 @@ impl Listener<'_> {
                 break;
             }
         }
-        let Some(embedding) = one_voice(&heard) else { return Ok(Outcome::NoVoice) };
+        let Some(embedding) = one_voice(&heard) else {
+            return Ok(if self.failed { Outcome::NotNow } else { Outcome::NoVoice });
+        };
         made.embedding = embedding;
         Ok(if made.is_still_true(slug) { Outcome::Voice(made) } else { Outcome::Changed })
     }
@@ -406,7 +453,11 @@ impl Listener<'_> {
                 Side::Both => None,
             };
             let samples = read_part(track.unwrap_or(&mix), part.from, part.secs);
-            clear.extend(samples.and_then(|s| Some((clearness(&s)?, s))));
+            match samples {
+                Ok(samples) => clear.extend(samples.and_then(|s| Some((clearness(&s)?, s)))),
+                Err(hound::Error::IoError(error)) => self.failed |= can_work_later(&error),
+                Err(_) => {}
+            }
         }
         clear.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (mut secs, mut voices) = (0.0, Vec::new());
@@ -427,17 +478,21 @@ impl Listener<'_> {
     }
 
     /// None when there is no compressed recording that can be read here.
-    fn decode(&self, meeting: &Path) -> Result<Option<Scratch>, Stopped> {
+    fn decode(&mut self, meeting: &Path) -> Result<Option<Scratch>, Stopped> {
+        let Some(wav) = self.scratch.clone() else { return Ok(None) };
         let kinds = crate::audiofile::STORED.iter().filter(|ext| **ext != "wav");
         let Some(source) = kinds.map(|ext| meeting.with_extension(ext)).find(|p| is_here(p)) else { return Ok(None) };
         loop {
             self.wait()?;
-            let scratch = Scratch(self.scratch.clone());
+            let scratch = Scratch(wav.clone());
             match decode::to_wav_while(&source, &scratch.0, MAX_DECODED_SECS, self.go_on) {
                 Ok(_) => return Ok(Some(scratch)),
                 // A recording started. Begin again after it.
                 Err(_) if !(self.go_on)() => continue,
-                Err(_) => return Ok(None),
+                Err(fault) => {
+                    self.failed |= matches!(&fault, Fault::Io(error) if can_work_later(error));
+                    return Ok(None);
+                }
             }
         }
     }
@@ -475,18 +530,24 @@ impl Work<'_> {
 
     fn run(&mut self) -> Result<(), Stopped> {
         let first = self.waiting();
-        if first.is_empty() {
+        // With no meeting at all, the folder is most likely away.
+        if first.is_empty() || self.meetings.is_empty() {
             return Ok(());
         }
-        let sources = self.sources(&first)?;
+        let (sources, all_read) = self.sources(&first)?;
         // A person whose meeting changes all the time waits for the next start of Margin.
         let mut tries: HashMap<String, u32> = HashMap::new();
-        while let Some(person) = self.waiting().into_iter().find(|p| tries.get(&p.slug).is_none_or(|n| *n < 3)) {
+        const MOST_TRIES: u32 = 3;
+        while let Some(person) = self.waiting().into_iter().find(|p| tries.get(&p.slug).is_none_or(|n| *n < MOST_TRIES)) {
             *tries.entry(person.slug.clone()).or_default() += 1;
             let meetings = sources.get(&person.slug).map(Vec::as_slice).unwrap_or_default();
-            match self.listener.make(&person.slug, meetings)? {
+            match self.listen(&person.slug, meetings)? {
                 Outcome::Voice(made) => self.save(&person, made),
-                Outcome::NoVoice => self.no_voice(&person.slug),
+                Outcome::NoVoice if all_read => self.no_voice(&person.slug),
+                Outcome::NoVoice | Outcome::NotNow => {
+                    tracing::info!("a file could not be read, so a saved voice waits for the next start");
+                    tries.insert(person.slug.clone(), MOST_TRIES);
+                }
                 Outcome::Changed => {}
             }
             events::emit(events::VOICES, ());
@@ -494,20 +555,42 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The meetings that are a safe source for each person.
-    fn sources(&self, people: &[Person]) -> Result<BTreeMap<String, Vec<PathBuf>>, Stopped> {
+    /// The voice of one person. A note says that the model works for them: when the model ends
+    /// the program, the note is still there at the next start. The note is only there while the
+    /// model works, not while this waits, because the user can quit then.
+    fn listen(&mut self, slug: &str, meetings: &[PathBuf]) -> Result<Outcome, Stopped> {
+        let (file, model) = (&self.tried, &self.model);
+        let Listener { ear, turn, go_on, scratch, .. } = &mut self.listener;
+        let mut noted = |window: &[i16]| {
+            note_work(file, model, slug, true);
+            let numbers = ear(window);
+            note_work(file, model, slug, false);
+            numbers
+        };
+        Listener { ear: &mut noted, turn: *turn, go_on: *go_on, scratch: scratch.clone(), failed: false }.make(slug, meetings)
+    }
+
+    /// The meetings that are a safe source for each person, and if all of them could be read.
+    fn sources(&self, people: &[Person]) -> Result<(BTreeMap<String, Vec<PathBuf>>, bool), Stopped> {
         let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        let mut all_read = true;
         for path in &self.meetings {
             self.listener.wait()?;
             if !is_here(path) {
                 continue;
             }
-            let Ok(content) = fsutil::read_meeting(path) else { continue };
+            let content = match fsutil::read_meeting(path) {
+                Ok(content) => content,
+                Err(error) => {
+                    all_read &= !can_work_later(&error);
+                    continue;
+                }
+            };
             for person in people.iter().filter(|p| !parts(&content, &p.slug).is_empty()) {
                 out.entry(person.slug.clone()).or_default().push(path.clone());
             }
         }
-        Ok(out)
+        Ok((out, all_read))
     }
 
     /// The old voice must still be there: the user can have deleted it while this ran.
@@ -596,12 +679,24 @@ fn database() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".minutes").join("voices.db")).filter(|db| db.is_file())
 }
 
+/// Removes the sound that a Margin that ended in the middle of a decode left in `state/`. The
+/// decoder makes a second file beside the first one, with a name that starts the same.
+fn remove_old_scratch(state: &Path) {
+    for entry in std::fs::read_dir(state).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(SCRATCH) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+const SCRATCH: &str = "voices-again.part";
+
 /// Start the work in the background. With nothing to do, the thread ends.
 pub fn spawn() {
     let run = || {
         std::thread::sleep(AFTER_START);
-        let scratch = paths::state_dir().join("voices-again.part.wav");
-        let _ = std::fs::remove_file(&scratch);
+        remove_old_scratch(&paths::state_dir());
+        let scratch = Some(paths::state_dir().join(format!("{SCRATCH}.wav")));
         let Some(db) = database() else { return };
         lower_priority();
         let cfg = corecfg::load();
@@ -612,7 +707,7 @@ pub fn spawn() {
             model: voice::model_version(&cfg).into(),
             limit: cfg.voice.match_threshold,
             meetings: vec![],
-            listener: Listener { ear: &mut ear, turn: &wait_for_a_good_moment, go_on: may_go_on, scratch },
+            listener: Listener { ear: &mut ear, turn: &wait_for_a_good_moment, go_on: may_go_on, scratch, failed: false },
         };
         if work.waiting().is_empty() || !wait_for_a_good_moment() {
             return;
@@ -647,16 +742,17 @@ fn lower_priority() {
 fn lower_priority() {}
 
 /// The voice of a person whom the user names now in a meeting of an earlier Margin. Its voice
-/// data is of the earlier model, so the voice comes from the audio of that meeting.
+/// data is of the earlier model, so the voice comes from the audio of that meeting. The user
+/// waits for this, so it reads only a WAV. A recording comes first: then there is no voice.
 pub fn from_meeting(path: &Path, name: &str) -> Option<VoiceSampleInput> {
+    let no_recording = || !crate::recorder::recorder().is_recording();
     let cfg = corecfg::load();
-    if !minutes_core::diarize::models_installed(&cfg) {
+    if !no_recording() || !minutes_core::diarize::models_installed(&cfg) {
         return None;
     }
     let slug = voice::person_slug(name);
-    let scratch = paths::state_dir().join(format!("voice-of-meeting-{}.part.wav", std::process::id()));
     let mut ear = ear();
-    let mut listener = Listener { ear: &mut ear, turn: &|| true, go_on: || true, scratch };
+    let mut listener = Listener { ear: &mut ear, turn: &no_recording, go_on: || true, scratch: None, failed: false };
     match listener.make(&slug, &[path.to_path_buf()]) {
         Ok(Outcome::Voice(made)) => Some(made.sample(&slug, name, voice::model_version(&cfg))),
         _ => None,

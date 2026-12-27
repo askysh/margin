@@ -3910,6 +3910,11 @@ cost that nobody had measured.
   the voice model and while speakers are not separated. Windows now says if the PC runs on battery.
 - **It goes on after a Quit or a crash.** A voice is saved in one step, and the database says who is done.
   `state/voices-again.json` has the people with no voice, so nobody is tried two times.
+- **A crash of the voice model does not come back at each start.** The same file says for whom the model
+  works at this moment. When Margin ended two times at that point, the person must be named once more. One
+  time is not enough, because it can be a Quit.
+- **A fault of the computer is no answer.** When a file cannot be read, the disk is full or the list of
+  meetings is empty, nobody is marked. Those people wait for the next start.
 - **Nothing is lost.** No meeting file changes. The old voices stay in the database, so 0.0.15 still
   works with them. Margin does not open audio that is only in iCloud or OneDrive.
 - **Privacy.** All of it runs on the computer. *Forget* deletes the old and the new voice of a person. Margin
@@ -3918,11 +3923,13 @@ cost that nobody had measured.
 - **What the user sees.** One line under the voices in Settings. While it runs: how many voices are made again,
   and when. At the end: who must be named once more. No notification. With nothing to say, no line.
 - A person who is named now in a meeting of an earlier Margin gets the voice from the audio of that meeting,
-  by the same rules. Without clear audio, the note after the rename says so.
+  by the same rules. The user waits for this, so Margin reads only a WAV, and never during a recording.
+  Without a voice, the note after the rename says so.
 - Cost: until a voice is made again, new meetings do not name that person. On a computer that is never
   plugged in while Margin runs, the user must name the person again.
 - Cost: a phone recording that is kept as m4a or mp3 becomes a WAV in `state/` for a moment, up to
   700 MB for two hours. A longer one does not count. WAV files are read first, and only the parts that count.
+  When Margin ends during this, the next start removes the WAV.
 - Cost: people who speak only in short lines, and people with less than two parts in each meeting, must be
   named once more.
 - Cost: when two saved people are the same person with two names, only the first gets the voice.
@@ -3944,6 +3951,9 @@ cost that nobody had measured.
   is made as soon as no later audio can change it. Only the first piece waits for two minutes, because it
   fixes the title (D96). `piece_cut.rs` with its window, its batches and its quietest 100 ms is gone.
 - Audio in which nobody speaks needs no piece. It counts as done in the facts of a job.
+- The planner holds a few words back until more speech follows. For a person who then only listens, the
+  silence after those words is not "not transcribed yet". The planner holds at most 90 s of speech, so
+  all audio over that is silence.
 - At Stop, the checkpoint has the pieces and the plan of each source. Core goes on from there, when the audio
   until that place, the Silero file, the rules and the group size are the same. If one of them differs, core
   plans everything again.
@@ -3951,6 +3961,3 @@ cost that nobody had measured.
   made again, as in D60.
 - Cost: with *Transcribe during the meeting* off, there is no plan, and core hears the whole
   recording after Stop.
-- The planner holds a few words back until more speech follows. For a person who then only listens, the
-  silence after those words is not "not transcribed yet". The planner holds at most 90 s of speech, so
-  all audio over that is silence.

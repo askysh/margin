@@ -59,7 +59,7 @@ const NO_VOICE_DATA: &str = "Renamed. This meeting has no voice data for that sp
 const EARLIER_MARGIN: &str = concat!(
     "Renamed. This meeting is from an earlier version of ",
     app_name!(),
-    ", and its audio is gone or not clear enough. So the voice wasn't saved. Name this person once more in a new meeting."
+    ", and it gave no clear voice from the audio. So the voice wasn't saved. Name this person once more in a new meeting."
 );
 
 /// Save the sample of one voice, never of two that share the name. Returns why it was not saved.
