@@ -87,7 +87,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D56 | Margin keeps a Swift helper until core allows Apple Speech during a recording. | Open. The helper builds with Xcode 26 or later. |
 | D64 | The workflow token opens the pull request, so `ci.yml` waits for a person to approve it. | Open. A GitHub App token would need a new secret, so it is left to the owner. |
 | D64 | Not known: the end-to-end pass works on a GitHub runner (speech models, macOS voices). | Known now: the e2e setup failed on pull request #24. Not recorded in D64. |
-| D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. |
+| D143 | The move to core v0.46 was tested with synthetic speech and fake devices only. No real call, no real Bluetooth headset and no Mac was tried. | Open. A Mac passed all tests and the end-to-end pass on 2026-12-28, with fake devices. No recording with real devices was made with core 0.46. |
 | D143 | The new lock also moves Tauri from 2.12 to 2.13 with its window crates. The windows, the chip and the menu bar were not looked at after it. | Open. |
 | D143 | While core brings late audio to its meeting, a move, a summary and Ask wait for it. With the meetings folder on another disk this is a copy, so the wait can be long. | Known cost. It protects the file, and it happens only after a fault. |
 | D144 | The limits for "one voice" come from synthetic voices. Real voices on a call can be more alike, or one voice can sound different from one meeting to the next. | Open. A limit that is too strict costs a name. It does not make a wrong voice. |
@@ -98,7 +98,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D145 | Core can put English and Hindi in one piece, and the model then writes the English part in Hindi letters. On synthetic speech with both languages this gave 7.8 % wrong words. Cuts by loudness gave none, and *English* as the language gave 8.8 %. | Open. No fix in 0.0.16. |
 | D145 | An answer of one word can come out as only "।", the full stop of Hindi. | Open. No fix in 0.0.16. |
 | D148 | Where the engine takes two people for one, their lines can join. | Known cost. 0.4 % of the lines in synthetic meetings, 3 of 989 in a real call. |
-| D149 | The new speaker model was measured on one real call and on synthetic speech, on Windows. | Open. |
+| D149 | The new speaker model was measured on one real call and on synthetic speech, on Windows. | Partly measured on a Mac on 2026-12-28 (Air M4, hot, other work beside it). A real call of 84 minutes took 294 s for the speakers, and 97 s with the old model. The peak memory was 1.7 GB with both. In a synthetic meeting of four people, 92.8 % of the words had the right voice, and 100 % with the old model. |
 | D149 | The new speaker model recognized 8 of 10 synthetic people by a saved voice, and the old one 9. No name was wrong. | Known cost. The user names the person once more. |
 | D149 | When the new model does not work on a computer, Margin stays with the old one and saves no voice there. The log says it, and each start tries again. | Known. Not seen. |
 | D149 | A call of more than two hours has only *You* and *Them*. A computer more than about three times slower than the test laptop can reach the limit of 15 minutes with a call of two hours. | Known limit of core, also in 0.0.15. The times on a slow computer are calculated. |

@@ -5,7 +5,7 @@ All notable changes to Margin are in this file. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Decision numbers (D1, D2 and so
 on) point to [DECISIONS.md](DECISIONS.md).
 
-## [0.0.16] - Unreleased
+## [0.0.16] - 2026-12-28
 
 ### Changed
 
@@ -14,7 +14,6 @@ on) point to [DECISIONS.md](DECISIONS.md).
   in and has nothing else to do. It uses only names that you gave. Settings → Voices says how far it is,
   and who you must name once more (D144).
 - The part that records and transcribes, minutes-core, is now version 0.46 (D143).
-
 - Margin tells speakers apart with a new model. In a test with a real call, one line in 90 had the wrong
   person, and before it was one in 7. The model comes by itself in the background, 32 MB. Until then Margin
   records and finishes meetings as before, also offline. Settings → Transcription says when it is still on

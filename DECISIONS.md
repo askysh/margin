@@ -4083,4 +4083,8 @@ cost that nobody had measured.
   calculation, and stays inside the limit. After the limit, core tries one more time with the whole audio. Without a result the lines stay *You* and *Them*, and
   the meeting says that it has no speakers. The transcript is complete in each case.
 - Cost: until the change, on a computer that stays offline, a saved voice of 0.0.15 is of no use, as D144 says.
-- Not measured: a Mac, a second real call, and a computer that is really three times slower.
+- A Mac, measured on 2026-12-28 before the release (Air M4, 16 GB, hot from other work): 294 s for the
+  speakers of a real call of 84 minutes, and 97 s with the old model. The peak memory was 1.7 GB with
+  both. In a synthetic meeting of four people it was worse than the old model: 92.8 % of the words had the
+  right voice, and 100 % before. The real call decides, as for the choice itself.
+- Not measured: a second real call, and a computer that is really three times slower.
