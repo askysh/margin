@@ -4088,3 +4088,18 @@ cost that nobody had measured.
   both. In a synthetic meeting of four people it was worse than the old model: 92.8 % of the words had the
   right voice, and 100 % before. The real call decides, as for the choice itself.
 - Not measured: a second real call, and a computer that is really three times slower.
+
+### D150. A product site on GitHub Pages, built from this repository
+
+- The owner asked for a small product site with the privacy policy, and not for a site with docs. Google
+  sign-in and the Store listing also need a policy page on a domain of the publisher.
+- Options for the content: a site framework as BenchBar has, a page written by hand in another
+  repository, or one page and a small build script here. The last one: there is one page to show, and
+  the policy page comes from PRIVACY.md. So the two cannot say different things.
+- Options for the host: the owner's server, or GitHub Pages. The owner chose Pages, as for BenchBar.
+  There is no server to update, and `margin.akashmishra.com` is one CNAME record.
+- `.github/workflows/site.yml` builds it from `main`, and again when a release is published. The download
+  links name the files of the last published release, so a draft is never on the site.
+- The site has no analytics, no cookies and no request to another server. Its rules for the browser
+  (Content-Security-Policy) allow only its own files.
+- Known cost: the text of the site and the README say the same things in two places.

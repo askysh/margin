@@ -1,0 +1,64 @@
+# The product site, https://margin.akashmishra.com: site/ in this repository, built by
+# site/build.mjs from the files here, PRIVACY.md too (DECISIONS.md D150).
+#
+# It is built and deployed from main, so it describes the released app. It is built again
+# when a release is published: before that the release is a draft, its files answer 404,
+# and the site must still offer the version before it.
+#
+# A pull request only builds the site. The build fails on a link inside the site that has no
+# target, so a broken page shows before the merge.
+name: Site
+
+on:
+  pull_request:
+    branches: [next-release, main]
+    paths: ["site/**", "PRIVACY.md", "src/tokens.css", "src/components/logoMark.ts", "docs/images/**", ".github/workflows/site.yml"]
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: bun site/build.mjs ${TAG:+--version "${TAG#v}"}
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/dist
+
+  deploy:
+    name: site deploy
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -65,9 +65,9 @@ package is not signed. It is 45 MB. It also holds `vulkan-1.dll`, the Vulkan loa
 ### Properties
 
 - Category: **Productivity**.
-- Privacy policy URL: `https://github.com/askysh/margin/blob/main/PRIVACY.md`. The link
-  works after [PRIVACY.md](../PRIVACY.md) is on `main`.
-- Website: `https://github.com/askysh/margin`
+- Privacy policy URL: `https://margin.akashmishra.com/privacy/`. The site makes this page from
+  [PRIVACY.md](../PRIVACY.md) on `main` (D150).
+- Website: `https://margin.akashmishra.com`
 - Support contact: `https://github.com/askysh/margin/issues`
 - System requirements, minimum: Windows 11, x64, a microphone, 8 GB of memory.
   Recommended: 16 GB of memory and a graphics card with 4 GB of memory (D63). The Best

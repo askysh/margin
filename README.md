@@ -9,6 +9,8 @@
 
 <p align="center">A calm meeting notepad for Mac and Windows. You write the notes. Margin records the call, writes the transcript and saves each meeting as Markdown on your computer.</p>
 
+<p align="center"><a href="https://margin.akashmishra.com">margin.akashmishra.com</a></p>
+
 <p align="center">
   <a href="https://github.com/askysh/margin/releases/latest"><img src="https://img.shields.io/github/v/release/askysh/margin" alt="Latest release"></a>
   <a href="https://github.com/askysh/margin/actions/workflows/ci.yml"><img src="https://github.com/askysh/margin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -88,9 +90,10 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 For a bug, open the meeting in Margin, choose *More* → *Copy diagnostics*, and paste the text
 into the issue. The text has no titles, no names and no file names.
 
-The log file `margin.log` can help too. It is in `~/Library/Application Support/Margin/state/logs/`
-on a Mac and in `%LOCALAPPDATA%\Margin\state\logs\` on Windows. It holds file names, and a file name holds the meeting title. Read it before you attach
-it.
+The log file `margin.log` can help too. It is in
+`~/Library/Application Support/Margin/state/logs/` on a Mac and in
+`%LOCALAPPDATA%\Margin\state\logs\` on Windows. It holds file names, and a file name holds the meeting title. Read it
+before you attach it.
 
 ## Security
 
