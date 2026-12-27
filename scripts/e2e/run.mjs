@@ -462,10 +462,12 @@ if (simulate) {
     await page.keyboard.type("last words before stop");
     await page.getByRole("button", { name: "Stop" }).click();
     stoppedAt = Date.now();
-    await page.getByText(/Transcribing|Queued|Telling speakers apart|Saving/).first().waitFor({ timeout: 15000 });
+    // Stop waits 20 s at most for the piece that runs (D114, D146). Until then the window shows the
+    // recording. The word "Saving" is no sign of the end, because the Stop button says it first.
+    await page.locator(".steps").waitFor({ timeout: 40000 });
   });
   missing = () => (stoppedAt ? null : "the test did not stop the call");
-  await check("right after Stop, the live transcript shows as a draft", async () => {
+  await check("when Stop is done, the live transcript shows as a draft", async () => {
     await page.locator(".draft-transcript .live-line").nth(3).waitFor({ timeout: 3000 });
     const waited = Date.now() - stoppedAt;
     assert(await page.locator(".steps").isVisible(), "processing steps not shown next to the draft");
