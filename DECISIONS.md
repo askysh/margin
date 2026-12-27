@@ -4012,3 +4012,25 @@ cost that nobody had measured.
 - The pin is `7333b05e` on the branch `margin/v0.46-speakers` of `askysh/minutes`. It is `5e2acf19` (D143) plus
   these six commits. The rest of D143 stays.
 - Not measured: a Mac, and a real call with more than one language per person.
+
+### D148. The lines of one sentence become one line
+- New fact: the model for Hindi and English cuts the text of a call into very short lines. In the call of
+  D147 a line has 5.6 words, and 56 % of the lines end in the middle of a sentence. The cause is the model:
+  the same model without rolling transcription gives the same lines. The app shows each line as it is.
+- The options: join the lines on the screen, join them in the file, or leave them. On the screen only, a search
+  hit, *Ask* and other programs still get the short lines. So core joins them when it writes the
+  speakers.
+- The rule: the next line of the same speaker joins until a sentence ends. A pause of more than 0.3
+  seconds, 30 words or 20 seconds also end the line. A line of another person, also one on the other side of
+  the call, always ends it. A line without a speaker never joins, also not with another one: two of them can
+  be two people.
+- In that call, with the speaker model of D149: 2399 lines become 1707, and 5.6 words become 7.9. Lines that end
+  in the middle of a sentence go from 1336 to 644. Three lines have the words of two people, and four had
+  before.
+- The cost: where the engine takes two people for one, their lines can join. In 14 synthetic meetings with 30 %
+  of the turns open at the end, as in the call, this is 0.4 % of the lines. With a limit of one second for the
+  pause it was 1.7 %, and only 28 more lines of the call joined.
+- A click on the time of a line plays from the start of the joined line. That is at most 20 seconds before
+  the word.
+- Lines join only in a recording that has both sides of a call. The meeting file has the same format.
+- The pin is `720e4511` on the branch `margin/v0.46-speakers` of `askysh/minutes`: `7333b05e` (D147) plus this change.

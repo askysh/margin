@@ -750,3 +750,12 @@ names.
 - **Patch:** no run when there is no saved voice of the user, or when voice matching is off. The name and its
   confidence stay the same.
 - **Workaround:** none. Margin pins a commit that has the patch.
+
+## 62. Join the lines of one sentence in a call
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, `apply_speakers`.
+- **Why:** some Whisper models cut a sentence into lines of a few words. Each one gets its own label and time,
+  so the transcript is hard to read.
+- **Patch:** lines of the same speaker and the same side join until a sentence ends, with a limit of 30 words,
+  20 seconds, and a pause of 0.3 seconds. Lines without a speaker do not join.
+- **Workaround:** none. Margin pins a commit that has the patch.

@@ -28,6 +28,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   one (D147).
 - The step after the transcript that finds the speakers is much faster on Windows (D147).
 - The last word of a sentence no longer goes to the next speaker (D147).
+- In a call, the short lines of one sentence are now one line. The transcript is easier to read, and Ask gets
+  whole sentences (D148).
 - On a slow computer, Margin no longer transcribes the last part of a meeting two times. The transcript
   is ready sooner after Stop (D146).
 

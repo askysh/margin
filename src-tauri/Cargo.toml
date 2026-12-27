@@ -21,7 +21,7 @@ serde_json = "1"
 # Now: v0.46.0 plus the changes that D104 and D143 list, from the branch margin/v0.46-patches of
 # askysh/minutes, until upstream has them.
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "7333b05e69778a3d9eedfde7fe542b1b3dd7586c", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "720e45113dbe793da158c18932e8cb7c9b3c11d6", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -67,7 +67,7 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "7333b05e69778a3d9eedfde7fe542b1b3dd7586c", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "720e45113dbe793da158c18932e8cb7c9b3c11d6", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"
