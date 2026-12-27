@@ -47,7 +47,7 @@ pub fn chosen_locale() -> Option<String> {
 }
 
 fn run(command: &str, locale: &str, timeout: Duration) -> Result<(), String> {
-    let helper = helper().ok_or("The Apple Speech helper is missing from Margin.")?;
+    let helper = helper().ok_or(concat!("The Apple Speech helper is missing from ", app_name!(), "."))?;
     let mut child = Command::new(helper)
         .args([command, locale])
         .stdin(Stdio::null())

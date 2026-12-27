@@ -23,8 +23,9 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap desktop rescap">
 
   <Identity
     Name="Askysh.MarginNotes"
@@ -67,6 +68,17 @@
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- "Open Margin when you sign in" (DECISIONS.md D119). Off until the person turns
+             it on in Settings. With the parameter, Margin starts with no window. -->
+        <desktop:Extension
+          Category="windows.startupTask"
+          Executable="margin.exe"
+          EntryPoint="Windows.FullTrustApplication"
+          uap10:Parameters="--at-login">
+          <desktop:StartupTask TaskId="MarginNotesStartup" Enabled="false" DisplayName="Margin Notes" />
+        </desktop:Extension>
+      </Extensions>
     </Application>
   </Applications>
 </Package>

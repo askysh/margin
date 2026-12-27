@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText, type KnowledgeReview as Review, type ReviewFact } from "../api";
 import { Card, Row } from "./SettingsRows";
 
-/** Settings → Knowledge → Review (D114): facts below the threshold, and people who may be one.
+/** Settings → Knowledge → Review (D214): facts below the threshold, and people who may be one.
  * Nothing goes into the wiki or merges without a click. */
 export function KnowledgeReview({ notify }: { notify: (t: string, tone?: "info" | "error") => void }) {
   const [review, setReview] = useState<Review | null>(null);

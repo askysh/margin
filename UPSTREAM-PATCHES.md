@@ -1,7 +1,10 @@
 # Upstream patches (candidates for PRs to silverstein/minutes)
 
 Each entry: what, why, where. Upstream shipped #11 (transcript checkpoints) in v0.33.0.
-It shipped part of #12 and part of #16 in v0.34.0. We work around #1–#24 locally. #25
+It shipped part of #12 and part of #16 in v0.34.0. We work around the others locally. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
+found no change. Margin did not check the rest. #26, #27, #29 and #37 to #50 are in the core that Margin pins
+now (DECISIONS.md D104). Line numbers are for the commit that the entry
+It shipped part of #12 and part of #16 in v0.34.0. We work around #1–#24 locally. #52
 onward are commits in Margin's vendored core, `vendor/minutes-core`, at v0.34.2 (DECISIONS.md
 D80). Each one is written to be sent upstream as a pull request, and each defaults to
 upstream's behaviour. A check of #1, #6, #9, #13, #15 and #17 against v0.34.2
@@ -49,7 +52,7 @@ names.
   nothing.
 - **Also:** send `options.num_ctx` big enough for a chunk. Core's 4000-token chunks are
   counted at 4 characters per token, but a labelled transcript runs about 2.9, so a chunk
-  is about 5500 tokens and Ollama's default 4096 window cuts it without an error (D117).
+  is about 5500 tokens and Ollama's default 4096 window cuts it without an error (D217).
   Margin's forwarder sends 16384 until core does.
 
 ## 4. Rename a speaker in the Markdown itself
@@ -370,7 +373,306 @@ names.
   one after the key that came before it. Margin cannot fix the order of the keys that core
   knows: they stay in the order of core's new file.
 
-## 25. VAD and decoding settings for the batch whisper pass
+## 25. Make the decode hints of a queued meeting from a given calendar event
+- **Where:** `crates/core/src/transcript_checkpoint.rs`, beside
+  `decode_hints_for_queued_meeting_at` (~line 248 at v0.34.2), and
+  `queued_meeting_decode_hints_for_event` in `pipeline.rs` (~line 7901), which is
+  `pub(crate)`. `select_calendar_event` (~line 7644) is private.
+- **Why:** a host that makes pieces while it records calls `decode_hints_for_queued_meeting_at`.
+  Core then looks up the calendar again in the final pass. The calendar can give the attendees
+  in another order, and the settings fingerprint hashes them in the order received, so core refuses
+  every piece. On 14 of 26 real meetings the whole call was transcribed twice (D105).
+- **Patch:** a public function that does the lookup and the choice once, and returns the event
+  with the hints, for example `queued_meeting_calendar_hints(title, pre_context, recorded_at,
+  config) -> (Option<CalendarEvent>, DecodeHints)`. The host gives the event to
+  `queue_live_capture_with_transcript_checkpoint`, which takes one already. The job also needs a
+  way to say "the lookup found no event", because `None` makes core look again. Apart from
+  that, sort the attendees in `scripts/calendar-events.swift`.
+- **Also for a host with its own calendars** (D118): make
+  `queued_meeting_decode_hints_for_event(title, pre_context, event, config, vocabulary)` public.
+  Core's lookup is macOS only and knows only EventKit. A host that reads a calendar link, or runs
+  on Windows, has the event and can give it to the job. It has no way to get the hints that the
+  final pass will make from it.
+- **Workaround:** `hints_of` in `src-tauri/src/calendar_lookup.rs` is a copy of that rule. A test
+  compares it with core. For "no event" the job gets an event with no title.
+
+## 26. Windows: record what the PC plays, for a call
+- **Status:** in Margin's pinned core, not sent yet. Upstream gave issue 253 to Margin's
+  owner.
+- **Where:** a new module `crates/core/src/wasapi_loopback/`, and the backend
+  `wasapi-loopback` in `system_audio_backend.rs` and `capture.rs`.
+- **Why:** core records the other people on a call on macOS only. On Windows a user must
+  install a virtual cable.
+- **Patch:** WASAPI loopback as a call source. It follows the default output and the output
+  for calls, fills idle time with silence, and opens the stream again when a device goes.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 27. Keep Hindi lines in a call that is mostly English
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/whisper-guard/src/segments.rs` `strip_foreign_script`.
+- **Why:** the function removes the lines in another script when 70 % or more of the lines
+  are in one script, as Whisper invents such lines on silence. It counts Devanagari as
+  foreign to Latin. So a call in Hindi and English loses every Hindi line, and the reader
+  sees no sign of it.
+- **Patch:** Latin and the Indic scripts are never foreign to each other. The other scripts
+  are removed as before.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 28. Windows: let the host read the recording while it grows
+- **Where:** `crates/core/src/capture.rs` (~line 1360 at `1eeef6d`), where the capture locks
+  the new WAV file with `fs2::FileExt::try_lock_exclusive`.
+- **Why:** on Windows the lock covers the whole file and is mandatory. A read from any other
+  handle fails with error 33, also inside the same process. A host cannot read the stems
+  while core records. `pid.rs` has a note about the same problem for the PID file.
+- **Patch:** on Windows, lock one byte far past the end of the file (`LockFileEx` with an
+  offset). It still tells a second recorder that the file is in use, and reads work.
+- **Workaround:** `src-tauri/src/growing.rs` reads through a mapped view, which such a lock
+  does not stop.
+## 29. Tell the host when a capture source is lost and when it is back
+- **Where:** `crates/core/src/capture.rs` `record_to_wav_dual_source` and
+  `record_to_wav_with_lifecycle`, and `events.rs`.
+- **Why:** a host must tell the person during the meeting that a side is not recorded. On
+  Windows core writes log lines that name the steps (`wasapi_loopback/notices.rs`). On macOS
+  it writes nothing when the Core Audio tap is lost, and a silent tap is the same exact
+  zeros as a call where nobody speaks. A dead source is filled with silence, so the file
+  does not show it either.
+- **Patch:** an event for each source (voice, call) that is lost and that is back, on every
+  platform, with the position in the recording in samples. A callback or a public channel is
+  better than a line of a log.
+- **Status:** in Margin's pinned core as lines of the log, for both systems, not sent yet:
+  `microphone_lost`, `microphone_opened`, the `system_audio_*` steps and `recording_part_lost`
+  with the side, the start and the end. The event or the callback is still open.
+- **Workaround:** `capturewatch.rs` takes exact zeros as the proof for the microphone, and
+  reads the steps of `minutes.log` for the call side, and `recording_part_lost` (D117).
+
+## 30. The engine "none" still sends the transcript to the agent CLI
+
+- **Where:** `map_speakers_with_pre_egress` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** with `summarization.engine = "none"`, core calls
+  `run_speaker_mapping_via_agent`. It starts `agent_command` (default `claude`) with the
+  attendees and the first 3000 characters of the transcript. A user who turned summaries
+  off does not expect that.
+- **Patch:** return no mapping when the engine is "none", or add
+  `speaker_mapping = "off" | "engine" | "agent"` to `[summarization]`, with "engine" as the
+  default.
+- **Workaround:** `worker_config` in `src-tauri/src/processing.rs` sets `agent_command` to a
+  path that does not exist (D107).
+
+## 31. The addresses of the invited people
+
+- **Where:** `scripts/calendar-events.swift` and `CalendarEvent` in
+  `crates/core/src/calendar.rs`.
+- **Problem:** the helper gives the names of the attendees, not their email addresses. A
+  rule such as "`@example.com` goes to Work" needs the address.
+- **Patch:** add `attendee_emails: Vec<String>` to the event, from `EKParticipant.url` when
+  it is a `mailto:` link, with the organizer.
+- **Workaround:** `src-tauri/calendar/calendar-margin.swift` is a part of Margin before core's
+  script. It also gives the id of the calendar and the answer of the owner (D118).
+
+## 32. Check the caller's authority before each agent call
+
+- **Where:** `summarize_agent_with_runner` in `crates/core/src/summarize.rs` (v0.34.2).
+- **Problem:** a long transcript goes to the agent CLI in parts. A caller that must know who
+  is signed in can check only before the first part.
+- **Patch:** a `pre_egress` callback before each call, as `map_speakers_with_pre_egress` has.
+- **Workaround:** a script stands in for the CLI and checks each time (`claude_job.rs`, D107).
+
+## 33. Let a host say that it handles the audio decode worker
+- **Where:** `crates/core/src/audio_decode_worker.rs`, `WORKER_CAPABLE_EXECUTABLES` and
+  `resolve_worker_executable` (~lines 265 and 290 at v0.34.2).
+- **Why:** without ffmpeg, core decodes m4a, mp3, AAC and Vorbis in a child process. It runs
+  the current binary again only when the binary is named `minutes` or `minutes-app`. A host
+  that calls `maybe_run_audio_decode_worker` at the top of `main` can do the work too, but
+  core fails with "no Minutes binary was found next to this process".
+- **Patch:** a public function that the host calls to say that its own binary handles the
+  role, for example `audio_decode_worker::host_handles_worker()`. It is safe: the host says it
+  in its own process, and a test harness does not say it.
+- **Workaround:** `src-tauri/src/decode.rs` makes a WAV before the job is queued (D108).
+
+## 34. Do not write over a sound file when the audio goes beside the meeting
+- **Where:** `crates/core/src/jobs.rs`, `preserve_audio_alongside_output` (~line 1517 at
+  v0.34.2), for the audio, the stems and the group of a native call. The name comes from
+  `resolve_collision` and `collision_filename` in `markdown.rs` (~lines 2171 and 2402).
+- **Why:** the name of a new meeting is free when no `.md` has it. The user can delete the
+  note in Obsidian and keep the sound. The next meeting with that date and title takes the
+  name, and `fs::rename` or `fs::copy` writes over the sound, which can be the only copy.
+- **Patch:** choose a name that is free for the `.md` and for each path of
+  `meeting_audio_artifact_paths`. In `preserve_audio_alongside_output`, use a rename that does
+  not replace, and take the next free name when the place is taken.
+- **Workaround:** `src-tauri/src/nooverwrite.rs` runs in the callback of
+  `process_pending_jobs` and gives the old files a free name first.
+
+## 35. Windows: a busy program makes Whisper on the CPU many times slower
+- **Where:** `crates/core/Cargo.toml`, which uses `whisper-rs` without its `openmp` feature.
+  The cause is `ggml_barrier` in whisper.cpp 1.8.3 (`ggml/src/ggml-cpu/ggml-cpu.c`).
+- **Why:** without OpenMP, a thread that waits for the others spins and never gives up its
+  core. With MSVC the loop has no pause instruction, because it tests `__x86_64__`, which
+  MSVC does not define. `whisper_guard::params::num_cpus` starts one thread for each core, up
+  to 8. So on a PC with 8 logical cores or fewer, one busy program stops all threads again
+  and again. A 2 s call took 17 s.
+- **Patch:** turn on `whisper-rs/openmp` for Windows, and say that the app must ship
+  `vcomp140.dll`.
+- **Workaround:** `src-tauri/Cargo.toml` turns on the feature for Windows (D116).
+
+## 36. Keep a silent call recording for a host that knows about the call
+- **Where:** `crates/core/src/capture.rs`, `RecordingSafetyGuard` (~line 296), and the two
+  places that give it an intent (~lines 2052 and 2572).
+- **Why:** the guard keeps a silent recording only when its intent is Call and a call app
+  runs. A dual-source recording gets that intent only with `recording.auto_call_intent`, which
+  is off by default. The check of the call app reads the list of processes, so Zoom counts all
+  day and a call in a browser never counts.
+- **Patch:** give a dual-source recording the intent Call, and let a host say "the call goes
+  on" with a function in place of `detect_active_call_app`.
+- **Workaround:** `src-tauri/src/calldetect.rs` writes the extend signal once a minute while a
+  call program uses the microphone (D119).
+
+## 37. Go on when a microphone or the call side goes away
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, and the new `microphone_recovery.rs`,
+  `background_open.rs`, `stream_pace.rs` and `microphone_clock.rs`.
+- **Why:** a Bluetooth headset that goes off takes its microphone with it. Core opened it again
+  once, or not at all. A call then had no microphone until the end, and an in-person recording
+  stopped.
+- **Patch:** core opens devices on another thread and tries again until one works. Another
+  microphone stands in, and the wanted one comes back when it has sent audio for a moment. The
+  file gets silence for the lost time, so both sides stay in step.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 38. Look for a call app only when the answer matters
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`, the two recording loops and `RecordingSafetyGuard`.
+- **Why:** both loops looked for a call app on each pass. That started `ps` 10 to 20 times per
+  second for the whole recording, and on Windows a program that is not there.
+- **Patch:** ask only when a call has been silent for almost as long as a limit, at most once
+  in 15 seconds, and on another thread.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 39. Do not write a sentence twice after the lost-speech retry
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/decode_groups.rs`.
+- **Why:** Whisper can write one line over two stretches of speech. The guard for lost speech saw
+  no line that starts in the second one, and decoded it again. The words then stood twice.
+- **Patch:** a line that a retry repeats goes away, and the other chunks of that line are decoded
+  alone, so no word is lost.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 40. Decode speech again that Whisper jumps over
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/decode_groups.rs`, `transcribe.rs`.
+- **Why:** Whisper can write a few words and give them the time of the whole window of 30 s. The
+  rest of the speech in that window is lost, and nothing says so.
+- **Patch:** a part with at least 6 s of speech and less than one word per second is decoded once
+  more in two halves, cut at a pause. The result wins only when it adds words that Whisper is
+  sure of, with no loop.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 41. Remove the echo of a loudspeaker by its sound
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, and the new `echo_sound.rs` and `word_match.rs`.
+- **Why:** the echo rule compares words and times. The times of Whisper are often seconds wrong, so
+  the rule removed nothing. When it fires, it can also remove a user who says the same words.
+- **Patch:** compare the sound of the microphone line with the call side at one steady delay. The
+  sound decides in both directions.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 42. Cut a repetition loop in the live transcript
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/live_transcript.rs`, `streaming_whisper.rs`, `crates/whisper-guard`.
+- **Why:** the live path decodes one time and has no check for a loop. One word could fill the line.
+- **Patch:** cut the loop to one copy. Decode a finished line once more when a language is set. Give
+  a short piece of audio a limit of tokens.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 43. Do not name a meeting after a noise
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`.
+- **Why:** the first line gives the title. With "(phone ringing)" as the first line, the meeting and
+  a project got that name.
+- **Patch:** a line that is only in round or square brackets gives no title and no project.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 44. Stop a silent recording also while a device is away
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs` (`RecordingSafetyGuard`), `microphone_recovery.rs`.
+- **Why:** #37 left out the silence while a device is away. After a call with the headset switched
+  off, the recording went on for up to 8 hours. A device that failed again and again also started the
+  time again each time. On Windows the clock goes on during a sleep, and the sleep counted.
+- **Patch:** the time goes on while a device is away. It starts again when a new device has worked for
+  5 seconds, and the stop waits up to 10 seconds for a device on trial. A long time between two checks
+  is a sleep and does not count. On Windows, while no microphone works, each sound of
+  the call counts, because some drivers apply the volume before the recording.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 45. Windows: keep the call side at its place after a gap or a late output
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/wasapi_loopback/timeline.rs`.
+- **Why:** a short gap cut up to some 100 ms off the sound after it, when the file was ahead of the
+  clock. A Bluetooth output that wakes up late moved the call side for the rest of the recording.
+- **Patch:** cut only what overlaps with written audio. A delay ends when the packets are on time for
+  200 ms, or at the first one after a pause. Later pauses are made shorter until the file is on the
+  clock again.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 46. Windows: keep the microphone at its place after a stall, a sleep or a slow start
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/streaming.rs`, `microphone_clock.rs`, `microphone_recovery.rs`,
+  `capture.rs`.
+- **Why:** a stop within 400 ms after a stall lost the audio that waited for its place. A microphone
+  that went on after a sleep was up to 1.5 s from the call side. One that needed more than 3 s to start
+  was up to 50 ms away.
+- **Patch:** write the waiting audio before a stop and before a change of the microphone. Open the
+  microphone again after a sleep. Give a slow first microphone the clock of the call side.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 47. Windows: stop a recording that still waits for its microphone
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`.
+- **Why:** a recording waits up to 3 s for the first audio of the microphone. Nobody read the file
+  that `minutes stop` leaves in that time.
+- **Patch:** the wait and the recording ask for a stop in the same way.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 48. Windows: record an output that opens slowly, and wait for one on one thread
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/wasapi_loopback/recovery.rs`, `worker.rs`, `engine.rs`.
+- **Why:** an output that needs two to four seconds to open was given up after two, again and again.
+  With no device for calls, the recording started a new thread every 500 ms.
+- **Patch:** the first slow attempt goes on while another output stands in. One thread waits for a
+  device that is not there.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 49. Let only a real microphone stand in for a lost one
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/capture.rs`.
+- **Why:** a virtual cable could stand in, and then your side was recorded from a device that nobody
+  speaks into. A check of the words "virtual" and "pulse" alone also refuses real headsets.
+- **Patch:** ask for the category that the list of devices has, and look for the names of virtual
+  cables.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 50. Ask less often for the devices, and log a device that is back as information
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/microphone_recovery.rs`, `capture.rs`,
+  `wasapi_loopback/notices.rs`.
+- **Why:** a recording asked every 500 ms which microphone the system prefers, each time on a new
+  thread. The lines "Your side is now recorded from" and "System audio capture now follows" had the
+  level of a warning.
+- **Patch:** ask for the microphone each two seconds. The two lines are information. Their steps and
+  texts stay the same.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 51. Tell the host when a recording is about to stop by itself
+- **Status:** not in Margin's pinned core, not sent.
+- **Where:** `crates/core/src/capture.rs`, `send_desktop_notification` and the two recording loops.
+- **Why:** core shows its safety messages with `osascript`, so only on macOS and under the name
+  "Minutes". Elsewhere it prints them to stderr, and a window app has none. A host cannot say in its
+  own words that a silent recording stops in one minute, or why one stopped.
+- **Patch:** a callback or an event for `SafetyAction::Warning` and `SafetyAction::Stop` with the
+  reason, and a way for the host to turn off the notifications of core.
+- **Workaround:** `silencewatch.rs` hears the text of the warning through `tracing`, on Windows
+  only (D142).
+
+## 52. VAD and decoding settings for the batch whisper pass
 - **In Margin's vendored core** (v0.34.2, DECISIONS.md D80). Applied without changes.
 - **Where:** `crates/core/src/config.rs` `TranscriptionConfig`. `transcribe.rs`
   `transcribe_with_whisper` (new `apply_whisper_tuning`, `configured_vad_params`).
@@ -388,7 +690,7 @@ names.
   doc comment says so.
 - **Tests:** `transcribe::tests::vad_tuning_is_absent_by_default_and_follows_the_config`.
 
-## 26. An opt-in bare-term vocabulary prompt (measured worse, off by default)
+## 53. An opt-in bare-term vocabulary prompt (measured worse, off by default)
 - **In Margin's vendored core** (v0.34.2). Applied without changes. On the old branch the
   bare list was first the default and then became opt-in. Here it is one commit.
 - **Where:** `crates/core/src/transcribe.rs` `DecodeHints::whisper_terms_prompt` and
@@ -402,7 +704,7 @@ names.
   the default, and `prompt_terms_only = true` is only for experiments.
 - **Tests:** `transcribe::tests::decode_hints_build_whisper_prompt` checks both prompts.
 
-## 27. A speaker-count range for diarization, and a cap from the calendar
+## 54. A speaker-count range for diarization, and a cap from the calendar
 - **In Margin's vendored core** (v0.34.2). Applied without changes.
 - **Where:** `crates/core/src/config.rs` `DiarizationConfig`. `diarize_tracks.rs`
   `cluster_embeddings` (`SpeakerBounds`). `diarize_legacy.rs` (`cap_template_clusters`).
@@ -426,7 +728,7 @@ names.
   `diarize_legacy::tests::template_clusters_merge_closest_first_down_to_the_cap`,
   `pipeline::tests::the_attendee_cap_is_attendees_plus_one_and_never_raises_max_speakers`.
 
-## 28. Give short community-1 tracks a speaker instead of `UNKNOWN`
+## 55. Give short community-1 tracks a speaker instead of `UNKNOWN`
 - **In Margin's vendored core** (v0.34.2). Applied without changes. The diarize files are
   the same at the old pin and at v0.34.2.
 - **Where:** `crates/core/src/diarize.rs` `diarize_with_pyannote_rs`. `diarize_tracks.rs`
@@ -450,7 +752,7 @@ names.
   skipped, not an error.
 - **Tests:** `diarize_tracks::tests::a_short_track_*` (3 tests).
 
-## 29. Write the raw diarization as RTTM
+## 56. Write the raw diarization as RTTM
 - **In Margin's vendored core** (v0.34.2). Applied without changes.
 - **Where:** `crates/core/src/diarize.rs` (`segments_to_rttm`, `write_meeting_rttm`).
   `pipeline.rs`, next to the meeting embeddings sidecar, after any title rename.
@@ -468,7 +770,7 @@ names.
 - **Tests:** `diarize::tests::rttm_has_one_speaker_line_per_segment_and_skips_empty_ones`,
   `the_rttm_has_its_own_private_name_beside_the_meeting`.
 
-## 30. A fuller community-1 pipeline: overlapping windows and frame aggregation
+## 57. A fuller community-1 pipeline: overlapping windows and frame aggregation
 - **In Margin's vendored core** (v0.34.2). Applied without changes.
 - **Where:** `crates/core/src/diarize.rs` (`segmentation_classes`, `diarize_community_full`).
   `diarize_tracks.rs` (`decode_window_slots`, `aggregate_windows`). `config.rs`
@@ -492,7 +794,7 @@ names.
 - **Tests:** `diarize_tracks::tests::decoding_keeps_each_tracks_local_slot`,
   `aggregation_votes_across_overlapping_windows_and_keeps_overlap`.
 
-## 31. The summary prompt forbids a lead-in and a closing offer
+## 58. The summary prompt forbids a lead-in and a closing offer
 - **In Margin's vendored core** (v0.34.2). Adapted: v0.34.2 builds every summary system
   prompt in `build_system_prompt_for_config`, which also adds the recorder block. The
   switch goes through that function instead of each engine's call.
@@ -506,7 +808,7 @@ names.
   section, nothing before or after. Margin also strips such lines afterwards (D94).
 - **Tests:** `summarize::tests::the_system_prompt_forbids_a_lead_in_and_a_closing_offer`.
 
-## 32. A model that is not one of ggerganov's files
+## 59. A model that is not one of ggerganov's files
 - **Not patched.** A workaround entry. The code is the same at v0.34.2.
 - **Where:** `crates/core/src/health.rs` and `transcribe.rs` resolve
   `model_path/ggml-{model}.bin`. The CLI's setup downloads only from
@@ -519,7 +821,7 @@ names.
 - **Workaround:** pull request 25's "hinglish" model id expects `ggml-hinglish.bin` in the
   models folder and offers no download. It is not on this branch yet.
 
-## 33. Fallback models for a missing model file
+## 60. Fallback models for a missing model file
 - **In Margin's vendored core** (v0.34.2). Adapted: v0.34.2 has no per-chunk whisper loop.
   `MeetingGroupDecoder` loads the model once per meeting, so it keeps the fallback's
   config, decodes every group with it, and puts the fallback record on the lines it
@@ -534,7 +836,7 @@ names.
   `apple_speech_shadow.rs`. `process_trace.rs` `update_language`. `dictation.rs`.
   `source_transcript.rs` (merges the record of both tracks). `summarize.rs`
   `config_for_transcript`. `resummarize.rs`.
-- **Why:** a host that offers a model it cannot download (#32) needs the meeting
+- **Why:** a host that offers a model it cannot download (#59) needs the meeting
   transcribed anyway when the file goes missing, without rewriting the user's choice.
 - **Patch:** `missing_model_fallbacks: Vec<String>` (default empty, which keeps upstream's
   error). When `model`'s file is missing, empty or fails to load, the next entry that
@@ -569,7 +871,7 @@ names.
   The tests that load a model need `MINUTES_TEST_WHISPER_MODEL`, the path of a real ggml
   model, and return early without it.
 
-## 34. Meeting chunks: a speech threshold and padding
+## 61. Meeting chunks: a speech threshold and padding
 - **In Margin's vendored core** (v0.34.2). Rebuilt: from v0.34 the chunker feeds
   `DecodePlan`, the decode groups and the cuts between them, for the whole-file pass,
   checkpoint spans and the recording-time cutter. The settings now reach every plan.
@@ -607,17 +909,17 @@ names.
   `a_lower_noise_multiplier_keeps_quieter_speech`,
   `decode_groups::tests::with_padded_chunks_a_span_between_cuts_still_matches`.
 
-## 35. The full speaker pipeline falls back on very long recordings
+## 62. The full speaker pipeline falls back on very long recordings
 - **In Margin's vendored core** (v0.34.2). Applied without changes.
 - `speaker_pipeline = "full"` lengthens its window step so three local speakers per window
   fit clustering's observation budget. Past about two hours the step would exceed the 10 s
   window and leave audio between windows unsegmented, so such a recording takes the
   simplified path, with a warning in the log (`diarize.rs` `full_pipeline_fits`). Also in
-  this commit: #34's doc says a padded chunk may pass 45 s by up to twice the padding, and
+  this commit: #61's doc says a padded chunk may pass 45 s by up to twice the padding, and
   its test asserts that bound. The `write_rttm` doc names the real file,
   `<meeting>.diarization.rttm`.
 
-## 36. Hold: the capture keeps its streams open and writes nothing
+## 63. Hold: the capture keeps its streams open and writes nothing
 - **In Margin's vendored core** (v0.34.2). Margin-only: upstream has no hold.
 - **Where:** `crates/core/src/capture.rs` `set_capture_held`, `capture_held`,
   `safety_check_for_turn`, `CaptureWriterPump::start` (a `held` function), `flush_through`
@@ -628,30 +930,23 @@ names.
   disk limits. The level reads 0.
 - **Dual source:** a slot is held when either source delivers it while held
   (`DualSourceSlots::held_slots`), not when it is written. A slot waits for both sources,
-  up to 8 s when the voice source lags (#37), so the state at write time would record held
+  and can wait seconds when one source lags, so the state at write time would record held
   audio after Resume. A slot that neither source delivered follows the state at write time.
-- **Why:** D105. The recording skips the held span, so the duration, rolling transcription
+  On the fork's mixer (`d5d083e`) a slot that waited by time, not for a source, also follows
+  the state when it is placed, so the held edge there is approximate.
+- **Why:** D205. The recording skips the held span, so the duration, rolling transcription
   and the final pass agree with no change to them.
 - **Tests:** `capture::tests::a_held_capture_writes_no_slots_and_keeps_the_stems_aligned`,
   `a_hold_follows_arrival_when_the_voice_source_lags`,
   `the_writer_pump_writes_nothing_while_held`, `a_held_turn_counts_no_silence`.
 
-## 37. A voice watchdog restarts a stalled or zeroed mic
-- **In Margin's vendored core** (v0.34.2). Margin-only.
-- **Where:** `crates/core/src/capture.rs` `DualSourceSlots::voice_lag`, `voice_zero_run`
-  (counted before the mute fill), `VoiceWatchdog`, `VoiceFault`, `log_voice_restart`,
-  `request_source_restart`, and the dual loop's restart condition.
-- **What:** the streams restart when the voice source lags 80 slots (8 s) behind the call
-  audio or delivers 100 slots (10 s) of digital zeros. The first restart waits 30 s, the
-  wait doubles up to 600 s, and it resets after 60 s healthy. A host can ask for one
-  restart with `request_source_restart`. Each restart writes `voice_source_restarted` to the
-  capture log.
-- **Why:** D109. A voice stream that stops delivering freezes the mixer's safe slot, and
-  cpal reports no error for it, so before this nothing restarted it.
-- **Tests:** `capture::tests::the_slots_measure_a_stalled_and_a_zeroed_voice_source`,
-  `the_voice_watchdog_restarts_and_backs_off`.
+## 64. A voice watchdog restarts a stalled or zeroed mic (dropped)
+- Dropped on 2026-12-27, when Margin moved to the minutes fork at `d5d083e`. That core
+  brings its own microphone recovery (`MicrophoneRecovery`), so `VoiceWatchdog` and
+  `request_source_restart` are gone, and so is the app's D209 restart on a silent
+  microphone. The number stays so later references hold.
 
-## 38. A review list for knowledge facts, and person merges on request
+## 65. A review list for knowledge facts, and person merges on request
 - **In Margin's vendored core** (v0.34.2). New module `knowledge_review.rs`, a
   `knowledge.review` key (default `false`) and one call in `knowledge.rs`
   `write_authorized_meeting`.
@@ -674,7 +969,7 @@ names.
 - **Tests:** `knowledge_review::tests`, including an end-to-end ingest, accept and merge
   through the wiki adapter.
 
-## 39. A summary request for Ollama has its own time limit, and a lost chunk is asked for again
+## 66. A summary request for Ollama has its own time limit, and a lost chunk is asked for again
 - **In Margin's vendored core** (v0.34.2). `config.rs` `SummarizationConfig::ollama_timeout_secs`
   (default `120`, the old fixed limit) and `summarize.rs` `summarize_with_ollama`
   (`http_post_within`, `with_retries`).
@@ -693,7 +988,7 @@ names.
 - **Tests:** `summarize::tests::with_retries_asks_again_and_stops_at_the_limit` and
   `an_ollama_chunk_that_fails_once_is_asked_again` (a local server that answers 500 once).
 
-## 40. Calendar "access not granted" warning at most once an hour
+## 67. Calendar "access not granted" warning at most once an hour
 
 - **File:** `crates/core/src/calendar.rs`.
 - **Why:** the reminder poll runs every 30 s, and the helper's "access not granted" answer

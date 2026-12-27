@@ -37,6 +37,8 @@ pub struct ProbeResult {
 pub const CPAL_CAPTURE_BACKEND: &str = "cpal";
 pub const CORE_AUDIO_TAP_CAPTURE_BACKEND: &str = "core-audio-tap";
 pub const POCKETSTATION_CAPTURE_BACKEND: &str = "pocketstation";
+pub const WASAPI_LOOPBACK_CAPTURE_BACKEND: &str = "wasapi-loopback";
+pub const WASAPI_LOOPBACK_ROUTE_NAME: &str = "WASAPI Loopback";
 pub const CORE_AUDIO_TAP_ROUTE_NAME: &str = "Core Audio Process Tap";
 pub const CORE_AUDIO_TAP_MIN_MACOS: MacOsVersion = MacOsVersion {
     major: 14,
@@ -48,6 +50,8 @@ pub enum CaptureBackendKind {
     Cpal,
     CoreAudioTap,
     PocketStation,
+    /// What Windows plays on its default output device.
+    WasapiLoopback,
 }
 
 impl CaptureBackendKind {
@@ -56,6 +60,7 @@ impl CaptureBackendKind {
             Self::Cpal => CPAL_CAPTURE_BACKEND,
             Self::CoreAudioTap => CORE_AUDIO_TAP_CAPTURE_BACKEND,
             Self::PocketStation => POCKETSTATION_CAPTURE_BACKEND,
+            Self::WasapiLoopback => WASAPI_LOOPBACK_CAPTURE_BACKEND,
         }
     }
 }
@@ -75,6 +80,13 @@ pub fn parse_macos_version(version: &str) -> Option<MacOsVersion> {
 
 #[cfg(all(target_os = "macos", feature = "streaming"))]
 fn current_macos_version() -> Option<MacOsVersion> {
+    // A lost tap is opened again up to four times per second.
+    static VERSION: std::sync::OnceLock<Option<MacOsVersion>> = std::sync::OnceLock::new();
+    *VERSION.get_or_init(read_macos_version)
+}
+
+#[cfg(all(target_os = "macos", feature = "streaming"))]
+fn read_macos_version() -> Option<MacOsVersion> {
     let output = crate::engine_process::command("sw_vers")
         .arg("-productVersion")
         .output()
@@ -96,8 +108,11 @@ pub fn parse_capture_backend(value: &str) -> Result<CaptureBackendKind, String> 
             Ok(CaptureBackendKind::CoreAudioTap)
         }
         "pocketstation" => Ok(CaptureBackendKind::PocketStation),
+        WASAPI_LOOPBACK_CAPTURE_BACKEND | "wasapi_loopback" => {
+            Ok(CaptureBackendKind::WasapiLoopback)
+        }
         other => Err(format!(
-            "unknown recording.capture_backend '{other}'; expected 'cpal', 'core-audio-tap', or 'pocketstation'"
+            "unknown recording.capture_backend '{other}'; expected 'cpal', 'core-audio-tap', 'pocketstation', or 'wasapi-loopback'"
         )),
     }
 }
@@ -110,11 +125,52 @@ pub fn core_audio_tap_source_is_supported(source: &str) -> bool {
     )
 }
 
+/// Whether a call source means "what Windows plays", not a named device.
+pub fn wasapi_loopback_source_is_supported(source: &str) -> bool {
+    let normalized = source.trim().to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "auto" | "" | WASAPI_LOOPBACK_CAPTURE_BACKEND | "wasapi_loopback"
+    )
+}
+
+pub(crate) fn wasapi_loopback_source_error(source: &str) -> String {
+    format!(
+        "recording.capture_backend = '{WASAPI_LOOPBACK_CAPTURE_BACKEND}' captures the default system output; set [recording.sources] call = \"auto\", or use capture_backend = 'cpal' to capture '{source}'"
+    )
+}
+
+/// The backend that captures `call_source`. An automatic source uses WASAPI
+/// loopback on Windows, and a named device keeps the configured backend.
+pub fn capture_backend_for_source(
+    config: &Config,
+    call_source: &str,
+) -> Result<CaptureBackendKind, String> {
+    let native_loopback = cfg!(all(target_os = "windows", feature = "streaming"));
+    configured_capture_backend(config)
+        .map(|configured| backend_for_source(configured, call_source, native_loopback))
+}
+
+fn backend_for_source(
+    configured: CaptureBackendKind,
+    call_source: &str,
+    native_loopback: bool,
+) -> CaptureBackendKind {
+    match configured {
+        CaptureBackendKind::Cpal
+            if native_loopback && wasapi_loopback_source_is_supported(call_source) =>
+        {
+            CaptureBackendKind::WasapiLoopback
+        }
+        explicit => explicit,
+    }
+}
+
 pub fn system_audio_backend_for_config(
     config: &Config,
     route_hint: String,
 ) -> Result<Box<dyn SystemAudioBackend>, CaptureError> {
-    match configured_capture_backend(config).map_err(capture_config_error)? {
+    match capture_backend_for_source(config, &route_hint).map_err(capture_config_error)? {
         CaptureBackendKind::Cpal => Ok(Box::new(CpalSystemAudioBackend::new(route_hint))),
         CaptureBackendKind::CoreAudioTap => {
             if !core_audio_tap_source_is_supported(&route_hint) {
@@ -132,6 +188,24 @@ pub fn system_audio_backend_for_config(
             {
                 Err(capture_config_error(
                     "recording.capture_backend = 'core-audio-tap' is only available on macOS",
+                ))
+            }
+        }
+        CaptureBackendKind::WasapiLoopback => {
+            if !wasapi_loopback_source_is_supported(&route_hint) {
+                return Err(capture_config_error(wasapi_loopback_source_error(
+                    &route_hint,
+                )));
+            }
+
+            #[cfg(all(target_os = "windows", feature = "streaming"))]
+            {
+                Ok(Box::new(WasapiLoopbackSystemAudioBackend::new()))
+            }
+            #[cfg(not(all(target_os = "windows", feature = "streaming")))]
+            {
+                Err(capture_config_error(
+                    "recording.capture_backend = 'wasapi-loopback' is only available on Windows with the streaming feature",
                 ))
             }
         }
@@ -172,6 +246,15 @@ fn capture_config_error(message: impl Into<String>) -> CaptureError {
 pub trait SystemAudioBackend {
     fn probe(&self, secs: u32) -> Result<ProbeResult, CaptureError>;
     fn start(&mut self, sink: AudioSink) -> Result<StreamHandle, CaptureError>;
+    /// Start with `origin` as the time of the first sample. A backend that counts
+    /// samples cannot do that, and starts at its own first sample.
+    fn start_at(
+        &mut self,
+        sink: AudioSink,
+        _origin: std::time::Instant,
+    ) -> Result<StreamHandle, CaptureError> {
+        self.start(sink)
+    }
     fn current_route(&self) -> RouteDescription;
     fn permission_status(&self) -> Option<PermissionStatus>;
 }
@@ -179,6 +262,17 @@ pub trait SystemAudioBackend {
 pub(crate) trait SystemAudioStreamHandle: Send {
     fn has_error(&self) -> bool;
     fn route(&self) -> RouteDescription;
+    /// The packets that arrived until now, if the backend counts them.
+    #[cfg(feature = "streaming")]
+    fn packets(&self) -> Option<u64> {
+        None
+    }
+    /// The time of the first sample, for a source that is placed by the clock. It
+    /// moves when the computer slept.
+    #[cfg(feature = "streaming")]
+    fn origin(&self) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 pub struct StreamHandle {
@@ -198,6 +292,16 @@ impl StreamHandle {
 
     pub fn route(&self) -> RouteDescription {
         self.inner.route()
+    }
+
+    #[cfg(feature = "streaming")]
+    pub(crate) fn packets(&self) -> Option<u64> {
+        self.inner.packets()
+    }
+
+    #[cfg(feature = "streaming")]
+    pub(crate) fn origin(&self) -> Option<std::time::Instant> {
+        self.inner.origin()
     }
 }
 
@@ -239,6 +343,146 @@ impl SystemAudioBackend for CpalSystemAudioBackend {
     }
 }
 
+/// Captures what Windows plays, with no virtual cable.
+///
+/// It follows the default output device, and the default communications device
+/// while that is another one.
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+#[derive(Debug, Clone)]
+pub struct WasapiLoopbackSystemAudioBackend {
+    device: Option<String>,
+    has_started: bool,
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+impl WasapiLoopbackSystemAudioBackend {
+    pub fn new() -> Self {
+        Self {
+            device: crate::wasapi_loopback::followed_output_name(),
+            has_started: false,
+        }
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+impl Default for WasapiLoopbackSystemAudioBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+impl SystemAudioBackend for WasapiLoopbackSystemAudioBackend {
+    fn probe(&self, secs: u32) -> Result<ProbeResult, CaptureError> {
+        let (sink, chunks) = crossbeam_channel::bounded(64);
+        let capture = crate::wasapi_loopback::start(
+            sink,
+            std::time::Instant::now(),
+            crate::wasapi_loopback::MissingDevice::Refuse,
+        )?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(u64::from(secs));
+        let observed_signal = observe_chunks(&chunks, deadline);
+        Ok(loopback_probe_result(observed_signal, capture.is_lost()))
+    }
+
+    fn start(&mut self, sink: AudioSink) -> Result<StreamHandle, CaptureError> {
+        self.start_at(sink, std::time::Instant::now())
+    }
+
+    fn start_at(
+        &mut self,
+        sink: AudioSink,
+        origin: std::time::Instant,
+    ) -> Result<StreamHandle, CaptureError> {
+        // A headset can take the microphone and the last output with it. The
+        // recording restarts then, and must go on until an output returns.
+        let missing = if self.has_started {
+            crate::wasapi_loopback::MissingDevice::WaitForOne
+        } else {
+            crate::wasapi_loopback::MissingDevice::Refuse
+        };
+        let capture = crate::wasapi_loopback::start(sink, origin, missing)?;
+        self.has_started = true;
+        self.device = capture.device();
+        Ok(StreamHandle::new(capture))
+    }
+
+    fn current_route(&self) -> RouteDescription {
+        wasapi_loopback_route(self.device.as_deref())
+    }
+
+    fn permission_status(&self) -> Option<PermissionStatus> {
+        None
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+impl SystemAudioStreamHandle for crate::wasapi_loopback::LoopbackCapture {
+    fn has_error(&self) -> bool {
+        self.is_lost()
+    }
+
+    fn route(&self) -> RouteDescription {
+        wasapi_loopback_route(self.device().as_deref())
+    }
+
+    fn origin(&self) -> Option<std::time::Instant> {
+        Some(self.origin())
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+fn wasapi_loopback_route(device: Option<&str>) -> RouteDescription {
+    let device = device.unwrap_or("no output device");
+    RouteDescription {
+        capture_backend: WASAPI_LOOPBACK_CAPTURE_BACKEND.into(),
+        device_name: Some(format!("{WASAPI_LOOPBACK_ROUTE_NAME} ({device})")),
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "streaming"))]
+fn observe_chunks(
+    chunks: &crossbeam_channel::Receiver<AudioChunk>,
+    deadline: std::time::Instant,
+) -> ObservedSignal {
+    let mut frames_captured = 0usize;
+    let mut sum_square = 0.0f64;
+    let mut max_rms = 0.0f32;
+    while let Ok(chunk) = chunks.recv_deadline(deadline) {
+        frames_captured += chunk.samples.len();
+        max_rms = max_rms.max(chunk.rms);
+        sum_square += f64::from(chunk.rms).powi(2) * chunk.samples.len() as f64;
+    }
+    ObservedSignal {
+        frames_captured,
+        max_rms,
+        avg_rms: (sum_square / frames_captured.max(1) as f64).sqrt() as f32,
+    }
+}
+
+/// A probe often runs before anyone speaks, and Windows then plays exact zeros.
+/// So silence is no failure here: it shows an open route with nothing to hear.
+#[cfg(all(feature = "streaming", any(target_os = "windows", test)))]
+fn loopback_probe_result(observed_signal: ObservedSignal, lost: bool) -> ProbeResult {
+    let failure_kind = if lost {
+        Some(FailureKind::StreamError)
+    } else if observed_signal.frames_captured == 0 {
+        Some(FailureKind::SourceStarved)
+    } else {
+        None
+    };
+    let diagnostic_confidence = if observed_signal.max_rms > 0.001 {
+        DiagnosticConfidence::High
+    } else {
+        DiagnosticConfidence::Inferred
+    };
+    ProbeResult {
+        observed_signal,
+        failure_kind,
+        diagnostic_confidence,
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone)]
 pub struct CoreAudioTapSystemAudioBackend {
@@ -271,7 +515,19 @@ impl SystemAudioBackend for CoreAudioTapSystemAudioBackend {
     }
 
     fn start(&mut self, sink: AudioSink) -> Result<StreamHandle, CaptureError> {
-        let handle = core_audio_tap_start_stream(sink)?;
+        let handle = core_audio_tap_start_stream(sink, true)?;
+        self.current_route = handle.route();
+        Ok(StreamHandle::new(handle))
+    }
+
+    /// This tap joins a recording that runs, so it must not wait until something plays.
+    #[cfg(feature = "streaming")]
+    fn start_at(
+        &mut self,
+        sink: AudioSink,
+        _origin: std::time::Instant,
+    ) -> Result<StreamHandle, CaptureError> {
+        let handle = core_audio_tap_start_stream(sink, false)?;
         self.current_route = handle.route();
         Ok(StreamHandle::new(handle))
     }
@@ -301,6 +557,12 @@ impl SystemAudioStreamHandle for CpalSystemAudioStreamHandle {
 
     fn route(&self) -> RouteDescription {
         self.route.clone()
+    }
+
+    fn packets(&self) -> Option<u64> {
+        Some(crate::microphone_recovery::Microphone::packets(
+            &self.stream,
+        ))
     }
 }
 
@@ -595,6 +857,7 @@ struct CoreAudioTapSystemAudioStreamHandle {
     _tap: cidre::core_audio::TapGuard,
     _ctx: Box<CoreAudioTapCallbackContext>,
     err_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    packets: std::sync::Arc<std::sync::atomic::AtomicU64>,
     route: RouteDescription,
 }
 
@@ -607,12 +870,34 @@ impl SystemAudioStreamHandle for CoreAudioTapSystemAudioStreamHandle {
     fn route(&self) -> RouteDescription {
         self.route.clone()
     }
+
+    fn packets(&self) -> Option<u64> {
+        Some(self.packets.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// Whether a process sends audio to an output now. A tap has nothing to deliver while
+/// none does, and that is no fault.
+#[cfg(all(target_os = "macos", feature = "streaming"))]
+pub(crate) fn something_plays() -> bool {
+    let Ok(processes) = cidre::core_audio::System::processes() else {
+        return true;
+    };
+    processes
+        .iter()
+        .any(|process| process.is_running_output().unwrap_or(false))
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "streaming"))]
+pub(crate) fn something_plays() -> bool {
+    true
 }
 
 #[cfg(all(target_os = "macos", feature = "streaming"))]
 struct CoreAudioTapCallbackContext {
     sink: AudioSink,
     err_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    packets: std::sync::Arc<std::sync::atomic::AtomicU64>,
     format: std::sync::Arc<std::sync::atomic::AtomicU64>,
     clock: TapSampleClock,
     accumulator: crate::streaming::ChunkAccumulator,
@@ -628,6 +913,7 @@ impl CoreAudioTapCallbackContext {
         Self {
             sink,
             err_flag,
+            packets: std::sync::Arc::default(),
             format,
             clock: TapSampleClock::default(),
             accumulator: crate::streaming::ChunkAccumulator::new(),
@@ -635,6 +921,8 @@ impl CoreAudioTapCallbackContext {
     }
 
     fn ingest(&mut self, input_data: &cidre::cat::AudioBufList<1>) {
+        self.packets
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // One coherent atomic snapshot; no HAL property calls or locks on the
         // audio callback. Zero means a newly unsupported/unreadable format.
         let format = self.format.load(std::sync::atomic::Ordering::Acquire);
@@ -776,6 +1064,7 @@ extern "C" fn core_audio_tap_io_proc(
 #[cfg(all(target_os = "macos", feature = "streaming"))]
 fn core_audio_tap_start_stream(
     sink: AudioSink,
+    wait_for_audio: bool,
 ) -> Result<CoreAudioTapSystemAudioStreamHandle, CaptureError> {
     use cidre::{cf, core_audio as ca, ns};
 
@@ -829,7 +1118,11 @@ fn core_audio_tap_start_stream(
         &[
             cf::Boolean::value_true().as_type_ref(),
             cf::Boolean::value_false(),
-            cf::Boolean::value_true(),
+            if wait_for_audio {
+                cf::Boolean::value_true()
+            } else {
+                cf::Boolean::value_false()
+            },
             cf::str!(c"Minutes Process Tap"),
             &cf::Uuid::new().to_cf_string(),
             &cf::ArrayOf::from_slice(&[sub_tap.as_ref()]),
@@ -877,6 +1170,7 @@ fn core_audio_tap_start_stream(
         std::sync::Arc::clone(&err_flag),
         format,
     ));
+    let packets = std::sync::Arc::clone(&ctx.packets);
     let proc_id = aggregate_device
         .create_io_proc_id(core_audio_tap_io_proc, Some(ctx.as_mut()))
         .map_err(|error| core_audio_error("create process tap IOProc", error))?;
@@ -889,6 +1183,7 @@ fn core_audio_tap_start_stream(
         _tap: tap,
         _ctx: ctx,
         err_flag,
+        packets,
         route: RouteDescription {
             capture_backend: CORE_AUDIO_TAP_CAPTURE_BACKEND.into(),
             device_name: Some(format!("{CORE_AUDIO_TAP_ROUTE_NAME} ({output_name})")),
@@ -899,7 +1194,7 @@ fn core_audio_tap_start_stream(
 #[cfg(all(target_os = "macos", feature = "streaming"))]
 fn core_audio_tap_probe(secs: u32) -> Result<ProbeResult, CaptureError> {
     let (tx, rx) = crossbeam_channel::bounded(64);
-    let handle = core_audio_tap_start_stream(tx)?;
+    let handle = core_audio_tap_start_stream(tx, true)?;
     let route = handle.route();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs as u64);
     let mut frames_captured = 0usize;
@@ -1027,6 +1322,7 @@ fn core_audio_tap_probe(_secs: u32) -> Result<ProbeResult, CaptureError> {
 #[cfg(all(target_os = "macos", not(feature = "streaming")))]
 fn core_audio_tap_start_stream(
     _sink: AudioSink,
+    _wait_for_audio: bool,
 ) -> Result<UnsupportedSystemAudioStreamHandle, CaptureError> {
     Err(capture_config_error(
         "Core Audio Process Tap backend requires the streaming feature",
@@ -1172,6 +1468,87 @@ mod tests {
             Ok(CaptureBackendKind::PocketStation)
         );
         assert!(parse_capture_backend("screencapturekit").is_err());
+    }
+
+    #[test]
+    fn windows_records_the_default_output_unless_a_call_source_is_named() {
+        use CaptureBackendKind::{CoreAudioTap, Cpal, PocketStation, WasapiLoopback};
+
+        for automatic in ["auto", " Auto ", "wasapi-loopback"] {
+            assert_eq!(backend_for_source(Cpal, automatic, true), WasapiLoopback);
+            assert_eq!(backend_for_source(Cpal, automatic, false), Cpal);
+        }
+        let cable = "CABLE Output (VB-Audio Virtual Cable)";
+        assert_eq!(backend_for_source(Cpal, cable, true), Cpal);
+        for explicit in [CoreAudioTap, PocketStation] {
+            assert_eq!(backend_for_source(explicit, "auto", true), explicit);
+        }
+    }
+
+    #[test]
+    fn wasapi_loopback_can_be_configured_by_name_but_not_with_a_named_device() {
+        assert_eq!(
+            parse_capture_backend("wasapi-loopback"),
+            Ok(CaptureBackendKind::WasapiLoopback)
+        );
+        let mut config = Config::default();
+        config.recording.capture_backend = WASAPI_LOOPBACK_CAPTURE_BACKEND.into();
+        let error = system_audio_backend_for_config(&config, "CABLE Output".into())
+            .err()
+            .expect("a named device needs the cpal backend");
+        assert!(error.to_string().contains("CABLE Output"), "{error}");
+    }
+
+    #[cfg(all(target_os = "windows", feature = "streaming"))]
+    #[test]
+    fn an_automatic_call_source_builds_the_wasapi_backend() {
+        let backend = system_audio_backend_for_config(&Config::default(), "auto".into()).unwrap();
+        let route = backend.current_route();
+        assert_eq!(route.capture_backend, WASAPI_LOOPBACK_CAPTURE_BACKEND);
+        assert!(route
+            .device_name
+            .unwrap()
+            .starts_with(WASAPI_LOOPBACK_ROUTE_NAME));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn wasapi_loopback_is_refused_on_other_systems() {
+        let mut config = Config::default();
+        config.recording.capture_backend = WASAPI_LOOPBACK_CAPTURE_BACKEND.into();
+        let error = system_audio_backend_for_config(&config, "auto".into())
+            .err()
+            .expect("there is no WASAPI here");
+        assert!(error.to_string().contains("only available on Windows"));
+    }
+
+    #[cfg(feature = "streaming")]
+    #[test]
+    fn a_loopback_probe_passes_when_nothing_plays_and_says_so() {
+        let signal = |frames_captured, max_rms| ObservedSignal {
+            frames_captured,
+            max_rms,
+            avg_rms: max_rms,
+        };
+        let quiet = loopback_probe_result(signal(16_000, 0.0), false);
+        assert_eq!(quiet.failure_kind, None);
+        assert_eq!(quiet.diagnostic_confidence, DiagnosticConfidence::Inferred);
+        let item = crate::health::health_item_for_system_audio_probe(None, &quiet);
+        assert_eq!(item.state, "ready");
+        assert!(
+            item.detail.contains("nothing was playing"),
+            "{}",
+            item.detail
+        );
+
+        let loud = loopback_probe_result(signal(16_000, 0.2), false);
+        assert_eq!(loud.failure_kind, None);
+        assert_eq!(loud.diagnostic_confidence, DiagnosticConfidence::High);
+
+        let lost = loopback_probe_result(signal(16_000, 0.0), true);
+        assert_eq!(lost.failure_kind, Some(FailureKind::StreamError));
+        let starved = loopback_probe_result(signal(0, 0.0), false);
+        assert_eq!(starved.failure_kind, Some(FailureKind::SourceStarved));
     }
 
     #[test]

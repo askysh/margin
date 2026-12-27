@@ -1,4 +1,4 @@
-//! The brain model: the one Ollama model that writes summaries and titles (D110).
+//! The brain model: the one Ollama model that writes summaries and titles (D210).
 //!
 //! Settings → Summaries chooses it, and the forwarder (ollama_proxy.rs) keeps it in memory
 //! between calls. This module tells the UI where the model stands, from Ollama's own lists:

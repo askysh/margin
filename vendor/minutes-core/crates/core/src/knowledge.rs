@@ -10407,7 +10407,7 @@ pub fn ingest_file(
 }
 
 /// The meeting's facts as the authorized write extracts them now, with the source key they
-/// are filed under (Margin patch #38). A review decision takes effect only on a fact that
+/// are filed under (Margin patch #65). A review decision takes effect only on a fact that
 /// is still there.
 pub(crate) fn current_facts_for_review(
     meeting_path: &Path,

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type ActionItem } from "../api";
 import { actionItemsMarkdown } from "../meetingMarkdown";
-import { copyText } from "../util";
+import { withNames } from "../util";
+import { copyRich } from "../richCopy";
 
 interface Props {
   path: string;
@@ -33,11 +34,11 @@ export function ActionItems({ path, items, names, locked, notify, onChanged }: P
     }
   };
 
-  const named = shown.map((i) => ({ ...i, assignee: i.assignee ? names.get(i.assignee) ?? i.assignee : null }));
-  const copy = async () => notify((await copyText(actionItemsMarkdown(named))) ? "Action items copied." : "Couldn't copy to the clipboard.");
+  const named = shown.map((i) => ({ ...i, task: withNames(i.task, names), assignee: i.assignee ? names.get(i.assignee) ?? i.assignee : null }));
+  const copy = async () => notify((await copyRich(actionItemsMarkdown(named))) ? "Action items copied." : "Couldn't copy to the clipboard.");
 
   return (
-    <section className="summary-block action-items" aria-label="Action items">
+    <section className="summary-block action-items" aria-label="Action items" data-section="Action Items">
       <h2 className="eyebrow">
         Action items
         <button className="link-btn eyebrow-btn" onClick={copy}>Copy</button>

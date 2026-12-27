@@ -1,4 +1,4 @@
-//! Search by meaning (D115, D116): core's semantic index, and its fusion with Margin's
+//! Search by meaning (D215, D216): core's semantic index, and its fusion with Margin's
 //! word search.
 //!
 //! Core embeds each meeting with EmbeddingGemma 2 in its own helper process,

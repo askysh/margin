@@ -1,4 +1,4 @@
-//! Conflict copies that a sync client leaves in the meetings folder (D112).
+//! Conflict copies that a sync client leaves in the meetings folder (D212).
 //!
 //! When the same meeting changes on two computers, Google Drive keeps both: the file, and
 //! `<name> (1).md` beside it, then ` (2)` and so on. Margin lists both as meetings, with

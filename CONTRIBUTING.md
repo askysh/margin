@@ -48,8 +48,8 @@ never touches your settings, meetings or voices. Run it for a change to the UI o
 backend commands. Add `--dark` to check dark mode.
 [docs/development.md](docs/development.md#the-end-to-end-pass) explains each option.
 
-CI type-checks and builds the UI on each push. It does not build the Rust side, so run
-`cargo test` yourself.
+On each pull request, CI type-checks, tests and builds the UI, runs `cargo test` on macOS, and
+runs the end-to-end pass on Windows. These runs take long, so run `cargo test` yourself first.
 
 ## How the code is written
 
@@ -101,7 +101,8 @@ The pull request template asks for all of this.
 
 Margin uses minutes-core from upstream,
 [silverstein/minutes](https://github.com/silverstein/minutes), pinned by tag or commit.
-Margin does not keep a fork.
+Margin does not keep a fork. One exception holds now, for two changes that upstream does not
+have yet (DECISIONS.md D104).
 
 1. Write the change as a small patch that upstream can take.
 2. Add it to [UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md): what, why and where.

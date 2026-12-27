@@ -1,5 +1,5 @@
 //! A review list for the knowledge base: facts below the confidence threshold, and
-//! people who may be one person (UPSTREAM-PATCHES #38 in Margin's vendored copy).
+//! people who may be one person (UPSTREAM-PATCHES #65 in Margin's vendored copy).
 //!
 //! Without review, a fact below `knowledge.min_confidence` is only counted
 //! (`facts_skipped`). With `knowledge.review = true`, each such fact is also kept in a

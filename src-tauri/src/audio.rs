@@ -1,5 +1,5 @@
 //! Playing a meeting's recording. The app hands the WebView an `asset:` URL for the
-//! `.wav` next to the meeting file, after adding only that file to the asset scope. The
+//! recording next to the meeting file (`.wav`, or the type of an added recording), after adding only that file to the asset scope. The
 //! `--dev serve` bridge serves the same file over HTTP, with byte ranges, for the tests.
 
 use crate::library;
@@ -14,15 +14,12 @@ pub struct Slice {
     pub bytes: Vec<u8>,
 }
 
-/// The `.wav` that `wav` names, if it belongs to a meeting in the meetings folder.
-pub fn meeting_wav(wav: &Path) -> Result<PathBuf, String> {
-    if wav.extension().is_none_or(|e| e != "wav") {
-        return Err("Not a recording.".into());
-    }
-    // A recording that Margin moved to this Mac belongs to the meeting it came from (D113).
+/// The recording that `file` names, if it belongs to a meeting in the meetings folder.
+pub fn meeting_recording(file: &Path) -> Result<PathBuf, String> {
+    // A recording that Margin moved to this Mac belongs to the meeting it came from (D213).
     let local = crate::localaudio::local_dir();
-    let meeting = if wav.starts_with(&local) { crate::localaudio::meeting_for(&library::output_dir(), &local, wav) } else { None };
-    library::audio_path(&meeting.unwrap_or_else(|| wav.with_extension("md")))
+    let meeting = if file.starts_with(&local) { crate::localaudio::meeting_for(&library::output_dir(), &local, file) } else { None };
+    library::audio_path(&meeting.unwrap_or_else(|| file.with_extension("md"))).ok().filter(|found| found.extension() == file.extension()).ok_or_else(|| "Not a recording.".into())
 }
 
 /// Read the bytes a `Range: bytes=a-b` header asks for (at most 4 MB at a time, which is
@@ -56,13 +53,23 @@ fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
+/// Read the start of the recording before the player asks for it. A file that is only in the
+/// cloud downloads now, however long that takes. WebKit gives up after 10 s (D138).
+fn fetch(path: &Path) -> std::io::Result<()> {
+    std::fs::File::open(path)?.take(64 * 1024).read_to_end(&mut Vec::new()).map(|_| ())
+}
+
 /// The app's command: the recording's path, now readable through the asset protocol.
 #[tauri::command]
 pub async fn meeting_audio(app: tauri::AppHandle, path: String) -> Result<String, String> {
     use tauri::Manager;
-    let wav = tauri::async_runtime::spawn_blocking(move || library::audio_path(Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())??;
+    let wav = tauri::async_runtime::spawn_blocking(move || {
+        let wav = library::audio_path(Path::new(&path))?;
+        fetch(&wav).map_err(|e| e.to_string())?;
+        Ok::<_, String>(wav)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     app.asset_protocol_scope().allow_file(&wav).map_err(|e| e.to_string())?;
     Ok(wav.display().to_string())
 }

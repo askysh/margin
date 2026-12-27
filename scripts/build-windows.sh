@@ -154,8 +154,11 @@ fi
 for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
   cp -f "$crt/$dll" "$out/$dll"
 done
+# The OpenMP runtime, which whisper.cpp uses for its threads (DECISIONS.md D116). It has its
+# own folder beside the other runtime files.
+cp -f "${crt%.CRT}.OpenMP/vcomp140.dll" "$out/vcomp140.dll"
 
-beside="DirectML.dll msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll"
+beside="DirectML.dll msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll vcomp140.dll"
 if [ -n "$gpu" ]; then
   cp -f "$loader/x64/vulkan-1.dll" "$loader/VulkanRT-License.txt" "$out/"
   beside="$beside vulkan-1.dll VulkanRT-License.txt"

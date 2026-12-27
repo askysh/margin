@@ -3,6 +3,7 @@
 //! frontmatter bytes and every other section are kept exactly (docs/research.md §1.5).
 
 use crate::corecfg;
+use crate::people::{self, Named, Source, Speaker};
 use minutes_core::markdown::split_frontmatter;
 use regex::Regex;
 use serde::Serialize;
@@ -25,8 +26,10 @@ pub struct MeetingSummary {
     /// Attendees from the frontmatter, for the library's people filter.
     pub people: Vec<String>,
     /// The file this one is a sync conflict copy of, such as `Plan.md` for `Plan (1).md`
-    /// (conflicts.rs, D112). Worked out at each read, not cached: the original can go.
+    /// (conflicts.rs, D212). Worked out at each read, not cached: the original can go.
     pub conflict_of: Option<String>,
+    /// The folder's id, "hidden", or "" for Not sorted (folders.rs, D107).
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,14 +48,6 @@ pub struct Turn {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Speaker {
-    pub label: String,
-    /// Name from `speaker_map`, when the label is still a raw `SPEAKER_n`.
-    pub name: Option<String>,
-    pub turns: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct MeetingDetail {
     #[serde(flatten)]
     pub summary: MeetingSummary,
@@ -60,6 +55,7 @@ pub struct MeetingDetail {
     pub sections: Vec<Section>,
     pub notes: String,
     pub transcript: Vec<Turn>,
+    /// The people of the transcript: a person can have more than one label (people.rs).
     pub speakers: Vec<Speaker>,
     pub in_obsidian_vault: bool,
     pub has_audio: bool,
@@ -71,6 +67,16 @@ pub struct MeetingDetail {
     /// One or two sentences when the audio of the meeting was not recorded in full, made
     /// from the `recording_health` frontmatter (capturenotice.rs, D99).
     pub capture_notice: Option<String>,
+    /// The file name of a recording that the user added (set by the command, D108).
+    pub added_from: Option<String>,
+    /// The Note that this meeting was made from, and the meeting that was made from this Note
+    /// (set by the command, voicenote.rs).
+    pub made_from: Option<crate::added::First>,
+    pub made_into: Option<crate::added::First>,
+    /// The parts of the meeting that were not recorded, from its audio (missingaudio.rs,
+    /// D117). The command sets it, and only for a recording that Margin made: silence in an
+    /// added file is no fault of a microphone.
+    pub missing: Vec<crate::missingaudio::Part>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -88,11 +94,18 @@ pub fn output_dir() -> PathBuf {
 pub fn list() -> Vec<MeetingSummary> {
     let root = output_dir();
     let mut files = Vec::new();
-    collect(&root, &root, &mut files);
+    let store = crate::folders::load();
+    collect(&root, &root, &store, &mut files);
     let mut out = cached_summaries(files);
     for m in &mut out {
         m.conflict_of = crate::conflicts::original_of(Path::new(&m.path)).map(|p| p.display().to_string());
     }
+    newest_first(&mut out);
+    crate::folders::tag(&mut out);
+    out
+}
+
+pub(crate) fn newest_first(meetings: &mut [MeetingSummary]) {
     // Dates carry different UTC offsets, so compare instants, not strings.
     let instant = |m: &MeetingSummary| {
         m.date
@@ -101,8 +114,12 @@ pub fn list() -> Vec<MeetingSummary> {
             .map(|d| d.timestamp_millis())
             .unwrap_or(0)
     };
-    out.sort_by(|a, b| instant(b).cmp(&instant(a)).then_with(|| b.path.cmp(&a.path)));
-    out
+    meetings.sort_by(|a, b| instant(b).cmp(&instant(a)).then_with(|| b.path.cmp(&a.path)));
+}
+
+/// The library without the hidden meetings: the menu bar and search show only these.
+pub fn list_shown() -> Vec<MeetingSummary> {
+    list().into_iter().filter(|m| m.folder != crate::folders::HIDDEN).collect()
 }
 
 /// List entries by file, kept while the file's size and modification time stay the same.
@@ -113,22 +130,32 @@ fn cached_summaries(files: Vec<PathBuf>) -> Vec<MeetingSummary> {
     static CACHE: OnceLock<Mutex<SummaryCache>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     let mut fresh = SummaryCache::with_capacity(files.len());
+    let mut busy = Vec::new();
     for path in files {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let (modified, len) = (meta.modified().ok(), meta.len());
         let summary = match cache.remove(&path) {
             Some((m, l, summary)) if m == modified && l == len && modified.is_some() => summary,
-            _ => summarize_file(&path),
+            old => match read_head(&path) {
+                Ok(content) => content.and_then(|content| summarize_text(&path, &content)),
+                // Another program has the file. Show what the list had, and keep nothing, so
+                // that the next list reads it again. A kept `None` hides the meeting for good.
+                Err(error) => {
+                    tracing::info!(%error, "a meeting file could not be read for the list");
+                    busy.extend(old.and_then(|(_, _, summary)| summary));
+                    continue;
+                }
+            },
         };
         fresh.insert(path, (modified, len, summary));
     }
-    let out = fresh.values().filter_map(|(_, _, s)| s.clone()).collect();
+    let out = fresh.values().filter_map(|(_, _, s)| s.clone()).chain(busy).collect();
     // Files that are gone drop out here.
     *cache = fresh;
     out
 }
 
-fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect(root: &Path, dir: &Path, store: &crate::folders::Store, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -138,10 +165,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         if name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        if dir == root && path.is_dir() && store.place_named(&name) != crate::folders::Place::NotSorted {
+            // Everything below a folder belongs to it, and Ask can read it. So show it.
+            out.extend(crate::folders::files_below(&path));
+        } else if path.is_dir() {
             // One level deep (memos/), never the archive or failure folders.
             if dir == root && !SKIP_DIRS.contains(&name.as_str()) {
-                collect(root, &path, out);
+                collect(root, &path, store, out);
             }
         } else if name.ends_with(".md") {
             out.push(path);
@@ -149,22 +179,43 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `.md` files directly in `dir` that carry meeting frontmatter (`type:` present).
+/// The user, or another program, marked this meeting with `sensitivity: restricted`. Then
+/// Claude never gets it (D113). Core has the same rule for agent programs. A value that nobody
+/// knows counts as restricted, and so does a header that cannot be read and has the word.
+pub fn is_restricted(content: &str) -> bool {
+    let content = content.trim_start_matches('\u{feff}');
+    if !content.starts_with("---") {
+        return false;
+    }
+    let (fm, _) = split_frontmatter(content);
+    match serde_yaml::from_str::<serde_yaml::Value>(fm) {
+        Ok(serde_yaml::Value::Mapping(keys)) => keys.iter().any(|(k, v)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case("sensitivity")) && v.as_str() != Some("normal")),
+        _ => content.split("\n## ").next().unwrap_or_default().to_lowercase().contains("sensitivity"),
+    }
+}
+
+/// The `date` of a meeting as it is in the file. It stays the same for the life of a meeting.
+pub fn date_of(path: &Path) -> String {
+    crate::fsutil::read_meeting(path).ok().and_then(|c| str_field(&frontmatter(&c).0, "date")).unwrap_or_default()
+}
+
+/// A file with meeting frontmatter (`type:` present).
+pub fn is_meeting_file(path: &Path) -> bool {
+    crate::fsutil::read_meeting(path).is_ok_and(|c| frontmatter(&c).0.get("type").is_some())
+}
+
+/// `.md` files directly in `dir` that carry meeting frontmatter.
 pub fn meeting_files_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
     entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .filter(|p| {
-            std::fs::read_to_string(p)
-                .map(|c| frontmatter(&c).0.get("type").is_some())
-                .unwrap_or(false)
-        })
+        .filter(|p| is_meeting_file(p))
         .collect()
 }
 
-fn frontmatter(content: &str) -> (serde_yaml::Value, &str) {
+pub(crate) fn frontmatter(content: &str) -> (serde_yaml::Value, &str) {
     let (fm, body) = split_frontmatter(content);
     let value = serde_yaml::from_str(fm).unwrap_or(serde_yaml::Value::Null);
     (value, body)
@@ -180,20 +231,16 @@ fn str_field(fm: &serde_yaml::Value, key: &str) -> Option<String> {
 
 /// Enough of a meeting file for the library list: frontmatter plus the start of the body.
 /// Summary and notes come before the transcript, which is usually most of the file.
-fn read_head(path: &Path) -> Option<String> {
+/// `Ok(None)` when it is not text.
+fn read_head(path: &Path) -> std::io::Result<Option<String>> {
     use std::io::Read;
     const HEAD: usize = 16 * 1024;
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; HEAD];
-    let mut n = 0;
-    while n < HEAD {
-        match file.read(&mut buf[n..]) {
-            Ok(0) => break,
-            Ok(k) => n += k,
-            Err(_) => return None,
-        }
-    }
-    buf.truncate(n);
+    let buf = crate::fsutil::when_free(|| {
+        let mut buf = Vec::with_capacity(HEAD);
+        std::fs::File::open(path)?.take(HEAD as u64).read_to_end(&mut buf)?;
+        Ok(buf)
+    })?;
+    let n = buf.len();
     let text = match String::from_utf8(buf) {
         Ok(t) => t,
         // Cut inside a multi-byte character: drop the partial tail.
@@ -201,19 +248,19 @@ fn read_head(path: &Path) -> Option<String> {
             let valid = e.utf8_error().valid_up_to();
             let mut b = e.into_bytes();
             b.truncate(valid);
-            String::from_utf8(b).ok()?
+            String::from_utf8(b).unwrap_or_default()
         }
     };
     // Frontmatter longer than the head (unusual): read it all.
     if n == HEAD && text.starts_with("---") && !text[3..].contains("\n---") {
-        return std::fs::read_to_string(path).ok();
+        return crate::fsutil::read_meeting(path).map(Some);
     }
-    Some(text)
+    Ok(Some(text))
 }
 
-fn summarize_file(path: &Path) -> Option<MeetingSummary> {
-    let content = read_head(path)?;
-    let (fm, body) = frontmatter(&content);
+/// The list entry of a meeting file from its text, or from the start of its text.
+pub(crate) fn summarize_text(path: &Path, content: &str) -> Option<MeetingSummary> {
+    let (fm, body) = frontmatter(content);
     if fm.is_null() {
         return None;
     }
@@ -227,7 +274,8 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         .unwrap_or_default();
     Some(MeetingSummary {
         path: path.display().to_string(),
-        title: str_field(&fm, "title").map_or_else(|| file_title(path), |t| if is_core_cut_title(&t) { tidy_title(&t) } else { t }),
+        // A title that core cut in the middle of a word ends at a word (titles.rs, D124).
+        title: str_field(&fm, "title").map(crate::titles::shown).unwrap_or_else(|| file_title(path)),
         date: str_field(&fm, "date"),
         duration: str_field(&fm, "duration"),
         kind: str_field(&fm, "type").unwrap_or_else(|| "meeting".into()),
@@ -235,6 +283,7 @@ fn summarize_file(path: &Path) -> Option<MeetingSummary> {
         snippet,
         people: string_list(&fm, "attendees"),
         conflict_of: None,
+        folder: String::new(),
     })
 }
 
@@ -249,7 +298,7 @@ fn plain_snippet(md: &str) -> String {
         .map(|l| {
             let l = l.trim();
             match re.captures(l) {
-                Some(c) => c.get(3).map_or("", |m| m.as_str()).to_string(),
+                Some(c) => c.get(3).map_or("", |m| split_source(m.as_str()).1).to_string(),
                 None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
             }
         })
@@ -365,9 +414,19 @@ pub fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Core writes `[m:ss]` with no limit on the minutes, so a long meeting has `[100:00]`.
-pub(crate) fn turn_re() -> &'static Regex {
+pub fn turn_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^\[(?:(.+?) )?(\d+:\d{2}(?::\d{2})?)\]\s?(.*)$").unwrap())
+}
+
+/// The capture source that core puts before the text of a call line, and the text.
+fn split_source(text: &str) -> (Option<&'static str>, &str) {
+    for (tag, source) in [("[MICROPHONE] ", "MICROPHONE"), ("[SYSTEM] ", "SYSTEM")] {
+        if let Some(rest) = text.strip_prefix(tag) {
+            return (Some(source), rest);
+        }
+    }
+    (None, text)
 }
 
 pub(crate) fn parse_transcript(body: &str) -> Vec<Turn> {
@@ -376,13 +435,7 @@ pub(crate) fn parse_transcript(body: &str) -> Vec<Turn> {
     for line in body.lines() {
         if let Some(c) = re.captures(line.trim()) {
             // Call recordings: `[SPEAKER_0 0:22] [MICROPHONE] text` carries the source too.
-            let (source, text) = match c[3].strip_prefix("[MICROPHONE] ") {
-                Some(t) => (Some("MICROPHONE"), t),
-                None => match c[3].strip_prefix("[SYSTEM] ") {
-                    Some(t) => (Some("SYSTEM"), t),
-                    None => (None, &c[3]),
-                },
-            };
+            let (source, text) = split_source(&c[3]);
             turns.push(Turn {
                 speaker: c.get(1).map(|m| m.as_str().to_string()),
                 ts: c[2].to_string(),
@@ -399,26 +452,50 @@ pub(crate) fn parse_transcript(body: &str) -> Vec<Turn> {
     turns
 }
 
-pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<(String, String)> {
+/// The transcript and `speaker_map` of a whole meeting file, for `people`.
+pub fn transcript_of(content: &str) -> (Vec<Turn>, Vec<Named>) {
+    let (fm, body) = frontmatter(content);
+    let spans = section_spans(body);
+    let transcript = spans.iter().find(|s| s.heading == "Transcript");
+    (transcript.map(|s| parse_transcript(&body[s.content_start..s.end])).unwrap_or_default(), speaker_map(&fm))
+}
+
+pub fn speaker_map(fm: &serde_yaml::Value) -> Vec<Named> {
     fm.get("speaker_map")
         .and_then(|v| v.as_sequence())
         .map(|seq| {
             seq.iter()
                 .filter_map(|e| {
-                    Some((
-                        e.get("speaker_label")?.as_str()?.to_string(),
-                        e.get("name")?.as_str()?.to_string(),
-                    ))
+                    let label = e.get("speaker_label")?.as_str()?.to_string();
+                    let source = name_source(&label, e.get("source").and_then(|v| v.as_str()), e.get("confidence").and_then(|v| v.as_str()));
+                    Some(Named { name: e.get("name")?.as_str()?.to_string(), label, source })
                 })
                 .collect()
         })
         .unwrap_or_default()
 }
 
+/// How sure a `speaker_map` entry is. Core writes both fields, so an entry with neither
+/// was written by hand.
+fn name_source(label: &str, source: Option<&str>, confidence: Option<&str>) -> Source {
+    match (source, confidence) {
+        (None | Some("manual"), None | Some("high")) => Source::User,
+        (Some("deterministic"), Some("high" | "medium")) if label == "SPEAKER_0" => Source::OwnVoice,
+        _ => Source::Guess,
+    }
+}
+
+/// The `date` of a meeting file, or an empty string.
+pub fn read_summary_date(path: &Path) -> Result<String, String> {
+    let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Could not open meeting: {e}"))?;
+    Ok(summarize_text(path, &content).and_then(|s| s.date).unwrap_or_default())
+}
+
 pub fn read(path: &Path) -> Result<MeetingDetail, String> {
     ensure_inside_output(path)?;
-    let content = std::fs::read_to_string(path).map_err(|e| format!("Could not open meeting: {e}"))?;
-    let mut summary = summarize_file(path).ok_or("This file has no meeting frontmatter.")?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Could not open meeting: {e}"))?;
+    let mut summary = summarize_text(path, &content).ok_or("This file has no meeting frontmatter.")?;
+    crate::folders::tag(std::slice::from_mut(&mut summary));
     summary.conflict_of = crate::conflicts::original_of(path).map(|p| p.display().to_string());
     let (fm, body) = frontmatter(&content);
     let all = sections(body);
@@ -429,20 +506,10 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         .map(|s| parse_transcript(&s.body))
         .unwrap_or_default();
     let map = speaker_map(&fm);
-    let mut speakers: Vec<Speaker> = Vec::new();
-    for turn in &transcript {
-        let Some(label) = &turn.speaker else { continue };
-        match speakers.iter_mut().find(|s| &s.label == label) {
-            Some(s) => s.turns += 1,
-            None => speakers.push(Speaker {
-                label: label.clone(),
-                name: map.iter().find(|(l, n)| l == label && n != label).map(|(_, n)| n.clone()),
-                turns: 1,
-            }),
-        }
-    }
+    let speakers = people::speakers(&transcript, &map);
     let attendees = string_list(&fm, "attendees");
     let action_items = action_items(&fm, body);
+    let capture_notice = crate::capturenotice::of(&fm);
     Ok(MeetingDetail {
         summary,
         attendees,
@@ -454,11 +521,15 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         transcript,
         speakers,
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
-        has_audio: path.with_extension("wav").exists() || crate::localaudio::linked(path).is_some(),
+        has_audio: recording_beside(path).is_some() || crate::localaudio::linked(path).is_some(),
+        added_from: None,
+        made_from: None,
+        made_into: None,
         action_items,
         summarizing: false,
         times: None,
-        capture_notice: crate::capturenotice::of(&fm),
+        capture_notice,
+        missing: Vec::new(),
     })
 }
 
@@ -535,7 +606,7 @@ fn checklist_item(line: &str) -> ActionItem {
 pub fn set_action_item(path: &Path, index: usize, done: bool, task: Option<&str>) -> Result<(), String> {
     ensure_inside_output(path)?;
     crate::fsutil::with_file_lock(path, || {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
         let (fm, body) = frontmatter(&content);
         if task.is_some_and(|t| !task_at(&fm, body, index, t)) {
             return Err("The action items changed. Check the list and tick the item again.".to_string());
@@ -593,16 +664,17 @@ fn task_at(fm: &serde_yaml::Value, body: &str, index: usize, task: &str) -> bool
 
 /// The recording next to a meeting file, if there is one.
 pub fn audio_path(path: &Path) -> Result<PathBuf, String> {
+    let path = &crate::moves::follow(path);
     ensure_inside_output(path)?;
-    let wav = path.with_extension("wav");
-    if wav.is_file() {
-        Ok(wav)
-    } else if let Some(local) = crate::localaudio::linked(path) {
-        // Moved to this Mac (D113).
-        Ok(local)
-    } else {
-        Err("This meeting has no recording.".into())
-    }
+    recording_beside(path)
+        // Moved to this Mac (D213).
+        .or_else(|| crate::localaudio::linked(path))
+        .ok_or_else(|| "This meeting has no recording.".into())
+}
+
+/// A recording from Margin is a WAV. An added one keeps its own type (audiofile.rs).
+fn recording_beside(path: &Path) -> Option<PathBuf> {
+    crate::audiofile::STORED.iter().map(|ext| path.with_extension(ext)).find(|p| p.is_file())
 }
 
 /// Only touch files under the configured output folder.
@@ -620,7 +692,7 @@ pub fn ensure_inside_output(path: &Path) -> Result<(), String> {
 /// other byte of the file is kept, including the frontmatter.
 pub fn replace_notes(path: &Path, notes: &str) -> Result<(), String> {
     // The save keeps a change another app made a moment before it, and the watcher drops
-    // that file's event because the file now holds Margin's write: say it here (D111).
+    // that file's event because the file now holds Margin's write: say it here (D211).
     if crate::fsutil::with_file_lock(path, || replace_notes_locked(path, notes))? {
         crate::fswatch::announce_outside_change(path);
     }
@@ -629,7 +701,7 @@ pub fn replace_notes(path: &Path, notes: &str) -> Result<(), String> {
 
 /// True when the file had changed since Margin last wrote it, so the save took in that change.
 fn replace_notes_locked(path: &Path, notes: &str) -> Result<bool, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     let updated = splice_notes(&content, notes);
     if updated == content {
         return Ok(false);
@@ -637,7 +709,7 @@ fn replace_notes_locked(path: &Path, notes: &str) -> Result<bool, String> {
     // The last defence: never write a file where a save changed more than the notes.
     if let Err(reason) = only_notes_changed(&content, &updated) {
         tracing::warn!(reason, old_bytes = content.len(), new_bytes = updated.len(), "notes save refused: it would change other parts of the meeting file");
-        return Err("Margin did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.".into());
+        return Err(concat!(app_name!(), " did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.").into());
     }
     let took_in_outside_change = !crate::fswatch::is_own_write(path, content.as_bytes());
     crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
@@ -681,9 +753,13 @@ pub(crate) fn only_section_changed(old: &str, new: &str, heading: &str, reason: 
     }
 }
 
+pub fn has_summary(path: &Path) -> bool {
+    crate::fsutil::read_meeting(path).is_ok_and(|content| sections(split_frontmatter(&content).1).iter().any(|s| s.heading == "Summary" && !s.body.trim().is_empty()))
+}
+
 /// The body of the `## Notes` section as it is on disk now.
 pub fn notes_section(path: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = crate::fsutil::read_meeting(path).ok()?;
     let (_, body) = split_frontmatter(&content);
     Some(sections(body).into_iter().find(|s| s.heading == "Notes").map(|s| s.body).unwrap_or_default())
 }
@@ -737,7 +813,7 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
         return Err("A meeting needs a title.".into());
     }
     crate::fsutil::with_file_lock(path, || {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
         let updated = crate::frontmatter::edit(&content, |fm| fm.title = title.to_string())?;
         write_if_changed(path, &content, &updated)
     })
@@ -747,12 +823,68 @@ pub fn set_title(path: &Path, title: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Mark the meeting `sensitivity: restricted`, so that Claude never gets it (D113).
+pub fn set_restricted(path: &Path) -> Result<(), String> {
+    ensure_inside_output(path)?;
+    crate::fsutil::with_file_lock(path, || {
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
+        if is_restricted(&content) {
+            return Ok(());
+        }
+        let updated = crate::frontmatter::edit(&content, |fm| fm.sensitivity = Some(minutes_core::markdown::Sensitivity::Restricted))?;
+        write_if_changed(path, &content, &updated)
+    })
+}
+
+/// Put a calendar event into a finished meeting: its people and its name, and with `title` also
+/// the title. Core writes the same keys for a recording that started from an event. A person who
+/// is in the file already stays.
+pub fn set_event(path: &Path, title: Option<&str>, people: &[String], event: &str) -> Result<(), String> {
+    ensure_inside_output(path)?;
+    let event = minutes_core::pipeline::meaningful_calendar_title(event);
+    let title = title.and_then(minutes_core::pipeline::meaningful_calendar_title);
+    crate::fsutil::with_file_lock(path, || {
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let updated = crate::frontmatter::edit(&content, |fm| {
+            if let Some(title) = title {
+                fm.title = title;
+            }
+            for person in people {
+                if !fm.attendees.iter().any(|a| a.eq_ignore_ascii_case(person)) {
+                    fm.attendees.push(person.clone());
+                }
+            }
+            fm.calendar_event = event;
+        })?;
+        write_if_changed(path, &content, &updated)
+    })
+    .map_err(|e| format!("Couldn't change the meeting: {e}"))?;
+    let _ = minutes_core::derived::refresh_derived_views(path, &corecfg::load(), &Default::default());
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchHit {
     pub path: String,
     pub excerpt: String,
-    /// Found by meaning, not by its words (D116). The excerpt is the related passage.
+    /// Found by meaning, not by its words (D216). The excerpt is the related passage.
     pub by_meaning: bool,
+    /// The line that the excerpt shows, so a click can open the meeting there. None when the
+    /// hit is in the title or the people only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+}
+
+/// A line of a meeting file, as the view can find it again (D121).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct At {
+    /// The heading of the section: "Summary", "Notes", "Transcript" and so on.
+    pub section: String,
+    /// In the transcript, the number of the line as `parse_transcript` counts it, from 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<usize>,
+    /// The line as the file has it.
+    pub line: String,
 }
 
 /// What a search answers: the hits, and when the query found nothing and a near-miss
@@ -762,15 +894,33 @@ pub struct SearchHit {
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     pub corrected: Option<String>,
+    /// The dates that the search took from the query (D120).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dates: Option<DatesUsed>,
 }
 
-/// Case-insensitive search over whole files, with a typo fallback when nothing matches.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DatesUsed {
+    /// The first and the last day, as "2026-12-15".
+    pub from: String,
+    pub to: String,
+    /// The word that the search looked for too, "may" or "march".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// No meeting of these days matched, so the hits are for the words as typed.
+    pub none: bool,
+}
+
+/// The search of the window. `place` is where it looks: None or "all" for every meeting that
+/// is not hidden, else a folder's id, "" for Not sorted, or "hidden". A hidden meeting is
+/// found only when Hidden is the place (D107).
 /// With search by meaning on, the meetings related by meaning join the word hits
-/// (meaning.rs, D116).
-pub fn search(query: &str) -> SearchResults {
-    let meetings = list();
-    let mut results = search_in(&meetings, query);
+/// (meaning.rs, D216).
+pub fn search(query: &str, place: Option<&str>) -> SearchResults {
+    let meetings = in_place(list(), place);
+    let mut results = search_dated(&meetings, query, chrono::Local::now().date_naive(), &|m| crate::fsutil::read_meeting(&m.path).ok());
     if let Some(meaning) = crate::meaning::hits(query) {
+        // A related meeting outside the place that was searched is left out.
         results.hits = fuse(std::mem::take(&mut results.hits), meaning, &meetings);
     }
     results
@@ -791,23 +941,105 @@ fn fuse(words: Vec<SearchHit>, meaning: Vec<(String, String)>, listed: &[Meeting
     );
     let mut by_path: HashMap<String, SearchHit> = words.into_iter().map(|h| (h.path.clone(), h)).collect();
     for (path, excerpt) in meaning {
-        by_path.entry(path.clone()).or_insert(SearchHit { path, excerpt, by_meaning: true });
+        by_path.entry(path.clone()).or_insert(SearchHit { path, excerpt, by_meaning: true, at: None });
     }
     order.into_iter().filter_map(|p| by_path.remove(&p)).collect()
 }
 
-/// `search` over a given list of meetings. The extra pass for a typo reads every file once
-/// more, and runs only when the first pass found nothing.
-fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
-    let hits = search_exact(meetings, query);
-    if !hits.is_empty() {
-        return SearchResults { hits, corrected: None };
+fn in_place(mut meetings: Vec<MeetingSummary>, place: Option<&str>) -> Vec<MeetingSummary> {
+    match place {
+        Some(place) if place != "all" => meetings.retain(|m| m.folder == place),
+        _ => meetings.retain(|m| m.folder != crate::folders::HIDDEN),
     }
-    let corrected = corrected_query_in(query, &corpus_words(meetings));
-    let hits = corrected.as_deref().map(|c| search_exact(meetings, c)).unwrap_or_default();
+    meetings
+}
+
+/// The day of a meeting, as the list shows it: in the time zone of this computer.
+fn day_of(m: &MeetingSummary) -> Option<chrono::NaiveDate> {
+    let date = m.date.as_deref()?;
+    match chrono::DateTime::parse_from_rfc3339(date) {
+        Ok(at) => Some(at.with_timezone(&chrono::Local).date_naive()),
+        // A date that another program wrote with no offset.
+        Err(_) => chrono::NaiveDate::parse_from_str(date.get(..10)?, "%Y-%m-%d").ok(),
+    }
+}
+
+/// `words` stands in `text` with no letter or digit beside it. Both are lowercase.
+pub(crate) fn has_words(text: &str, words: &str) -> bool {
+    text.match_indices(words).any(|(at, _)| {
+        let free = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        free(text[..at].chars().next_back()) && free(text[at + words.len()..].chars().next())
+    })
+}
+
+/// A search whose query names days, such as "pricing last week". The meetings of those days
+/// match the other words. A meeting with the date words in its title matches too, and for
+/// "may" and "march" alone, a meeting that has the word. When no meeting of those days
+/// matches, the words are searched as typed, so nothing that a plain search finds is lost.
+fn search_dated(meetings: &[MeetingSummary], query: &str, today: chrono::NaiveDate, read: &Reader) -> SearchResults {
+    let Some(date) = crate::datewords::parse(query, today) else {
+        return search_with(meetings, query, read);
+    };
+    let rest = date.rest.join(" ");
+    let of_those_days: Vec<MeetingSummary> = meetings.iter().filter(|m| day_of(m).is_some_and(|d| d >= date.from && d <= date.to)).cloned().collect();
+    let dated = match rest.as_str() {
+        "" => SearchResults {
+            hits: of_those_days.iter().map(|m| SearchHit { path: m.path.clone(), excerpt: String::new(), by_meaning: false, at: None }).collect(),
+            corrected: None,
+            dates: None,
+        },
+        rest => search_with(&of_those_days, rest, read),
+    };
+    let used = |word: Option<String>, none| {
+        Some(DatesUsed { from: date.from.to_string(), to: date.to.to_string(), word, none })
+    };
+    if dated.hits.is_empty() {
+        let plain = search_with(meetings, query, read);
+        // "may" with no meeting in May is only the word. There is nothing to say about days.
+        let dates = if date.also_word && !plain.hits.is_empty() { None } else { used(None, true) };
+        return SearchResults { dates, ..plain };
+    }
+    // The date words as words of their own: a meeting called "Monday planning" stays findable.
+    let words = date.words.join(" ");
+    let by_word: Vec<SearchHit> = par_filter_map(meetings, |m| {
+        let titled = has_words(&m.title.to_lowercase(), &words);
+        if !titled && !date.also_word {
+            return None;
+        }
+        let content = read(m)?;
+        let (_, body) = split_frontmatter(&content);
+        let line = body.lines().find(|l| has_words(&l.to_lowercase(), &words));
+        if !titled && line.is_none() {
+            return None;
+        }
+        match rest.as_str() {
+            "" => Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default(), by_meaning: false, at: line.and_then(|l| at_line(body, l)) }),
+            rest => search_file(m, &content, rest),
+        }
+    });
+    // In the order of the library, each meeting once.
+    let mut found: HashMap<String, SearchHit> = by_word.into_iter().map(|h| (h.path.clone(), h)).collect();
+    let word = (date.also_word && !found.is_empty()).then(|| words.clone());
+    found.extend(dated.hits.into_iter().map(|h| (h.path.clone(), h)));
+    let hits = meetings.iter().filter_map(|m| found.remove(&m.path)).collect();
+    SearchResults { hits, corrected: dated.corrected, dates: used(word, false) }
+}
+
+/// The text of one meeting file, for a search.
+pub(crate) type Reader<'a> = dyn Fn(&MeetingSummary) -> Option<String> + Sync + 'a;
+
+/// The search rules, with the caller's way to read a file. The MCP server (mcp.rs) reads
+/// each file through its guard.
+pub(crate) fn search_with(meetings: &[MeetingSummary], query: &str, read: &Reader) -> SearchResults {
+    let hits = search_exact(meetings, query, read);
+    if !hits.is_empty() {
+        return SearchResults { hits, corrected: None, dates: None };
+    }
+    let corrected = corrected_query_in(query, &corpus_words(meetings, read));
+    let hits = corrected.as_deref().map(|c| search_exact(meetings, c, read)).unwrap_or_default();
     // A correction that finds nothing is not shown: the person sees "no results" for the
     // query as typed.
-    SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits }
+    SearchResults { corrected: (!hits.is_empty()).then_some(corrected).flatten(), hits, dates: None }
 }
 
 /// Runs `f` over the meetings on a few threads. Results keep the library's order.
@@ -822,22 +1054,22 @@ fn par_filter_map<T: Send>(meetings: &[MeetingSummary], f: impl Fn(&MeetingSumma
 
 /// Substring search over whole files. Fine for thousands of meetings, and it takes no lock,
 /// unlike core's per-query FTS index. Files are read on a few threads.
-fn search_exact(meetings: &[MeetingSummary], query: &str) -> Vec<SearchHit> {
+fn search_exact(meetings: &[MeetingSummary], query: &str, read: &Reader) -> Vec<SearchHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
     }
-    par_filter_map(meetings, |m| search_file(m, &q))
+    par_filter_map(meetings, |m| search_file(m, &read(m)?, &q))
 }
 
 /// Every word of 3 to 24 letters in the library with the number of times it occurs, in
-/// titles and bodies.
-fn corpus_words(meetings: &[MeetingSummary]) -> HashMap<String, usize> {
+/// titles, people and bodies.
+fn corpus_words(meetings: &[MeetingSummary], read: &Reader) -> HashMap<String, usize> {
     let per_meeting = par_filter_map(meetings, |m| {
-        let content = std::fs::read_to_string(&m.path).ok()?;
+        let content = read(m)?;
         let (_, body) = split_frontmatter(&content);
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for word in format!("{} {body}", m.title).to_lowercase().split(|c: char| !c.is_alphabetic()) {
+        for word in format!("{} {} {body}", m.title, m.people.join(" ")).to_lowercase().split(|c: char| !c.is_alphabetic()) {
             if (3..=24).contains(&word.chars().count()) {
                 *counts.entry(word.to_string()).or_default() += 1;
             }
@@ -911,15 +1143,61 @@ fn edit_distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
     Some(prev[b.len()]).filter(|d| *d <= limit)
 }
 
-fn search_file(m: &MeetingSummary, q: &str) -> Option<SearchHit> {
-    let content = std::fs::read_to_string(&m.path).ok()?;
-    let (_, body) = split_frontmatter(&content);
-    let in_title = m.title.to_lowercase().contains(q);
-    let line = find_line(body, q);
-    if !in_title && line.is_none() {
-        return None;
+/// A meeting is a hit when each word of `q` is in its title, its people or its text, in any
+/// order. People remember "pricing" and "Maya", not the exact words that stood together.
+fn search_file(m: &MeetingSummary, content: &str, q: &str) -> Option<SearchHit> {
+    let (_, body) = split_frontmatter(content);
+    let title = m.title.to_lowercase();
+    // The words as typed, side by side, are the best line to show.
+    let phrase = find_line(body, q);
+    let line = match phrase {
+        Some(_) => phrase,
+        None if title.contains(q) => None,
+        None => {
+            let people = m.people.join("\n").to_lowercase();
+            let lowered = body.to_lowercase();
+            let words: Vec<&str> = q.split_whitespace().collect();
+            if !words.iter().all(|w| title.contains(w) || people.contains(w) || lowered.contains(w)) {
+                return None;
+            }
+            best_line(body, &words)
+        }
+    };
+    let person = || {
+        let named = m.people.iter().find(|p| q.split_whitespace().any(|w| p.to_lowercase().contains(w)))?;
+        Some(format!("With {named}"))
+    };
+    Some(SearchHit { path: m.path.clone(), at: line.and_then(|l| at_line(body, l)), excerpt: line.map(plain_line).or_else(person).unwrap_or_default(), by_meaning: false })
+}
+
+/// Where `line`, a part of `body`, is in the meeting.
+fn at_line(body: &str, line: &str) -> Option<At> {
+    let offset = (line.as_ptr() as usize).checked_sub(body.as_ptr() as usize)?;
+    let span = section_spans(body).into_iter().find(|s| offset >= s.content_start && offset < s.end)?;
+    let turn = (span.heading == "Transcript")
+        .then(|| {
+            let upto = &body[span.content_start..offset + line.len()];
+            upto.lines().filter(|l| turn_re().is_match(l.trim())).count().checked_sub(1)
+        })
+        .flatten();
+    Some(At { section: span.heading, turn, line: line.trim_end().to_string() })
+}
+
+/// The line of `body` with the most of `words` in it, the first one on a tie. `None` when no
+/// line has any.
+fn best_line<'a>(body: &'a str, words: &[&str]) -> Option<&'a str> {
+    let mut best: Option<(usize, &str)> = None;
+    for line in body.lines() {
+        let lowered = line.to_lowercase();
+        let found = words.iter().filter(|w| lowered.contains(**w)).count();
+        if found > best.map_or(0, |(n, _)| n) {
+            best = Some((found, line));
+            if found == words.len() {
+                break;
+            }
+        }
     }
-    Some(SearchHit { path: m.path.clone(), excerpt: line.map(plain_line).unwrap_or_default(), by_meaning: false })
+    best.map(|(_, line)| line)
 }
 
 /// The first line of `body` that contains the lowercase `q`, ignoring case.
@@ -942,7 +1220,7 @@ fn strip_inline_marks(text: &str) -> String {
 fn plain_line(line: &str) -> String {
     let l = line.trim();
     let text = strip_inline_marks(&match turn_re().captures(l) {
-        Some(c) => c[3].to_string(),
+        Some(c) => split_source(&c[3]).1.to_string(),
         None => l.trim_start_matches(['-', '*', '#', '>', ' ']).to_string(),
     });
     match text.char_indices().nth(140) {
@@ -1011,23 +1289,32 @@ pub fn tidy_title_in_file(path: &Path) -> Result<bool, String> {
 /// Move a meeting and its audio and sidecars to the Trash.
 pub fn trash(path: &Path) -> Result<(), String> {
     ensure_inside_output(path)?;
-    trash::delete_all(meeting_files(path)).map_err(|e| format!("Could not move to Trash: {e}"))
+    crate::trashcan::put(&meeting_files(path)).map_err(|e| format!("Could not move to Trash: {e}"))
 }
 
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
 /// stems, the voice embeddings, and the hidden backups that core's "summarize again" keeps
-/// (`.<name>.md.pre-resummarize.<time>.bak`), and the lines the scrub removed
-/// (`scrub::scrubbed_path`), and the folder of screen snapshots (D107). Each holds meeting
-/// text, so a delete must take them too (D10).
+/// (`.<name>.md.pre-resummarize.<time>.bak`), those of a run that wrote the file again
+/// (nooverwrite.rs), the lines the scrub removed (`scrub::scrubbed_path`) and the folder
+/// of screen snapshots (D207). A crash in the middle of a save leaves one more hidden copy
+/// (`.<name>.md.margin-tmp-<pid>-<n>`, `fsutil::write_atomic`). Each one is a full copy of
+/// the meeting, so a delete must take them too (D10).
 pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     let mut items = vec![path.to_path_buf()];
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
     items.extend(Some(crate::capturelog::screens_dir_for(path)).filter(|p| p.is_dir()));
-    // Audio that Margin moved to this Mac goes with the meeting (D113).
+    // Audio that Margin moved to this Mac goes with the meeting (D213).
     items.extend(crate::localaudio::owned_files(path));
+    // Core's list has WAV and MOV only.
+    for audio in crate::audiofile::STORED.iter().map(|ext| path.with_extension(ext)) {
+        if audio.is_file() && !items.contains(&audio) {
+            items.push(audio);
+        }
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let prefix = format!(".{name}.pre-resummarize.");
+    let prefixes = ["pre-resummarize", crate::nooverwrite::BEFORE].map(|kind| format!(".{name}.{kind}."));
+    let unfinished = format!(".{name}.margin-tmp-");
     if let (Some(dir), false) = (path.parent(), name.is_empty()) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             let mut backups: Vec<PathBuf> = entries
@@ -1035,9 +1322,8 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
                 .filter(|e| {
                     let file = e.file_name();
                     let file = file.to_string_lossy();
-                    file.strip_prefix(&prefix)
-                        .and_then(|rest| rest.strip_suffix(".bak"))
-                        .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    let backup = prefixes.iter().find_map(|prefix| file.strip_prefix(prefix.as_str())).and_then(|rest| rest.strip_suffix(".bak"));
+                    backup.is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) || file.starts_with(&unfinished)
                 })
                 .map(|e| e.path())
                 .collect();
@@ -1053,6 +1339,48 @@ mod tests {
     use super::*;
 
     const FILE: &str = "---\ntitle: T\ntype: meeting\n---\n\n## Summary\n\nS\n\n## Notes\n\n- a\n\n## Transcript\n\n[SPEAKER_0 0:00] hi\n[Alice Smith 1:02] yo\n";
+
+    #[test]
+    fn a_restricted_meeting_is_known_in_every_form() {
+        let file = |line: &str| format!("---\ntitle: T\ntype: meeting\n{line}\n---\n\n## Notes\n\nsensitivity: restricted\n");
+        for line in ["sensitivity: restricted", "sensitivity: \"restricted\"", "Sensitivity: Restricted", "sensitivity: secret", "sensitivity:", "sensitivity: restricted\nowner: a: b", "sensitivity: normal\nsensitivity: restricted"] {
+            assert!(is_restricted(&file(line)), "{line}");
+            assert!(is_restricted(&format!("\u{feff}{}", file(line))), "{line}");
+            assert!(is_restricted(&file(line).replace('\n', "\r\n")), "{line}");
+        }
+        for line in ["sensitivity: normal", "tags: []", "owner: a: b"] {
+            assert!(!is_restricted(&file(line)), "{line}");
+        }
+        assert!(!is_restricted("sensitivity: restricted") && !is_restricted(""), "no header");
+    }
+
+    #[test]
+    fn an_excerpt_has_no_source_tag() {
+        assert_eq!(plain_snippet("[SPEAKER_0 0:00] [MICROPHONE] hi\n[SYSTEM 0:05] yes"), "hi yes");
+        assert_eq!(plain_line("[SPEAKER_2 0:05] [SYSTEM] the plan"), "the plan");
+    }
+
+    #[test]
+    fn speaker_map_says_how_sure_each_name_is() {
+        let entry = |label: &str, rest: &str| format!("- speaker_label: {label}\n  name: Maya Chen\n{rest}");
+        let how = |source: &str, confidence: &str| format!("  confidence: {confidence}\n  source: {source}\n");
+        let yaml = [
+            entry("SPEAKER_2", &how("manual", "high")),
+            entry("SPEAKER_2", ""),
+            entry("SPEAKER_0", &how("deterministic", "medium")),
+            entry("SPEAKER_2", &how("deterministic", "medium")),
+            entry("SPEAKER_0", &how("deterministic", "low")),
+            entry("SPEAKER_2", &how("llm", "medium")),
+            entry("SPEAKER_2", &how("llm", "high")),
+            entry("SPEAKER_2", &how("manual", "low")),
+            entry("SPEAKER_2", &how("enrollment", "high")),
+        ]
+        .concat();
+        let map = speaker_map(&serde_yaml::from_str(&format!("speaker_map:\n{yaml}")).unwrap());
+        let sources: Vec<Source> = map.iter().map(|n| n.source).collect();
+        use Source::{Guess, OwnVoice, User};
+        assert_eq!(sources, [User, User, OwnVoice, Guess, Guess, Guess, Guess, Guess, Guess]);
+    }
 
     #[test]
     fn splice_replaces_notes_only() {
@@ -1303,6 +1631,143 @@ mod tests {
         assert_eq!(corrected_query_in("warrnty", &c).as_deref(), Some("warranty"));
     }
 
+    /// A search with no date words, over the files of the list.
+    fn search_in(meetings: &[MeetingSummary], query: &str) -> SearchResults {
+        search_with(meetings, query, &|m| std::fs::read_to_string(&m.path).ok())
+    }
+
+    /// Meetings on days of December 2026, newest first, as the list gives them. Noon, so the
+    /// day is the same in every time zone of a test computer.
+    fn dated_library(name: &str, files: &[(&str, &str, &str, &str)]) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-dated-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut out = Vec::new();
+        for (file, date, title, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {title}\ntype: meeting\ndate: {date}T12:00:00+00:00\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
+        }
+        (dir, out)
+    }
+
+    const DATED: &[(&str, &str, &str, &str)] = &[
+        ("wed.md", "2026-12-23", "Weekly sync", "[0:00] the pricing is final"),
+        ("tue.md", "2026-12-15", "Vendor review", "[0:00] pricing for the vendor\n[0:05] we may ship on Friday"),
+        ("nov.md", "2026-11-03", "Monday planning", "[0:00] as we said yesterday, pricing waits"),
+        ("may.md", "2026-05-12", "Offsite", "[0:00] the march of the roadmap"),
+    ];
+
+    fn dated_search(name: &str, query: &str) -> (Vec<String>, Option<DatesUsed>, Option<String>) {
+        let (dir, meetings) = dated_library(name, DATED);
+        // Thursday, 24 December 2026.
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let r = search_dated(&meetings, query, today, &|m| std::fs::read_to_string(&m.path).ok());
+        std::fs::remove_dir_all(dir).ok();
+        let files = r.hits.iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        (files, r.dates, r.corrected)
+    }
+
+    fn used(from: &str, to: &str) -> Option<DatesUsed> {
+        Some(DatesUsed { from: from.into(), to: to.into(), word: None, none: false })
+    }
+
+    #[test]
+    fn a_date_alone_finds_the_meetings_of_those_days() {
+        let (files, dates, _) = dated_search("day", "yesterday");
+        assert_eq!(files, ["wed.md"], "not the meeting that only says the word");
+        assert_eq!(dates, used("2026-12-23", "2026-12-23"));
+        assert_eq!(dated_search("week", "last week").0, ["tue.md"]);
+        assert_eq!(dated_search("month", "december").0, ["wed.md", "tue.md"]);
+        assert_eq!(dated_search("number", "15/12").0, ["tue.md"]);
+        assert_eq!(dated_search("name", "15 dec").0, ["tue.md"]);
+    }
+
+    #[test]
+    fn a_note_from_an_added_file_is_found_by_its_day_and_its_words() {
+        let (dir, mut meetings) = dated_library("note", DATED);
+        // A Note has its words with no speaker, and it can be in a folder.
+        let path = dir.join("Work/voice.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "---\ntitle: Voice memo\ntype: memo\ndate: 2026-12-16T12:00:00+00:00\n---\n\n## Transcript\n\n[0:00] ask about the pricing\n").unwrap();
+        meetings.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let found = |query: &str| search_dated(&meetings, query, today, &|m| std::fs::read_to_string(&m.path).ok()).hits;
+        let files = |query: &str| found(query).iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(files("pricing last week"), ["tue.md", "voice.md"]);
+        assert_eq!(files("16 dec"), ["voice.md"]);
+        assert_eq!(found("ask about the pricing")[0].at.as_ref().unwrap().line, "[0:00] ask about the pricing");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn words_and_a_date_must_both_match() {
+        let (files, dates, _) = dated_search("both", "pricing last week");
+        assert_eq!(files, ["tue.md"]);
+        assert_eq!(dates, used("2026-12-14", "2026-12-20"));
+        assert_eq!(dated_search("typo", "pricng last week"), (vec!["tue.md".to_string()], used("2026-12-14", "2026-12-20"), Some("pricing".to_string())));
+    }
+
+    #[test]
+    fn may_and_march_find_the_month_and_the_word() {
+        let (files, dates, _) = dated_search("may", "may");
+        assert_eq!(files, ["tue.md", "may.md"], "the word in December and the month of May");
+        assert_eq!(dates, Some(DatesUsed { from: "2026-05-01".into(), to: "2026-05-31".into(), word: Some("may".into()), none: false }));
+        // No meeting in March: the word alone, and nothing to say about days.
+        assert_eq!(dated_search("march", "march"), (vec!["may.md".to_string()], None, None));
+    }
+
+    #[test]
+    fn a_title_with_the_date_word_is_still_found() {
+        let (files, dates, _) = dated_search("title", "monday");
+        assert_eq!(files, ["nov.md"], "no meeting on Monday 21 December, and one is called so");
+        assert!(dates.unwrap().none);
+    }
+
+    #[test]
+    fn days_with_no_meeting_fall_back_to_the_words_and_say_so() {
+        let (files, dates, _) = dated_search("none", "pricing 1 december");
+        assert!(files.is_empty(), "{files:?}");
+        assert_eq!(dates, Some(DatesUsed { from: "2026-12-01".into(), to: "2026-12-01".into(), word: None, none: true }));
+        let (files, dates, _) = dated_search("said", "said yesterday");
+        assert_eq!(files, ["nov.md"], "nothing of yesterday says it, so the words are searched");
+        assert!(dates.unwrap().none);
+    }
+
+    #[test]
+    fn a_hidden_meeting_is_searched_only_in_hidden() {
+        let m = |path: &str, folder: &str| MeetingSummary { path: path.into(), title: String::new(), date: None, duration: None, kind: "meeting".into(), status: None, snippet: String::new(), people: vec![], folder: folder.into(), conflict_of: None };
+        let all = vec![m("a", ""), m("b", "work"), m("c", "hidden")];
+        let paths = |place| in_place(all.clone(), place).into_iter().map(|m| m.path).collect::<Vec<_>>();
+        assert_eq!(paths(None), ["a", "b"]);
+        assert_eq!(paths(Some("all")), ["a", "b"]);
+        assert_eq!(paths(Some("work")), ["b"]);
+        assert_eq!(paths(Some("")), ["a"], "Not sorted");
+        assert_eq!(paths(Some("hidden")), ["c"]);
+    }
+
+    #[test]
+    fn a_hit_says_where_its_line_is() {
+        let dir = std::env::temp_dir().join(format!("margin-search-at-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.md");
+        let body = "## Summary\n\nThe beta moves.\n\n## Notes\n\n- call the vendor\n\n## Transcript\n\n[SPEAKER_0 0:00] hello\n[SPEAKER_1 0:09] the import fix\nships on Thursday\n[SPEAKER_0 0:20] fine\n";
+        std::fs::write(&path, format!("---\r\ntitle: T\r\ntype: meeting\r\n---\r\n\r\n{}", body.replace('\n', "\r\n"))).unwrap();
+        let meetings: Vec<_> = summarize_text(&path, &std::fs::read_to_string(&path).unwrap()).into_iter().collect();
+        let at = |query: &str| search_in(&meetings, query).hits.remove(0).at;
+        let line = |section: &str, turn, line: &str| Some(At { section: section.into(), turn, line: line.into() });
+        assert_eq!(at("beta"), line("Summary", None, "The beta moves."));
+        assert_eq!(at("vendor"), line("Notes", None, "- call the vendor"));
+        assert_eq!(at("import fix"), line("Transcript", Some(1), "[SPEAKER_1 0:09] the import fix"));
+        // A second line of a turn belongs to it.
+        assert_eq!(at("thursday"), line("Transcript", Some(1), "ships on Thursday"));
+        // The title only: nothing to scroll to.
+        let only_title = MeetingSummary { title: "Zebra".into(), ..meetings[0].clone() };
+        assert_eq!(search_in(&[only_title], "zebra").hits[0].at, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// A library in a temp folder, as the list that `search_in` takes.
     fn library_of(name: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<MeetingSummary>) {
         let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
@@ -1311,7 +1776,7 @@ mod tests {
         for (file, body) in files {
             let path = dir.join(file);
             std::fs::write(&path, format!("---\ntitle: {file}\ntype: meeting\n---\n\n## Transcript\n\n{body}\n")).unwrap();
-            out.extend(summarize_file(&path));
+            out.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
         }
         (dir, out)
     }
@@ -1320,7 +1785,7 @@ mod tests {
     fn meaning_hits_join_word_hits_by_rank_fusion() {
         let (dir, meetings) = library_of("fuse", &[("a.md", "warranty"), ("b.md", "pricing"), ("c.md", "renewal terms")]);
         let path = |f: &str| dir.join(f).display().to_string();
-        let words = search_exact(&meetings, "warranty");
+        let words = search_exact(&meetings, "warranty", &|m| std::fs::read_to_string(&m.path).ok());
         assert_eq!(words.len(), 1);
         // Core may report the real path (`/private/var/…`). It still maps to the listed one.
         let real_c = dir.join("c.md").canonicalize().unwrap().display().to_string();
@@ -1365,7 +1830,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("m.md");
         std::fs::write(&file, format!("---\ntitle: {cut}\ntype: meeting\ndate: 2026-11-26\nduration: 1m\naliases:\n- kept\n---\n\n## Transcript\n\n[A 0:00] hello there\n")).unwrap();
-        assert_eq!(summarize_file(&file).unwrap().title, "I Have Kept People in Love, I Am Giving You a Split");
+        assert_eq!(summarize_text(&file, &std::fs::read_to_string(&file).unwrap()).unwrap().title, "I Have Kept People in Love, I Am Giving You a Split…");
         assert!(tidy_title_in_file(&file).unwrap());
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains("Giving You a Split\n") && content.contains("aliases:\n- kept\n"), "{content}");
@@ -1399,6 +1864,62 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Meetings with a title and attendees, for the word search.
+    fn library_with_people(name: &str) -> (PathBuf, Vec<MeetingSummary>) {
+        let dir = std::env::temp_dir().join(format!("margin-search-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [
+            ("a.md", "Vendor review", "Maya Chen", "[Maya Chen 0:00] the pricing is final\n[Maya Chen 0:09] we ship the import fix on Friday"),
+            ("b.md", "Hiring sync", "Daniel Okafor", "[Daniel Okafor 0:00] the pricing page can wait"),
+            ("c.md", "\u{92c}\u{91c}\u{91f} review", "Maya Chen", "[Maya Chen 0:00] \u{915}\u{932} \u{92d}\u{947}\u{91c} \u{926}\u{947}\u{902}\u{917}\u{947}"),
+        ];
+        let mut out = Vec::new();
+        for (file, title, person, body) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("---\ntitle: {title}\ntype: meeting\nattendees:\n  - {person}\n---\n\n## Transcript\n\n{body}\n")).unwrap();
+            out.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
+        }
+        (dir, out)
+    }
+
+    fn files_found(meetings: &[MeetingSummary], query: &str) -> Vec<String> {
+        search_in(meetings, query).hits.iter().map(|h| Path::new(&h.path).file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn search_finds_words_that_are_not_side_by_side() {
+        let (dir, meetings) = library_with_people("words");
+        assert_eq!(files_found(&meetings, "friday pricing"), ["a.md"], "any order, on two lines");
+        assert_eq!(files_found(&meetings, "pricing maya"), ["a.md"], "a word of the text and a person");
+        assert_eq!(files_found(&meetings, "vendor friday"), ["a.md"], "the title and the text");
+        assert!(files_found(&meetings, "pricing friday daniel").is_empty(), "each word must be in the same meeting");
+        assert_eq!(files_found(&meetings, "\u{92c}\u{91c}\u{91f} \u{915}\u{932}"), ["c.md"], "Hindi words too");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_finds_people_and_says_who() {
+        let (dir, meetings) = library_with_people("people");
+        // The name is also in the transcript label of b.md, so the excerpt is that line.
+        assert_eq!(files_found(&meetings, "daniel"), ["b.md"]);
+        let only_invited = MeetingSummary { people: vec!["Priya Nair".into()], ..meetings[1].clone() };
+        let r = search_in(&[only_invited], "priya");
+        assert_eq!(r.hits.len(), 1);
+        assert_eq!(r.hits[0].excerpt, "With Priya Nair");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_excerpt_is_the_line_with_the_most_words() {
+        let (dir, meetings) = library_with_people("excerpt");
+        let r = search_in(&meetings, "import pricing ship");
+        assert_eq!(r.hits[0].excerpt, "we ship the import fix on Friday");
+        // The words as typed win over the count.
+        let r = search_in(&meetings, "pricing is");
+        assert_eq!(r.hits[0].excerpt, "the pricing is final");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn a_correction_that_finds_nothing_is_not_shown() {
         // "warrnty" becomes "warranty", but no file holds "warranty zzz".
@@ -1410,9 +1931,9 @@ mod tests {
 
     #[test]
     fn search_results_serialize_with_a_corrected_field() {
-        let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None }).unwrap();
+        let none = serde_json::to_value(SearchResults { hits: vec![], corrected: None, dates: None }).unwrap();
         assert_eq!(none, serde_json::json!({ "hits": [], "corrected": null }));
-        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into(), by_meaning: false }], corrected: Some("warranty".into()) };
+        let some = SearchResults { hits: vec![SearchHit { path: "/a.md".into(), excerpt: "x".into(), by_meaning: false, at: None }], corrected: Some("warranty".into()), dates: None };
         let some = serde_json::to_value(some).unwrap();
         assert_eq!(some["corrected"], "warranty");
         assert_eq!(some["hits"][0]["path"], "/a.md");
@@ -1454,7 +1975,7 @@ mod tests {
             let path = dir.join(format!("m{i:03}.md"));
             std::fs::write(&path, format!("---\ntitle: Meeting {i}\ntype: meeting\n---\n\n## Transcript\n\n{body}")).unwrap();
             bytes += body.len();
-            meetings.extend(summarize_file(&path));
+            meetings.extend(summarize_text(&path, &std::fs::read_to_string(&path).unwrap()));
         }
         // A word that is in the library, one with a letter dropped, and one that is far from all.
         let known = vocab.iter().skip(400).find(|w| w.len() >= 8).unwrap().clone();
@@ -1471,7 +1992,7 @@ mod tests {
             let r = last.unwrap();
             println!("{query:>14}: median {:7.1} ms, min {:7.1} ms, hits {}, corrected {:?}", runs[2], runs[0], r.hits.len(), r.corrected);
         };
-        println!("{} files, {} KB of text, {} distinct words in the files", meetings.len(), bytes / 1024, corpus_words(&meetings).len());
+        println!("{} files, {} KB of text, {} distinct words in the files", meetings.len(), bytes / 1024, corpus_words(&meetings, &|m| std::fs::read_to_string(&m.path).ok()).len());
         time(&known);
         time(&typo);
         time("qqqqzzzzxxxx");
@@ -1594,18 +2115,22 @@ mod tests {
         let mine = [
             "2026-11-10-call.md",
             "2026-11-10-call.wav",
+            // An added recording keeps its own type (D108).
+            "2026-11-10-call.m4a",
             ".2026-11-10-call.md.pre-resummarize.1784000001.bak",
             ".2026-11-10-call.md.pre-resummarize.1784000002000000000.bak",
+            ".2026-11-10-call.md.margin-tmp-4242-7",
         ];
         let others = [
             ".2026-11-10-call-2.md.pre-resummarize.1784000001.bak",
             ".2026-11-10-call.md.pre-resummarize.x.bak",
             "2026-11-10-call-2.md",
+            "2026-11-10-call-2.m4a",
         ];
         for f in mine.iter().chain(&others) {
             std::fs::write(dir.join(f), "x").unwrap();
         }
-        // The snapshot folder of this meeting goes too (D107), and another meeting's stays.
+        // The snapshot folder of this meeting goes too (D207), and another meeting's stays.
         std::fs::create_dir_all(dir.join("2026-11-10-call.screens")).unwrap();
         std::fs::create_dir_all(dir.join("2026-11-10-call-2.screens")).unwrap();
         let mut got: Vec<String> =

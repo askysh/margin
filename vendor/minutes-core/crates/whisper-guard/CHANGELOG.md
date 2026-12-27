@@ -5,6 +5,23 @@ All notable changes to whisper-guard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`cut_repetition_loops(&str) -> Option<String>`** - cut each repetition loop
+  of a text to one copy of its phrase. It is for live text, where the audio
+  cannot always be decoded again. The words around a loop stay. A loop inside
+  one word is cut too. `None` means that the text is only a loop.
+
+### Fixed
+
+- **`strip_foreign_script` no longer removes speech from bilingual calls.** Latin
+  and the Indic scripts are never foreign to each other now. Before, a call with
+  70% or more English lines lost every line in Devanagari, Tamil and the other
+  Indic scripts, and a mostly Hindi call lost its English lines. Lines in CJK,
+  Cyrillic and other unrelated scripts are still removed.
+
 ## [0.3.3] - 2026-11-16
 
 ### Added

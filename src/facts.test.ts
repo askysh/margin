@@ -41,6 +41,12 @@ describe("rollingNotice", () => {
     expect(rollingNotice(progress({ stopped: "3 pieces failed in a row" }))).toContain("stopped");
     expect(rollingNotice(progress({ stopped: "x", behind_secs: 900 }))).toContain("stopped");
   });
+  test("says that it waits for the last meeting, not that Stop does it", () => {
+    const waiting = progress({ waiting: true, behind_secs: 900 });
+    expect(rollingNotice(waiting)).toBe("Margin is still transcribing your last meeting. It catches up on this one after that.");
+    expect(rollingChipHint(waiting)).toBe("Margin catches up after your last meeting is transcribed.");
+    expect(rollingNotice(progress({ waiting: true, stopped: "x" }))).toContain("stopped");
+  });
   test("the chip hint follows the same thresholds", () => {
     expect(rollingChipHint(progress({ behind_secs: 240 }))).toBeNull();
     expect(rollingChipHint(progress({ behind_secs: 300 }))).toContain("5 minutes");

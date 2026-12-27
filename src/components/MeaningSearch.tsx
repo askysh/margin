@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorText, on, type MeaningView } from "../api";
 import { Card, Row, ToggleRow } from "./SettingsRows";
 
-/** Settings → Knowledge → Search by meaning (D115). Off by default. The model downloads only
+/** Settings → Knowledge → Search by meaning (D215). Off by default. The model downloads only
  * from the Download button, and the switch stays off until the model is here. */
 export function MeaningSearch() {
   const [view, setView] = useState<MeaningView | null>(null);

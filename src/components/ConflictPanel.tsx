@@ -24,7 +24,7 @@ function focusTitleWhenShown(tries = 40) {
   if (tries > 0) window.setTimeout(() => focusTitleWhenShown(tries - 1), 50);
 }
 
-/** A sync conflict copy (D112): compare it with its original and keep one. The other goes to the Trash. */
+/** A sync conflict copy (D212): compare it with its original and keep one. The other goes to the Trash. */
 export function ConflictPanel({ path, notify, onKept }: Props) {
   const [pair, setPair] = useState<ConflictPair | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function ConflictPanel({ path, notify, onKept }: Props) {
   };
 
   // An open Compare shows the files as they are now: a sync app or another editor can change
-  // either side while it is open (D111 sends the event).
+  // either side while it is open (D211 sends the event).
   useEffect(() => {
     if (!pair) return;
     const sides = [pair.original.path, pair.copy.path];

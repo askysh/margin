@@ -1,4 +1,4 @@
-// margin-screens: one snapshot of a shared screen for Margin (DECISIONS.md D107).
+// margin-screens: one snapshot of a shared screen for Margin (DECISIONS.md D207).
 //
 // `margin-screens snap --out <png> [--exclude-pid <pid>]... [--apps <a,b>] [--hash-only] [--no-ocr]`
 //

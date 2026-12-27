@@ -6,9 +6,16 @@ use crate::{corecfg, events, paths};
 use minutes_core::config::Config;
 use minutes_core::diarize;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Margin's own copy of the Hindi and English model (D137). The file came from the upload of a
+/// person that nobody has checked, so the download must be this file and no other one.
+const HINDI_MODEL_URL: &str =
+    "https://github.com/askysh/margin/releases/download/0.0.0-model-hindi-1/ggml-large-v3-turbo-hindi.bin";
+const HINDI_MODEL_SHA256: &str = "7607eb47d5fe50ff9a5994cbbb3e585649ff77536471df29314a46cbac6aef2e";
 
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 
@@ -25,6 +32,9 @@ pub struct ModelFile {
     pub live: bool,
     /// No download exists: the user copies the file to `dest` (corecfg::LOCAL_ONLY_MODELS).
     pub local_only: bool,
+    /// The file must have this checksum. Only for a file that Margin itself hosts.
+    #[serde(skip)]
+    pub sha256: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,16 +60,17 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
         ModelFile {
             id: format!("whisper-{model}"),
             label,
-            url: if local_only {
-                String::new()
-            } else {
-                format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin")
+            url: match model {
+                _ if local_only => String::new(),
+                corecfg::HINDI_MODEL => HINDI_MODEL_URL.into(),
+                _ => format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin"),
             },
             dest: models.join(format!("ggml-{model}.bin")),
             approx_bytes: approx,
             installed: false,
             live: false,
             local_only,
+            sha256: (model == corecfg::HINDI_MODEL).then_some(HINDI_MODEL_SHA256),
         }
     };
     let mut files = vec![whisper(model, format!("Transcription model ({label})"), approx)];
@@ -79,6 +90,7 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
             installed: false,
             live: false,
             local_only: false,
+            sha256: None,
         });
     }
     let seg = diarize::diarization_model_for_config(cfg);
@@ -92,6 +104,7 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
         installed: false,
         live: false,
         local_only: false,
+        sha256: None,
     });
     files.push(ModelFile {
         id: "diarize-embedding".into(),
@@ -102,6 +115,7 @@ pub fn required(cfg: &Config) -> Vec<ModelFile> {
         installed: false,
         live: false,
         local_only: false,
+        sha256: None,
     });
     for f in &mut files {
         f.installed = if f.local_only { local_model_installed(&f.dest) } else { file_installed(&f.dest) };
@@ -116,7 +130,7 @@ pub fn file_installed(path: &std::path::Path) -> bool {
 
 /// A local-only model is copied by hand, so a half-copied file is likely: it counts as
 /// installed only from `corecfg::MIN_LOCAL_MODEL_BYTES` (the Hinglish q5_0 is 1.08 GB), and
-/// only when it starts as a ggml model does (D104).
+/// only when it starts as a ggml model does (D204).
 pub fn local_model_installed(path: &Path) -> bool {
     local_model_state(path) == LocalModelState::Ready
 }
@@ -125,7 +139,7 @@ pub fn local_model_installed(path: &Path) -> bool {
 /// `GGML_FILE_MAGIC` (0x67676d6c, ggml.h). Macs are little-endian.
 pub const GGML_MAGIC: [u8; 4] = 0x6767_6d6c_u32.to_le_bytes();
 
-/// A local-only model file as Settings and setup show it (D104).
+/// A local-only model file as Settings and setup show it (D204).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LocalModelState {
@@ -333,6 +347,7 @@ pub fn fetch(f: &ModelFile, progress: &mut dyn FnMut(Progress)) -> Result<(), St
     let total = length.unwrap_or(f.approx_bytes);
     let mut reader = response.into_body().into_reader();
     let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut downloaded = 0u64;
     let mut last_emit = std::time::Instant::now();
@@ -342,6 +357,9 @@ pub fn fetch(f: &ModelFile, progress: &mut dyn FnMut(Progress)) -> Result<(), St
             break;
         }
         out.write_all(&buf[..n]).map_err(|e| format!("Couldn't save {}: {e}", f.label))?;
+        if f.sha256.is_some() {
+            hash.update(&buf[..n]);
+        }
         downloaded += n as u64;
         if last_emit.elapsed().as_millis() > 150 {
             last_emit = std::time::Instant::now();
@@ -349,7 +367,8 @@ pub fn fetch(f: &ModelFile, progress: &mut dyn FnMut(Progress)) -> Result<(), St
         }
     }
     out.sync_all().map_err(|e| e.to_string())?;
-    if let Err(error) = check_size(downloaded, length) {
+    let checked = check_size(downloaded, length).and_then(|()| check_sum(f.sha256, &format!("{:x}", hash.finalize())));
+    if let Err(error) = checked {
         let _ = std::fs::remove_file(&part);
         return Err(format!("{} {error}", f.label));
     }
@@ -364,6 +383,14 @@ fn check_size(downloaded: u64, length: Option<u64>) -> Result<(), String> {
     match length {
         Some(total) if downloaded != total => Err(format!("download was incomplete ({downloaded} of {total} bytes). Try again.")),
         None if downloaded == 0 => Err("download was empty. Try again.".into()),
+        _ => Ok(()),
+    }
+}
+
+/// A file with another checksum is not the file that Margin knows, so it is not used.
+fn check_sum(want: Option<&str>, got: &str) -> Result<(), String> {
+    match want {
+        Some(want) if want != got => Err("download was not the expected file. Try again.".into()),
         _ => Ok(()),
     }
 }
@@ -495,5 +522,58 @@ mod tests {
         assert_eq!(pick_live("small", |m| m == "base"), "base");
         // Without `base` too, keep the wanted model. The live transcript is then empty.
         assert_eq!(pick_live("small", |_| false), "small");
+    }
+
+    #[test]
+    fn only_the_hindi_model_comes_from_margin_and_has_a_checksum() {
+        let mut cfg = Config::default();
+        for (id, _, bytes) in corecfg::MODELS {
+            cfg.transcription.model = id.to_string();
+            let model = required(&cfg).remove(0);
+            if model.local_only {
+                continue;
+            }
+            let ours = *id == corecfg::HINDI_MODEL;
+            assert_eq!(model.url.starts_with("https://github.com/askysh/margin/"), ours, "{id}");
+            assert_eq!(model.sha256.is_some(), ours, "{id}");
+            assert!(model.url.ends_with(&format!("/ggml-{id}.bin")), "{id}: {}", model.url);
+            assert_eq!(model.approx_bytes, *bytes);
+        }
+    }
+
+    #[test]
+    fn a_file_with_another_checksum_is_refused() {
+        assert!(check_sum(Some("aa"), "aa").is_ok());
+        assert!(check_sum(Some("aa"), "ab").is_err());
+        assert!(check_sum(None, "ab").is_ok());
+    }
+
+    #[test]
+    fn a_download_with_another_checksum_leaves_no_file() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/ggml.bin", server.local_addr().unwrap());
+        let serve = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let _ = socket.read(&mut [0; 4096]);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nother").unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("margin-model-{}", std::process::id()));
+        let dest = dir.join("ggml.bin");
+        let file = ModelFile {
+            id: "m".into(),
+            label: "Model".into(),
+            url,
+            dest: dest.clone(),
+            approx_bytes: 5,
+            installed: false,
+            live: false,
+            sha256: Some(HINDI_MODEL_SHA256),
+            local_only: false,
+        };
+        let error = fetch(&file, &mut |_| {}).unwrap_err();
+        serve.join().unwrap();
+        assert!(error.contains("not the expected file"), "{error}");
+        assert!(!dest.exists() && !dest.with_extension("part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

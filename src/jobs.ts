@@ -19,3 +19,9 @@ export function listedJobs(jobs: Job[]): Job[] {
 export function jobSelection(j: Job): Selection {
   return meetingFileReady(j) ? { type: "meeting", path: j.output_path, jobId: j.id } : { type: "processing", jobId: j.id, notes: "", title: j.title };
 }
+
+/** The part of Settings that an error of a job names, for a button that opens it. */
+export function settingsOf(error: string | null | undefined): "transcription" | "general" | null {
+  if (error?.includes("Settings → Transcription")) return "transcription";
+  return error?.includes("Settings → General") ? "general" : null;
+}

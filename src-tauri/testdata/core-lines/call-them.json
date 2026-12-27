@@ -1,0 +1,22 @@
+{
+ "began": "2026-12-25T08:40:39.784701900+05:30",
+ "call": true,
+ "ms": 28100,
+ "mine": [
+  [
+   28000,
+   28100
+  ]
+ ],
+ "theirs": [
+  [
+   8000,
+   20100
+  ]
+ ],
+ "log": [
+  "{\"level\":\"warn\",\"message\":\"System audio capture was interrupted (the device failed). Reconnecting. The recording continues.\",\"step\":\"system_audio_interrupted\",\"ts\":\"2026-12-25T08:40:47.787891+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"System audio capture now follows \\\"BlackHole 2ch\\\".\",\"step\":\"system_audio_route_changed\",\"ts\":\"2026-12-25T08:41:00.137788100+05:30\"}",
+  "{\"from\":\"2026-12-25T08:40:47.780138700+05:30\",\"level\":\"warn\",\"message\":\"The call side of the recording is silent for 12.0 seconds.\",\"seconds\":12.049,\"side\":\"call\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:40:59.829471800+05:30\",\"ts\":\"2026-12-25T08:41:00.138638500+05:30\"}"
+ ]
+}

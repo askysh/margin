@@ -10,7 +10,8 @@
 //! registry (win.rs). The Store package is different: Windows asks the user once, with
 //! its own prompt, and shows the package no microphone before the answer is yes. Margin
 //! asks for that prompt (win.rs `request_microphone`). Windows has no System Audio
-//! permission.
+//! permission: a program may record what the PC plays, and a call needs only the microphone
+//! switches (D104).
 
 #[cfg(target_os = "macos")]
 use minutes_core::macos_permissions::{self, MacPermissionStatus, MicrophoneRequestOutcome};
@@ -25,7 +26,7 @@ pub struct PermissionState {
     /// "granted" | "denied" | "not-determined" | "unknown"
     pub microphone: &'static str,
     pub system_audio: &'static str,
-    /// Screen Recording, for screen snapshots only (D107). A call does not need it (D5).
+    /// Screen Recording, for screen snapshots only (D207). A call does not need it (D5).
     pub screen_recording: &'static str,
 }
 

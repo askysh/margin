@@ -258,7 +258,7 @@ pub fn merge_unknown_keys(original: &str, rewritten: &str) -> Result<Option<Stri
 /// Put back the keys that core dropped, in the file at `path` (see `merge_unknown_keys`).
 /// The caller holds the file's lock. `original` is the file text from before core ran.
 pub fn restore_unknown_keys(path: &Path, original: &str) -> Result<(), String> {
-    let rewritten = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let rewritten = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
     if let Some(merged) = merge_unknown_keys(original, &rewritten)? {
         crate::fsutil::write_atomic(path, merged.as_bytes(), None).map_err(|e| e.to_string())?;
     }

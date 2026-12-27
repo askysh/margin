@@ -1,7 +1,7 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
 import type { Job, JobState } from "./api";
-import { jobSelection, listedJobs } from "./jobs";
+import { jobSelection, listedJobs, settingsOf } from "./jobs";
 
 const job = (id: string, state: JobState, extra: Partial<Job> = {}): Job => ({
   id, title: "T", state, stage: null, output_path: null, created_at: "2026-01-01T00:00:00Z",
@@ -46,4 +46,11 @@ describe("jobSelection", () => {
   test("opens the meeting once its file is ready", () => {
     expect(jobSelection(job("a", "summarizing", { output_path: "/m.md" }))).toEqual({ type: "meeting", path: "/m.md", jobId: "a" });
   });
+});
+
+test("a failed job opens the part of Settings that its error names", () => {
+  expect(settingsOf("Download the model in Settings → Transcription, then click Try again.")).toBe("transcription");
+  expect(settingsOf("Choose another one in Settings → General.")).toBe("general");
+  expect(settingsOf("Something else.")).toBeNull();
+  expect(settingsOf(null)).toBeNull();
 });

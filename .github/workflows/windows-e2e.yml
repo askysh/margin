@@ -1,0 +1,106 @@
+# Windows: the Rust tests and the end-to-end pass on each pull request (DECISIONS.md D104).
+#
+# The pass needs a PC with no real %USERPROFILE%\.minutes, because core keeps voices.db
+# there and no variable moves it. A runner is such a PC. The pass runs without the graphics
+# card, without a microphone and without a speaker: `--simulate` plays a WAV file in place
+# of the capture, so the WASAPI capture itself is not tested here.
+#
+# The image has Visual Studio with the C++ workload, CMake, LLVM, Python 3, Node and Git
+# Bash, and the Windows voices that scripts/e2e/make-fixtures.sh uses.
+name: windows-e2e
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+
+      # The same toolchain as windows-installer.yml: the ort-sys note in docs/development.md
+      # expects the build folder layout of cargo 1.100 and later.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
+      # The same key as windows-installer.yml, so the two share one entry.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-windows-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-windows-${{ runner.arch }}-
+
+      - name: Build the UI
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      # The variables of scripts/build-windows.sh, and the two folders of the ort-sys note.
+      - name: Rust tests and the debug build
+        run: |
+          export PATH="/c/Program Files/CMake/bin:/c/Program Files/LLVM/bin:$PATH"
+          export LIBCLANG_PATH="C:/Program Files/LLVM/bin" GGML_NATIVE=OFF
+          mkdir -p src-tauri/target/debug/build/examples src-tauri/target/debug/build/deps
+          cd src-tauri
+          cargo test --locked
+          cargo build --locked
+
+      # The speech models: about 190 MB from Hugging Face and GitHub (models.rs has the list).
+      # The pass uses Fast (`base`). It waits for pieces during a recording, and four cores
+      # with no graphics card do not keep up with Balanced.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/models-sandbox/margin/state/models
+          key: speech-models-base-${{ hashFiles('src-tauri/src/models.rs') }}
+
+      - name: Fixtures and models
+        run: |
+          temp="$(cygpath -m "$RUNNER_TEMP")"
+          scripts/e2e/make-fixtures.sh "$temp/fixtures"
+          export HOME="$temp/models-sandbox/home" USERPROFILE="$temp/models-sandbox/home"
+          export MARGIN_HOME="$temp/models-sandbox/margin"
+          mkdir -p "$HOME"
+          src-tauri/target/debug/margin.exe --dev permissions  # writes the config
+          sed -i '/^\[transcription\]/,/^\[/ s/^model = .*/model = "base"/' "$MARGIN_HOME/config.toml"
+          src-tauri/target/debug/margin.exe --dev models
+
+      - name: WebKit
+        run: bunx playwright install webkit
+
+      - name: End-to-end pass
+        run: |
+          temp="$(cygpath -m "$RUNNER_TEMP")"
+          E2E_DIR="$temp/e2e" node scripts/e2e/run.mjs --audio "$temp/fixtures/meeting.wav" \
+            --simulate "$temp/fixtures/call.wav" --summaries fake-ollama --fast \
+            --seed-models "$temp/models-sandbox/margin/state/models"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-e2e-report
+          path: |
+            ${{ runner.temp }}/e2e/out
+            ${{ runner.temp }}/e2e/margin/state/logs
+          if-no-files-found: ignore

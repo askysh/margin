@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build core's embed worker (search by meaning, D115) into src-tauri/binaries/ under the
+# Build core's embed worker (search by meaning, D215) into src-tauri/binaries/ under the
 # sidecar name that tauri's externalBin expects.
 #   scripts/build-embed-worker.sh
 #
@@ -8,7 +8,7 @@
 # Its build.rs downloads and builds a pinned llama.cpp with cmake, so the first build needs
 # the network, cmake and about three minutes.
 #
-# tauri.conf.json does not list the worker yet: that needs the maintainer's approval (D115).
+# tauri.conf.json does not list the worker yet: that needs the maintainer's approval (D215).
 # Until then, run Margin with MINUTES_EMBED_WORKER=<path printed below>.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

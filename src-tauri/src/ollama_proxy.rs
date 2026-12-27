@@ -2,11 +2,11 @@
 //!
 //! Core's Ollama calls set neither `keep_alive` nor `think`. Without `keep_alive`, Ollama
 //! unloads the model 5 minutes after the last call, so the next summary first waits for the
-//! model to load again (D110). Models that think first, such as qwen3, spend most of core's
+//! model to load again (D210). Models that think first, such as qwen3, spend most of core's
 //! 2-minute summary limit on hidden reasoning, so the summary fails. Ollama turns this off
 //! with `"think": false` in the request body, and an Ollama Modelfile cannot set it. So for
 //! the length of one call Margin points core's `ollama_url` at this forwarder. It adds
-//! `keep_alive`, a `num_ctx` that fits core's summary chunks (D117) and, when "Answer
+//! `keep_alive`, a `num_ctx` that fits core's summary chunks (D217) and, when "Answer
 //! without thinking first" is on, `"think": false` to the
 //! JSON body of `/api/generate` and `/api/chat`, and passes every other request through
 //! unchanged. UPSTREAM-PATCHES.md asks core for `ollama_think` and `ollama_keep_alive`
@@ -18,7 +18,7 @@ use std::time::Duration;
 /// Paths whose JSON body gets `keep_alive` and, when asked, `"think": false`.
 const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
 
-/// How long Ollama keeps the brain model in memory after a call (D110). One meeting makes
+/// How long Ollama keeps the brain model in memory after a call (D210). One meeting makes
 /// up to three calls within minutes (summary, title, a Summarize click), and meetings
 /// often follow each other within half an hour. Longer would hold several GB of memory
 /// through a whole idle afternoon. Core's own prewarm uses "10m" (ollama.rs), which runs
@@ -32,7 +32,7 @@ pub fn upstream_timeout(core_secs: u64) -> Duration {
     Duration::from_secs(core_secs.saturating_sub(5).max(5))
 }
 
-/// The context window asked of Ollama (D117). Core sends no `num_ctx`, so Ollama ran
+/// The context window asked of Ollama (D217). Core sends no `num_ctx`, so Ollama ran
 /// qwen3.5:4b at 4096 tokens and cut each summary chunk to about 2050 evaluated tokens.
 /// Core's chunks are 16000 characters, and a speaker-labelled transcript runs about 2.9
 /// characters per token, so a chunk is about 5500 tokens plus the prompt and the answer.

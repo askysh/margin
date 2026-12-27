@@ -14,6 +14,14 @@ pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// How many rotated files stay: `.1` is the newest and `.3` the oldest.
 pub const KEEP: u32 = 3;
 
+/// What goes to the log. `asked` is `MARGIN_LOG`. The HTTP library can write addresses at the
+/// levels debug and trace, and a calendar link is a secret (D118), so it never writes here.
+pub fn filter(asked: Option<String>) -> String {
+    let asked = asked.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "info,whisper_rs=warn,ggml=warn,ort=warn".into());
+    let kept: Vec<&str> = asked.split(',').map(str::trim).filter(|part| !part.contains("ureq") && !part.contains("rustls")).collect();
+    kept.into_iter().chain(["ureq=off", "ureq_proto=off", "rustls=off"]).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(",")
+}
+
 fn numbered(path: &Path, n: u32) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{n}"));
@@ -73,6 +81,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_http_library_never_writes_to_the_log() {
+        for asked in [None, Some("trace"), Some("ureq=trace,info"), Some("info,ureq::run=debug, ureq_proto=trace,rustls=debug"), Some("")] {
+            let filter = filter(asked.map(String::from));
+            let (rest, last) = filter.split_at(filter.find("ureq").unwrap());
+            assert_eq!(last, "ureq=off,ureq_proto=off,rustls=off", "{asked:?}");
+            assert!(!rest.contains("rustls") && !rest.is_empty() || asked == Some("ureq=trace"), "{filter}");
+            assert!(tracing_subscriber::EnvFilter::try_new(&filter).is_ok(), "{filter}");
+        }
     }
 
     #[test]

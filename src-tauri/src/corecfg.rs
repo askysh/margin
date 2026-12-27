@@ -9,12 +9,17 @@ use minutes_core::config::Config;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// TheWhisper by TheStage AI, a Whisper model for meetings that mix Hindi and English (D137).
+pub const HINDI_MODEL: &str = "large-v3-turbo-hindi";
+
 pub const MODELS: &[(&str, &str, u64)] = &[
     // (id, label, approximate bytes)
     ("base", "Fast", 147_951_465),
     ("small", "Balanced", 487_601_967),
     ("large-v3-turbo", "Best", 1_624_555_275),
     ("hinglish", "Hindi + English (Devanagari)", 1_081_140_203),
+    // The id starts with "large", so the live transcript uses Balanced (`live_model`).
+    (HINDI_MODEL, "Hindi and English", 874_207_906),
 ];
 
 /// Models with no public download: the user puts `ggml-<id>.bin` in the models folder.
@@ -109,6 +114,10 @@ pub struct AppSettings {
     pub summary_instructions: Option<String>,
     #[serde(default)]
     pub open_at_login: Option<bool>,
+    /// Set when Windows has open at login turned off and only Windows can turn it on:
+    /// "user" or "policy". Margin fills it, and a save ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_at_login_blocked: Option<String>,
     /// Transcribe during the meeting (rolling.rs). Kept in prefs.json.
     #[serde(default)]
     pub rolling_transcription: Option<bool>,
@@ -116,16 +125,12 @@ pub struct AppSettings {
     #[serde(default)]
     pub ollama_fast: Option<bool>,
     /// Keep meeting audio on this Mac, out of the synced meetings folder (localaudio.rs,
-    /// D113). Kept in prefs.json.
+    /// D213). Kept in prefs.json.
     #[serde(default)]
     pub local_audio: Option<bool>,
     /// Core's speaker model set: "legacy" or "community-1" (D72).
     #[serde(default)]
     pub speaker_model: Option<String>,
-    /// Start notes from my calendar (calendar_watch.rs). Core's `[calendar]` section holds
-    /// it. Turning it on needs Calendars access, so `commands.rs` asks first (D67).
-    #[serde(default)]
-    pub calendar: Option<bool>,
     /// Core's knowledge wiki after each meeting, with engine "none": no model (D70).
     #[serde(default)]
     pub knowledge_enabled: Option<bool>,
@@ -216,8 +221,8 @@ fn fresh_with(prefs: &crate::prefs::Prefs) -> Config {
     cfg.summarization.engine = "none".into();
     cfg.diarization.engine = "auto".into();
     cfg.identity.name = full_user_name();
-    // Off until the person turns on "Start notes from my calendar", which asks for
-    // Calendars access first (D9, D67). Core's own default is on.
+    // Core never reads a calendar: Margin does, and gives each job its event (D118). Core's
+    // own default is on.
     cfg.calendar.enabled = false;
     pin_with(&mut cfg, prefs);
     cfg
@@ -249,10 +254,10 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     cfg.privacy.hide_from_screen_share = prefs.hide_from_screen_share;
     cfg.transcription.model_path = paths::models_dir();
     // With the wiki on, facts below the threshold wait in Settings → Knowledge → Review
-    // instead of being only counted (D114, UPSTREAM-PATCHES #38).
+    // instead of being only counted (D214, UPSTREAM-PATCHES #65).
     cfg.knowledge.review = cfg.knowledge.enabled;
     // A local-only model's file can go missing. Core then transcribes with the first of these
-    // that loads (UPSTREAM-PATCHES #33), and Start says so (commands.rs). With any other
+    // that loads (UPSTREAM-PATCHES #60), and Start says so (commands.rs). With any other
     // model the list is empty, and core behaves as upstream.
     cfg.transcription.missing_model_fallbacks = if LOCAL_ONLY_MODELS.contains(&cfg.transcription.model.as_str()) {
         MISSING_LOCAL_MODEL_FALLBACKS.iter().map(|m| m.to_string()).collect()
@@ -267,18 +272,18 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // Summaries run after the meeting is shown (D40), so a long one can take its time:
     // core's 5-minute default cut off Claude on an 80-minute meeting.
     cfg.summarization.agent_timeout_secs = cfg.summarization.agent_timeout_secs.max(900);
-    // One Ollama request may take 10 minutes (D118). A chunk is 70 s alone on an idle Mac and
+    // One Ollama request may take 10 minutes (D218). A chunk is 70 s alone on an idle Mac and
     // longer when Margin Desk asks the same model at the same moment; core's 2 minutes lost
     // 34 of 42 meetings' summaries.
     cfg.summarization.ollama_timeout_secs = cfg.summarization.ollama_timeout_secs.max(OLLAMA_REQUEST_SECS);
     // A meeting is rarely more than a handful of people, but clustering found 15, 28 and 35
-    // speakers in three real ones. Cap it unless a hand edit sets another limit (D120), and
+    // speakers in three real ones. Cap it unless a hand edit sets another limit (D220), and
     // also at the calendar's attendees plus one when the event lists them.
     if cfg.diarization.max_speakers.is_none() {
         cfg.diarization.max_speakers = Some(MAX_SPEAKERS);
     }
     cfg.diarization.max_speakers_from_attendees = true;
-    // The vendored core's prompt rule (UPSTREAM-PATCHES #31): no "Here is a summary" lead-in
+    // The vendored core's prompt rule (UPSTREAM-PATCHES #58): no "Here is a summary" lead-in
     // and no closing offer. Margin still strips such lines afterwards (D94).
     cfg.summarization.no_lead_in = true;
     if cfg.summarization.engine.trim().is_empty() {
@@ -286,13 +291,13 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     }
 }
 
-/// Most speakers one meeting is split into when nothing else limits it (D120).
+/// Most speakers one meeting is split into when nothing else limits it (D220).
 pub const MAX_SPEAKERS: usize = 10;
 
-/// Seconds one Ollama summary request may take (UPSTREAM-PATCHES #39).
+/// Seconds one Ollama summary request may take (UPSTREAM-PATCHES #66).
 pub const OLLAMA_REQUEST_SECS: u64 = 600;
 
-/// Margin's meeting chunk settings (UPSTREAM-PATCHES #34): the noise multiplier above which
+/// Margin's meeting chunk settings (UPSTREAM-PATCHES #61): the noise multiplier above which
 /// a 100 ms window is speech, and the padding on each side of a chunk. They stay at core's
 /// defaults until they are measured again on v0.34.2 (D82). `piece_cut::chunking` reads
 /// them back from the config, so rolling pieces and the final pass use the same values.
@@ -306,7 +311,7 @@ const NO_TEXT_CONTEXT: bool = false;
 /// in config.toml stays. `has_vocabulary`: the vocabulary store has any entry (typed in
 /// Settings or added by core). whisper.cpp passes the initial prompt through the
 /// conditioning buffer, so `n_max_text_ctx = 0` would drop the words and the name and title
-/// hints (UPSTREAM-PATCHES #25), and then the context stays upstream's. A 0 in config.toml
+/// hints (UPSTREAM-PATCHES #52), and then the context stays upstream's. A 0 in config.toml
 /// counts as Margin's own value, since the pull request saved it there. Any other number is
 /// the user's and stays.
 fn pin_transcription_defaults(t: &mut minutes_core::config::TranscriptionConfig, has_vocabulary: bool) {
@@ -363,11 +368,11 @@ pub fn settings(cfg: &Config) -> AppSettings {
         vocabulary: None,
         summary_instructions: None,
         open_at_login: None,
+        open_at_login_blocked: None,
         rolling_transcription: None,
         ollama_fast: None,
         local_audio: None,
         speaker_model: Some(cfg.diarization.model.clone()),
-        calendar: Some(cfg.calendar.enabled),
         knowledge_enabled: Some(cfg.knowledge.enabled),
         knowledge_adapter: Some(cfg.knowledge.adapter.clone()),
         knowledge_path: Some(cfg.knowledge.path.display().to_string()),
@@ -434,9 +439,6 @@ pub fn apply(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     }
     if let Some(on) = s.hide_from_screen_share {
         cfg.privacy.hide_from_screen_share = on;
-    }
-    if let Some(on) = s.calendar {
-        apply_calendar(cfg, on);
     }
     apply_knowledge(cfg, s)?;
     if let Some(command) = &s.post_record {
@@ -535,19 +537,6 @@ pub fn shell_word(path: &std::path::Path) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// One switch sets the three keys together: core reads the calendar, names a meeting
-/// from its event, and skips events with no people and no link (focus blocks). A save
-/// that repeats the stored value leaves the keys alone, so a hand edit of the other two
-/// survives every other change in Settings.
-fn apply_calendar(cfg: &mut Config, on: bool) {
-    if on == cfg.calendar.enabled {
-        return;
-    }
-    cfg.calendar.enabled = on;
-    cfg.calendar.use_event_title_for_meeting_title = on;
-    cfg.calendar.require_attendees_or_url = on;
-}
-
 fn apply_recording(cfg: &mut Config, s: &AppSettings) -> Result<(), String> {
     if let Some(device) = &s.input_device {
         cfg.recording.device = minutes_core::capture::canonicalize_input_device_setting(device);
@@ -601,22 +590,29 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
     if !cfg.retention.auto_cleanup {
         return 0;
     }
-    let plan = minutes_core::retention::preview_audio_retention(cfg, chrono::Local::now());
-    let removal = minutes_core::retention::apply_audio_retention(&plan);
+    let (days, restricted) = (cfg.retention.successful_audio_days, cfg.retention.restricted_audio_days);
+    let Some(records) = crate::keepaudio::Records::load() else {
+        tracing::warn!("the list of added recordings cannot be read, so no audio is deleted");
+        return 0;
+    };
+    let mut plan = minutes_core::retention::preview_audio_retention(cfg, chrono::Local::now());
+    records.spare(&mut plan, days, restricted);
+    let mut removal = minutes_core::retention::apply_audio_retention(&plan);
+    removal.removed.extend(records.due(days, restricted).into_iter().filter(|p| std::fs::remove_file(p).is_ok()));
     for e in &removal.errors {
         tracing::warn!(path = %e.path.display(), error = %e.error, "audio cleanup");
     }
     if !removal.removed.is_empty() {
         tracing::info!(count = removal.removed.len(), "deleted old meeting audio");
     }
-    // Screen snapshots follow the audio of their meeting (D107).
+    // Screen snapshots follow the audio of their meeting (D207).
     for dir in crate::capturelog::screens_of_removed_audio(&removal.removed) {
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => tracing::info!(path = %dir.display(), "deleted the screen snapshots of a meeting with its audio"),
             Err(error) => tracing::warn!(path = %dir.display(), %error, "could not delete old screen snapshots"),
         }
     }
-    // The audio that Margin moved out of the meetings folder follows the same setting (D113).
+    // The audio that Margin moved out of the meetings folder follows the same setting (D213).
     removal.removed.len() + crate::localaudio::cleanup(cfg)
 }
 
@@ -783,6 +779,7 @@ mod tests {
         assert_eq!(live_model("base"), "base");
         assert_eq!(live_model("small"), "small");
         assert_eq!(live_model("large-v3-turbo"), "small");
+        assert_eq!(live_model(HINDI_MODEL), "small");
         assert_eq!(live_model("hinglish"), "small");
     }
 
@@ -946,41 +943,9 @@ mod tests {
     }
 
     #[test]
-    fn the_calendar_switch_sets_the_three_core_keys() {
-        let (mut cfg, mut s) = base();
-        cfg.calendar.enabled = false;
-        s.calendar = Some(true);
-        apply(&mut cfg, &s).unwrap();
-        assert!(cfg.calendar.enabled && cfg.calendar.use_event_title_for_meeting_title && cfg.calendar.require_attendees_or_url);
-        assert_eq!(settings(&cfg).calendar, Some(true));
-        s.calendar = Some(false);
-        apply(&mut cfg, &s).unwrap();
-        assert!(!cfg.calendar.enabled && !cfg.calendar.use_event_title_for_meeting_title && !cfg.calendar.require_attendees_or_url);
-        assert_eq!(settings(&cfg).calendar, Some(false));
-    }
-
-    #[test]
-    fn a_save_without_a_change_keeps_the_calendar_keys() {
-        let (mut cfg, mut s) = base();
-        cfg.calendar.enabled = true;
-        cfg.calendar.require_attendees_or_url = false;
-        s.calendar = None;
-        apply(&mut cfg, &s).unwrap();
-        s.calendar = Some(true);
-        apply(&mut cfg, &s).unwrap();
-        assert!(cfg.calendar.enabled && !cfg.calendar.require_attendees_or_url);
-    }
-
-    #[test]
-    fn nothing_but_the_switch_turns_the_calendar_on_or_off() {
-        let prefs = crate::prefs::Prefs::default();
-        assert!(!fresh_with(&prefs).calendar.enabled);
-        let mut cfg = fresh_with(&prefs);
-        pin_with(&mut cfg, &prefs);
-        assert!(!cfg.calendar.enabled);
-        cfg.calendar.enabled = true;
-        pin_with(&mut cfg, &prefs);
-        assert!(cfg.calendar.enabled, "a load must not turn the person's choice off");
+    fn core_reads_no_calendar_in_a_new_config() {
+        assert!(Config::default().calendar.enabled, "core's default changed");
+        assert!(!fresh_with(&crate::prefs::Prefs::default()).calendar.enabled);
     }
 
     #[test]

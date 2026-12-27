@@ -1,12 +1,29 @@
 // Run with `bun test`. The zone is fixed, so the results do not depend on the Mac.
 import { describe, expect, test } from "bun:test";
-import { eventTime, readyText, span, stoppedText, whenParts } from "./times";
+import { daysText, durationSecs, durationText, eventTime, playerSecs, readyNote, readyText, span, stoppedText, whenParts } from "./times";
 
 const zone = { locale: "en-GB", timeZone: "Asia/Kolkata" };
 const times = (started: string | null, stopped: string | null, ready: string | null) => ({
   recording_started_at: started,
   recording_finished_at: stopped,
   ready_at: ready,
+});
+
+describe("daysText", () => {
+  const now = new Date(2026, 11, 24);
+
+  test("names one day, a range and a whole month", () => {
+    expect(daysText("2026-12-15", "2026-12-15", now, zone)).toBe("on Tue 15 Dec");
+    expect(daysText("2026-12-14", "2026-12-20", now, zone)).toBe("from 14 Dec to 20 Dec");
+    expect(daysText("2026-05-01", "2026-05-31", now, zone)).toBe("in May");
+    // Part of a month is a range, also when it starts on the first.
+    expect(daysText("2026-12-01", "2026-12-24", now, zone)).toBe("from 1 Dec to 24 Dec");
+  });
+
+  test("says the year when it is not this one", () => {
+    expect(daysText("2025-12-30", "2025-12-30", now, zone)).toContain("2025");
+    expect(daysText("2025-12-01", "2025-12-31", now, zone)).toBe("in December 2025");
+  });
 });
 
 describe("span", () => {
@@ -80,12 +97,61 @@ describe("stoppedText", () => {
 
 describe("eventTime", () => {
   test("takes the clock time of a calendar event", () => {
-    expect(eventTime("2026-11-27 10:30")).toBe("10:30");
-    expect(eventTime("2026-11-27 09:05")).toBe("09:05");
+    expect(eventTime("2026-11-27 10:30", { locale: "en-GB" })).toBe("10:30");
+    expect(eventTime("2026-11-27 09:05", { locale: "en-US" }).replace(/\s/g, " ")).toBe("9:05 AM");
   });
   test("is empty when the text has no time", () => {
     expect(eventTime("")).toBe("");
     expect(eventTime("tomorrow")).toBe("");
     expect(eventTime("2026-11-27")).toBe("");
+  });
+});
+
+describe("a duration from the meeting file", () => {
+  test("reads the forms that core and the minutes CLI write", () => {
+    expect(durationSecs("35m 4s")).toBe(2104);
+    expect(durationSecs("1h 12m")).toBe(4320);
+    expect(durationSecs("18s")).toBe(18);
+    for (const other of ["", "  ", null, undefined, "about an hour", "35"]) expect(durationSecs(other)).toBeNull();
+  });
+
+  test("shows hours, and leaves other text as it is", () => {
+    expect(durationText("72m 4s")).toBe("1h 12m");
+    expect(durationText("35m 4s")).toBe("35m 4s");
+    expect(durationText("about an hour")).toBe("about an hour");
+    expect(durationText(null)).toBe("");
+  });
+
+  test("the player uses it until the audio gives a real length", () => {
+    expect(playerSecs(0, 2104)).toBe(2104);
+    expect(playerSecs(NaN, 2104)).toBe(2104);
+    expect(playerSecs(Infinity, 2104)).toBe(2104);
+    expect(playerSecs(2103.5, 2104)).toBe(2103.5);
+    expect(playerSecs(0, null)).toBe(0);
+  });
+});
+
+describe("readyNote", () => {
+  const zone = { locale: "en-US", timeZone: "UTC" };
+  const times = (readyAt: string) => ({ recording_started_at: "2026-12-24T14:00:00Z", recording_finished_at: "2026-12-24T14:30:00Z", ready_at: readyAt });
+  const at = (iso: string) => Date.parse(iso);
+
+  test("a meeting that got ready in the last few minutes says so at the top", () => {
+    const note = readyNote(times("2026-12-24T14:32:00Z"), at("2026-12-24T14:36:00Z"), zone);
+    expect(note).toEqual({ line: "Ready at 2:32 PM, 2m after Stop", detail: null });
+  });
+
+  test("later the ready time is in Details", () => {
+    const note = readyNote(times("2026-12-24T14:32:00Z"), at("2026-12-24T18:00:00Z"), zone);
+    expect(note).toEqual({ line: null, detail: "At 2:32 PM, 2m after Stop" });
+  });
+
+  test("a wait of more than 10 minutes stays at the top", () => {
+    expect(readyNote(times("2026-12-24T14:40:00Z"), at("2026-12-30T09:00:00Z"), zone).line).toBeNull();
+    expect(readyNote(times("2026-12-24T14:41:00Z"), at("2026-12-30T09:00:00Z"), zone).line).toBe("Ready at 2:41 PM, 11m after Stop");
+  });
+
+  test("a meeting with no ready time shows none", () => {
+    expect(readyNote(null, 0, zone)).toEqual({ line: null, detail: null });
   });
 });

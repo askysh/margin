@@ -6,11 +6,13 @@ interface Props {
   placeholder?: string;
   autoFocus?: boolean;
   readOnly?: boolean;
+  /** The ruled lines that short notes show. Without it the notepad is at least 240 px. */
+  minLines?: number;
 }
 
 /** A plain-Markdown notepad that grows with its text, so the page scrolls instead of a
  * box inside it. Enter on a list line continues the list; Enter on an empty item ends it. */
-export function NotesEditor({ value, onChange, placeholder, autoFocus, readOnly }: Props) {
+export function NotesEditor({ value, onChange, placeholder, autoFocus, readOnly, minLines }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   // Where the caret belongs after a programmatic edit. It is applied in the same commit
   // as the new value, so keys typed immediately afterwards land in the right place.
@@ -23,8 +25,8 @@ export function NotesEditor({ value, onChange, placeholder, autoFocus, readOnly 
       el.setSelectionRange(caret.current, caret.current);
       caret.current = null;
     }
-    fit(el);
-  }, [value]);
+    fit(el, minLines);
+  }, [value, minLines]);
 
   // The browser's own autofocus puts the caret at the start of notes that are already there,
   // so the next words typed would land before them.
@@ -48,14 +50,14 @@ export function NotesEditor({ value, onChange, placeholder, autoFocus, readOnly 
       width = now;
       // In the next frame: a height change inside the callback is a ResizeObserver loop.
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => fit(el));
+      frame = requestAnimationFrame(() => fit(el, minLines));
     });
     observer.observe(el);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [minLines]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
@@ -94,11 +96,13 @@ export function NotesEditor({ value, onChange, placeholder, autoFocus, readOnly 
   );
 }
 
-/** Sets the box to the height of its text, at least 240 px, and keeps the page's scroll. */
-function fit(el: HTMLTextAreaElement) {
+/** Sets the box to the height of its text, at least 240 px or `minLines` ruled lines, and
+ * keeps the page's scroll. */
+function fit(el: HTMLTextAreaElement, minLines?: number) {
   const scroller = el.closest(".notes-col");
   const keep = scroller?.scrollTop ?? 0;
   el.style.height = "0px";
-  el.style.height = `${Math.max(el.scrollHeight, 240)}px`;
+  const min = minLines ? minLines * parseFloat(getComputedStyle(el).lineHeight) + 6 : 240;
+  el.style.height = `${Math.max(el.scrollHeight, min)}px`;
   if (scroller) scroller.scrollTop = keep;
 }

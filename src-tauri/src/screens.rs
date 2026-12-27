@@ -1,4 +1,4 @@
-//! Screen snapshots during a recording (D107).
+//! Screen snapshots during a recording (D207).
 //!
 //! The Swift helper `margin-screens` (src-tauri/screens) captures the frontmost window that
 //! is not Margin's with ScreenCaptureKit, reads its text with Vision and prints one JSON
@@ -7,7 +7,7 @@
 //!
 //! - The snap button (chip, live view) takes one now. The first snap asks macOS for Screen
 //!   Recording, with the reason in the error when access is missing.
-//! - Auto-capture (Settings, on by default, calls only, D119) checks the frontmost call or
+//! - Auto-capture (Settings, on by default, calls only, D219) checks the frontmost call or
 //!   browser window every 10 s with a hash-only capture, and keeps a snapshot when its
 //!   content changed (`AutoPolicy`). The first call recording asks macOS for access once.
 //!
@@ -32,7 +32,7 @@ pub const MIN_CHANGED_BITS: u32 = 10;
 const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Browsers a Meet or Teams call and a shared tab run in. A call app list that names only
-/// Zoom, Teams and Webex never matches a Google Meet call in Chrome (D119).
+/// Zoom, Teams and Webex never matches a Google Meet call in Chrome (D219).
 pub const BROWSER_APPS: &[&str] = &["Google Chrome", "Safari", "Arc", "Microsoft Edge", "Brave Browser", "Firefox", "Google Meet"];
 
 /// The windows auto-capture may look at: the call apps in the settings and the browsers.
@@ -191,7 +191,7 @@ fn has_access() -> bool {
     permissions::state().screen_recording == "granted"
 }
 
-/// The first call recording with auto-capture on asks macOS for Screen Recording, once (D119).
+/// The first call recording with auto-capture on asks macOS for Screen Recording, once (D219).
 /// macOS applies a new grant at the next launch, so the first call may have no snapshots.
 fn should_ask_access(auto_capture_off: bool, already_asked: bool, has_access: bool) -> bool {
     !auto_capture_off && !already_asked && !has_access

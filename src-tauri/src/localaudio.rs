@@ -1,4 +1,4 @@
-//! Keep meeting audio on this Mac when the meetings folder syncs (D113).
+//! Keep meeting audio on this Mac when the meetings folder syncs (D213).
 //!
 //! Core writes the audio beside the meeting file: `<meeting>.wav` (or `.mov`) and its voice
 //! and system stems. When the meetings folder is a Google Drive or iCloud folder, every
@@ -271,7 +271,7 @@ pub fn cleanup(cfg: &minutes_core::config::Config) -> usize {
     removed
 }
 
-/// The screen snapshots of a meeting go with its recording (D107). Core's cleanup finds
+/// The screen snapshots of a meeting go with its recording (D207). Core's cleanup finds
 /// them beside the audio it removed, and a moved recording is not beside its meeting, so
 /// the meeting is found through its link.
 fn cleanup_in(output: &Path, local: &Path, days: u32, now: SystemTime) -> usize {

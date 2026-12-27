@@ -12,7 +12,7 @@ fn main() {
     tauri_build::build()
 }
 
-/// Compiles `margin-screens`, the screen snapshot helper (screens.rs, D107), to
+/// Compiles `margin-screens`, the screen snapshot helper (screens.rs, D207), to
 /// `binaries/margin-screens-<target>`, the way `margin-speech` is built. Tauri bundles and
 /// signs it (`bundle.externalBin`) and copies it next to the `margin` binary in a dev build.
 /// ScreenCaptureKit's one-shot capture needs macOS 14, Margin's lowest version.
@@ -56,7 +56,9 @@ fn build_speech_helper() {
 /// Compiles `calendar-events`, minutes-core's EventKit helper, from the pinned core
 /// checkout to `binaries/calendar-events-<target>` (D67). Tauri bundles and signs it
 /// (`bundle.externalBin`) and copies it next to the `margin` binary in a dev build. Core looks
-/// for it there first. No core file is copied into this repository. The compile flags are
+/// for it there first. No core file is copied into this repository. Margin's own
+/// `calendar/calendar-margin.swift` goes before core's script, and answers the questions that
+/// core's part cannot (D118). Core's part stays as it is. The compile flags are
 /// core's own (`stage_calendar_helper`): the Info.plist goes into the binary so that the
 /// helper has a bundle identity for macOS. The helper only reads. It never asks for access:
 /// `calendar-access.swift` does that, in Margin's process.
@@ -65,6 +67,8 @@ fn build_calendar_helper() {
     let root = core_checkout_root();
     let source = root.join("scripts/calendar-events.swift");
     let plist = root.join("scripts/calendar-helper-Info.plist");
+    let own = "calendar/calendar-margin.swift";
+    println!("cargo:rerun-if-changed={own}");
     for file in [&source, &plist] {
         println!("cargo:rerun-if-changed={}", file.display());
         assert!(
@@ -76,12 +80,18 @@ fn build_calendar_helper() {
     }
     let target = std::env::var("TARGET").expect("TARGET");
     std::fs::create_dir_all("binaries").expect("create binaries/");
+    let core = std::fs::read_to_string(&source).expect("read calendar-events.swift");
+    // Swift takes a `#!` line only as the first line of a script.
+    let core = if core.starts_with("#!") { core.split_once('\n').map_or("", |(_, rest)| rest) } else { &core };
+    let script = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("calendar-events.swift");
+    let own = std::fs::read_to_string(own).expect("read calendar-margin.swift");
+    std::fs::write(&script, own + core).expect("write calendar-events.swift");
     let out = format!("binaries/calendar-events-{target}");
     let status = std::process::Command::new("xcrun")
         .args(["swiftc", "-O", "-target", &format!("{}-apple-macos14.4", swift_arch(&target))])
         .args(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker"])
         .arg(&plist)
-        .arg(&source)
+        .arg(&script)
         .args(["-o", &out])
         .status()
         .expect("run xcrun swiftc for calendar-events");
@@ -97,7 +107,8 @@ fn build_calendar_access_bridge() {
     let target = std::env::var("TARGET").expect("TARGET");
     let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     let status = std::process::Command::new("xcrun")
-        .args(["swiftc", "-parse-as-library", "-O", "-emit-library", "-static"])
+        .args(["swiftc", "-parse-as-library", "-O", "-whole-module-optimization", "-emit-library", "-static"])
+        .args(["-module-name", "MarginCalendar"])
         .args(["-target", &format!("{}-apple-macos14.4", swift_arch(&target))])
         .arg(source)
         .arg("-o")
@@ -170,7 +181,9 @@ fn core_version() {
     } else {
         // The vendored, patched core (DECISIONS.md D80): a path package with no source.
         let (tag, commit) = vendored_upstream_ref(&dir);
-        (Some(format!("{tag} + Margin patches")), commit)
+        // A rev pin has no tag; the manifest then names the commit twice.
+        let base = if tag == commit { format!("{version} + {}", &commit[..7.min(commit.len())]) } else { tag };
+        (Some(format!("{base} + Margin patches")), commit)
     };
     assert!(sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()), "minutes-core commit is not a sha: {sha}");
     let sha7 = &sha[..7];

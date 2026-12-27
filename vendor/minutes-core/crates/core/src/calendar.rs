@@ -698,7 +698,7 @@ pub fn dedup_occurrences(events: Vec<CalendarEvent>) -> Vec<CalendarEvent> {
 }
 
 /// Query via compiled Swift EventKit helper (if available and permitted).
-/// How often the "access not granted" warning may repeat (Margin patch #40). The reminder
+/// How often the "access not granted" warning may repeat (Margin patch #67). The reminder
 /// poll runs every 30 s, so an unthrottled warning filled the log with ~2,900 lines a day.
 #[cfg(target_os = "macos")]
 const ACCESS_WARN_EVERY_SECS: u64 = 3600;

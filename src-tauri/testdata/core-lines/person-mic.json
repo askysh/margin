@@ -1,0 +1,17 @@
+{
+ "began": "2026-12-25T08:40:39.554704600+05:30",
+ "call": false,
+ "ms": 27990,
+ "mine": [
+  [
+   7990,
+   20230
+  ]
+ ],
+ "theirs": [],
+ "log": [
+  "{\"level\":\"warn\",\"message\":\"The microphone \\\"Headset\\\" stopped. The recording continues, and it is silent until a microphone works again.\",\"step\":\"microphone_lost\",\"ts\":\"2026-12-25T08:40:47.612042500+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"The recording now uses \\\"Headset\\\".\",\"step\":\"microphone_opened\",\"ts\":\"2026-12-25T08:40:59.784940700+05:30\"}",
+  "{\"from\":\"2026-12-25T08:40:47.614203400+05:30\",\"level\":\"warn\",\"message\":\"The recording is silent for 12.2 seconds.\",\"seconds\":12.171,\"side\":\"microphone\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:40:59.785743600+05:30\",\"ts\":\"2026-12-25T08:40:59.785767900+05:30\"}"
+ ]
+}

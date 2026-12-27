@@ -85,20 +85,20 @@ export function SelectRow<T extends string | number>({ id, label, help, value, c
   );
 }
 
-/** A labeled text area under its label, saved when it loses focus. `onSave` may answer with
- * the reason the text was refused. The text then stays in the box, marked invalid, so it can
- * be fixed rather than typed again (D75). */
+/** A labelled text area under its label, saved when it loses focus. `onSave` can answer with
+ * the reason that Margin refused the text. The text then stays in the box, marked invalid, so
+ * the user can correct it (D111). */
 export function TextRow({ id, label, help, value, placeholder, onSave }: {
   id: string;
   label: string;
   help: string;
   value: string;
   placeholder?: string;
-  onSave: (text: string) => void | Promise<string | null>;
+  onSave: (text: string) => Promise<string | null>;
 }) {
   const [draft, setDraft] = useState(value);
   const [refused, setRefused] = useState<string | null>(null);
-  // A refused save sets the value to the draft and then back. The box must not follow it back.
+  // A refused save sets the value to the text and then back. The box must not follow it back.
   const attempt = useRef<{ text: string; base: string } | null>(null);
   useEffect(() => {
     const own = attempt.current;
@@ -111,7 +111,7 @@ export function TextRow({ id, label, help, value, placeholder, onSave }: {
   const save = async () => {
     if (draft === value) return;
     attempt.current = { text: draft, base: value };
-    const reason = (await onSave(draft)) ?? null;
+    const reason = await onSave(draft);
     if (reason === null) attempt.current = null;
     setRefused(reason);
   };

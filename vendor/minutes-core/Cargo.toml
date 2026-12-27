@@ -1,6 +1,6 @@
 # Vendored minutes-core: crates/core and crates/whisper-guard from
 # silverstein/minutes at tag v0.34.2 (1eeef6d0c98c20edb9e11188bf039bc6a0f14e54),
-# plus Margin's patches (UPSTREAM-PATCHES.md #25 onward, DECISIONS.md D80).
+# plus Margin's patches (UPSTREAM-PATCHES.md #52 onward, DECISIONS.md D80).
 # Everything below [workspace.package] is upstream's root manifest at that tag,
 # unchanged, so the member crates' `*.workspace = true` keys resolve as they do
 # upstream.
@@ -11,8 +11,8 @@ resolver = "2"
 # The upstream ref of this copy. Cargo ignores it. Margin's build.rs reads it,
 # because the patched minutes-core has no git source in Cargo.lock.
 [workspace.metadata.upstream]
-tag = "v0.34.2"
-commit = "1eeef6d0c98c20edb9e11188bf039bc6a0f14e54"
+tag = "d5d083efea29a557a23b8e686fbc10bdf9cde30e"
+commit = "d5d083efea29a557a23b8e686fbc10bdf9cde30e"
 
 [workspace.package]
 version = "0.34.2"

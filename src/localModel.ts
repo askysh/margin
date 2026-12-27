@@ -8,7 +8,7 @@ export const HINGLISH = {
   body: "For calls mostly in Hindi. It writes everything in Devanagari, English words too. It has no download: choose the ggml-hinglish.bin file you have.",
 };
 
-/** What the Hindi + English line says and what its button does, for each state (D104). */
+/** What the Hindi + English line says and what its button does, for each state (D204). */
 export function localModelLine(state: LocalModelState | undefined, inUse: boolean): { status: string; action: string; canUse: boolean } {
   switch (state) {
     case "ready":

@@ -6,15 +6,15 @@
 // It writes:
 //   src-tauri/icons/  app-icon.png (1024), icon.png (512), 32x32.png, 128x128.png,
 //                     128x128@2x.png, icon.icns (all 10 sizes, through iconutil),
-//                     tray-template.png and tray-recording.png (menu bar, 36 px = 18 pt @2x)
+//                     tray-template.png (menu bar, 36 px = 18 pt @2x)
 //   docs/images/      app-icon-light.png, app-icon-dark.png (256), social-preview.png (1280x640)
 //   src/components/logoMark.ts   the mark as SVG path data, for <Logo />
 //   src-tauri/icons/icon.ico     the Windows program icon (16 to 256 px)
 //   windows/msix/Assets/         the MSIX package logos (docs/windows-store.md)
 //   windows/store/               the Microsoft Store listing images
 //
-// The mark: a sound line in the margin crosses the green margin rule and turns into
-// handwriting on the page. The recording goes in the margin; your words go on the page.
+// The mark ("Fading M", DECISIONS.md D103): the green line is the margin. The stroke is a
+// sound that becomes an M.
 import AppKit
 import CoreText
 
@@ -28,16 +28,16 @@ func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
             blue: CGFloat(hex & 0xff) / 255, alpha: a)
 }
 
-// MARK: - Palette (from src/styles.css)
+// MARK: - Palette
 
 struct Palette {
-    let paperTop, paperBottom, ruling, rule, ink: CGColor
+    let paperTop, paperBottom, rule, ink: CGColor
     let rim: CGFloat
 }
-let light = Palette(paperTop: rgb(0xf7f9f3), paperBottom: rgb(0xe1e8db), ruling: rgb(0xc6d2c3),
-                    rule: rgb(0x4e8a73), ink: rgb(0x1c2430), rim: 0.9)
-let dark = Palette(paperTop: rgb(0x29323a), paperBottom: rgb(0x161b20), ruling: rgb(0xffffff, 0.07),
-                   rule: rgb(0x6fa893), ink: rgb(0xe3e8e1), rim: 0.32)
+let light = Palette(paperTop: rgb(0xfbfcf8), paperBottom: rgb(0xe4eadf),
+                    rule: rgb(0x3f7d66), ink: rgb(0x1c2430), rim: 0.9)
+let dark = Palette(paperTop: rgb(0x2b353d), paperBottom: rgb(0x151a1f),
+                   rule: rgb(0x7fbfa6), ink: rgb(0xe8ede6), rim: 0.32)
 
 // MARK: - Geometry (1024 design units, top-left origin)
 
@@ -74,150 +74,90 @@ func squircle(_ r: CGRect, _ radius: CGFloat) -> CGPath {
     return p
 }
 
-/// How much detail the mark keeps. Each size gets the most it can show cleanly.
-enum Level {
-    case full    // 128 px and up: a rising three-crest waveform, three loops, the ruling
-    case small   // 64 px: one and a half waves, two loops
-    case tiny    // 32 px and the menu bar: one wave, one loop, heavy lines
-    case micro   // 16 px: one wave and a straight line
-
-    static func forIcon(_ px: Int) -> Level { px <= 16 ? .micro : px <= 32 ? .tiny : px <= 64 ? .small : .full }
-}
-
-/// The mark: the line runs along the baseline, crossing the margin rule at ruleX.
+/// The mark: the margin line, and one stroke that starts as a sound and becomes an M.
 struct Mark {
-    let level: Level
-    /// Path pieces: straight runs of sampled points, and cubic curves.
-    enum Seg { case to(CGPoint); case curve(CGPoint, CGPoint, CGPoint) }
+    /// The margin line, as a capsule.
+    let rule: CGRect
+    /// The M: a start point, then cubic curves (two controls and an end).
+    let start: CGPoint
+    let curves: [[CGPoint]]
+    let stroke: CGFloat
 
-    struct Params { let x0, periods, amp, loops, r, d, k, decay, stroke, ruleWidth: CGFloat }
-    var baseline: CGFloat { 560 }
-    /// 16 px moves the rule right so the wave gets room enough to show.
-    var ruleX: CGFloat { level == .micro ? 470 : 392 }
-    var stroke: CGFloat { [.full: 26, .small: 58, .tiny: 70, .micro: 84][level]! }
-    var ruleWidth: CGFloat { [.full: 26, .small: 44, .tiny: 50, .micro: 64][level]! }
-    var showsRuling: Bool { level == .full }
+    /// The master, on a 100 x 100 box: a line and an M, both 11 wide.
+    static let master = Mark(rule: CGRect(x: 5.5, y: 4.5, width: 11, height: 91), start: CGPoint(x: 29, y: 82),
+                             curves: points([[33, 40, 36, 12, 43, 12], [50, 12, 51, 64, 59, 64],
+                                             [67, 64, 66, 34, 73, 34], [80, 34, 80, 74, 92, 64]]), stroke: 11)
 
-    func segments() -> [Seg] {
-        let base = baseline
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-        // Small sizes are drawn by hand on a 32 px grid (32 units a pixel): one 3 px wave of
-        // sound in the margin, a short flat run past the rule, then, in `tiny`, one upright
-        // loop whose counter stays about 2 px wide; `micro` goes straight on instead.
-        let wave: [Seg] = [
-            .to(pt(170, base)),
-            .curve(pt(192, base - 200), pt(248, base - 200), pt(270, base)),
-            .curve(pt(292, base + 200), pt(348, base + 200), pt(370, base)),
-        ]
-        switch level {
-        case .micro:
-            return [
-                .to(pt(160, base)),
-                .curve(pt(190, base - 250), pt(285, base - 250), pt(315, base)),
-                .curve(pt(345, base + 250), pt(440, base + 250), pt(470, base)),
-                .curve(pt(600, base), pt(740, base - 10), pt(860, base - 24)),
-            ]
-        case .tiny:
-            return wave + [
-                .curve(pt(400, base), pt(440, base), pt(470, base)),
-                .curve(pt(560, base), pt(640, base - 120), pt(640, base - 250)),
-                .curve(pt(640, base - 365), pt(500, base - 365), pt(500, base - 250)),
-                .curve(pt(500, base - 110), pt(510, base + 6), pt(590, base + 4)),
-                .curve(pt(680, base + 2), pt(770, base - 10), pt(850, base - 30)),
-            ]
-        default: break
-        }
-        if level == .full { return fullLine() }
-        let q = Params(x0: 175, periods: 1.5, amp: 150, loops: 2, r: 27, d: 50, k: 100, decay: 0.55, stroke: 58, ruleWidth: 44)
-        var segs: [Seg] = []
-        // Sound: a sine under a swelling envelope, from the page edge to the rule.
-        for i in 0...300 {
-            let f = CGFloat(i) / 300
-            let env = q.amp * pow(sin(.pi * f), 0.9)
-            segs.append(.to(pt(q.x0 + f * (ruleX - q.x0), base - env * sin(2 * .pi * q.periods * f))))
-        }
-        // Pen: a prolate cycloid, loops like a cursive "l", getting smaller as it goes.
-        var e = CGPoint.zero
-        for i in 1...600 {
-            let f = CGFloat(i) / 600
-            let t = CGFloat.pi + f * q.loops * 2 * .pi
-            let decay = 1 - f * q.decay
-            e = pt(ruleX + q.r * (t - .pi) - q.d * decay * sin(t), base - q.k * decay * (1 + cos(t)))
-            segs.append(.to(e))
-        }
-        segs.append(.curve(pt(e.x + 40, base + 2), pt(e.x + 70, base - 12), pt(e.x + 100, base - 24)))
-        return segs
-    }
+    /// The small mark, drawn for the 18 pt menu bar, 1 unit a point. The margin line sits on
+    /// whole points, so it is sharp at 1x and at 2x. The second arch is higher than in the
+    /// master and the last leg ends in a foot, so the M keeps its three legs.
+    static let small = Mark(rule: CGRect(x: 1, y: 2, width: 2, height: 14), start: CGPoint(x: 5.6, y: 15),
+                            curves: points([[6.0, 9, 6.5, 3, 7.9, 3], [9.5, 3, 9.2, 11.4, 10.8, 11.4],
+                                            [12.2, 11.4, 12.1, 6.4, 13.4, 6.4], [14.8, 6.4, 14.2, 13.6, 16.2, 12.6]]), stroke: 1.9)
 
-    /// The full mark as one pen movement: a trochoid whose phase t runs from -π/2 to 11π.
-    /// Up to 4π it is a waveform, a sine centred on the baseline with crests at 0, 2π and 4π
-    /// rising like a spoken word toward the rule. Over 4π…5π it blends into cursive loops that
-    /// stand on the baseline (tops at 6π, 8π, 10π) and shrink as they go, so the last crest
-    /// comes down past the rule, turns on the baseline and goes straight up into the first loop.
-    func fullLine() -> [Seg] {
-        let base = baseline, pi = CGFloat.pi
-        func smooth(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
-            let u = min(max((t - a) / (b - a), 0), 1); return u * u * (3 - 2 * u)
-        }
-        let t0 = -pi / 2, handoff = 5 * pi, t1 = 11 * pi, n = 1400
-        let dt = (t1 - t0) / CGFloat(n)
-        var pts: [CGPoint] = [], x: CGFloat = 0
-        for i in 0...n {
-            let t = t0 + CGFloat(i) * dt
-            let pen = smooth(4 * pi, handoff, t)               // 0 = sound, 1 = pen
-            // Units a radian: 84 a wave, 126 a loop, and a burst at the hand-off so the turn
-            // on the baseline is a round pen turn, not a corner.
-            let turn = 30 * exp(-pow((t - handoff) / 0.55, 2))
-            if i > 0 { x += (13.4 + 6.6 * pen + turn) * dt }
-            let shrink = 1 - 0.55 * max(0, (t - handoff) / (t1 - handoff))
-            let amp = 70 + 105 * max(0, t) / (4 * pi)          // crests 70, 122, 175
-            let loop = 92 * shrink
-            let sweep = smooth(4.6 * pi, 6 * pi, t)            // the loops' back-stroke, eased in
-            pts.append(CGPoint(x: x - 50 * shrink * sweep * sin(t),
-                               y: base - (amp * cos(t) * (1 - pen) + loop * (1 + cos(t)) * pen)))
-        }
-        // Put the hand-off, where the line first sits on the baseline, just past the rule.
-        let dx = ruleX + 28 - pts[Int(((handoff - t0) / dt).rounded())].x
-        var segs: [Seg] = pts.map { .to(CGPoint(x: $0.x + dx, y: $0.y)) }
-        let e = CGPoint(x: pts[n].x + dx, y: pts[n].y)
-        segs.append(.curve(CGPoint(x: e.x + 28, y: base + 2), CGPoint(x: e.x + 50, y: base - 9), CGPoint(x: e.x + 72, y: base - 20)))
-        return segs
+    /// The 16 px icon, drawn on its pixels: thinner strokes and wide arches, so there is still
+    /// paper between the legs of the M.
+    static let micro = Mark(rule: CGRect(x: 2, y: 3, width: 1, height: 10), start: CGPoint(x: 4.6, y: 12.4),
+                            curves: points([[4.9, 8, 5.4, 3.7, 6.4, 3.7], [7.7, 3.7, 7.4, 10.3, 8.7, 10.3],
+                                            [9.8, 10.3, 9.6, 6.5, 10.8, 6.5], [11.9, 6.5, 11.6, 11.3, 13.4, 10.9]]), stroke: 1.2)
+
+    static func points(_ rows: [[CGFloat]]) -> [[CGPoint]] {
+        rows.map { r in stride(from: 0, to: r.count, by: 2).map { CGPoint(x: r[$0], y: r[$0 + 1]) } }
     }
 
     var path: CGPath {
         let p = CGMutablePath()
-        for (i, s) in segments().enumerated() {
-            switch s {
-            case .to(let q): i == 0 ? p.move(to: q) : p.addLine(to: q)
-            case .curve(let c1, let c2, let q): p.addCurve(to: q, control1: c1, control2: c2)
-            }
-        }
+        p.move(to: start)
+        for c in curves { p.addCurve(to: c[2], control1: c[0], control2: c[1]) }
         return p
     }
 
-    var strokedBounds: CGRect {
-        path.copy(strokingWithWidth: stroke, lineCap: .round, lineJoin: .round, miterLimit: 10).boundingBoxOfPath
+    /// What the mark covers, stroke widths included.
+    var bounds: CGRect {
+        path.copy(strokingWithWidth: stroke, lineCap: .round, lineJoin: .round, miterLimit: 10).boundingBoxOfPath.union(rule)
     }
 
-    /// SVG path data for the line, with the sampled runs thinned to every fourth point.
-    var svg: String {
-        func f(_ v: CGFloat) -> String { String(format: "%.1f", v) }
-        let segs = segments()
-        var out = ""
-        for (i, s) in segs.enumerated() {
-            switch s {
-            case .to(let q):
-                let last = i == segs.count - 1
-                // Keep the first point, every fourth, and any point a curve starts from.
-                var keep = i % 4 == 0 || last
-                if !last, case .curve = segs[i + 1] { keep = true }
-                if i == 0 { out += "M\(f(q.x)) \(f(q.y))" } else if keep { out += "L\(f(q.x)) \(f(q.y))" }
-            case .curve(let c1, let c2, let q):
-                out += "C\(f(c1.x)) \(f(c1.y)) \(f(c2.x)) \(f(c2.y)) \(f(q.x)) \(f(q.y))"
-            }
-        }
-        return out
+    /// The mark scaled by `k` with the middle of its bounds at `c`.
+    func placed(_ k: CGFloat, at c: CGPoint) -> Mark {
+        let b = bounds
+        func f(_ p: CGPoint) -> CGPoint { CGPoint(x: c.x + (p.x - b.midX) * k, y: c.y + (p.y - b.midY) * k) }
+        let o = f(rule.origin)
+        return Mark(rule: CGRect(x: o.x, y: o.y, width: rule.width * k, height: rule.height * k), start: f(start),
+                    curves: curves.map { $0.map(f) }, stroke: stroke * k)
     }
+
+    /// The mark with its margin line on whole pixels of the canvas that `ctm` draws on. The M
+    /// moves with the line, so the gap between them does not change.
+    func snapped(_ ctm: CGAffineTransform) -> Mark {
+        let px = 1 / abs(ctm.a)
+        func r(_ v: CGFloat, _ origin: CGFloat) -> CGFloat { ((v / px + origin).rounded() - origin) * px }
+        let w = max(1, (rule.width / px).rounded()) * px, x = r(rule.minX, ctm.tx), y = r(rule.minY, -ctm.ty)
+        let dx = (x + w) - rule.maxX
+        func f(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y) }
+        return Mark(rule: CGRect(x: x, y: y, width: w, height: r(rule.maxY, -ctm.ty) - y), start: f(start),
+                    curves: curves.map { $0.map(f) }, stroke: stroke)
+    }
+
+    /// SVG path data for the M.
+    var svg: String {
+        func f(_ p: CGPoint) -> String { "\(num(p.x)) \(num(p.y))" }
+        return "M\(f(start))" + curves.map { "C" + $0.map(f).joined(separator: " ") }.joined()
+    }
+}
+
+/// A number for SVG and TypeScript: no more decimals than it needs.
+func num(_ v: CGFloat) -> String { String(format: "%g", (v * 100).rounded() / 100) }
+
+/// The mark for an icon, in 1024 units. Large icons show the master at 56 % of the body.
+/// Small icons show the small mark, larger on the body and snapped to the pixels.
+func iconMark(_ ctm: CGAffineTransform) -> Mark {
+    let size = body.width * abs(ctm.a)    // of the body, in pixels
+    let centre = CGPoint(x: body.midX, y: body.midY)
+    if size >= 76 { return Mark.master.placed(body.width * 0.56 / 100, at: centre) }
+    if size >= 48 { return Mark.master.placed(body.width * 0.62 / 100, at: centre).snapped(ctm) }
+    if size < 15 { return Mark.micro.placed(body.width * 0.86 / Mark.micro.bounds.width, at: centre).snapped(ctm) }
+    let share: CGFloat = size < 26 ? 0.72 : 0.66
+    return Mark.small.placed(body.width * share / Mark.small.bounds.width, at: centre).snapped(ctm)
 }
 
 // MARK: - Drawing
@@ -228,17 +168,18 @@ func fillCapsule(_ c: CGContext, _ r: CGRect, _ color: CGColor) {
     c.setFillColor(color); c.fillPath()
 }
 
-func strokeLine(_ c: CGContext, _ m: Mark, _ color: CGColor, widen: CGFloat = 0) {
-    c.addPath(m.path); c.setStrokeColor(color); c.setLineWidth(m.stroke + widen)
+func drawMark(_ c: CGContext, _ m: Mark, rule: CGColor, ink: CGColor) {
+    fillCapsule(c, m.rule, rule)
+    c.addPath(m.path); c.setStrokeColor(ink); c.setLineWidth(m.stroke)
     c.setLineCap(.round); c.setLineJoin(.round); c.strokePath()
 }
 
-/// The app icon: shadow, paper body, ruling, the margin rule, the line, a glassy rim.
-func drawIcon(_ c: CGContext, _ pal: Palette, level: Level) {
-    let m = Mark(level: level)
+/// The app icon: shadow, paper body, the mark, a glassy rim.
+func drawIcon(_ c: CGContext, _ pal: Palette) {
     let shape = squircle(body, bodyRadius)
     // Shadows ignore the transform: their offset and blur are in device pixels, y up.
     let px = abs(c.ctm.a)
+    let m = iconMark(c.ctm)
     c.saveGState()
     c.setShadow(offset: CGSize(width: 0, height: -12 * px), blur: 28 * px, color: rgb(0x000000, 0.3))
     c.addPath(shape); c.setFillColor(pal.paperBottom); c.fillPath()
@@ -248,14 +189,7 @@ func drawIcon(_ c: CGContext, _ pal: Palette, level: Level) {
     c.addPath(shape); c.clip()
     let paper = CGGradient(colorsSpace: srgb, colors: [pal.paperTop, pal.paperBottom] as CFArray, locations: [0, 1])!
     c.drawLinearGradient(paper, start: CGPoint(x: 0, y: 100), end: CGPoint(x: 0, y: 924), options: [])
-    if m.showsRuling {
-        c.setFillColor(pal.ruling)
-        for i in 0..<7 { c.fill(CGRect(x: 100, y: 257.5 + CGFloat(i) * 100, width: 824, height: 5)) }
-    }
-    fillCapsule(c, CGRect(x: m.ruleX - m.ruleWidth / 2, y: 60, width: m.ruleWidth, height: 1000), pal.rule)
-    // Ink: a hairline contact shadow only, 1.5 px at 1024.
-    c.setShadow(offset: CGSize(width: 0, height: -1.5 * px), blur: 1.5 * px, color: rgb(0x000000, 0.10))
-    strokeLine(c, m, pal.ink)
+    drawMark(c, m, rule: pal.rule, ink: pal.ink)
     c.restoreGState()
 
     // Rim: bright along the top edge, gone by the middle, a little dark at the bottom.
@@ -269,39 +203,11 @@ func drawIcon(_ c: CGContext, _ pal: Palette, level: Level) {
     c.restoreGState()
 }
 
-/// Menu-bar template: black on transparent; macOS tints it. Drawn on a 36 px canvas (18 pt @2x)
-/// with line widths set in pixels. A gap where the line crosses the rule keeps the two apart.
-/// `recording` swaps the sound wave for a solid dot on the rule, and the loop for a straight line.
-/// Both share one frame, so the rule stays put when a recording starts.
-func drawTray(_ c: CGContext, recording: Bool) {
-    let m = Mark(level: .tiny)
-    let b = m.strokedBounds
-    c.saveGState()
-    c.scaleBy(x: 1024 / 36, y: 1024 / 36)            // now in pixels
-    let s = 32 / b.width                              // pixels per design unit
-    c.translateBy(x: 18, y: 18); c.scaleBy(x: s, y: s); c.translateBy(x: -b.midX, y: -b.midY)
-    let px = 1 / s, line = 3.4 * px, gap = 1.6 * px
-    let black = rgb(0x000000)
-    fillCapsule(c, CGRect(x: m.ruleX - 1.5 * px, y: m.baseline - 15 * px, width: 3 * px, height: 30 * px), black)
-    func stroke(_ path: CGPath, _ w: CGFloat) {
-        c.addPath(path); c.setLineWidth(w); c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(black); c.strokePath()
-    }
-    if recording {
-        let dot = CGRect(x: m.ruleX - 6 * px, y: m.baseline - 6 * px, width: 12 * px, height: 12 * px)
-        c.setBlendMode(.clear)
-        c.addEllipse(in: dot.insetBy(dx: -gap, dy: -gap)); c.setFillColor(black); c.fillPath()
-        c.setBlendMode(.normal)
-        c.addEllipse(in: dot); c.setFillColor(black); c.fillPath()
-        let pen = CGMutablePath()
-        pen.move(to: CGPoint(x: dot.maxX + gap + line / 2 + 1.5 * px, y: m.baseline))
-        pen.addCurve(to: CGPoint(x: b.maxX - m.stroke / 2, y: m.baseline - 30), control1: CGPoint(x: dot.maxX + 200, y: m.baseline),
-                     control2: CGPoint(x: b.maxX - 200, y: m.baseline - 12))
-        stroke(pen, line)
-    } else {
-        c.setBlendMode(.clear); stroke(m.path, line + 2 * gap)
-        c.setBlendMode(.normal); stroke(m.path, line)
-    }
-    c.restoreGState()
+/// Menu bar template: black on transparent, which macOS tints. 18 units a side. It is the same
+/// while Margin records: the red dot is in the title next to it (tray.rs), because a template
+/// image has no colour of its own.
+func drawTray(_ c: CGContext) {
+    drawMark(c, .small, rule: rgb(0x000000), ink: rgb(0x000000))
 }
 
 /// Draws in 1024 units onto a canvas of `w`x`h` px, top-left origin.
@@ -316,7 +222,7 @@ func render(_ w: Int, _ h: Int, _ path: String, unit: CGFloat = 1024, _ draw: (C
 }
 
 func icon(_ px: Int, _ path: String, _ pal: Palette = light) {
-    render(px, px, path) { drawIcon($0, pal, level: .forIcon(px)) }
+    render(px, px, path) { drawIcon($0, pal) }
 }
 
 // MARK: - Windows and the Microsoft Store
@@ -327,7 +233,7 @@ func winIcon(_ px: Int, _ path: String) {
     render(px, px, path) { c in
         let k: CGFloat = 0.90 * 1024 / body.width
         c.translateBy(x: 512, y: 512); c.scaleBy(x: k, y: k); c.translateBy(x: -512, y: -512)
-        drawIcon(c, light, level: .forIcon(px))
+        drawIcon(c, light)
     }
 }
 
@@ -363,7 +269,7 @@ func storeArt(_ w: Int, _ h: Int, _ path: String, share: CGFloat) {
         c.drawLinearGradient(paper, start: .zero, end: CGPoint(x: 0, y: H), options: [])
         let k = share * 1024 / body.width
         c.translateBy(x: W / 2, y: H / 2); c.scaleBy(x: k, y: k); c.translateBy(x: -512, y: -512)
-        drawIcon(c, light, level: .full)
+        drawIcon(c, light)
     }
 }
 
@@ -407,7 +313,7 @@ func drawSocial(_ c: CGContext) {
     // Icon, 360 px, centred in the margin.
     c.saveGState()
     c.translateBy(x: 238 - 180, y: H / 2 - 180); c.scaleBy(x: 360 / 1024, y: 360 / 1024)
-    drawIcon(c, light, level: .full)
+    drawIcon(c, light)
     c.restoreGState()
     // Name and tagline sit on the ruling (lines at 12 + 56n).
     let tagline = NSFont.systemFont(ofSize: 38, weight: .regular) as CTFont
@@ -439,8 +345,7 @@ try! iconutil.run(); iconutil.waitUntilExit()
 precondition(iconutil.terminationStatus == 0, "iconutil failed")
 try? FileManager.default.removeItem(atPath: iconset)
 
-render(36, 36, "\(iconsDir)/tray-template.png") { drawTray($0, recording: false) }
-render(36, 36, "\(iconsDir)/tray-recording.png") { drawTray($0, recording: true) }
+render(36, 36, "\(iconsDir)/tray-template.png", unit: 18, drawTray)
 
 icon(256, "\(docsDir)/app-icon-light.png", light)
 icon(256, "\(docsDir)/app-icon-dark.png", dark)
@@ -466,24 +371,19 @@ storeArt(2160, 2160, "\(storeDir)/box-art-2160.png", share: 0.56)
 storeArt(1440, 2160, "\(storeDir)/poster-1440x2160.png", share: 0.62)
 
 // The bare mark for the UI: the icon without its tile, drawn straight on the app's paper.
-func markSource(_ m: Mark) -> String {
-    // A square 790 units wide around the line; the rule runs its full height, as in the icon.
-    let b = m.strokedBounds
-    let box = CGRect(x: 510 - 395, y: b.midY - 395, width: 790, height: 790)
-    let rule = CGRect(x: m.ruleX - m.ruleWidth / 2, y: box.minY, width: m.ruleWidth, height: box.height)
-    func f(_ v: CGFloat) -> String { String(format: "%.1f", v) }
-    return """
+func markSource(_ m: Mark, box: CGRect) -> String {
+    """
       {
-        viewBox: "\(f(box.minX)) \(f(box.minY)) \(f(box.width)) \(f(box.height))",
-        rule: { x: \(f(rule.minX)), y: \(f(rule.minY)), width: \(f(rule.width)), height: \(f(rule.height)) },
-        stroke: \(f(m.stroke)),
+        viewBox: "\(num(box.minX)) \(num(box.minY)) \(num(box.width)) \(num(box.height))",
+        rule: { x: \(num(m.rule.minX)), y: \(num(m.rule.minY)), width: \(num(m.rule.width)), height: \(num(m.rule.height)) },
+        stroke: \(num(m.stroke)),
         line: "\(m.svg)",
       }
     """
 }
 let ts = """
 // Generated by scripts/make-icons.swift. Do not edit: change the script and run `bun run icons`.
-// The Margin mark in the app icon's 1024 units: the margin rule and the sound-to-pen line.
+// The Margin mark: the margin line, and the stroke that starts as a sound and becomes an M.
 
 export type MarkGeometry = {
   viewBox: string;
@@ -494,11 +394,11 @@ export type MarkGeometry = {
 
 /** For 40 px and up. */
 export const MARK: MarkGeometry =
-\(markSource(Mark(level: .full)));
+\(markSource(.master, box: CGRect(x: 0, y: 0, width: 100, height: 100)));
 
-/** Under 40 px: one wave, one loop, heavier lines. */
+/** Under 40 px: the menu bar drawing. At 16 px its margin line is on whole pixels. */
 export const MARK_TINY: MarkGeometry =
-\(markSource(Mark(level: .tiny)));
+\(markSource(.small, box: CGRect(x: 1, y: 1, width: 16, height: 16)));
 
 """
 try! ts.write(toFile: "\(root)/src/components/logoMark.ts", atomically: true, encoding: .utf8)

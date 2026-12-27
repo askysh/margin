@@ -4,8 +4,8 @@ This page holds everything a Store submission needs: the identity, the package, 
 listing text, the images, the answers for Partner Center and the checks before you
 submit. DECISIONS.md D61 gives the reasons.
 
-The Windows app builds and records a meeting in the room (D62), and a script makes the
-Store package. It has no call recording yet. The package works as an installed app:
+The Windows app records a meeting in the room (D62) and a call (D104), and a script makes
+the Store package. The package works as an installed app:
 tested on 2026-11-17 on one PC, with Developer Mode. The Store build uses the graphics
 card and needs Windows 11 (D63). Lines marked **Confirm** describe a
 feature that the Windows build must have before the text goes to the Store. Store policy 10.1.1 requires
@@ -43,8 +43,9 @@ installed copy carries them.
 the rest of Margin's icons. Do not edit them by hand.
 
 To make the package, run `scripts/build-windows.sh`, then `scripts/package-msix.ps1`.
-The first script builds `margin.exe` and puts five DLLs beside it: `DirectML.dll`,
-`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. Windows
+The first script builds `margin.exe` and puts six DLLs beside it: `DirectML.dll`,
+`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and
+`vcomp140.dll`. Windows
 does not include them, and without them the app exits with no message on a clean PC. The
 second script fills in the manifest, makes `resources.pri` for the logos and packs
 `release/windows/MarginNotes_<version>_x64.msix` with Microsoft's `winapp` CLI. The
@@ -235,15 +236,15 @@ Margin Notes needs no account and no sign-in. It needs a microphone.
 To test:
 1. Start Margin Notes. Finish setup: press Enter on each step to take the default. Allow the microphone when Windows asks.
 2. Setup downloads a speech model from Hugging Face (about 490 MB with the default choice). Wait for the download to finish. The app shows the progress.
-3. Select "In person", then Start. Say a few sentences. Type some notes. Select Stop.
+3. Select the arrow beside "Record call", then "In person". Say a few sentences. Type some notes. Select Stop.
 4. Margin processes the recording. With the default model, this takes less time than the recording. The meeting then opens with the transcript and the notes.
 5. The meeting is a Markdown file in Documents\Meetings.
 
 Summaries and Ask are optional and off by default. They use live generative AI. They need software that the user installs: the Claude command line program from Anthropic, or Ollama. The app works in full without them. To report AI text that is not appropriate, a user can open an issue at https://github.com/askysh/margin/issues or email mail@akashmishra.com. The same link is in the app, in Settings, About.
 
 The app downloads speech models only. These are data files. It does not download or run code.
-The app does not change any Windows setting. It needs no administrator rights.
-Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user.
+The app changes no Windows setting. It needs no administrator rights. It starts at sign-in only when the user turns on "Open Margin when you sign in" in Settings. The package has one startup task for this, off by default.
+Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user. Calendar links stay in the Credential Manager, so do a Reset first.
 ```
 
 ## What the Windows build must have for the Store

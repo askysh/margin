@@ -1,5 +1,5 @@
-//! What a recording leaves for its meeting file beyond the audio: the spans on Hold (D105)
-//! and the screen snapshots (D107).
+//! What a recording leaves for its meeting file beyond the audio: the spans on Hold (D205)
+//! and the screen snapshots (D207).
 //!
 //! The recorder saves one log per job in the drafts folder at Stop, as it does with the
 //! notes draft. The meeting file does not exist before the worker writes it. When the job is

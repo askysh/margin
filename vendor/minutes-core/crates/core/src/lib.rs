@@ -9,6 +9,7 @@ pub(crate) mod audio_budget;
 pub mod audio_decode_worker;
 pub mod autoresearch;
 pub(crate) mod bounded_child;
+mod echo_sound;
 mod live_audio_coverage;
 /// Offline, non-authorizing checks of live source observations.
 pub mod live_source_validation;
@@ -248,9 +249,19 @@ pub mod vocabulary;
 pub mod voice;
 #[cfg(feature = "voice-live")]
 pub mod voice_live;
+/// Windows call capture without a virtual cable. Only `device` in it needs
+/// Windows, so the tests of the rest run on every platform.
+#[cfg(all(feature = "streaming", any(target_os = "windows", test)))]
+mod wasapi_loopback;
 pub mod watch;
+mod word_match;
 
 // Streaming audio API (for Prompter and other real-time consumers)
+mod background_open;
+#[cfg(feature = "streaming")]
+mod microphone_clock;
+mod microphone_recovery;
+mod stream_pace;
 #[cfg(feature = "streaming")]
 pub mod streaming;
 #[cfg(feature = "streaming")]

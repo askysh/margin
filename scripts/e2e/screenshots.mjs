@@ -62,13 +62,13 @@ async function openPage(scheme) {
 /** Setup with its defaults, as a new user would take it: a name, then Return on each step. */
 async function onboard(page, name) {
   await page.getByLabel("Your name, so transcripts can label you").fill(name);
-  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "You're ready."]) {
+  for (const heading of ["Where should meetings go?", "Let Margin hear the meeting.", "Want summaries too?", "Add your calendar?", "You're ready."]) {
     await page.keyboard.press("Enter");
     await page.getByText(heading).waitFor({ timeout: 8000 });
   }
   await page.getByText("Speech models ready").waitFor({ timeout: 15000 });
   await page.keyboard.press("Enter");
-  await page.getByText(/Your first meeting starts here|Ready when you are/).waitFor({ timeout: 8000 });
+  await page.locator(".page-home").waitFor({ timeout: 8000 });
 }
 
 function seedLibrary(dir) {

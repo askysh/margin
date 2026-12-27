@@ -1,4 +1,4 @@
-//! Meetings that have no summary yet get one in the background (D118).
+//! Meetings that have no summary yet get one in the background (D218).
 //!
 //! The first summary of a new meeting runs right after processing (summaries.rs) and used to
 //! be the only try. Between 24 Nov and 19 Dec, 34 of the 42 meetings Margin recorded stayed

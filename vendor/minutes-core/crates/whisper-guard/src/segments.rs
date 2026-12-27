@@ -803,7 +803,10 @@ pub struct RepetitionLoop {
 ///
 /// Accepts `[m:ss] text` lines or plain text.
 pub fn find_repetition_loop(line: &str) -> Option<RepetitionLoop> {
-    let words = repetition_key(text_part(line));
+    find_loop(&repetition_key(text_part(line)))
+}
+
+fn find_loop(words: &[String]) -> Option<RepetitionLoop> {
     let max_phrase = words.len() / LOOP_MIN_REPEATS;
     for phrase_words in 1..=max_phrase {
         for first_word in 0..words.len() {
@@ -827,6 +830,108 @@ pub fn find_repetition_loop(line: &str) -> Option<RepetitionLoop> {
     }
     None
 }
+
+/// Cut each repetition loop of `text` to one copy of its phrase.
+///
+/// For live text, where the audio cannot always be decoded again. The words
+/// before and after a loop stay. When the decoder stopped in the middle of
+/// the phrase, that last part goes too. A loop can also be inside one word,
+/// as in "vavavava". `None` when the loop is all there is: one word repeated
+/// 60 times says nothing about the speech. Text without a loop, as
+/// [`find_repetition_loop`] defines it, comes back unchanged.
+pub fn cut_repetition_loops(text: &str) -> Option<String> {
+    let mut cut = false;
+    // Whether a loop inside a word is all that this word has.
+    let mut only_loop = false;
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some((shorter, beside)) = cut_loop_in_word(word) {
+            cut = true;
+            only_loop = beside < 2;
+            words.push(shorter);
+        } else {
+            words.push(word.to_owned());
+        }
+    }
+    // Chinese or Thai has no spaces, so one word can be a whole line.
+    if words.len() == 1 && only_loop {
+        return None;
+    }
+    loop {
+        // The words that count, with their place in `words`. A token that is
+        // only punctuation has no key.
+        let (places, keys): (Vec<usize>, Vec<String>) = words
+            .iter()
+            .enumerate()
+            .filter_map(|(place, word)| Some((place, repetition_key(word).pop()?)))
+            .unzip();
+        let Some(found) = find_loop(&keys) else {
+            return Some(if cut {
+                words.join(" ")
+            } else {
+                text.to_owned()
+            });
+        };
+        cut = true;
+        let phrase = &keys[found.first_word..found.first_word + found.phrase_words];
+        let mut end = found.first_word + found.phrase_words * found.repeats;
+        if begins_like(phrase, &keys[end..]) {
+            end = keys.len();
+        }
+        if found.first_word == 0 && end == keys.len() {
+            return None;
+        }
+        let place = |key: usize| places.get(key).copied().unwrap_or(words.len());
+        let gone = place(found.first_word + found.phrase_words)..place(end);
+        words.drain(gone);
+    }
+}
+
+/// Whether `rest` is the start of `phrase`. Its last word can be cut off.
+fn begins_like(phrase: &[String], rest: &[String]) -> bool {
+    let Some((last, before)) = rest.split_last() else {
+        return true;
+    };
+    phrase.starts_with(before)
+        && phrase
+            .get(before.len())
+            .is_some_and(|word| word.starts_with(last.as_str()))
+}
+
+/// Cut a loop of up to [`WORD_LOOP_MAX_CHARS`] characters inside one word to
+/// one copy. Gives the shorter word and how many characters stand beside the
+/// loop, or `None` when the word has no loop.
+fn cut_loop_in_word(word: &str) -> Option<(String, usize)> {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.len() < LOOP_MIN_WORDS || chars.iter().any(|c| c.is_numeric()) {
+        return None;
+    }
+    for first in 0..chars.len() {
+        for size in 1..=WORD_LOOP_MAX_CHARS {
+            let Some(part) = chars.get(first..first + size) else {
+                break;
+            };
+            let repeats = chars[first..]
+                .chunks_exact(size)
+                .take_while(|next| *next == part)
+                .count();
+            if repeats >= LOOP_MIN_WORDS {
+                let mut rest = &chars[first + size * repeats..];
+                if part.starts_with(rest) || rest == ['\u{FFFD}'] {
+                    rest = &[];
+                }
+                let shorter = chars[..first + size].iter().chain(rest).collect();
+                return Some((shorter, first + rest.len()));
+            }
+        }
+    }
+    None
+}
+
+/// The longest part of a word that [`cut_repetition_loops`] looks for as a
+/// loop inside the word: a syllable. It must repeat [`LOOP_MIN_WORDS`] times,
+/// more often than a person writes "hahaha".
+const WORD_LOOP_MAX_CHARS: usize = 4;
 
 /// Detect interleaved repetition patterns that escape consecutive dedup.
 ///
@@ -1114,6 +1219,10 @@ pub fn collapse_noise_markers(lines: &[String]) -> Vec<String> {
 /// This is language-agnostic: a Japanese transcript with a few hallucinated Latin
 /// lines would have the Latin lines removed, and vice versa. Also handles
 /// Cyrillic, Arabic, and other scripts via the `Script::Other` bucket.
+///
+/// Latin and the Indic scripts are never foreign to each other. Calls that switch
+/// between English and Hindi (or another language of India) are common, and there
+/// a minority of lines in the other script is speech, not a hallucination.
 pub fn strip_foreign_script(lines: &[String]) -> Vec<String> {
     if lines.len() < 2 {
         return lines.to_vec();
@@ -1128,17 +1237,19 @@ pub fn strip_foreign_script(lines: &[String]) -> Vec<String> {
     // Count lines per script (ignoring Unknown/empty)
     let mut latin_count = 0usize;
     let mut cjk_count = 0usize;
+    let mut indic_count = 0usize;
     let mut other_count = 0usize;
     for s in &classifications {
         match s {
             Script::Latin => latin_count += 1,
             Script::Cjk => cjk_count += 1,
+            Script::Indic => indic_count += 1,
             Script::Other => other_count += 1,
             Script::Unknown => {}
         }
     }
 
-    let meaningful = latin_count + cjk_count + other_count;
+    let meaningful = latin_count + cjk_count + indic_count + other_count;
     if meaningful < 2 {
         return lines.to_vec();
     }
@@ -1148,6 +1259,8 @@ pub fn strip_foreign_script(lines: &[String]) -> Vec<String> {
         Script::Latin
     } else if cjk_count as f64 / meaningful as f64 >= 0.7 {
         Script::Cjk
+    } else if indic_count as f64 / meaningful as f64 >= 0.7 {
+        Script::Indic
     } else if other_count as f64 / meaningful as f64 >= 0.7 {
         Script::Other
     } else {
@@ -1161,7 +1274,8 @@ pub fn strip_foreign_script(lines: &[String]) -> Vec<String> {
         let dominated_by_foreign = match (&classifications[i], &majority) {
             (Script::Unknown, _) => false, // Keep empty/punctuation-only lines
             (s, m) if s == m => false,     // Same script as majority
-            _ => true,                     // Foreign script
+            (Script::Indic, Script::Latin) | (Script::Latin, Script::Indic) => false, // Bilingual call
+            _ => true, // Foreign script
         };
 
         if dominated_by_foreign {
@@ -1219,6 +1333,9 @@ pub fn strip_known_hallucinations(lines: &[String]) -> Vec<String> {
 enum Script {
     Latin,
     Cjk,
+    /// Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada,
+    /// Malayalam and Sinhala.
+    Indic,
     Other,
     Unknown,
 }
@@ -1228,6 +1345,7 @@ enum Script {
 fn classify_script(text: &str) -> Script {
     let mut latin = 0u32;
     let mut cjk = 0u32;
+    let mut indic = 0u32;
     let mut other_script = 0u32;
 
     for ch in text.chars() {
@@ -1247,12 +1365,15 @@ fn classify_script(text: &str) -> Script {
         // Hangul
         {
             cjk += 1;
+        } else if ('\u{0900}'..='\u{0DFF}').contains(&ch) {
+            // The Indic blocks are contiguous, Devanagari to Sinhala.
+            indic += 1;
         } else {
             other_script += 1;
         }
     }
 
-    let total = latin + cjk + other_script;
+    let total = latin + cjk + indic + other_script;
     if total == 0 {
         return Script::Unknown;
     }
@@ -1261,6 +1382,8 @@ fn classify_script(text: &str) -> Script {
         Script::Latin
     } else if cjk as f64 / total as f64 >= 0.5 {
         Script::Cjk
+    } else if indic as f64 / total as f64 >= 0.5 {
+        Script::Indic
     } else {
         Script::Other
     }
@@ -1405,6 +1528,134 @@ mod tests {
         assert_eq!(stats.lines_removed, 0);
         assert!(cleaned.contains("First line"));
         assert!(cleaned.contains("Third line"));
+    }
+
+    // ── cut_repetition_loops ──
+
+    #[test]
+    fn a_loop_after_real_words_keeps_the_words_and_one_copy() {
+        let line = format!("we can move it to monday {}", "and then ".repeat(60));
+        assert_eq!(
+            cut_repetition_loops(&line).as_deref(),
+            Some("we can move it to monday and then")
+        );
+        // The decoder stopped in the middle of the phrase.
+        let line = format!("Fine. {}so we", "so we wait ".repeat(12));
+        assert_eq!(
+            cut_repetition_loops(&line).as_deref(),
+            Some("Fine. so we wait")
+        );
+        // Words after the loop stay.
+        let line = format!("{}that is the plan", "okay ".repeat(40));
+        assert_eq!(
+            cut_repetition_loops(&line).as_deref(),
+            Some("okay that is the plan")
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_only_a_loop_is_dropped() {
+        for line in [
+            "तो ".repeat(200),
+            "Okay. ".repeat(40),
+            "that is it ".repeat(9),
+        ] {
+            assert_eq!(cut_repetition_loops(&line), None, "{line}");
+        }
+        let cut_off = format!("{}that is", "that is it ".repeat(9));
+        assert_eq!(cut_repetition_loops(&cut_off), None);
+    }
+
+    #[test]
+    fn a_loop_that_ends_inside_a_word_is_cut_with_that_word() {
+        // The decoder stopped inside a word, or inside a character.
+        for (word, half) in [("अगर ", "अग"), ("okay ", "ok"), ("आप ", "आ\u{FFFD}")]
+        {
+            let only_loop = format!("{}{half}", word.repeat(30));
+            assert_eq!(cut_repetition_loops(&only_loop), None, "{only_loop}");
+            let line = format!("so then {only_loop}");
+            let cut = format!("so then {}", word.trim());
+            assert_eq!(cut_repetition_loops(&line), Some(cut));
+        }
+    }
+
+    #[test]
+    fn a_loop_inside_a_word_is_cut() {
+        let line = format!("the gate is wide{}", "वा".repeat(40));
+        assert_eq!(
+            cut_repetition_loops(&line).as_deref(),
+            Some("the gate is wideवा")
+        );
+        assert_eq!(cut_repetition_loops(&"ha".repeat(50)), None);
+        assert_eq!(
+            cut_repetition_loops(&format!("ज{}", "\u{93C}".repeat(60))),
+            None
+        );
+        // People write a long sound, and numbers have many zeros.
+        for line in ["hmmmmmmm, no", "hahahahaha that is good", "1000000000 rows"] {
+            assert_eq!(cut_repetition_loops(line).as_deref(), Some(line));
+        }
+    }
+
+    #[test]
+    fn two_loops_in_one_line_are_both_cut() {
+        let line = format!(
+            "first {}then {}",
+            "we go ".repeat(20),
+            "they stay ".repeat(20)
+        );
+        assert_eq!(
+            cut_repetition_loops(&line).as_deref(),
+            Some("first we go then they stay")
+        );
+    }
+
+    #[test]
+    fn a_line_without_a_loop_is_not_changed() {
+        for line in [
+            "",
+            "No, no, no, no.  That is not what I meant.",
+            "We sold 5 units. We sold 6 units. We sold 7 units. We sold 8 units.",
+        ] {
+            assert_eq!(cut_repetition_loops(line).as_deref(), Some(line));
+        }
+    }
+
+    #[test]
+    fn words_that_are_joined_to_a_loop_stay() {
+        // Chinese, Japanese and Thai have no spaces, so a whole line is one
+        // word here. The words around the loop stay, as in other languages.
+        for (words, looped) in [("我们明天去公园", "好的"), ("wide", "वा")] {
+            let line = format!("{words}{}", looped.repeat(40));
+            assert_eq!(
+                cut_repetition_loops(&line),
+                Some(format!("{words}{looped}")),
+                "{line}"
+            );
+            let line = format!("{}{words}", looped.repeat(40));
+            assert_eq!(
+                cut_repetition_loops(&line),
+                Some(format!("{looped}{words}"))
+            );
+        }
+        assert_eq!(cut_repetition_loops(&"好的".repeat(40)), None);
+    }
+
+    #[test]
+    fn people_who_count_spell_or_repeat_keep_their_words() {
+        for line in [
+            "no no no no no no no no",
+            "one two three four one two three four one two three four",
+            "0 0 0 0 0 0 0 0 7 7 7 7",
+            "a a a a b b b b",
+            "it is M I S S I S S I P P I",
+            "नहीं नहीं नहीं नहीं, रुको।",
+            "हाँ हाँ हाँ हाँ हाँ हाँ",
+            "Yesssssssss, finally",
+            "wait......... what",
+        ] {
+            assert_eq!(cut_repetition_loops(line).as_deref(), Some(line));
+        }
     }
 
     // ── find_repetition_loop ──
@@ -1852,6 +2103,84 @@ mod tests {
         assert_eq!(result, lines);
     }
 
+    /// A call in English with some Hindi. The Hindi lines are speech, not
+    /// hallucinations, even when they are few.
+    #[test]
+    fn script_keeps_hindi_lines_in_a_mostly_english_call() {
+        let mut lines: Vec<String> = (0..9)
+            .map(|i| format!("[0:{:02}] We should review item {}", i * 5, i))
+            .collect();
+        lines.insert(4, "[0:18] हाँ, यह ठीक है, कल भेज देंगे".into());
+        assert_eq!(strip_foreign_script(&lines), lines);
+    }
+
+    #[test]
+    fn script_keeps_english_lines_in_a_mostly_hindi_call() {
+        let mut lines: Vec<String> = (0..9)
+            .map(|i| format!("[0:{:02}] यह काम कल तक हो जाएगा", i * 5))
+            .collect();
+        lines.insert(4, "[0:18] Let's share the deployment plan".into());
+        assert_eq!(strip_foreign_script(&lines), lines);
+    }
+
+    /// The same holds for the other languages of India.
+    #[test]
+    fn script_keeps_other_indic_scripts_beside_english() {
+        for indic in [
+            "আমি কাল আসব",
+            "હું કાલે આવીશ",
+            "நான் நாளை வருவேன்",
+            "నేను రేపు వస్తాను",
+            "ನಾನು ನಾಳೆ ಬರುತ್ತೇನೆ",
+            "ഞാൻ നാളെ വരും",
+            "ਮੈਂ ਕੱਲ ਆਵਾਂਗਾ",
+        ] {
+            let lines = vec![
+                "[0:00] Good morning everyone".to_string(),
+                "[0:05] Let's start with the release".to_string(),
+                format!("[0:10] {indic}"),
+                "[0:15] Thanks, that works for me".to_string(),
+                "[0:20] We can close this item".to_string(),
+            ];
+            assert_eq!(strip_foreign_script(&lines), lines, "lost: {indic}");
+        }
+    }
+
+    /// Scripts that whisper invents on silence are still removed, also from a
+    /// call that has Hindi in it.
+    #[test]
+    fn script_still_removes_unrelated_scripts_from_a_bilingual_call() {
+        let lines: Vec<String> = vec![
+            "[0:00] Good morning everyone".into(),
+            "[0:05] हाँ, शुरू करते हैं".into(),
+            "[0:10] スパイシー".into(),
+            "[0:15] Субтитры сделал".into(),
+            "[0:20] Let's start with the release".into(),
+            "[0:25] We can close this item".into(),
+            "[0:30] Thanks, that works for me".into(),
+            "[0:35] See you tomorrow".into(),
+            "[0:40] The build is green".into(),
+            "[0:45] I will send the notes".into(),
+        ];
+        let result = strip_foreign_script(&lines);
+        assert_eq!(result.len(), 8);
+        assert!(result.iter().any(|l| l.contains("शुरू")));
+        assert!(!result
+            .iter()
+            .any(|l| l.contains("スパイシー") || l.contains("Субтитры")));
+    }
+
+    #[test]
+    fn script_removes_unrelated_scripts_from_a_hindi_call() {
+        let mut lines: Vec<String> = (0..9)
+            .map(|i| format!("[0:{:02}] यह काम कल तक हो जाएगा", i * 5))
+            .collect();
+        lines.insert(4, "[0:18] Субтитры сделал".into());
+        let result = strip_foreign_script(&lines);
+        assert_eq!(result.len(), 9);
+        assert!(!result.iter().any(|l| l.contains("Субтитры")));
+    }
+
     #[test]
     fn script_handles_single_line() {
         let lines = vec!["[0:00] スパイシー".into()];
@@ -1905,6 +2234,7 @@ mod tests {
         assert_eq!(classify_script("Hello world"), Script::Latin);
         assert_eq!(classify_script("スパイシー"), Script::Cjk);
         assert_eq!(classify_script("Привет"), Script::Other);
+        assert_eq!(classify_script("नमस्ते"), Script::Indic);
         assert_eq!(classify_script(""), Script::Unknown);
         assert_eq!(classify_script("123 !@#"), Script::Unknown);
     }

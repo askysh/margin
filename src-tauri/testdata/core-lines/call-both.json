@@ -1,0 +1,37 @@
+{
+ "began": "2026-12-25T08:40:39.747851700+05:30",
+ "call": true,
+ "ms": 37000,
+ "mine": [
+  [
+   8000,
+   20400
+  ],
+  [
+   28000,
+   37000
+  ]
+ ],
+ "theirs": [
+  [
+   8000,
+   20300
+  ],
+  [
+   28000,
+   37000
+  ]
+ ],
+ "log": [
+  "{\"level\":\"warn\",\"message\":\"The microphone \\\"Headset\\\" stopped. Your side is silent until a microphone works again.\",\"step\":\"microphone_lost\",\"ts\":\"2026-12-25T08:40:47.758767500+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"System audio capture was interrupted (the device failed). Reconnecting. The recording continues.\",\"step\":\"system_audio_interrupted\",\"ts\":\"2026-12-25T08:40:47.761286500+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"System audio capture now follows \\\"BlackHole 2ch\\\".\",\"step\":\"system_audio_route_changed\",\"ts\":\"2026-12-25T08:41:00.320840500+05:30\"}",
+  "{\"from\":\"2026-12-25T08:40:47.761989100+05:30\",\"level\":\"warn\",\"message\":\"The call side of the recording is silent for 12.3 seconds.\",\"seconds\":12.251,\"side\":\"call\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:41:00.013399100+05:30\",\"ts\":\"2026-12-25T08:41:00.321690800+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"Your side is now recorded from \\\"Headset\\\".\",\"step\":\"microphone_opened\",\"ts\":\"2026-12-25T08:41:00.382156700+05:30\"}",
+  "{\"from\":\"2026-12-25T08:40:47.761041+05:30\",\"level\":\"warn\",\"message\":\"The microphone side of the recording is silent for 12.3 seconds.\",\"seconds\":12.318,\"side\":\"microphone\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:41:00.079392300+05:30\",\"ts\":\"2026-12-25T08:41:00.382903+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"The microphone \\\"Headset\\\" stopped. Your side is silent until a microphone works again.\",\"step\":\"microphone_lost\",\"ts\":\"2026-12-25T08:41:07.749120900+05:30\"}",
+  "{\"level\":\"warn\",\"message\":\"System audio capture was interrupted (the device failed). Reconnecting. The recording continues.\",\"step\":\"system_audio_interrupted\",\"ts\":\"2026-12-25T08:41:07.750346+05:30\"}",
+  "{\"from\":\"2026-12-25T08:41:07.751108800+05:30\",\"level\":\"warn\",\"message\":\"The call side of the recording is silent for 9.1 seconds.\",\"seconds\":9.057,\"side\":\"call\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:41:16.808340600+05:30\",\"ts\":\"2026-12-25T08:41:16.808361200+05:30\"}",
+  "{\"from\":\"2026-12-25T08:41:07.750004100+05:30\",\"level\":\"warn\",\"message\":\"The microphone side of the recording is silent for 9.1 seconds.\",\"seconds\":9.059,\"side\":\"microphone\",\"stand_in\":null,\"step\":\"recording_part_lost\",\"to\":\"2026-12-25T08:41:16.809244700+05:30\",\"ts\":\"2026-12-25T08:41:16.809257800+05:30\"}"
+ ]
+}

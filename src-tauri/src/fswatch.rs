@@ -1,4 +1,4 @@
-//! Reloads when another app changes a meeting file (D111).
+//! Reloads when another app changes a meeting file (D211).
 //!
 //! Obsidian, a sync client (Google Drive, iCloud) or the minutes CLI can change a meeting
 //! while Margin shows it. This watches the meetings folder with `notify`, waits until a

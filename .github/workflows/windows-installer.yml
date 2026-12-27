@@ -73,7 +73,8 @@ jobs:
           root="C:\\VulkanSDK\\$VULKAN_VERSION"
           # copy_only=1 changes no system setting, as on the development PC.
           "./$sdk" --root "$root" --accept-licenses --default-answer --confirm-command install copy_only=1
-          unzip -q "$zip"
+          # The tar of Windows reads a zip. The runner image has no unzip now.
+          /c/Windows/System32/tar.exe -xf "$zip"
           mkdir -p "/c/VulkanSDK/$VULKAN_VERSION/runtime/x64"
           cp "VulkanRT-X64-$VULKAN_VERSION-Components/VulkanRT-License.txt" "/c/VulkanSDK/$VULKAN_VERSION/runtime/"
           cp "VulkanRT-X64-$VULKAN_VERSION-Components/x64/vulkan-1.dll" "/c/VulkanSDK/$VULKAN_VERSION/runtime/x64/"
