@@ -324,13 +324,19 @@ fn apply_keep_audio(cfg: &mut Config, days: u32) -> Result<(), String> {
 ///
 /// The disk can be full or away when core moves the audio of a finished job to its meeting.
 /// The audio then stays in Margin's own folder, where the user does not see it. So it gets
-/// another try first, and from then on it is audio like the audio of each other meeting. Core
-/// does nothing while a recording or a job runs, and it never replaces a file. No meeting may
-/// change its folder during this (moves.rs).
+/// another try first. From the day on which it arrives, it stays for the full time of "Keep
+/// audio" (keepaudio.rs). Core does nothing while a recording or a job runs, and it never
+/// replaces a file. No meeting may change its folder during this (moves.rs).
 pub fn audio_cleanup(cfg: &Config) -> usize {
     let arrived = {
         let _gate = crate::moves::gate();
-        minutes_core::retention::retry_failed_audio_handoffs(cfg)
+        match crate::keepaudio::mark_late_audio(cfg) {
+            Ok(()) => minutes_core::retention::retry_failed_audio_handoffs(cfg),
+            Err(error) => {
+                tracing::warn!(%error, "audio that did not reach its meeting stays where it is");
+                0
+            }
+        }
     };
     if arrived > 0 {
         tracing::info!(arrived, "audio reached its meeting at a later try");
@@ -446,12 +452,6 @@ mod tests {
         [cfg.voice.live_names, cfg.recording.mic_silence_notice, words.lock_detected_language, words.correct_own_name]
     }
 
-    /// Core turns these on for every config that does not have the keys (D143). The config of
-    /// an earlier Margin has none of them, and one that core wrote says `true`.
-    #[test]
-    fn the_recording_and_the_job_do_not_get_the_new_switches_of_core() {
-        crate::calendar::sandbox::run("corecfg::tests::the_recording_and_the_job_do_not_get_the_new_switches_of_core", || {
-            assert_eq!(new_switches(&Config::default()), [true; 4], "core's default changed");
     #[test]
     fn no_edit_of_the_config_sends_audio_to_a_server() {
         for name in ["openai-compatible", "OpenAI-Compatible"] {
@@ -463,6 +463,12 @@ mod tests {
         }
     }
 
+    /// Core turns these on for every config that does not have the keys (D143). The config of
+    /// an earlier Margin has none of them, and one that core wrote says `true`.
+    #[test]
+    fn the_recording_and_the_job_do_not_get_the_new_switches_of_core() {
+        crate::calendar::sandbox::run("corecfg::tests::the_recording_and_the_job_do_not_get_the_new_switches_of_core", || {
+            assert_eq!(new_switches(&Config::default()), [true; 4], "core's default changed");
             let file = paths::config_path();
             let saved = std::fs::read_to_string(&file).unwrap();
             let keys = ["live_names", "mic_silence_notice", "lock_detected_language", "correct_own_name"];

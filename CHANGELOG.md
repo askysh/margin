@@ -20,7 +20,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - A voice is saved only when it fits the way in which Margin recognizes voices now. If you name a person
   in an older meeting, Margin makes the voice from the audio of that meeting (D144).
 - When the audio of a meeting could not go beside its file, for example because the disk was full,
-  Margin now tries again. Then it follows *Keep audio* (D143).
+  Margin now tries again. The audio then stays for the full time of *Keep audio*, counted from the day
+  it arrives, also when the meeting is older (D143).
+- The audio of an old meeting no longer goes away at once when you try a failed transcription again
+  (D143).
 
 ## [0.0.15] - 2026-12-26
 

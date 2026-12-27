@@ -22,10 +22,13 @@
 //!
 //! The days count from the date of the meeting only when the record has a moment of Stop, so
 //! Margin made the recording. Else the later of that date and the time of the file decides.
+//! In both cases they never count from before the day on which the audio came to its meeting:
+//! the disk can be full at the end of a job, and a job can succeed weeks after its meeting.
 
-use crate::{added, audiofile, library};
+use crate::{added, audiofile, library, paths};
 use chrono::{DateTime, Local};
-use minutes_core::jobs::{self, JobState};
+use minutes_core::config::Config;
+use minutes_core::jobs::{self, JobState, ProcessingJob};
 use minutes_core::retention::{RetentionAction, RetentionAudioClass, RetentionAudioItem, RetentionPlan};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,11 +60,52 @@ fn is_audio_of_meeting(item: &RetentionAudioItem) -> bool {
     item.class != RetentionAudioClass::RuntimeScratch && item.markdown_path.as_ref().is_some_and(beside)
 }
 
+/// Holds the day on which the late audio of a job came to its meeting. The name has the job,
+/// because a meeting can move to another folder.
+fn arrival_marker(job_id: &str) -> PathBuf {
+    paths::drafts_dir().join(format!("{job_id}.arrived"))
+}
+
+/// Notes today as the day of arrival for all audio that a finished job left behind. Core tries
+/// to move it after this, and a crash in between loses nothing. Audio that does not arrive gets
+/// a new day at the next try. After an error, nothing may be moved.
+pub fn mark_late_audio(cfg: &Config) -> std::io::Result<()> {
+    let left_in = [Config::minutes_dir(), cfg.output_dir.join("failed-captures")];
+    let today = Local::now().to_rfc3339();
+    for job in jobs::display_jobs(None, true) {
+        let audio = Path::new(&job.audio_path);
+        // An interrupted move can leave only the two sides of a call.
+        let sides = minutes_core::capture::stem_paths_for(audio).map(|sides| [sides.voice, sides.system]);
+        let is_there = audio.is_file() || sides.is_some_and(|sides| sides.iter().any(|side| side.is_file()));
+        if job.state == JobState::Complete && is_there && left_in.iter().any(|folder| audio.starts_with(folder)) {
+            crate::fsutil::write_atomic(&arrival_marker(&job.id), today.as_bytes(), Some(0o600))?;
+        }
+    }
+    Ok(())
+}
+
+/// When the audio of a complete job came to its meeting. A marker that cannot be read says now,
+/// so the audio stays.
+fn arrival(job: &ProcessingJob) -> Option<SystemTime> {
+    let marker = arrival_marker(&job.id);
+    let late = marker.exists().then(|| {
+        let day = std::fs::read_to_string(marker).ok().and_then(|text| DateTime::parse_from_rfc3339(&text).ok());
+        day.map_or_else(SystemTime::now, SystemTime::from)
+    });
+    late.max(job.finished_at.map(SystemTime::from))
+}
+
+/// The audio of a complete job.
+struct Stored {
+    /// Margin recorded it itself.
+    made_here: bool,
+    arrived: Option<SystemTime>,
+}
+
 /// What the job records say about the audio in the meetings folder.
 #[derive(Default)]
 pub struct Records {
-    /// The audio of the complete jobs. True when Margin recorded it itself.
-    stored: HashMap<PathBuf, bool>,
+    stored: HashMap<PathBuf, Stored>,
     /// The meetings and the audio files of jobs that are not complete.
     busy: HashSet<PathBuf>,
 }
@@ -77,8 +121,10 @@ impl Records {
                 records.busy.extend(job.output_path.as_deref().map(real));
                 continue;
             }
-            let made_here = crate::processing::made_here(&job);
-            records.stored.entry(real(&job.audio_path)).and_modify(|all| *all &= made_here).or_insert(made_here);
+            let new = Stored { made_here: crate::processing::made_here(&job), arrived: arrival(&job) };
+            let stored = records.stored.entry(real(&job.audio_path)).or_insert(Stored { made_here: true, arrived: None });
+            stored.made_here &= new.made_here;
+            stored.arrived = stored.arrived.max(new.arrived);
         }
         Some(records)
     }
@@ -100,9 +146,10 @@ impl Records {
         let name = audio.to_string_lossy();
         // The two sides of a call lie beside the mix, which the record names.
         let mix = [".voice.wav", ".system.wav"].iter().find_map(|end| name.strip_suffix(end)).map_or(audio.to_path_buf(), |base| PathBuf::from(format!("{base}.wav")));
-        let Some(made_here) = self.stored.get(&real(&mix)) else { return true };
+        let Some(stored) = self.stored.get(&real(&mix)) else { return true };
+        let just_came = stored.arrived.is_some_and(|day| !is_over(day, days, now));
         let video = audio.extension().is_some_and(|x| x.eq_ignore_ascii_case("mov"));
-        video || self.busy.contains(&real(&mix)) || self.busy.contains(&real(meeting)) || !(*made_here || is_old_file(audio, days, now))
+        video || just_came || self.busy.contains(&real(&mix)) || self.busy.contains(&real(meeting)) || !(stored.made_here || is_old_file(audio, days, now))
     }
 
     /// The stored recordings that core's plan does not see and that are too old now.
@@ -149,7 +196,8 @@ mod tests {
         for path in [&made, &stem, &given, &unknown, &foreign, &video] {
             std::fs::write(path, b"x").unwrap();
         }
-        let records = Records { stored: HashMap::from([(made.clone(), true), (given.clone(), false), (video.clone(), true)]), busy: HashSet::new() };
+        let stored = [(&made, true), (&given, false), (&video, true)].map(|(path, made_here)| (path.clone(), Stored { made_here, arrived: None }));
+        let records = Records { stored: HashMap::from(stored), busy: HashSet::new() };
         let spared = |audio: &Path, later: u64| records.is_spared(audio, &audio.with_extension("md"), 7, SystemTime::now() + Duration::from_secs(later * 86_400));
         assert!(!spared(&made, 0) && !spared(&stem, 0), "a recording of Margin goes on its day");
         assert!(spared(&given, 0) && !spared(&given, 9));
@@ -234,27 +282,59 @@ mod tests {
         });
     }
 
-    /// The disk of the meetings folder was full when the job finished.
+    /// The disk of the meetings folder was full when the job finished. Each cleanup reads all it
+    /// knows from the disk, as after a restart.
     #[test]
-    fn audio_that_did_not_reach_its_meeting_gets_there_and_then_follows_the_setting() {
-        crate::calendar::sandbox::run("keepaudio::tests::audio_that_did_not_reach_its_meeting_gets_there_and_then_follows_the_setting", || {
+    fn audio_that_comes_late_stays_for_the_full_time_from_that_day() {
+        crate::calendar::sandbox::run("keepaudio::tests::audio_that_comes_late_stays_for_the_full_time_from_that_day", || {
             std::fs::create_dir_all(jobs::archive_dir()).unwrap();
             let mut cfg = crate::corecfg::load();
-            let meetings = [("new", Duration::ZERO), ("old", LONG_AGO)].map(|(name, ago)| {
-                let meeting = a_meeting(&cfg.output_dir, name, ago);
-                std::fs::remove_file(meeting.with_extension("wav")).unwrap();
-                let left = old_file(jobs::jobs_dir().join(format!("{name}.wav")));
-                a_job(name, &left, Some(&meeting), "complete");
-                (left, meeting.with_extension("wav"))
-            });
-            assert!(!cfg.retention.auto_cleanup, "kept forever");
-            assert_eq!(crate::corecfg::audio_cleanup(&cfg), 0);
-            assert!(meetings.iter().all(|(left, there)| !left.exists() && there.is_file()));
             cfg.retention.auto_cleanup = true;
             cfg.retention.successful_audio_days = 7;
+            let there = ["one", "two"].map(|name| {
+                let meeting = a_meeting(&cfg.output_dir, name, LONG_AGO);
+                std::fs::remove_file(meeting.with_extension("wav")).unwrap();
+                a_job(name, &old_file(jobs::jobs_dir().join(format!("{name}.wav"))), Some(&meeting), "complete");
+                meeting.with_extension("wav")
+            });
+            assert_eq!(crate::corecfg::audio_cleanup(&cfg), 0, "never in the run that brings it");
+            assert!(there.iter().all(|audio| audio.is_file()));
+            let came = |days: i64| std::fs::write(arrival_marker("one"), (Local::now() - chrono::Duration::days(days)).to_rfc3339()).unwrap();
+            came(7);
+            assert_eq!(crate::corecfg::audio_cleanup(&cfg), 0, "the seventh day is not over");
+            came(8);
             assert_eq!(crate::corecfg::audio_cleanup(&cfg), 1);
-            assert_eq!(meetings.map(|(_, there)| there.is_file()), [true, false]);
+            assert_eq!(there.each_ref().map(|audio| audio.is_file()), [false, true]);
+            std::fs::write(arrival_marker("two"), "damaged").unwrap();
+            assert_eq!(crate::corecfg::audio_cleanup(&cfg), 0);
         });
+    }
+
+    /// Without the note of the day, the audio would go at once.
+    #[test]
+    fn audio_is_not_moved_when_its_day_cannot_be_noted() {
+        crate::calendar::sandbox::run("keepaudio::tests::audio_is_not_moved_when_its_day_cannot_be_noted", || {
+            std::fs::create_dir_all(jobs::archive_dir()).unwrap();
+            let cfg = crate::corecfg::load();
+            let meeting = a_meeting(&cfg.output_dir, "one", LONG_AGO);
+            std::fs::remove_file(meeting.with_extension("wav")).unwrap();
+            let left = old_file(jobs::jobs_dir().join("one.wav"));
+            a_job("one", &left, Some(&meeting), "complete");
+            std::fs::create_dir_all(arrival_marker("one").join("in the way")).unwrap();
+            crate::corecfg::audio_cleanup(&cfg);
+            assert!(left.is_file() && !meeting.with_extension("wav").exists());
+        });
+    }
+
+    /// Transcription failed, and the user tried it again a year later.
+    #[test]
+    fn audio_of_a_job_that_ends_late_stays() {
+        cleanup("audio_of_a_job_that_ends_late_stays", |root| {
+            let meeting = a_meeting(root, "late", LONG_AGO);
+            a_job("late", &meeting.with_extension("wav"), Some(&meeting), "complete");
+            jobs::update_job_state("late", |job| job.finished_at = Some(Local::now())).unwrap();
+            vec![meeting.with_extension("wav")]
+        }, |late| assert!(late[0].is_file()));
     }
 
     #[test]
@@ -303,7 +383,7 @@ mod tests {
             make("kept", 40, 40, "keep_audio: true\n"),
             make("restricted", 40, 3, "sensitivity: restricted\n"),
         ];
-        let stored = meetings.iter().map(|(md, _)| (real(md.with_extension("m4a")), false)).collect();
+        let stored = meetings.iter().map(|(md, _)| (real(md.with_extension("m4a")), Stored { made_here: false, arrived: None })).collect();
         let records = Records { stored, ..Default::default() };
         let names: Vec<_> = records.due_in(meetings.into_iter(), 7, 1, now).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         assert_eq!(names, ["old.m4a", "restricted.m4a"]);

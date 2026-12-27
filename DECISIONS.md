@@ -3866,7 +3866,13 @@ cost that nobody had measured.
   be the only copy. The first one was the only class that Margin's rule did not stop already.
 - Before the cleanup, Margin now asks core to bring audio to its meeting when an earlier try failed, for
   example because the disk was full. Before, that audio stayed hidden in `state/jobs/` and the meeting
-  had none. Once it is beside its meeting, it follows "Keep audio" like all other audio.
+  had none. The meeting is often older than "Keep audio" allows, and then the same cleanup would delete the
+  audio that it just brought. So the days count from the day on which the audio arrives. Margin notes
+  that day in `drafts/<job>.arrived` before core moves the audio. If it cannot write the note, the audio
+  stays where it is. The time of the file does not help, because a copy or a sync of the folder changes
+  it.
+- The same is true for a job that ends long after its meeting, for example when the user tries a failed
+  one again. The days count from the end of the job. In 0.0.15 that audio went at once.
 - Core 0.46 wraps the error of a job in a longer sentence. Margin reads the cause behind it, so each
   message says the same as before.
 - Core 0.46 writes the headings of the notes in another way. Margin takes the notes as typed only when it
