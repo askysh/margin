@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#eef2ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161b20" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{CANONICAL}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:url" content="{{CANONICAL}}">
+<meta property="og:image" content="{{SITE_URL}}/assets/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{{ROOT}}assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ROOT}}assets/icon.png">
+<link rel="preload" href="{{ROOT}}assets/recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ROOT}}assets/site.css">
+<script src="{{ROOT}}assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the content</a>
+<header class="top">
+  <a class="brand" href="{{ROOT}}">{{LOGO}}<span>Margin</span></a>
+  <nav aria-label="Main">
+    <a href="{{ROOT}}#how">How it works</a>
+    <a href="{{ROOT}}privacy/">Privacy</a>
+    <a href="{{REPO}}">GitHub</a>
+    <a class="btn btn-small" href="{{ROOT}}#download">Download</a>
+  </nav>
+</header>
+<main id="content">
+{{CONTENT}}
+</main>
+<footer class="row foot">
+  <div class="main">
+    <p>Margin is free and open source, under the MIT license. Akash Mishra makes it. The engine that records and transcribes is <a href="https://github.com/silverstein/minutes">minutes</a> by Mat Silverstein.</p>
+    <ul>
+      <li><a href="{{REPO}}">Source code</a></li>
+      <li><a href="{{REPO}}/releases">What's new</a></li>
+      <li><a href="{{REPO}}/discussions/categories/q-a">Ask a question</a></li>
+      <li><a href="{{REPO}}/issues/new/choose">Report a problem</a></li>
+      <li><a href="{{REPO}}/security/policy">Security</a></li>
+      <li><a href="{{ROOT}}privacy/">Privacy policy</a></li>
+      <li><a href="mailto:mail@akashmishra.com">mail@akashmishra.com</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

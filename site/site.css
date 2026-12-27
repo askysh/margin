@@ -1,0 +1,186 @@
+/* The site is the notepad: one green rule runs down the whole page. Your notes are on its left, and a
+   call is on its right. The colours are the app's own (src/tokens.css, which build.mjs puts first).
+   Red shows only while the sample call "records", as in the app. */
+
+@font-face {
+  font-family: "Recursive Variable";
+  font-style: oblique 0deg 15deg;
+  font-display: swap;
+  font-weight: 300 1000;
+  src: url("recursive.woff2") format("woff2");
+}
+
+:root { --side: 296px; --gap: 36px; --edge: clamp(20px, 4vw, 56px); }
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 17px/28px "Recursive Variable", ui-sans-serif, system-ui, sans-serif;
+  font-variation-settings: "CASL" 0.25, "MONO" 0;
+  -webkit-font-smoothing: antialiased;
+}
+p { margin: 0 0 14px; }
+a { color: inherit; text-decoration-color: var(--rule); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+a:hover { color: var(--rule-ink); }
+:focus-visible { outline: 3px solid var(--rule); outline-offset: 3px; border-radius: 6px; }
+h1, h2, h3, .brand span { font-variation-settings: "CASL" 1, "MONO" 0; letter-spacing: -0.02em; text-wrap: balance; }
+h1 { font-size: clamp(38px, 5.6vw, 70px); line-height: 1; font-weight: 800; margin: 0 0 22px; }
+h2 { font-size: clamp(27px, 3.1vw, 38px); line-height: 1.14; font-weight: 750; margin: 0 0 16px; }
+h3 { font-size: 20px; line-height: 28px; font-weight: 700; margin: 0 0 10px; }
+.lead { font-size: 20px; line-height: 31px; color: var(--ink-2); max-width: 34em; margin-bottom: 26px; }
+.small { font-size: 14.5px; line-height: 23px; color: var(--pencil); }
+.label { font-size: 13px; font-weight: 650; color: var(--rule-ink); }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 16px; background: var(--sheet); padding: 8px 14px; z-index: 5; }
+
+/* ---------------------------------------------------------------- the sheet and its rule */
+.top, main, .foot { max-width: 1160px; margin: 0 auto; padding: 0 var(--edge); }
+main, .foot { position: relative; }
+main::before, .foot::before {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px;
+  right: calc(var(--edge) + var(--side) + var(--gap)); background: var(--rule-soft);
+}
+.row { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); column-gap: calc(var(--gap) * 2); }
+main .row { padding-bottom: clamp(64px, 9vw, 116px); }
+.main > p { max-width: 38em; }
+.side { min-width: 0; padding-top: 8px; }
+/* The margin follows the reader through a long section. */
+.side > .lines { position: sticky; top: 32px; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 20px; padding-bottom: 34px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; font-size: 23px; }
+.brand:hover { color: inherit; }
+.top nav { display: flex; align-items: center; gap: 24px; font-size: 15.5px; }
+.top nav a:not(.btn) { text-decoration: none; }
+.top nav a:not(.btn):hover { text-decoration: underline; text-decoration-color: var(--rule); text-decoration-thickness: 2px; }
+
+/* ---------------------------------------------------------------- buttons */
+.btn {
+  display: inline-block; border: 1px solid var(--hair-strong); border-radius: 9px; background: var(--sheet); color: var(--ink);
+  padding: 9px 20px; font: inherit; font-weight: 600; font-size: 16.5px; text-decoration: none; cursor: pointer;
+}
+.btn:hover { background: var(--paper-2); color: var(--ink); }
+.btn-main { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.btn-main:hover { background: color-mix(in srgb, var(--ink) 84%, var(--rule)); color: var(--paper); }
+.btn-small { padding: 2px 13px; font-size: 14.5px; border-radius: 7px; }
+.main > .actions + .small { max-width: none; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+
+/* ---------------------------------------------------------------- the notepad */
+.pad { margin-top: 34px; }
+.pad .label { display: block; margin-bottom: 6px; }
+textarea {
+  display: block; width: 100%; resize: vertical; border: 0; padding: 0 2px; border-radius: 0; color: var(--ink);
+  font: 450 20px/38px "Recursive Variable", sans-serif; font-variation-settings: "CASL" 1, "MONO" 0;
+  background: repeating-linear-gradient(transparent 0 37px, var(--hair-strong) 37px 38px) local;
+  min-height: 190px;
+}
+textarea:focus { outline: none; background-image: repeating-linear-gradient(transparent 0 37px, var(--rule) 37px 38px); }
+.pad .small { margin-top: 12px; }
+
+/* ---------------------------------------------------------------- the call */
+.lines { list-style: none; margin: 0; padding: 0; font-size: 15px; line-height: 24px; color: var(--ink-2); }
+.lines li { margin-bottom: 18px; }
+.lines b { font-weight: 650; color: var(--speaker-1); margin-right: 8px; }
+.lines [data-who="you"] b { color: var(--rule-ink); }
+.lines .old { color: var(--pencil); text-decoration: line-through; font-weight: 450; }
+.lines p { margin: 0; }
+time, .tape-time, code, pre { font-variation-settings: "MONO" 1, "CASL" 0; font-size: 0.92em; }
+time { color: var(--pencil); margin-right: 4px; }
+.lines .end { color: var(--pencil); }
+
+.hero .side { position: relative; }
+.tape { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tape-bar { display: flex; align-items: center; gap: 10px; min-height: 34px; margin-bottom: 14px; flex: none; }
+.tape-time { margin-left: auto; font-size: 14px; color: var(--ink-2); }
+.tape .lines { overflow: hidden; flex: 1; }
+.tape .lines li { transition: opacity .35s, transform .35s; }
+.tape .lines li[hidden] { display: none; }
+.tape .lines li.new { opacity: 0; transform: translateY(8px); }
+.live #tape-state::before {
+  content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--tally);
+  animation: breathe 1.8s ease-in-out infinite;
+}
+.live #tape-button { background: var(--tally); border-color: var(--tally); color: #fff; }
+:root:not([data-theme="light"]) .live #tape-button { color: #fff; }
+@keyframes breathe { 50% { opacity: .35; } }
+
+/* ---------------------------------------------------------------- the file */
+.file { margin: 26px 0 0; background: var(--sheet); border: 1px solid var(--hair); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+.file figcaption { padding: 10px 20px; font-size: 14px; color: var(--pencil); border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+.file pre { margin: 0; padding: 18px 20px 22px; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/25px "Recursive Variable", monospace; font-variation-settings: "MONO" 1, "CASL" 0; }
+.file code { font-size: inherit; }
+.file .k { color: var(--pencil); }
+.file .h { color: var(--rule-ink); font-weight: 650; }
+#file-notes { background: var(--rule-wash); box-shadow: 0 0 0 4px var(--rule-wash); border-radius: 2px; }
+
+/* The app window lies on top of the sheet, over the rule. */
+.window { grid-column: 1 / -1; margin-top: 34px; position: relative; }
+.shot { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--hair-strong); box-shadow: var(--shadow); }
+
+/* ---------------------------------------------------------------- lists on ruled lines */
+dl { margin: 24px 0; border-top: 1px solid var(--hair-strong); }
+dl > div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4px 28px; padding: 14px 0; border-bottom: 1px solid var(--hair-strong); }
+dt { font-weight: 650; }
+dd { margin: 0; color: var(--ink-2); }
+dd strong { color: var(--ink); font-weight: 650; }
+.folders dt { font-size: 20px; font-variation-settings: "CASL" 1; display: flex; align-items: center; gap: 12px; }
+.folders i { width: 14px; height: 14px; border-radius: 4px; background: var(--c); }
+.facts { list-style: none; margin: 26px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 24px 36px; color: var(--ink-2); }
+.facts b { display: block; color: var(--ink); font-weight: 650; }
+.get { padding: 24px 0 12px; border-top: 1px solid var(--hair-strong); }
+.get + .small { border-top: 1px solid var(--hair-strong); padding-top: 18px; }
+.cmd { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cmd code { background: var(--paper-2); border-radius: 7px; padding: 6px 12px; font-size: 15px; overflow-wrap: anywhere; }
+
+.foot { padding-bottom: 56px; font-size: 15px; line-height: 25px; color: var(--ink-2); }
+.foot .main { border-top: 1px solid var(--hair-strong); padding-top: 24px; margin-right: 0; }
+.foot ul { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 24px; }
+
+/* ---------------------------------------------------------------- the privacy policy */
+.doc h1 { font-size: clamp(34px, 4.6vw, 54px); }
+.doc h2 { font-size: 26px; margin: 48px 0 12px; }
+.doc .main { overflow-wrap: break-word; }
+.doc .main > ul { padding-left: 22px; max-width: 40em; }
+.doc li { margin-bottom: 8px; }
+.doc li::marker { color: var(--rule); }
+.doc table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 24px; margin: 20px 0; }
+.doc th, .doc td { text-align: left; vertical-align: top; padding: 12px 18px 12px 0; border-bottom: 1px solid var(--hair-strong); }
+.doc th { color: var(--rule-ink); }
+.contents { position: sticky; top: 28px; font-size: 15px; line-height: 23px; }
+.contents ol { list-style: none; margin: 10px 0 0; padding: 0; }
+.contents li { margin-bottom: 9px; }
+.contents a { text-decoration: none; color: var(--ink-2); }
+.contents a:hover { text-decoration: underline; text-decoration-color: var(--rule); text-decoration-thickness: 2px; }
+
+/* ---------------------------------------------------------------- small screens: the rule moves to the
+   left of the call, as in the app's narrow window */
+@media (max-width: 860px) {
+  .row { display: block; }
+  main::before, .foot::before { display: none; }
+  .side { border-left: 2px solid var(--rule-soft); padding: 2px 0 2px 18px; margin-top: 30px; }
+  .side > .lines { position: static; }
+  .side .lines li:last-child { margin-bottom: 0; }
+  .tape { position: static; height: 300px; }
+  .window { display: block; margin-top: 30px; }
+  .doc .side { display: none; }
+  .top { padding-bottom: 32px; }
+}
+@media (max-width: 600px) {
+  .top nav { gap: 16px; }
+  .top nav a:not(.btn):not([href$="privacy/"]) { display: none; }
+  .facts { grid-template-columns: 1fr; }
+  dl > div { grid-template-columns: 1fr; }
+  .doc table, .doc tbody, .doc tr, .doc td { display: block; }
+  .doc thead { display: none; }
+  .doc td { border: 0; padding: 0 0 4px; }
+  .doc td:first-child { font-weight: 650; }
+  .doc tr { border-bottom: 1px solid var(--hair-strong); padding: 12px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { animation: none !important; transition: none !important; }
+}
