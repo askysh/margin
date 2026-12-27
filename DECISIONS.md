@@ -4102,4 +4102,8 @@ cost that nobody had measured.
   links name the files of the last published release, so a draft is never on the site.
 - The site has no analytics, no cookies and no request to another server. Its rules for the browser
   (Content-Security-Policy) allow only its own files.
+- Light and dark follow the computer. A button in the top bar sets the other one, and the browser keeps
+  that choice. Nothing is kept when the choice is the same as the computer's.
+- A change of the site between two releases: run the workflow by hand on `next-release`. The merge into
+  `main` is for releases only.
 - Known cost: the text of the site and the README say the same things in two places.

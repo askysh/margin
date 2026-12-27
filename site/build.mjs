@@ -83,7 +83,12 @@ page("404.html", {
 });
 
 const asset = (from, to) => fs.copyFileSync(path.join(root, from), path.join(out, "assets", to));
-fs.writeFileSync(path.join(out, "assets/site.css"), `${read(root, "src/tokens.css")}\n${read(here, "site.css")}`);
+// The app has its dark colours only under the setting of the computer. The button of the site needs them by name too.
+const tokens = read(root, "src/tokens.css");
+const dark = /@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) (\{[^}]*\})/.exec(tokens);
+if (!dark) throw new Error("no dark colours in src/tokens.css");
+fs.writeFileSync(path.join(out, "assets/site.css"), `${tokens}\n:root[data-theme="dark"] ${dark[1]}\n${read(here, "site.css")}`);
+fs.copyFileSync(path.join(here, "theme.js"), path.join(out, "assets/theme.js"));
 fs.copyFileSync(path.join(here, "site.js"), path.join(out, "assets/site.js"));
 fs.writeFileSync(path.join(out, "assets/icon.svg"), logo(64, "#1c2430", "#3b7660").replace("<rect", '<style>@media (prefers-color-scheme: dark){path{stroke:#e3e8e1}rect{fill:#8cc2ac}}</style><rect'));
 asset("node_modules/@fontsource-variable/recursive/files/recursive-latin-full-normal.woff2", "recursive.woff2");

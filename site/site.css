@@ -57,6 +57,22 @@ main .row { padding-bottom: clamp(64px, 9vw, 116px); }
 .top nav a:not(.btn) { text-decoration: none; }
 .top nav a:not(.btn):hover { text-decoration: underline; text-decoration-color: var(--rule); text-decoration-thickness: 2px; }
 
+/* Light and dark: the button shows the one you get. build.mjs gives the dark colours of the app to
+   [data-theme="dark"] too. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+.theme { display: grid; place-items: center; width: 34px; height: 34px; margin: 0 -8px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; }
+.theme[hidden] { display: none; }
+.theme:hover { color: var(--rule-ink); background: var(--paper-2); }
+.sun { display: none; }
+:root[data-theme="dark"] .sun { display: inline; }
+:root[data-theme="dark"] .moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sun { display: inline; }
+  :root:not([data-theme="light"]) .moon { display: none; }
+}
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .25s; }
+
 /* ---------------------------------------------------------------- buttons */
 .btn {
   display: inline-block; border: 1px solid var(--hair-strong); border-radius: 9px; background: var(--sheet); color: var(--ink);
@@ -105,7 +121,6 @@ time { color: var(--pencil); margin-right: 4px; }
   animation: breathe 1.8s ease-in-out infinite;
 }
 .live #tape-button { background: var(--tally); border-color: var(--tally); color: #fff; }
-:root:not([data-theme="light"]) .live #tape-button { color: #fff; }
 @keyframes breathe { 50% { opacity: .35; } }
 
 /* ---------------------------------------------------------------- the file */
@@ -179,6 +194,9 @@ dd strong { color: var(--ink); font-weight: 650; }
   .doc td { border: 0; padding: 0 0 4px; }
   .doc td:first-child { font-weight: 650; }
   .doc tr { border-bottom: 1px solid var(--hair-strong); padding: 12px 0; }
+}
+@media (max-width: 370px) {
+  .top nav a:not(.btn) { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
