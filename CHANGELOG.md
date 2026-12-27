@@ -24,6 +24,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   it arrives, also when the meeting is older (D143).
 - The audio of an old meeting no longer goes away at once when you try a failed transcription again
   (D143).
+- On a slow computer, Margin no longer transcribes the last part of a meeting two times. The transcript
+  is ready sooner after Stop (D146).
 
 ## [0.0.15] - 2026-12-26
 

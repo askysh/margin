@@ -3961,3 +3961,24 @@ cost that nobody had measured.
   made again, as in D60.
 - Cost: with *Transcribe during the meeting* off, there is no plan, and core hears the whole
   recording after Stop.
+
+### D146. A piece that still runs at Stop goes to the job when it ends
+- New fact against D114: Stop waits 20 s at most for the piece that runs, and then queued the job
+  without it. The worker must wait for the model until that piece ends, and then it transcribed the
+  same audio again. On an M4 on battery, one real call lost a piece in this way.
+- Options:
+  - (a) Wait longer at Stop. The person waits too, and D114 set the limit for that reason.
+  - (b) Keep the limit, and let the thread add the piece to the checkpoint of the job.
+  - (c) Leave it. The work is done two times.
+- Pick: **(b)**. The person sees no change: "Finishing the last minutes" for 20 s at most, then the
+  meeting is in the list.
+- The order: Stop queues the job and tells the thread which one. The thread ends its piece, takes the
+  model out of memory, writes the checkpoint, and only then releases `model.lock`. The worker reads the
+  checkpoint after it has the lock. So only one of them writes the file, and there is never a second
+  model.
+- The job then gets the title and the calendar event that the piece was made with, as for a piece that
+  ended in time (D96, D105).
+- The piece is dropped, as before, when the job is gone, when the recording was not queued, or when the
+  piece needs more than 20 minutes. The worker goes on without the lock after 25 minutes.
+- A Quit in this time ends the thread, and the system frees the lock. The worker transcribes the piece.
+  The Quit does not wait for it.

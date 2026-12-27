@@ -522,10 +522,11 @@ impl Recorder {
             apple.finish(Duration::from_secs(10));
         }
         // Pieces transcribed during the meeting; core transcribes the rest.
-        let rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        let mut rolling_done = rolling.map(|r| r.finish(crate::rolling::STOP_WAIT));
+        // A piece that still runs. It goes to the job below, and Stop does not wait for it (D146).
+        let mut late = rolling_done.as_mut().and_then(|done| done.late.take());
         let checkpoint = rolling_done.as_ref().and_then(|done| done.checkpoint.clone());
-        // The fixed title counts only when pieces went to the job. A piece that finished
-        // inside STOP_WAIT is in the checkpoint. A piece that is dropped is not.
+        // The fixed title counts only when pieces go to the job, now or late.
         let fixed_title = rolling_done.as_ref().and_then(|done| done.hints_title.clone());
         // The event that the hints of the pieces came from.
         let event = rolling_done.as_ref().and_then(|done| done.event.clone());
@@ -597,6 +598,9 @@ impl Recorder {
                 tracing::error!(error = %e, saved_in, "could not queue the recording");
                 format!("Couldn't queue the recording for processing: {e}. The audio is safe in {saved_in}. The start page can make a meeting from it.")
             })?;
+            if let Some(late) = late.take() {
+                late.goes_to(&job.id);
+            }
             let cfg = corecfg::load();
             crate::hinttitle::settle(&job.id, &cfg);
             // A title typed after Start wins over the summary's title (D59), so the

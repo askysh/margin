@@ -63,6 +63,7 @@ use chrono::{DateTime, Local};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -82,9 +83,12 @@ const IDLE_EMIT_EVERY: Duration = Duration::from_secs(30);
 const MAX_FAILURES_IN_A_ROW: u32 = 3;
 /// Stop waits this long for the piece that is being transcribed, which is one decode group.
 /// The worker cannot load the model before that piece ends (modellock.rs), so waiting for it
-/// costs no time. The limit only says when Stop gives up and saves the job without it
-/// (DECISIONS.md D114).
+/// costs no time. After the limit, Stop saves the job without the piece, and the thread adds
+/// the piece to the job when it ends (`Late`, DECISIONS.md D146).
 pub const STOP_WAIT: Duration = Duration::from_secs(20);
+/// A piece that ends later than this after Stop does not go to the job. The worker waits for the
+/// model a little longer than this (modellock.rs), and after that it writes the same file.
+const LATE_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// The Settings switch "Transcribe during the meeting". On by default, for every model.
 pub fn pref() -> bool {
@@ -134,6 +138,28 @@ pub struct Finished {
     /// The calendar event that the decode hints of the pieces came from. Like `hints_title`, it
     /// is `None` when no piece is done, and else the job must use it (D105).
     pub event: Option<CalendarEvent>,
+    /// The piece that still runs, if Stop goes on without it.
+    pub late: Option<Late>,
+}
+
+/// A piece that runs longer than Stop waits. The thread keeps the model until the piece is in
+/// the checkpoint of the job. The worker reads that file after it has the model, so it never
+/// transcribes the piece again. When this value drops without a job, the piece is dropped too.
+pub struct Late(Sender<JobFiles>);
+
+impl Late {
+    /// Call it as soon as the job is queued: the worker waits until the thread knows the job.
+    pub fn goes_to(self, job_id: &str) {
+        let files = JobFiles { job: minutes_core::jobs::job_path(job_id), checkpoint: minutes_core::jobs::job_checkpoint_path(job_id) };
+        // The send fails only when the thread is gone, and then no piece runs.
+        let _ = self.0.send(files);
+    }
+}
+
+/// The two files of a queued job that `Late` needs.
+struct JobFiles {
+    job: PathBuf,
+    checkpoint: PathBuf,
 }
 
 #[derive(Default)]
@@ -149,6 +175,14 @@ struct Shared {
     fixed_title: Option<Option<String>>,
     /// The calendar event that the current hints were made from.
     event: Option<CalendarEvent>,
+    /// Set when Stop goes on while a piece runs: when that was, and where the job comes from.
+    late: Option<(Instant, Receiver<JobFiles>)>,
+}
+
+impl Shared {
+    fn checkpoint(&self) -> TranscriptCheckpoint {
+        TranscriptCheckpoint { spans: self.done.iter().map(|d| d.span.clone()).collect(), plans: self.plans.clone(), ..Default::default() }
+    }
 }
 
 /// A finished piece, with the inputs that made it. A piece whose inputs are not the
@@ -249,30 +283,40 @@ impl Session {
     }
 
     /// Stop after the piece in progress, waiting at most `wait`, and return the pieces
-    /// done. A piece still running after `wait` finishes in the background and is
-    /// dropped; the final pass transcribes that range. The thread keeps the model until that
-    /// piece ends, and the job's worker waits for it (modellock.rs).
+    /// done. A piece still running after `wait` finishes in the background, and `Finished::late`
+    /// brings it to the job. The thread keeps the model until that piece ends, and the job's
+    /// worker waits for it (modellock.rs).
     pub fn finish(mut self, wait: Duration) -> Finished {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + wait;
+        let mut running = false;
         if let Some(handle) = self.handle.take() {
             while !handle.is_finished() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            if handle.is_finished() {
+            running = !handle.is_finished();
+            if !running {
                 let _ = handle.join();
             }
         }
-        let shared = lock(&self.shared);
-        tracing::info!(progress = ?shared.progress, "rolling transcription finished");
-        let spans: Vec<CheckpointSpan> = shared.done.iter().map(|d| d.span.clone()).collect();
-        let has_pieces = !spans.is_empty();
-        let checkpoint = TranscriptCheckpoint { spans, plans: shared.plans.clone(), ..Default::default() };
+        let mut shared = lock(&self.shared);
+        // Under the same lock as the pieces: a piece is in this checkpoint, or the thread sees
+        // `late` after it.
+        let late = (running && self.busy()).then(|| {
+            let (send, receive) = channel();
+            shared.late = Some((Instant::now(), receive));
+            Late(send)
+        });
+        tracing::info!(progress = ?shared.progress, late = late.is_some(), "rolling transcription finished");
+        let checkpoint = shared.checkpoint();
+        // The late piece has the same hints, so the job must have them too.
+        let has_pieces = !checkpoint.spans.is_empty() || late.is_some();
         Finished {
             checkpoint: (!checkpoint.is_empty()).then_some(checkpoint),
             progress: shared.progress.clone(),
             hints_title: shared.fixed_title.clone().filter(|_| has_pieces),
             event: shared.event.clone().filter(|_| has_pieces),
+            late,
         }
     }
 }
@@ -453,7 +497,26 @@ impl Worker {
         }
         self.keep_plans();
         // The model goes out of memory here, before the thread ends and Stop goes on.
-        self.release_model();
+        self.transcriber = None;
+        self.give_late_piece();
+        self.claim = None;
+    }
+
+    /// Adds the piece that Stop did not wait for to the job. The claim is still held, so the
+    /// worker has not read the file yet, and nobody else writes it.
+    fn give_late_piece(&self) {
+        let Some((since, job)) = lock(&self.shared).late.take() else { return };
+        let Ok(files) = job.recv() else { return };
+        // The person can delete the job in this time. Its text must not come back.
+        if self.claim.is_none() || since.elapsed() > LATE_LIMIT || !files.job.exists() {
+            tracing::info!("the piece that ran at Stop does not go to the job");
+            return;
+        }
+        let checkpoint = lock(&self.shared).checkpoint();
+        match minutes_core::transcript_checkpoint::save_checkpoint_file(&files.checkpoint, &checkpoint) {
+            Ok(()) => tracing::info!(pieces = checkpoint.spans.len(), after_secs = since.elapsed().as_secs_f64(), "the piece that ran at Stop is in the job"),
+            Err(error) => tracing::warn!(%error, "could not add the piece that ran at Stop to the job; the final pass transcribes it"),
+        }
     }
 
     /// Drops the transcriber, and with it the model, and then the right to hold one.
@@ -1117,7 +1180,8 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
     let stop = Instant::now();
     eprintln!("recording of {:.0}s played in {:.0}s", total as f64 / SR as f64, started.elapsed().as_secs_f64());
     let progress = session.as_ref().map(|s| s.progress());
-    let finished = session.map(|s| s.finish(STOP_WAIT));
+    let mut finished = session.map(|s| s.finish(STOP_WAIT));
+    let late = finished.as_mut().and_then(|done| done.late.take());
     let checkpoint = finished.as_ref().and_then(|done| done.checkpoint.clone());
     let event = finished.and_then(|done| done.event).or_else(|| Some(calendar.job_event(cfg)));
     let waited = stop.elapsed().as_secs_f64();
@@ -1139,10 +1203,16 @@ pub fn measure_job(cfg: &Config, args: &[String]) -> Result<(), String> {
         checkpoint.as_ref(),
     )
     .map_err(|e| e.to_string())?;
+    if let Some(late) = late {
+        late.goes_to(&job.id);
+    }
     crate::hinttitle::settle(&job.id, cfg);
+    // The app is its own worker here, and it waits for the model as the real one does.
+    let (mut model, state) = (None, crate::paths::state_dir());
     let worker_cfg = crate::processing::worker_config(cfg.clone());
     let mut transcript_ready = None;
     jobs::process_pending_jobs(&worker_cfg, |j| {
+        crate::processing::follow_model(&mut model, j.state, &state);
         eprintln!("  {:>7.1}s {:?}", stop.elapsed().as_secs_f32(), j.state);
         if j.state == jobs::JobState::TranscriptOnly && transcript_ready.is_none() {
             transcript_ready = Some(stop.elapsed().as_secs_f64());
@@ -2182,6 +2252,52 @@ mod tests {
         wait_until("the worker has the model", || next.has_model());
         next.finish();
         assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Stop goes on, and the piece still reaches the job before the worker has the model.
+    #[test]
+    fn a_piece_that_ends_after_stop_goes_to_the_job() {
+        let (dir, worker, rig) = recording("stop-late", 4, FIRST_PIECE);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        let finished = session.finish(Duration::from_millis(100));
+        assert_eq!(finished.checkpoint.as_ref().map_or(0, |c| c.spans.len()), 0);
+        assert_eq!(finished.hints_title, Some(Some("T".into())), "the job needs the hints of the late piece");
+        assert!(finished.event.is_some());
+        let files = JobFiles { job: dir.join("job.json"), checkpoint: dir.join("job.checkpoint.json") };
+        std::fs::write(&files.job, b"{}").unwrap();
+        let saved = files.checkpoint.clone();
+        let mut next = FakeWorker::start(&rig);
+        rig.gate.open();
+        wait_until("the piece ends", || rig.shared.lock().unwrap().progress.pieces == 1);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!next.has_model(), "the worker went on before the job had the piece");
+        finished.late.expect("a piece runs").0.send(files).unwrap();
+        wait_until("the worker has the model", || next.has_model());
+        let checkpoint = minutes_core::transcript_checkpoint::load_checkpoint_file(&saved).expect("the job has the piece");
+        assert_eq!(checkpoint.spans, rig.spans());
+        assert_eq!(checkpoint.spans.len(), 1);
+        next.finish();
+        assert_eq!(rig.models.most.load(Ordering::SeqCst), 1, "two models at once");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_late_piece_of_a_deleted_job_is_not_written() {
+        let (dir, worker, rig) = recording("stop-late-deleted", 4, FIRST_PIECE);
+        rig.gate.close();
+        let session = Session::spawn(worker, rig.stop.clone(), rig.shared.clone()).unwrap();
+        wait_until("a piece runs", || rig.gate.inside.load(Ordering::SeqCst));
+        let late = session.finish(Duration::from_millis(100)).late.expect("a piece runs");
+        let saved = dir.join("job.checkpoint.json");
+        late.0.send(JobFiles { job: dir.join("job.json"), checkpoint: saved.clone() }).unwrap();
+        let mut next = FakeWorker::start(&rig);
+        rig.gate.open();
+        wait_until("the worker has the model", || next.has_model());
+        next.finish();
+        assert!(!saved.exists());
         std::fs::remove_dir_all(dir).ok();
     }
 

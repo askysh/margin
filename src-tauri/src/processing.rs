@@ -137,7 +137,7 @@ pub fn run_worker_mode() -> i32 {
 /// when the transcript is done or the job failed. Core's model is out of memory by then. So
 /// the worker may wait here while the app finishes its last piece, and never holds a second
 /// copy of the model.
-fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir: &Path) {
+pub(crate) fn follow_model(hold: &mut Option<crate::modellock::Hold>, state: JobState, dir: &Path) {
     if state != JobState::Transcribing {
         *hold = None;
     } else if hold.is_none() {
