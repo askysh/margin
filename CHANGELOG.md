@@ -24,6 +24,10 @@ on) point to [DECISIONS.md](DECISIONS.md).
   it arrives, also when the meeting is older (D143).
 - The audio of an old meeting no longer goes away at once when you try a failed transcription again
   (D143).
+- Most lines of a call now have a speaker. Before, a short pause in a line was enough to leave it without
+  one (D147).
+- The step after the transcript that finds the speakers is much faster on Windows (D147).
+- The last word of a sentence no longer goes to the next speaker (D147).
 - On a slow computer, Margin no longer transcribes the last part of a meeting two times. The transcript
   is ready sooner after Stop (D146).
 

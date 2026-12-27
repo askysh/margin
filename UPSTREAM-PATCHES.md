@@ -702,3 +702,51 @@ names.
   speaker can be another person with a similar name. Nobody sees that the text was changed.
 - **Patch:** a switch `transcription.correct_own_name`. The default is on, as now.
 - **Workaround:** none. Margin turns the switch off (D143).
+
+## 56. Read the audio of a side through a buffer
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `load_wav_audio` and the two probes of a stem.
+- **Why:** `hound` asks its reader for one sample at a time. An open file without a buffer then costs one
+  system call for each sample. On Windows this took 150 to 440 s for a call of 85 minutes.
+- **Patch:** a `BufReader` around the file. The labels are the same, and the read takes 2 s.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 57. Keep UNKNOWN in the speakers of a call
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `remap_diarization_labels`.
+- **Why:** when the engine cannot tell a voice, it says UNKNOWN. In a call, core gave it a number like a person.
+- **Patch:** UNKNOWN keeps its name, and it does not count as a speaker.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 58. Give a line of a call the voice that covers most of it
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/source_transcript.rs`, `apply_speakers`.
+- **Why:** one voice had to cover the whole line within half a second. The turns have gaps for breaths, so
+  two of three lines of a real call had no speaker.
+- **Patch:** the voice with the largest overlap, with two limits (D147).
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 59. Keep the main speakers when there are more than 64 groups
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize_legacy.rs`, `diarize_tracks.rs`.
+- **Why:** the 65th group ended the whole step with an error, and nobody got a label.
+- **Patch:** the groups with the least speech are left out, and their turns are UNKNOWN.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 60. Give the last word of a sentence back to its speaker
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/diarize.rs`, `smooth_segment_boundary_runs`.
+- **Why:** Whisper often puts the last word of a sentence into the pause before the next turn. The next
+  speaker then gets it: "We expect about 60" and "visitors.".
+- **Patch:** a word that ends an open sentence and lies in no turn goes back to the run before it. A real
+  short answer has a turn of its own, so "Yes." stays a turn. The rule is the same for every script.
+- **Workaround:** none. Margin pins a commit that has the patch.
+
+## 61. Do not look for speakers on the user's side without a saved voice of the user
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/pipeline.rs`, `single_stem_speaker_self_attribution`.
+- **Why:** this second run takes as long as the first one. It only decides if a saved voice confirms the name
+  of the user.
+- **Patch:** no run when there is no saved voice of the user, or when voice matching is off. The name and its
+  confidence stay the same.
+- **Workaround:** none. Margin pins a commit that has the patch.

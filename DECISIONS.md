@@ -3982,3 +3982,33 @@ cost that nobody had measured.
   piece needs more than 20 minutes. The worker goes on without the lock after 25 minutes.
 - A Quit in this time ends the thread, and the system frees the lock. The worker transcribes the piece.
   The Quit does not wait for it.
+
+### D147. A line of a call gets the voice that covers most of it
+- New fact: in a real call of 85 minutes with five people on the other side, 439 of 1343 lines of that side
+  had a speaker. The engine knew the voice in most of the others. Core gave a line its voice only when one
+  voice covered the whole line within half a second, and the turns have gaps for breaths and pauses.
+- The rule now: a line gets the voice with the largest overlap. It stays open when that voice covers less
+  than half of the line, or speaks less than twice as long in it as the next voice. A wrong name is
+  worse than no name.
+- UNKNOWN means that two people speak at once, or that the engine is not sure. Its time counts as the
+  time of another voice. So a short piece no longer takes the voice of a long line, and a line that is
+  mostly UNKNOWN stays open.
+- The limits come from 1049 lines of that call and 856 lines of 14 synthetic meetings, where the
+  true voice of each line is known.
+
+  | Rule | Call: lines with a voice, wrong | Synthetic: lines with a voice, wrong |
+  |---|---|---|
+  | before | 404, 63 | 385, 192 |
+  | 0.3 of the line, two times the next voice | 976, 132 | 776, 389 |
+  | **0.5 of the line, two times the next voice** | 931, 127 | 720, 356 |
+  | 0.7 of the line, two times the next voice | 817, 116 | 651, 321 |
+
+- The share of wrong lines is about the same for each rule: 14 to 16 % in the call. So these come from the
+  engine, which takes two people for one, and not from the rule. A stricter rule only hides them together
+  with right ones.
+- Also in the pinned core: a fast read of the audio, UNKNOWN is no person, more than 64 groups no longer
+  end without speakers, the last word of a sentence stays with its speaker, and no second run on the user's
+  side when the user has no saved voice (UPSTREAM-PATCHES.md #56 to #61).
+- The pin is `7333b05e` on the branch `margin/v0.46-speakers` of `askysh/minutes`. It is `5e2acf19` (D143) plus
+  these six commits. The rest of D143 stays.
+- Not measured: a Mac, and a real call with more than one language per person.
