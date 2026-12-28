@@ -4124,8 +4124,8 @@ cost that nobody had measured.
 - The analytics server can be down or slow. A deferred script holds back `DOMContentLoaded`, so
   `site/theme.js` starts at the end of the page and not at that event. The script of Umami comes after
   `site.js`, so it does not hold that back.
-- PRIVACY.md has a section for the website. It names what Umami's code stores, read in version 3.5.1, and what
-  the log and the backups of the server hold. When the server changes, that section must change too.
+- PRIVACY.md has a short section for the website. The owner chose a short text over one with every detail
+  of the server.
 - The policy can now change between two releases, so its link to the history goes to `next-release`.
 - Known costs: the visits have no time limit, and the log of the server holds IP addresses. The
   visitor number is made from the IP address, so this is a count of browsers and not an anonymous one.

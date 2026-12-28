@@ -293,4 +293,3 @@ The state column uses only what the decisions, the issue texts and the field log
 |---|---|---|
 | D151 | The visits in Umami have no time limit. | Open. The owner can set one, and PRIVACY.md then changes. |
 | D151 | The log of the analytics server holds IP addresses, also of browsers with *Do Not Track*. It is replaced by size and not after a fixed time. | Known cost. PRIVACY.md says it. |
-| D151 | The privacy section describes the server as it was on 2026-12-28. A change there can make it wrong. | Known. Whoever changes the server reads the section again. |
