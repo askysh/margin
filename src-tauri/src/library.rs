@@ -6,7 +6,7 @@ use crate::corecfg;
 use crate::people::{self, Named, Source, Speaker};
 use minutes_core::markdown::split_frontmatter;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -54,6 +54,8 @@ pub struct MeetingDetail {
     pub attendees: Vec<String>,
     pub sections: Vec<Section>,
     pub notes: String,
+    /// Which content of the file this is (`Loaded`).
+    pub revision: String,
     pub transcript: Vec<Turn>,
     /// The people of the transcript: a person can have more than one label (people.rs).
     pub speakers: Vec<Speaker>,
@@ -518,6 +520,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
             .filter(|s| s.heading != "Notes" && s.heading != "Transcript")
             .collect(),
         notes,
+        revision: crate::fswatch::revision(content.as_bytes()),
         transcript,
         speakers,
         in_obsidian_vault: obsidian_vault_for(path).is_some(),
@@ -691,31 +694,78 @@ pub fn ensure_inside_output(path: &Path) -> Result<(), String> {
 /// Replace the body of `## Notes` (or insert the section before `## Transcript`). Every
 /// other byte of the file is kept, including the frontmatter.
 pub fn replace_notes(path: &Path, notes: &str) -> Result<(), String> {
+    save_and_announce(path, notes, None)
+}
+
+/// Saves notes that waited in a draft, with no person there to answer a question. When another
+/// app changed the notes of the file since `loaded`, both stay.
+pub fn merge_notes(path: &Path, notes: &str, loaded: Option<&Loaded>) -> Result<(), String> {
+    save_and_announce(path, notes, loaded)
+}
+
+fn save_and_announce(path: &Path, notes: &str, loaded: Option<&Loaded>) -> Result<(), String> {
     // The save keeps a change another app made a moment before it, and the watcher drops
     // that file's event because the file now holds Margin's write: say it here (D211).
-    if crate::fsutil::with_file_lock(path, || replace_notes_locked(path, notes))? {
+    if save_notes(path, notes, loaded, OnClash::KeepBoth)? == Saved::Reload {
         crate::fswatch::announce_outside_change(path);
     }
     Ok(())
 }
 
-/// True when the file had changed since Margin last wrote it, so the save took in that change.
-fn replace_notes_locked(path: &Path, notes: &str) -> Result<bool, String> {
+/// The content of a meeting file that an editor started from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Loaded {
+    pub notes: String,
+    pub revision: String,
+}
+
+/// What to do when another app changed the notes too.
+#[derive(Clone, Copy, PartialEq)]
+pub enum OnClash {
+    Ask,
+    KeepBoth,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Saved {
+    Saved,
+    /// Saved, and the file has a change of another app that the view does not show yet.
+    Reload,
+    /// Not saved: another app changed the notes, so the person must choose.
+    Ask,
+}
+
+/// Saves the notes that a person typed in a view that shows `loaded`. `None`: they replace the
+/// notes of the file, whatever these are now.
+pub fn save_notes(path: &Path, notes: &str, loaded: Option<&Loaded>, on_clash: OnClash) -> Result<Saved, String> {
+    crate::fsutil::with_file_lock(path, || save_notes_locked(path, notes, loaded, on_clash))
+}
+
+fn save_notes_locked(path: &Path, notes: &str, loaded: Option<&Loaded>, on_clash: OnClash) -> Result<Saved, String> {
     let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
-    let updated = splice_notes(&content, notes);
+    let written = notes_in(&content);
+    let same = |a: &str, b: &str| stored_notes(a, "\n") == stored_notes(b, "\n");
+    let clash = loaded.is_some_and(|l| !same(&written, &l.notes) && !same(&written, notes));
+    if clash && on_clash == OnClash::Ask {
+        return Ok(Saved::Ask);
+    }
+    let notes = if clash { crate::processing::with_both_notes(&written, notes) } else { notes.to_string() };
+    let updated = splice_notes(&content, &notes);
     if updated == content {
-        return Ok(false);
+        return Ok(Saved::Saved);
     }
     // The last defence: never write a file where a save changed more than the notes.
     if let Err(reason) = only_notes_changed(&content, &updated) {
         tracing::warn!(reason, old_bytes = content.len(), new_bytes = updated.len(), "notes save refused: it would change other parts of the meeting file");
         return Err(concat!(app_name!(), " did not save your notes, because the save would change other parts of the meeting file. Copy your notes, then reopen the meeting.").into());
     }
-    let took_in_outside_change = !crate::fswatch::is_own_write(path, content.as_bytes());
+    // After a start, the table of own writes is empty. Then only the view knows this content.
+    let known = loaded.is_some_and(|l| l.revision == crate::fswatch::revision(content.as_bytes())) || crate::fswatch::is_own_write(path, content.as_bytes());
     crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
     let cfg = corecfg::load();
     let _ = minutes_core::derived::refresh_derived_views(path, &cfg, &Default::default());
-    Ok(took_in_outside_change)
+    Ok(if known { Saved::Saved } else { Saved::Reload })
 }
 
 /// Compare the old and the new file. The frontmatter bytes must be the same, and so must
@@ -760,8 +810,26 @@ pub fn has_summary(path: &Path) -> bool {
 /// The body of the `## Notes` section as it is on disk now.
 pub fn notes_section(path: &Path) -> Option<String> {
     let content = crate::fsutil::read_meeting(path).ok()?;
-    let (_, body) = split_frontmatter(&content);
-    Some(sections(body).into_iter().find(|s| s.heading == "Notes").map(|s| s.body).unwrap_or_default())
+    Some(notes_in(&content))
+}
+
+fn notes_in(content: &str) -> String {
+    sections(split_frontmatter(content).1).into_iter().find(|s| s.heading == "Notes").map(|s| s.body).unwrap_or_default()
+}
+
+/// The notes as the file stores them.
+fn stored_notes(notes: &str, eol: &str) -> String {
+    // A level-2 heading typed into notes would split the section on the next read.
+    // src/notes.ts `storedNotes` repeats these rules: keep the two in step.
+    notes
+        .trim()
+        .lines()
+        .map(|l| match l.strip_prefix("## ") {
+            Some(rest) => format!("### {rest}"),
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(eol)
 }
 
 pub fn splice_notes(content: &str, notes: &str) -> String {
@@ -770,17 +838,7 @@ pub fn splice_notes(content: &str, notes: &str) -> String {
     // A file saved with CRLF (Windows, some sync apps) keeps CRLF: the section is written in
     // the file's own line ending, so a notes save does not leave the file with mixed endings.
     let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
-    // A level-2 heading typed into notes would split the section on the next read.
-    // src/notes.ts `storedNotes` repeats these rules: keep the two in step.
-    let notes: String = notes
-        .trim()
-        .lines()
-        .map(|l| match l.strip_prefix("## ") {
-            Some(rest) => format!("### {rest}"),
-            None => l.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(eol);
+    let notes = stored_notes(notes, eol);
     let new_section = if notes.is_empty() { String::new() } else { format!("## Notes{eol}{eol}{notes}{eol}{eol}") };
 
     let spans = section_spans(body);
@@ -1289,7 +1347,16 @@ pub fn tidy_title_in_file(path: &Path) -> Result<bool, String> {
 /// Move a meeting and its audio and sidecars to the Trash.
 pub fn trash(path: &Path) -> Result<(), String> {
     ensure_inside_output(path)?;
-    crate::trashcan::put(&meeting_files(path)).map_err(|e| format!("Could not move to Trash: {e}"))
+    crate::trashcan::put(&files_to_trash(path)).map_err(|e| format!("Could not move to Trash: {e}"))
+}
+
+/// What a delete takes: the files beside the meeting, and the audio that Margin keeps on this
+/// computer for it (D213). A move leaves that audio where it is, or it would go back into the
+/// synced folder.
+pub fn files_to_trash(path: &Path) -> Vec<PathBuf> {
+    let mut items = meeting_files(path);
+    items.extend(crate::localaudio::owned_files(path));
+    items
 }
 
 /// A meeting file and every file beside it that belongs to it and exists: the audio, the
@@ -1304,8 +1371,6 @@ pub fn meeting_files(path: &Path) -> Vec<PathBuf> {
     items.extend(minutes_core::capture::meeting_audio_artifact_paths(path).into_iter().filter(|p| p.exists()));
     items.extend(Some(crate::scrub::scrubbed_path(path)).filter(|p| p.exists()));
     items.extend(Some(crate::capturelog::screens_dir_for(path)).filter(|p| p.is_dir()));
-    // Audio that Margin moved to this Mac goes with the meeting (D213).
-    items.extend(crate::localaudio::owned_files(path));
     // Core's list has WAV and MOV only.
     for audio in crate::audiofile::STORED.iter().map(|ext| path.with_extension(ext)) {
         if audio.is_file() && !items.contains(&audio) {
@@ -1398,15 +1463,63 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("m.md");
         crate::fsutil::write_atomic(&file, FILE.as_bytes(), None).unwrap();
-        assert!(!replace_notes_locked(&file, "- first").unwrap(), "Margin's own first save took in nothing");
+        let save = |notes: &str| save_notes(&file, notes, None, OnClash::Ask).unwrap();
+        assert_eq!(save("- first"), Saved::Saved, "Margin's own first save took in nothing");
 
         let edited = std::fs::read_to_string(&file).unwrap().replace("] yo", "] yo, edited elsewhere");
         std::fs::write(&file, &edited).unwrap();
-        assert!(replace_notes_locked(&file, "- second").unwrap(), "the save took in the outside edit and says so");
+        assert_eq!(save("- second"), Saved::Reload, "the save took in the outside edit and says so");
         let disk = std::fs::read_to_string(&file).unwrap();
         assert!(disk.contains("edited elsewhere") && disk.contains("- second"), "both changes are on disk: {disk}");
-        assert!(!replace_notes_locked(&file, "- third").unwrap(), "the next plain save is Margin's own again");
+        assert_eq!(save("- third"), Saved::Saved, "the next plain save is Margin's own again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a view holds after it read `file`.
+    fn loaded(file: &Path) -> Loaded {
+        let content = std::fs::read_to_string(file).unwrap();
+        Loaded { notes: notes_in(&content), revision: crate::fswatch::revision(content.as_bytes()) }
+    }
+
+    #[test]
+    fn the_first_save_after_a_start_is_not_a_change_of_another_app() {
+        let dir = crate::audiofile::tests::temp_dir("notes-first-save");
+        let file = dir.join("m.md");
+        // Not written by this Margin, as after each start.
+        std::fs::write(&file, FILE).unwrap();
+        let view = loaded(&file);
+        assert_eq!(save_notes(&file, "- first", Some(&view), OnClash::Ask).unwrap(), Saved::Saved);
+
+        // A change of another part, before the first save, is one.
+        std::fs::write(&file, FILE).unwrap();
+        std::fs::write(&file, FILE.replace("] yo", "] yo, edited elsewhere")).unwrap();
+        assert_eq!(save_notes(&file, "- first", Some(&view), OnClash::Ask).unwrap(), Saved::Reload);
+        let disk = std::fs::read_to_string(&file).unwrap();
+        assert!(disk.contains("edited elsewhere") && disk.contains("- first"), "{disk}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn notes_that_another_app_changed_are_not_replaced_without_a_question() {
+        let dir = crate::audiofile::tests::temp_dir("notes-clash");
+        let file = dir.join("m.md");
+        std::fs::write(&file, FILE).unwrap();
+        let view = loaded(&file);
+        let theirs = FILE.replace("- a\n", "- a\n- from Obsidian\n");
+        std::fs::write(&file, &theirs).unwrap();
+
+        assert_eq!(save_notes(&file, "- a\n- typed", Some(&view), OnClash::Ask).unwrap(), Saved::Ask);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs, "nothing is written");
+        merge_notes(&file, "- a\n- typed", Some(&view)).unwrap();
+        assert_eq!(notes_section(&file).unwrap(), "- a\n- from Obsidian\n- typed");
+        save_notes(&file, "- mine", None, OnClash::Ask).unwrap();
+        assert_eq!(notes_section(&file).unwrap(), "- mine", "Keep mine");
+
+        // Only the form differs: CRLF, a heading that Margin stores at another level, blank ends.
+        std::fs::write(&file, FILE.replace("- a\n", "### Plan\n- a\n").replace('\n', "\r\n")).unwrap();
+        let typed = Loaded { notes: "## Plan\n- a\n\n".into(), revision: String::new() };
+        assert_ne!(save_notes(&file, "- b", Some(&typed), OnClash::Ask).unwrap(), Saved::Ask);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

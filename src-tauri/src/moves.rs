@@ -443,6 +443,8 @@ fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
     chat::stop_and_wait(chat::About::Meeting(&from.display().to_string()))?;
     let root = library::output_dir();
     let left = folders::load().real_place(&root, from);
+    // A save of notes takes this lock first and the file lock second, so a move does too.
+    let notes = crate::summaries::lock_notes();
     let to = fsutil::with_file_lock(from, || {
         let links = Links::read(jobs, from);
         let pairs = plan(&library::meeting_files(from), from, dest)?;
@@ -454,6 +456,7 @@ fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
             sweep(from.parent().unwrap_or(&root), &root);
         }
         links.write(from, &to);
+        crate::summaries::notes_draft_moved(&notes, from, &to);
         Ok::<_, String>(to)
     })?;
     Ok(to)
@@ -521,6 +524,7 @@ pub fn rename_folder(id: &str, name: &str) -> Result<(), String> {
     record(&steps);
     for (links, (old, new)) in links.into_iter().zip(&steps) {
         links.write(old, new);
+        crate::summaries::notes_draft_moved(&crate::summaries::lock_notes(), old, new);
         events::emit("meeting-moved", serde_json::json!({ "from": old.display().to_string(), "to": new.display().to_string(), "folder": id }));
     }
     events::refresh_tray();

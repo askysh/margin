@@ -1,8 +1,9 @@
 //! Detects the optional summary backends: the user's own `claude` CLI, or a local Ollama.
 //! Both are optional; with neither, meetings are saved with transcript and notes only.
 
+use crate::library::{self, Loaded, OnClash, Saved};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug, Serialize)]
@@ -154,7 +155,7 @@ impl Drop for RunningGuard {
     /// meeting view never keeps "Summarizing…" after it. The background run sends one more
     /// event with the error.
     fn drop(&mut self) {
-        let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+        let _notes = lock_notes();
         apply_notes_draft(&notes_draft_path(&self.0));
         RUNNING.lock().unwrap().retain(|p| p != &self.0);
         crate::events::emit("summary-status", serde_json::json!({ "path": self.0, "running": false }));
@@ -169,10 +170,29 @@ static NOTES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// changed since it read it, and the model can take minutes. So the notes wait in a draft
 /// beside the job drafts (D43), not behind the file lock, and go into the file when the
 /// run ends. A Quit in between keeps the draft, and the next launch puts it in the file.
+///
+/// The same draft holds the notes while the view asks "Changed on disk. Reload?" (D211).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NotesDraft {
     path: String,
     notes: String,
+    /// What the notes were typed on. None: they replace the notes of the file.
+    #[serde(default)]
+    loaded: Option<Loaded>,
+}
+
+/// How the view wants its notes saved.
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum How {
+    /// Into the file. When another app changed the notes too, only into the draft.
+    Save,
+    /// Only into the draft: the question shows.
+    Hold,
+    /// Into the file, beside the notes of another app. The view closes, so it cannot ask.
+    Merge,
+    /// *Keep mine*.
+    Replace,
 }
 
 fn notes_draft_path(path: &str) -> PathBuf {
@@ -182,22 +202,72 @@ fn notes_draft_path(path: &str) -> PathBuf {
     crate::paths::drafts_dir().join(format!("summary-{:016x}.json", h.finish()))
 }
 
-/// Saves the notes of `path`: into the draft while its summary is written, else with
-/// `write`.
-pub fn save_notes(path: &str, notes: &str, write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
-    if !is_running(path) {
-        return write();
+/// Saves the notes of `path`: into the draft while its summary is written or a question shows,
+/// else into the file.
+pub fn save_notes(path: &str, notes: &str, how: How, loaded: Option<Loaded>) -> Result<Saved, String> {
+    let _notes = lock_notes();
+    let draft = notes_draft_path(path);
+    let loaded = loaded.filter(|_| how != How::Replace);
+    if is_running(path) || how == How::Hold {
+        write_draft(&draft, path, notes, how, loaded)?;
+        return Ok(Saved::Saved);
     }
-    let draft = NotesDraft { path: path.to_string(), notes: notes.to_string() };
-    let json = serde_json::to_vec(&draft).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&notes_draft_path(path), &json, Some(0o600)).map_err(|e| e.to_string())
+    let on_clash = if how == How::Merge { OnClash::KeepBoth } else { OnClash::Ask };
+    let saved = library::save_notes(Path::new(path), notes, loaded.as_ref(), on_clash)?;
+    if saved == Saved::Ask {
+        write_draft(&draft, path, notes, how, loaded)?;
+    } else {
+        let _ = std::fs::remove_file(&draft);
+    }
+    if how == How::Merge && saved == Saved::Reload {
+        // The view that saved is closed. The meeting can be open again in a new one.
+        crate::fswatch::announce_outside_change(Path::new(path));
+    }
+    Ok(saved)
+}
+
+/// The notes of the file did not change with an earlier draft, so what that one was typed on
+/// still counts.
+fn write_draft(file: &Path, path: &str, notes: &str, how: How, loaded: Option<Loaded>) -> Result<(), String> {
+    let loaded = match read_draft(file).filter(|_| how != How::Replace) {
+        Some(earlier) => earlier.loaded,
+        None => loaded,
+    };
+    let json = serde_json::to_vec(&NotesDraft { path: path.to_string(), notes: notes.to_string(), loaded }).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic(file, &json, Some(0o600)).map_err(|e| e.to_string())
+}
+
+fn read_draft(file: &Path) -> Option<NotesDraft> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+/// *Reload*: the typed notes go.
+pub fn drop_notes_draft(path: &str) {
+    let _notes = lock_notes();
+    let _ = std::fs::remove_file(notes_draft_path(path));
+}
+
+/// No notes are saved while the caller holds this.
+pub fn lock_notes() -> std::sync::MutexGuard<'static, ()> {
+    NOTES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The draft of a meeting that moved keeps its meeting.
+pub fn notes_draft_moved(_held: &std::sync::MutexGuard<'static, ()>, from: &Path, to: &Path) {
+    let to = &to.display().to_string();
+    let old = notes_draft_path(&from.display().to_string());
+    let Some(draft) = read_draft(&old) else { return };
+    match write_draft(&notes_draft_path(to), to, &draft.notes, How::Replace, draft.loaded) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(old);
+        }
+        Err(error) => tracing::warn!(%error, "typed notes wait under the old place of their meeting"),
+    }
 }
 
 /// The notes typed during the summary of `path`, while they wait in the draft.
 pub fn notes_draft(path: &str) -> Option<String> {
-    let bytes = std::fs::read(notes_draft_path(path)).ok()?;
-    serde_json::from_slice::<NotesDraft>(&bytes).ok().map(|d| d.notes)
+    read_draft(&notes_draft_path(path)).map(|d| d.notes)
 }
 
 fn apply_notes_draft(draft: &std::path::Path) {
@@ -212,7 +282,7 @@ fn apply_notes_draft(draft: &std::path::Path) {
         let _ = std::fs::remove_file(draft);
         return;
     }
-    match crate::library::replace_notes(path, &d.notes) {
+    match library::merge_notes(path, &d.notes, d.loaded.as_ref()) {
         Ok(()) => {
             let _ = std::fs::remove_file(draft);
         }
@@ -222,7 +292,7 @@ fn apply_notes_draft(draft: &std::path::Path) {
 
 /// Notes of `path` that wait in a draft and whose run is over go into the file now.
 pub fn settle_notes_draft(path: &str) {
-    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    let _notes = lock_notes();
     if !is_running(path) {
         apply_notes_draft(&notes_draft_path(path));
     }
@@ -230,7 +300,7 @@ pub fn settle_notes_draft(path: &str) {
 
 /// At launch: notes typed during a summary that a Quit ended go into their files.
 pub fn recover_notes_drafts() {
-    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    let _notes = lock_notes();
     let Ok(entries) = std::fs::read_dir(crate::paths::drafts_dir()) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();

@@ -105,6 +105,7 @@ export interface SettingsOptions {
   input_devices: string[];
   silence_stop_minutes: number[];
   keep_audio_days: number[];
+  local_audio_dir: string;
 }
 
 export interface LiveLine {
@@ -345,7 +346,22 @@ export interface Speaker {
   turns: number;
 }
 
+/** The content of the meeting file that the notes were typed on. */
+export interface LoadedNotes {
+  notes: string;
+  revision: string;
+}
+
+/** `hold` keeps the notes only in a draft. `merge` keeps the notes of another app too.
+ * `replace` is *Keep mine*. */
+export type SaveHow = "save" | "hold" | "merge" | "replace";
+
+/** `reload`: saved, and the file has a change of another app. `ask`: not saved, because
+ * another app changed the notes. */
+export type SaveResult = "saved" | "reload" | "ask";
+
 export interface MeetingDetail extends MeetingSummary {
+  revision: string;
   attendees: string[];
   sections: { heading: string; body: string }[];
   notes: string;
@@ -792,7 +808,8 @@ export const api = {
   phoneInboxOff: () => invoke<PhoneInbox>("phone_inbox_off"),
   listMeetings: () => invoke<MeetingSummary[]>("list_meetings"),
   readMeeting: (path: string) => invoke<MeetingDetail>("read_meeting", { path }),
-  saveNotes: (path: string, notes: string) => invoke<void>("save_notes", { path, notes }),
+  saveNotes: (path: string, notes: string, how: SaveHow, loaded: LoadedNotes) => invoke<SaveResult>("save_notes", { path, notes, how, loaded }),
+  dropTypedNotes: (path: string) => invoke<void>("drop_typed_notes", { path }),
   setMeetingTitle: (path: string, title: string) => invoke<void>("set_meeting_title", { path, title }),
   /** `place` is a folder's id, "" for Not sorted, "hidden", or "all" for every meeting that
    * is not hidden. */

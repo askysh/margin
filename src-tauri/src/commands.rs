@@ -82,6 +82,7 @@ pub mod ops {
         input_devices: Vec<String>,
         silence_stop_minutes: &'static [u64],
         keep_audio_days: &'static [u32],
+        local_audio_dir: String,
     }
 
     #[derive(Serialize)]
@@ -101,6 +102,7 @@ pub mod ops {
             input_devices,
             silence_stop_minutes: corecfg::SILENCE_STOP_CHOICES,
             keep_audio_days: corecfg::KEEP_AUDIO_CHOICES,
+            local_audio_dir: paths::local_audio_dir().display().to_string(),
         })
     }
 
@@ -599,11 +601,19 @@ pub mod ops {
         crate::inbox::turn_off()
     }
 
-    pub fn save_notes(path: String, notes: String) -> Res<()> {
+    /// `loaded` is the content that the view started from. Without it the notes replace the
+    /// notes of the file.
+    pub fn save_notes(path: String, notes: String, how: Option<summaries::How>, loaded: Option<library::Loaded>) -> Res<library::Saved> {
         moves::at_current(Path::new(&path), |p| {
             library::ensure_inside_output(p)?;
-            processing::save_notes(p, &notes)
+            processing::save_notes(p, &notes, how.unwrap_or(summaries::How::Save), loaded.clone())
         })
+    }
+
+    pub fn drop_typed_notes(path: String) -> Res<()> {
+        let p = moves::follow(Path::new(&path));
+        library::ensure_inside_output(&p)?;
+        processing::drop_typed_notes(&p)
     }
 
     pub fn set_meeting_title(path: String, title: String) -> Res<()> {
@@ -1127,7 +1137,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "phone_inbox" => out(ops::phone_inbox()),
         "phone_inbox_on" => out(ops::phone_inbox_on(arg(a, "folder")?, arg(a, "addExisting")?)),
         "phone_inbox_off" => out(ops::phone_inbox_off()),
-        "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?)),
+        "save_notes" => out(ops::save_notes(arg(a, "path")?, arg(a, "notes")?, arg(a, "how")?, arg(a, "loaded")?)),
+        "drop_typed_notes" => out(ops::drop_typed_notes(arg(a, "path")?)),
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?, arg(a, "place")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
@@ -1275,7 +1286,8 @@ pub mod tauri_cmds {
     cmd!(phone_inbox() -> crate::inbox::Status);
     cmd!(phone_inbox_on(folder: String, add_existing: Option<bool>) -> crate::inbox::Answer);
     cmd!(phone_inbox_off() -> crate::inbox::Status);
-    cmd!(save_notes(path: String, notes: String) -> ());
+    cmd!(save_notes(path: String, notes: String, how: Option<crate::summaries::How>, loaded: Option<library::Loaded>) -> library::Saved);
+    cmd!(drop_typed_notes(path: String) -> ());
     cmd!(search_meetings(query: String, place: Option<String>) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());

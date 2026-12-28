@@ -473,6 +473,7 @@ takes no sound from it.
 |---|---|
 | Settings, state, models, logs | `%LOCALAPPDATA%\Margin` |
 | Meetings, by default | `Meetings` in the Documents folder that Windows gives. With OneDrive backup on, that folder is in OneDrive. |
+| Audio, with *Keep audio on this PC* on | `%USERPROFILE%\Margin Notes Audio` |
 | Voices | `%USERPROFILE%\.minutes\voices.db` |
 
 Nothing is written next to `margin.exe`.
@@ -526,6 +527,7 @@ writes to the real places:
 | Settings, state, models, logs | `%LOCALAPPDATA%\Packages\Askysh.MarginNotes_0f196q1bwh8q6\LocalCache\Local\Margin` |
 | The WebView2 data | the same `LocalCache\Local`, in `com.akashmishra.margin` |
 | Meetings | the folder that setup shows. The default is `Meetings` in Documents. |
+| Audio, with *Keep audio on this PC* on | `%USERPROFILE%\Margin Notes Audio` |
 | Voices | `%USERPROFILE%\.minutes\voices.db` |
 
 A packaged run on 2026-11-17 confirmed the first three rows. `%LOCALAPPDATA%Margin` did
@@ -600,7 +602,8 @@ The uninstaller (Apps, Margin Notes, Uninstall) removes the install folder, the
 shortcuts and the Apps entry. With "Delete the application data" checked, it also
 removes `%LOCALAPPDATA%\com.akashmishra.margin` and the key
 `HKCU\Software\Askysh\Margin Notes`. It never removes `%LOCALAPPDATA%\Margin` (settings
-and models), the meetings folder or `%USERPROFILE%\.minutes`.
+and models), the meetings folder, `%USERPROFILE%\Margin Notes Audio` or
+`%USERPROFILE%\.minutes`.
 
 Before that, `src-tauri/installer.nsh` runs `margin.exe --forget-calendar-links`, which deletes
 the entries of Margin in the Credential Manager (D135). An update keeps them, and so does a new

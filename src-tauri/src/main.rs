@@ -223,6 +223,7 @@ fn main() {
             shortcut::refresh(&handle);
             locks::watch_show_requests();
             moves::recover();
+            localaudio::recover();
             summaries::recover_notes_drafts();
             added::recover();
             processing::spawn_watcher();
@@ -343,6 +344,7 @@ fn main() {
             commands::tauri_cmds::phone_inbox_on,
             commands::tauri_cmds::phone_inbox_off,
             commands::tauri_cmds::save_notes,
+            commands::tauri_cmds::drop_typed_notes,
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,

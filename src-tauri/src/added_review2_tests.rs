@@ -105,7 +105,7 @@ fn each_kind_of_run() {
         assert_eq!((job.mode, job.title.as_deref(), job.output_path.as_deref()), (CaptureMode::Meeting, Some("T"), None));
         // In Obsidian, and in Margin, while the job runs.
         append(md, "\nA line from Obsidian.\n");
-        processing::save_notes(md, "- [ ] typed\n  * in Margin").unwrap();
+        processing::save_notes(md, "- [ ] typed\n  * in Margin", crate::summaries::How::Save, None).unwrap();
         assert!(crate::commands::ops::set_meeting_title(md.display().to_string(), "New".into()).is_ok(), "the Note does not wait");
         let before = both(md);
         let meeting = core_writes(&new.job_id, end);
@@ -129,6 +129,139 @@ fn each_kind_of_run() {
         crate::commands::ops::trash_meeting(md.display().to_string()).unwrap();
         assert!(!md.exists() && meeting.exists() && meeting.with_extension("wav").exists() == (end != JobState::NeedsReview));
         assert!(voicenote::note_of(&meeting).is_none(), "no link to a Note in the Trash");
+    }
+}
+
+/// The audio that Margin keeps on this computer stays there when its meeting moves, still plays,
+/// and goes to the Trash with the meeting.
+#[test]
+fn audio_kept_on_this_computer_does_not_move_with_its_meeting() {
+    sandboxed("local_audio_and_a_move");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn local_audio_and_a_move() {
+    use crate::{commands::ops, library, localaudio};
+    let home = Home::new();
+    let (md, _) = home.meeting("Standup", 1, 1);
+    let audio = localaudio::move_to(&md, &home.meetings, &localaudio::local_dir()).unwrap().unwrap();
+    assert!(!library::meeting_files(&md).contains(&audio.canonicalize().unwrap()));
+
+    let report = ops::move_meetings(vec![md.display().to_string()], "hidden".into()).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let moved = PathBuf::from(&report.moved[0].path);
+    assert!(moved.is_file() && !md.exists());
+    assert!(audio.is_file(), "the audio stays on this computer");
+    let wavs = crate::folders::files_below(&home.meetings).into_iter().filter(|p| p.extension().is_some_and(|e| e == "wav")).count();
+    assert_eq!(wavs, 0, "no audio in the synced folder");
+    assert_eq!(library::audio_path(&moved).unwrap(), audio.canonicalize().unwrap(), "the meeting still plays it");
+
+    ops::trash_meeting(moved.display().to_string()).unwrap();
+    assert!(!audio.exists() && !moved.exists());
+    let bin = paths::app_root().join("trash");
+    assert!(bin.join("Standup.md").is_file() && bin.join("Standup.wav").is_file(), "a delete takes both");
+}
+
+#[test]
+fn typed_notes_wait_in_a_draft_while_the_view_asks() {
+    sandboxed("typed_notes_and_another_app");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn typed_notes_and_another_app() {
+    use crate::library::{Loaded, Saved};
+    use crate::{commands::ops, summaries};
+    let home = Home::new();
+    let (md, _) = home.meeting("Standup", 1, 1);
+    let text = std::fs::read_to_string(&md).unwrap();
+    std::fs::write(&md, format!("{}\n\n## Notes\n\n- a\n", text.trim_end())).unwrap();
+    let path = md.display().to_string();
+    let drafts = || std::fs::read_dir(paths::drafts_dir()).map_or(0, |d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("summary-")).count());
+    let open = |path: &str| {
+        let d = ops::read_meeting(path.into()).unwrap();
+        Loaded { notes: d.notes, revision: d.revision }
+    };
+    let save = |path: &str, notes: &str, how, view: &Loaded| ops::save_notes(path.into(), notes.into(), Some(how), Some(view.clone())).unwrap();
+    let on_disk = |md: &Path| crate::library::notes_section(md).unwrap();
+    let in_obsidian = |md: &Path, from: &str, to: &str| std::fs::write(md, std::fs::read_to_string(md).unwrap().replace(from, to)).unwrap();
+    use summaries::How::{Hold, Merge, Replace, Save};
+
+    let view = open(&path);
+    in_obsidian(&md, "- a\n", "- a\n- theirs\n");
+    assert_eq!(save(&path, "- a\n- mine", Save, &view), Saved::Ask);
+    assert_eq!(on_disk(&md), "- a\n- theirs", "the question comes before a write");
+    assert_eq!(save(&path, "- a\n- mine, more", Hold, &view), Saved::Saved);
+    assert_eq!((on_disk(&md).as_str(), summaries::notes_draft(&path).as_deref()), ("- a\n- theirs", Some("- a\n- mine, more")));
+
+    // The draft goes with its meeting, and the next start keeps both texts.
+    let report = ops::move_meetings(vec![path], "hidden".into()).unwrap();
+    let (path, md) = (report.moved[0].path.clone(), PathBuf::from(&report.moved[0].path));
+    assert_eq!(summaries::notes_draft(&path).as_deref(), Some("- a\n- mine, more"));
+    summaries::recover_notes_drafts();
+    assert_eq!((on_disk(&md).as_str(), drafts()), ("- a\n- theirs\n- mine, more", 0));
+
+    // Reload drops the typed notes.
+    let view = open(&path);
+    save(&path, "- typed", Hold, &view);
+    ops::drop_typed_notes(path.clone()).unwrap();
+    assert_eq!((open(&path).notes.as_str(), drafts()), ("- a\n- theirs\n- mine, more", 0));
+
+    // Keep mine replaces the notes, and leaving the view keeps both.
+    in_obsidian(&md, "- theirs", "- theirs again");
+    save(&path, "- typed", Save, &view);
+    assert_eq!(save(&path, "- typed", Replace, &view), Saved::Reload);
+    assert_eq!((on_disk(&md).as_str(), drafts()), ("- typed", 0));
+    let view = open(&path);
+    in_obsidian(&md, "- typed", "- typed there");
+    save(&path, "- typed here", Merge, &view);
+    assert_eq!((on_disk(&md).as_str(), drafts()), ("- typed there\n- typed here", 0));
+
+    // Another app changes the notes while a summary is written.
+    let view = open(&path);
+    let run = summaries::start(&path).unwrap();
+    save(&path, "- during the run", Save, &view);
+    in_obsidian(&md, "- typed there", "- Obsidian");
+    drop(run);
+    assert_eq!((on_disk(&md).as_str(), drafts()), ("- Obsidian\n- typed here\n- during the run", 0));
+}
+
+#[test]
+fn a_move_and_the_saves_of_its_notes_do_not_wait_for_each_other() {
+    sandboxed("saves_during_moves");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn saves_during_moves() {
+    use crate::{commands::ops, summaries::How};
+    let home = Home::new();
+    let (md, _) = home.meeting("Standup", 1, 1);
+    let first = md.display().to_string();
+    let (done, ended) = std::sync::mpsc::channel();
+    let moves_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (path, stop, saves_done) = (first.clone(), moves_done.clone(), done.clone());
+    std::thread::spawn(move || {
+        let mut n = 0;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            n += 1;
+            let _ = ops::save_notes(path.clone(), format!("- {n}"), Some(How::Save), None);
+        }
+        saves_done.send(()).unwrap();
+    });
+    std::thread::spawn(move || {
+        let mut at = first;
+        for to in ["hidden", ""].repeat(15) {
+            let report = ops::move_meetings(vec![at], to.into()).unwrap();
+            assert!(report.failed.is_empty(), "{:?}", report.failed);
+            at = report.moved[0].path.clone();
+        }
+        moves_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        done.send(()).unwrap();
+    });
+    for _ in 0..2 {
+        ended.recv_timeout(Duration::from_secs(60)).expect("a save and a move wait for each other");
     }
 }
 

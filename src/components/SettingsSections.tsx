@@ -53,14 +53,14 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
         <SelectRow
           id="set-keep-audio"
           label="Keep audio"
-          help="Transcripts and notes are always kept. Older audio files are deleted for good."
+          help={`Transcripts and notes are always kept. Older audio files in the meetings folder are deleted for good. Audio that Margin moved to its own folder goes to the Trash. A meeting that is marked to keep its audio keeps it.`}
           value={s.keep_audio_days ?? 0}
           choices={(options?.keep_audio_days ?? [0]).map((d) => ({ value: d, label: d === 0 ? "Forever" : `For ${d} days` }))}
           onChange={(d) => save({ keep_audio_days: d })}
         />
         <ToggleRow
           title={`Keep audio on this ${DEVICE}`}
-          help="When a meeting is ready, its audio moves out of the meetings folder into Margin's own folder, so a synced folder gets only the transcript and notes. The meeting still plays its audio here. Keep audio applies to it too."
+          help={`When a meeting is ready, its audio moves out of the meetings folder into ${options?.local_audio_dir ? tildify(options.local_audio_dir) : "a folder of its own"}, so a synced folder gets only the transcript and notes. The meeting still plays its audio here. Keep audio applies to it too. If you uninstall ${APP_NAME}, this folder stays.`}
           checked={s.local_audio ?? false}
           onChange={(on) => save({ local_audio: on })}
         />

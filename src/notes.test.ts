@@ -1,6 +1,6 @@
 // Run with `bun test`.
 import { describe, expect, test } from "bun:test";
-import { sameNotes, storedNotes } from "./notes";
+import { loadedNotes, sameNotes, storedNotes } from "./notes";
 
 describe("storedNotes", () => {
   test("trims and rewrites level-2 headings as splice_notes does", () => {
@@ -37,5 +37,18 @@ describe("sameNotes", () => {
 
   test("takes an edit made somewhere else", () => {
     expect(sameNotes("- a", "- a\n- from Obsidian")).toBe(false);
+  });
+});
+
+describe("loadedNotes", () => {
+  const before = { notes: "- a", revision: "1" };
+  const disk = { notes: "- a\n- from Obsidian", revision: "2" };
+
+  test("takes the notes that the editor now shows", () => {
+    expect(loadedNotes(before, disk, false)).toEqual(disk);
+  });
+
+  test("keeps the notes that unsaved edits were typed on", () => {
+    expect(loadedNotes(before, disk, true)).toEqual({ notes: "- a", revision: "2" });
   });
 });

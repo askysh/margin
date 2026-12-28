@@ -136,6 +136,11 @@ pub fn note_written(path: &Path, bytes: &[u8]) {
     table.insert(key, hash_bytes(bytes));
 }
 
+/// Names the content of a file, so a view can say which content it loaded.
+pub(crate) fn revision(bytes: &[u8]) -> String {
+    format!("{:016x}", hash_bytes(bytes))
+}
+
 /// Reads the file and records it as Margin's own write.
 pub fn note_written_file(path: &Path) {
     if let Ok(bytes) = std::fs::read(path) {

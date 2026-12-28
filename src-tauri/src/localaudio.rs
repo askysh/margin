@@ -3,15 +3,20 @@
 //! Core writes the audio beside the meeting file: `<meeting>.wav` (or `.mov`) and its voice
 //! and system stems. When the meetings folder is a Google Drive or iCloud folder, every
 //! recording goes to the cloud too, at about 100 MB an hour. With *Keep audio on this Mac*
-//! on, Margin moves those files to its own folder (`<Margin>/audio`, beside the state
-//! folder) once the meeting is ready, and writes their new place into the meeting's
+//! on, Margin moves those files to its own folder (`paths::local_audio_dir`) once the meeting is ready, and writes their new place into the meeting's
 //! frontmatter as `local_audio`, so the transcript still leads to its recording. The
 //! transcript stays in the meetings folder. *Keep audio* (`keep_audio_days`) applies to the
-//! moved files too.
+//! moved files too, and what it removes goes to the Trash. A recording stays when no meeting
+//! that Margin can read links it: the meetings folder can be another one now, or on a disk that
+//! is not connected, and then nothing says whether the user pinned it.
+//!
+//! A move writes a journal first (`.moving-<hash>.json` in Margin's audio folder). After a quit in the middle,
+//! the next start puts the files back beside the meeting and moves them again (`recover`).
 //!
 //! The voice embeddings sidecar stays beside the meeting: "Remember this voice" reads it
 //! there (speakers.rs), and it is a few KB.
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -19,7 +24,7 @@ use std::time::{Duration, SystemTime};
 pub const KEY: &str = "local_audio";
 
 pub fn local_dir() -> PathBuf {
-    crate::paths::app_root().join("audio")
+    crate::paths::local_audio_dir()
 }
 
 /// The audio files beside `meeting` that move: the recording and its stems, not the
@@ -45,8 +50,8 @@ pub fn meeting_for(output: &Path, local: &Path, audio: &Path) -> Option<PathBuf>
 }
 
 /// Moves a file, also across volumes. A copy keeps the change time, so *Keep audio*
-/// counts from the recording, not from the move. The source goes only after the copy has
-/// its full length on disk. A file already at `to` is never replaced: `rename` would
+/// counts from the recording, not from the move. The copy gets its name only when it is
+/// complete on the disk, and the source goes after that. A file already at `to` is never replaced: `rename` would
 /// overwrite the recording of another meeting that had the same name before.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if to.exists() {
@@ -58,18 +63,45 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    let modified = std::fs::metadata(from)?.modified().ok();
-    let copied = std::fs::copy(from, to)?;
-    let file = std::fs::File::options().write(true).open(to)?;
-    file.sync_all()?;
-    if let Some(time) = modified {
-        let _ = file.set_modified(time);
-    }
-    if copied != std::fs::metadata(from)?.len() {
-        let _ = std::fs::remove_file(to);
-        return Err(std::io::Error::other("the copy is shorter than the recording"));
-    }
+    copy_whole(from, to)?;
     std::fs::remove_file(from)
+}
+
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    let part = part_of(to);
+    let copied = (|| {
+        let modified = std::fs::metadata(from)?.modified().ok();
+        let copied = std::fs::copy(from, &part)?;
+        let file = std::fs::File::options().write(true).open(&part)?;
+        file.sync_all()?;
+        if let Some(time) = modified {
+            let _ = file.set_modified(time);
+        }
+        drop(file);
+        if copied != std::fs::metadata(from)?.len() {
+            return Err(std::io::Error::other("the copy is shorter than the recording"));
+        }
+        std::fs::rename(&part, to)
+    })();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied
+}
+
+/// The name of a copy that is not complete.
+fn part_of(to: &Path) -> PathBuf {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    to.with_file_name(format!(".{name}.margin-part"))
+}
+
+/// Both files are there after a quit between the copy and the delete of its source. Then they
+/// have one length and one change time. Some disks keep that time in steps of 2 s.
+fn is_copy_of(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    let (Ok(at), Ok(bt)) = (a.modified(), b.modified()) else { return false };
+    let apart = at.duration_since(bt).unwrap_or_else(|e| e.duration());
+    a.len() == b.len() && apart <= Duration::from_secs(2)
 }
 
 /// `content` with `local_audio: "<path>"` as the last frontmatter key, replacing an older
@@ -152,12 +184,82 @@ fn owned_files_in(meeting: &Path, local: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// Puts moved files back where they were, newest first, after a move that could not finish.
-fn put_back(moved: &[(PathBuf, PathBuf)]) {
-    for (from, to) in moved.iter().rev() {
-        if let Err(error) = move_file(to, from) {
-            tracing::warn!(%error, file = %to.display(), "could not put the audio back beside the meeting");
+/// A move that is not finished, as its journal on the disk.
+#[derive(Serialize, Deserialize)]
+struct Moving {
+    meeting: PathBuf,
+    /// The new place of the recording. A meeting that links it ends the move.
+    main: PathBuf,
+    /// `(from, to)` for each file.
+    files: Vec<(PathBuf, PathBuf)>,
+}
+
+const JOURNAL: &str = ".moving-";
+
+fn journal_of(meeting: &Path, local: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    meeting.hash(&mut h);
+    local.join(format!("{JOURNAL}{:016x}.json", h.finish()))
+}
+
+/// Puts each file of a cut-off move back beside its meeting. False when one of them cannot go
+/// back now, for example because the disk is not connected.
+fn put_back(files: &[(PathBuf, PathBuf)]) -> bool {
+    let mut all = true;
+    for (from, to) in files.iter().rev() {
+        let _ = std::fs::remove_file(part_of(to));
+        let back = match (from.exists(), to.exists()) {
+            (_, false) => Ok(()),
+            (true, true) if is_copy_of(from, to) => std::fs::remove_file(to),
+            (true, true) => Err(std::io::Error::other("two different recordings have this name")),
+            (false, true) if from.parent().is_some_and(Path::is_dir) => move_file(to, from),
+            (false, true) => Err(std::io::Error::other("the folder of the meeting is not there")),
+        };
+        if let Err(error) = back {
+            tracing::warn!(%error, file = %to.display(), "could not put the audio back beside the meeting; the next start tries again");
+            all = false;
         }
+    }
+    all
+}
+
+/// Ends the move of `journal`: it was complete, or its files go back. The caller holds the
+/// meeting's file lock.
+fn settle(journal: &Path, moving: &Moving, local: &Path) -> bool {
+    // The user can have renamed the meeting since, so ask every meeting of its folder.
+    let main = moving.main.canonicalize().ok();
+    let linked = main.is_some_and(|main| moving.meeting.parent().is_some_and(|dir| links(dir, local).iter().any(|(_, audio)| *audio == main)));
+    let settled = linked || put_back(&moving.files);
+    if settled {
+        let _ = std::fs::remove_file(journal);
+    }
+    settled
+}
+
+fn read_journal(journal: &Path) -> Option<Moving> {
+    serde_json::from_slice(&std::fs::read(journal).ok()?).ok()
+}
+
+/// Settles every move that a quit cut off. Returns the meetings whose audio can move again.
+fn recover_in(local: &Path) -> Vec<PathBuf> {
+    let journals = std::fs::read_dir(local).into_iter().flatten().flatten().map(|e| e.path());
+    journals
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(JOURNAL) && n.ends_with(".json")))
+        .filter_map(|journal| {
+            let moving = read_journal(&journal)?;
+            crate::fsutil::with_file_lock(&moving.meeting, || settle(&journal, &moving, local)).then_some(moving.meeting)
+        })
+        .collect()
+}
+
+/// At launch, after `moves::recover`. The new try can copy to another disk, so it does not hold
+/// up the start.
+pub fn recover() {
+    let again = recover_in(&local_dir());
+    if !again.is_empty() {
+        tracing::warn!(meetings = again.len(), "settled audio moves that did not finish");
+        std::thread::spawn(move || again.iter().for_each(|meeting| after_ready(meeting)));
     }
 }
 
@@ -166,30 +268,36 @@ fn put_back(moved: &[(PathBuf, PathBuf)]) {
 /// or an edit does not write the file at the same time.
 pub fn move_to(meeting: &Path, output: &Path, local: &Path) -> Result<Option<PathBuf>, String> {
     crate::fsutil::with_file_lock(meeting, || {
+        let journal = journal_of(meeting, local);
+        if read_journal(&journal).is_some_and(|earlier| !settle(&journal, &earlier, local)) {
+            return Err("an earlier move of this audio is not finished".into());
+        }
         let files: Vec<PathBuf> = movable(meeting).into_iter().filter(|p| p.is_file()).collect();
         let Some(main) = files.iter().find(|p| p.extension().is_some_and(|e| e == "wav" || e == "mov")).cloned() else {
             return Ok(None);
         };
         let content = std::fs::read_to_string(meeting).map_err(|e| e.to_string())?;
-        let main_target = target(output, local, &main).ok_or("the audio is not inside the meetings folder")?;
+        let place = |file: &Path| target(output, local, file).ok_or("the audio is not inside the meetings folder");
+        let main_target = place(&main)?;
         let linked = with_link(&content, &main_target).ok_or("the meeting file has no frontmatter")?;
-        // A recording moved without its link is lost to the meeting, so a failure at any
-        // step puts back every file that already moved.
-        let mut moved = Vec::new();
-        let finished = files
-            .iter()
-            .try_for_each(|file| {
-                let to = target(output, local, file).ok_or_else(|| "the audio is not inside the meetings folder".to_string())?;
-                move_file(file, &to).map_err(|e| format!("could not move {}: {e}", file.display()))?;
-                moved.push((file.clone(), to));
-                Ok::<(), String>(())
-            })
-            .and_then(|()| crate::fsutil::write_atomic(meeting, linked.as_bytes(), None).map_err(|e| e.to_string()));
-        if let Err(error) = finished {
-            put_back(&moved);
-            return Err(error);
+        let files = files.into_iter().map(|from| place(&from).map(|to| (from, to))).collect::<Result<Vec<_>, _>>()?;
+        // Before the journal: `put_back` takes a file at a new place for one of this move.
+        if let Some((_, taken)) = files.iter().find(|(_, to)| to.exists()) {
+            return Err(format!("{} is already there", taken.display()));
         }
-        Ok(Some(main_target))
+        let moving = Moving { meeting: meeting.to_path_buf(), main: main_target.clone(), files };
+        std::fs::create_dir_all(local).map_err(|e| e.to_string())?;
+        let json = serde_json::to_vec(&moving).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic(&journal, &json, Some(0o600)).map_err(|e| format!("could not start the move: {e}"))?;
+        let finished = moving
+            .files
+            .iter()
+            .try_for_each(|(from, to)| move_file(from, to).map_err(|e| format!("could not move {}: {e}", from.display())))
+            .and_then(|()| crate::fsutil::write_atomic(meeting, linked.as_bytes(), None).map_err(|e| e.to_string()));
+        if finished.is_ok() || put_back(&moving.files) {
+            let _ = std::fs::remove_file(&journal);
+        }
+        finished.map(|()| Some(main_target))
     })
 }
 
@@ -206,7 +314,7 @@ pub fn after_ready(meeting: &Path) {
 }
 
 /// The files in `files` (path, last change, pinned) older than `days` at `now`. A pinned
-/// file stays, as core keeps `audio_retention: pinned`.
+/// file stays.
 pub fn expired(files: &[(PathBuf, SystemTime, bool)], now: SystemTime, days: u32) -> Vec<PathBuf> {
     let limit = Duration::from_secs(u64::from(days) * 86_400);
     files
@@ -230,43 +338,30 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn pinned(meeting: &Path) -> bool {
-    let Ok(content) = std::fs::read_to_string(meeting) else { return false };
-    let (fm, _) = minutes_core::markdown::split_frontmatter(&content);
-    serde_yaml::from_str::<serde_yaml::Value>(fm).ok().and_then(|v| v.get("audio_retention")?.as_str().map(|s| s == "pinned")).unwrap_or(false)
-}
-
-/// Every file in `local` with its last change, and whether a pinned meeting links it. The
-/// pin is read through the meetings' links, not from the file's name: a meeting renamed in
-/// Obsidian keeps its link but no longer matches the name of its audio.
-fn listed_for_cleanup(local: &Path, linked: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, SystemTime, bool)> {
-    let keep: std::collections::HashSet<PathBuf> = linked
-        .iter()
-        .filter(|(meeting, _)| pinned(meeting))
-        .flat_map(|(_, audio)| files_of(audio))
-        .filter_map(|p| p.canonicalize().ok())
-        .collect();
-    let mut files = Vec::new();
-    walk(local, &mut files);
-    files
+/// Every moved recording that a meeting links, with its last change, and whether one of those
+/// meetings is pinned. A recording that no meeting links is not in the list, so it stays. This
+/// goes by the links, not by the names: a meeting renamed in Obsidian keeps its link but no
+/// longer matches the name of its audio.
+fn listed_for_cleanup(linked: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, SystemTime, bool)> {
+    let mut pinned: std::collections::BTreeMap<&PathBuf, bool> = std::collections::BTreeMap::new();
+    for (meeting, audio) in linked {
+        *pinned.entry(audio).or_default() |= crate::keepaudio::is_pinned(meeting);
+    }
+    pinned
         .into_iter()
-        .filter_map(|p| {
-            let modified = std::fs::metadata(&p).ok()?.modified().ok()?;
-            let pin = p.canonicalize().is_ok_and(|real| keep.contains(&real));
-            Some((p, modified, pin))
-        })
+        .filter_map(|(audio, pinned)| Some((audio.clone(), std::fs::metadata(audio).ok()?.modified().ok()?, pinned)))
         .collect()
 }
 
-/// *Keep audio* for the moved files: deletes those older than `successful_audio_days`,
-/// with the same switch as core's cleanup of the meetings folder (`auto_cleanup`).
+/// *Keep audio* for the moved files: moves those older than `successful_audio_days` to the
+/// Trash, with the same switch as core's cleanup of the meetings folder (`auto_cleanup`).
 pub fn cleanup(cfg: &minutes_core::config::Config) -> usize {
     if !cfg.retention.auto_cleanup {
         return 0;
     }
-    let removed = cleanup_in(&cfg.output_dir, &local_dir(), cfg.retention.successful_audio_days, SystemTime::now());
+    let removed = cleanup_in(&cfg.output_dir, &local_dir(), cfg.retention.successful_audio_days, SystemTime::now(), &crate::trashcan::put);
     if removed > 0 {
-        tracing::info!(count = removed, "deleted old meeting audio on this Mac");
+        tracing::info!(count = removed, "moved old meeting audio on this computer to the Trash");
     }
     removed
 }
@@ -274,24 +369,20 @@ pub fn cleanup(cfg: &minutes_core::config::Config) -> usize {
 /// The screen snapshots of a meeting go with its recording (D207). Core's cleanup finds
 /// them beside the audio it removed, and a moved recording is not beside its meeting, so
 /// the meeting is found through its link.
-fn cleanup_in(output: &Path, local: &Path, days: u32, now: SystemTime) -> usize {
+fn cleanup_in(output: &Path, local: &Path, days: u32, now: SystemTime, to_trash: &dyn Fn(&[PathBuf]) -> Result<(), String>) -> usize {
     let linked = links(output, local);
-    let meeting_of: std::collections::HashMap<&PathBuf, &PathBuf> = linked.iter().map(|(meeting, audio)| (audio, meeting)).collect();
-    let mut removed = 0;
-    for path in expired(&listed_for_cleanup(local, &linked), now, days) {
-        let real = path.canonicalize().ok();
-        if let Err(error) = std::fs::remove_file(&path) {
-            tracing::warn!(path = %path.display(), %error, "local audio cleanup");
-            continue;
-        }
-        removed += 1;
-        let Some(meeting) = real.as_ref().and_then(|r| meeting_of.get(r)) else { continue };
-        let screens = crate::capturelog::screens_dir_for(meeting);
-        if screens.is_dir() {
-            if let Err(error) = std::fs::remove_dir_all(&screens) {
-                tracing::warn!(path = %screens.display(), %error, "could not delete old screen snapshots");
-            }
-        }
+    let old = expired(&listed_for_cleanup(&linked), now, days);
+    // The stems go with their recording: with no link of their own, nothing finds them later.
+    let mut items: Vec<PathBuf> = old.iter().flat_map(|audio| files_of(audio)).collect();
+    let removed = items.len();
+    let screens = linked.iter().filter(|(_, audio)| old.contains(audio)).map(|(meeting, _)| crate::capturelog::screens_dir_for(meeting));
+    items.extend(screens.filter(|d| d.is_dir()));
+    if items.is_empty() {
+        return 0;
+    }
+    if let Err(error) = to_trash(&items) {
+        tracing::warn!(%error, "local audio cleanup");
+        return 0;
     }
     removed
 }
@@ -411,6 +502,96 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `cleanup_in` 90 days from now, with a folder in place of the Trash.
+    fn clean(out: &Path, local: &Path, bin: &Path) -> usize {
+        std::fs::create_dir_all(bin).unwrap();
+        let to_trash = |items: &[PathBuf]| items.iter().try_for_each(|p| std::fs::rename(p, bin.join(p.file_name().unwrap())).map_err(|e| e.to_string()));
+        cleanup_in(out, local, 30, SystemTime::now() + Duration::from_secs(90 * 86_400), &to_trash)
+    }
+
+    #[test]
+    fn cleanup_keeps_what_is_pinned_or_has_no_meeting_that_can_be_read() {
+        let root = folder("keep");
+        let (out, local, bin) = (root.join("Meetings"), root.join("audio"), root.join("trash"));
+        std::fs::create_dir_all(&out).unwrap();
+        for (name, fm) in [("pinned", "audio_retention: Pinned"), ("kept", "keep_audio: true"), ("broken", "title: T"), ("plain", "keep_audio: false")] {
+            let meeting = recorded(&out, name, &format!("---\n{fm}\n---\n"));
+            move_to(&meeting, &out, &local).unwrap().unwrap();
+        }
+        let broken = out.join("broken.md");
+        let text = std::fs::read_to_string(&broken).unwrap();
+        std::fs::write(&broken, text.replace("title: T", "title: T: [")).unwrap();
+
+        assert_eq!(clean(&root.join("Another folder"), &local, &bin), 0, "the meetings folder changed");
+        assert_eq!(clean(&out, &local, &bin), 2, "the recording and the stem of the plain one");
+        for name in ["pinned", "kept", "broken"] {
+            assert!(local.join(format!("{name}.wav")).is_file() && local.join(format!("{name}.voice.wav")).is_file(), "{name}");
+        }
+        assert!(!local.join("plain.wav").exists());
+        assert_eq!(std::fs::read(bin.join("plain.wav")).unwrap(), b"RIFFdata", "in the Trash, not deleted");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_quit_at_any_step_of_a_move_loses_no_audio_and_the_move_works_again() {
+        // The steps for each file: a part of a copy, the whole copy, the source gone.
+        for quit in 0..=7 {
+            let root = folder(&format!("quit-{quit}"));
+            let (out, local) = (root.join("Meetings"), root.join("audio"));
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::create_dir_all(&local).unwrap();
+            let meeting = recorded(&out, "Standup", FM);
+            let files: Vec<(PathBuf, PathBuf)> = ["Standup.wav", "Standup.voice.wav"].map(|n| (out.join(n), local.join(n))).into();
+            let journal = journal_of(&meeting, &local);
+            let moving = Moving { meeting: meeting.clone(), main: files[0].1.clone(), files: files.clone() };
+            std::fs::write(&journal, serde_json::to_vec(&moving).unwrap()).unwrap();
+            for step in 0..quit.min(6) {
+                let (from, to) = &files[step / 3];
+                match step % 3 {
+                    0 => std::fs::write(part_of(to), b"RI").unwrap(),
+                    1 => copy_whole(from, to).unwrap(),
+                    _ => std::fs::remove_file(from).unwrap(),
+                }
+            }
+            if quit == 7 {
+                std::fs::write(&meeting, with_link(FM, &files[0].1).unwrap()).unwrap();
+            }
+
+            assert_eq!(recover_in(&local), vec![meeting.clone()], "quit after step {quit}");
+            assert!(!journal.exists());
+            if quit < 7 {
+                assert_eq!(std::fs::read(&files[0].0).unwrap(), b"RIFFdata", "back beside the meeting, step {quit}");
+                assert_eq!(std::fs::read_dir(&local).unwrap().count(), 0, "nothing is left behind, step {quit}");
+                move_to(&meeting, &out, &local).unwrap().unwrap();
+            }
+            assert_eq!(linked_in(&std::fs::read_to_string(&meeting).unwrap(), &local), Some(files[0].1.clone()));
+            assert_eq!((std::fs::read(&files[0].1).unwrap(), std::fs::read(&files[1].1).unwrap()), (b"RIFFdata".to_vec(), b"stem".to_vec()));
+            assert_eq!(std::fs::read_dir(&local).unwrap().count(), 2);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn an_unfinished_move_waits_for_a_disk_that_is_not_connected() {
+        let root = folder("unplugged");
+        let (out, local) = (root.join("Disk/Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&local).unwrap();
+        let to = local.join("Standup.wav");
+        std::fs::write(&to, b"RIFFdata").unwrap();
+        let meeting = out.join("Standup.md");
+        let journal = journal_of(&meeting, &local);
+        let moving = Moving { meeting: meeting.clone(), main: to.clone(), files: vec![(out.join("Standup.wav"), to.clone())] };
+        std::fs::write(&journal, serde_json::to_vec(&moving).unwrap()).unwrap();
+
+        assert!(recover_in(&local).is_empty());
+        assert!(to.is_file() && journal.is_file() && !out.exists(), "no new folder in the place of the disk");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(&meeting, FM).unwrap();
+        assert_eq!(recover_in(&local), vec![meeting]);
+        assert!(out.join("Standup.wav").is_file() && !journal.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_renamed_pinned_meeting_keeps_its_audio() {
         let root = folder("pin");
@@ -422,10 +603,9 @@ mod tests {
         let other = recorded(&out, "Retro", "---\ntitle: Retro\n---\n");
         move_to(&other, &out, &local).unwrap().unwrap();
 
-        let listed = listed_for_cleanup(&local, &links(&out, &local));
+        let listed = listed_for_cleanup(&links(&out, &local));
         let pin_of = |name: &str| listed.iter().find(|(p, _, _)| p.file_name().unwrap() == name).map(|(_, _, pin)| *pin);
         assert_eq!(pin_of("Standup.wav"), Some(true));
-        assert_eq!(listed.iter().filter(|(_, _, pin)| *pin).count(), 2, "the recording and its stem");
         assert_eq!(pin_of("Retro.wav"), Some(false));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -441,10 +621,11 @@ mod tests {
         std::fs::create_dir_all(&screens).unwrap();
         std::fs::write(screens.join("103215.png"), b"png").unwrap();
 
-        let later = SystemTime::now() + Duration::from_secs(40 * 86_400);
-        assert_eq!(cleanup_in(&out, &local, 30, SystemTime::now()), 0, "nothing is old yet");
+        let bin = root.join("trash");
+        assert_eq!(cleanup_in(&out, &local, 30, SystemTime::now(), &|_| panic!("nothing is old yet")), 0);
         assert!(screens.is_dir());
-        assert_eq!(cleanup_in(&out, &local, 30, later), 2, "the recording and its stem");
+        assert_eq!(clean(&out, &local, &bin), 2, "the recording and its stem");
+        assert!(bin.join("Retro.screens/103215.png").is_file());
         assert!(!screens.exists(), "the snapshots went with the audio");
         assert!(meeting.is_file(), "the transcript stays");
         let _ = std::fs::remove_dir_all(&root);

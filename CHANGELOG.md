@@ -11,7 +11,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 - *Summaries finish by themselves.* A meeting whose summary failed, or never ran, gets one in
   the background: Margin tries again 10 minutes later and an hour after that, one meeting at
-  a time, only while it is not recording or transcribing (D218).
+  a time, only while it is not recording or transcribing. It leaves a meeting alone that has
+  a section you wrote yourself, such as Decisions (D218).
 - *Screenshots of a call are on by default.* During a call, Margin saves a picture of the
   call or browser window when its content changes and reads its text into the meeting, as
   Granola does. macOS asks for Screen Recording at your first call. Turn it off in Settings
@@ -25,13 +26,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
   click (D214).
 - *Keep audio on this Mac* in Settings → General: when a meeting is ready, its audio moves
   out of the meetings folder, so Google Drive or iCloud gets only the transcript and
-  notes. The meeting still plays it, and *Keep audio* still applies. Off by default (D213).
+  notes. The meeting still plays it, and *Keep audio* still applies: old audio in this
+  folder goes to the Trash. The audio stays when you uninstall Margin. Off by default (D213).
 - A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
   library. The meeting compares both versions and keeps the one you pick. The other goes
   to the Trash (D212).
 - A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
-  once. With unsaved notes, Margin asks "Changed on disk. Reload?" and saves nothing until
-  you answer (D211).
+  once. With unsaved notes, Margin asks "Changed on disk. Reload?" and keeps your notes in a
+  draft until you answer (D211).
 - Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
   downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
   after each use, so the next summary starts at once (D210).
@@ -94,6 +96,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- Notes that another app changed are no longer replaced without a question. If you leave the
+  meeting before you answer, the file keeps both texts (D211).
+- The first change to your notes after a start no longer counts as a change of another app
+  (D211).
+- Moving a meeting no longer brings the audio that you keep on this Mac back into the
+  meetings folder, and a quit while audio moves there no longer separates it from its
+  meeting (D213).
+- A meeting with `keep_audio: true` keeps its audio when *Keep audio* deletes old files (D213).
+- `brew uninstall --zap` leaves the audio that you keep on this Mac (D213).
 - Fixed: a meeting is split into at most 10 speakers (fewer when the calendar lists fewer
   attendees); three meetings had been split into 15, 28 and 35 (D220).
 - Fixed: the log no longer fills with the "calendar access not granted" warning; it says so

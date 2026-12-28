@@ -101,8 +101,7 @@ impl Records {
             let date: DateTime<Local> = DateTime::parse_from_rfc3339(&date?).ok()?.into();
             let days = if has(&meeting, "sensitivity", |v| is(v, "restricted")) { restricted_days } else { days };
             let old = is_over(date.into(), days, now) && !self.is_spared(&audio, &meeting, days, now);
-            let pinned = || has(&meeting, "audio_retention", |v| is(v, "pinned")) || has(&meeting, "keep_audio", |v| v.as_bool() == Some(true));
-            (old && !pinned()).then_some(audio)
+            (old && !is_pinned(&meeting)).then_some(audio)
         })
         .collect()
     }
@@ -110,6 +109,16 @@ impl Records {
 
 fn is(value: &serde_yaml::Value, word: &str) -> bool {
     value.as_str().is_some_and(|v| v.eq_ignore_ascii_case(word))
+}
+
+/// The meeting keeps its audio for ever, by the two properties that core's cleanup knows. A
+/// file that cannot be read now, or whose properties do not parse, can have one of them, so it
+/// counts as pinned.
+pub(crate) fn is_pinned(meeting: &Path) -> bool {
+    let Ok(content) = crate::fsutil::read_meeting(meeting) else { return true };
+    let (fm, _) = minutes_core::markdown::split_frontmatter(&content);
+    let Ok(fm) = serde_yaml::from_str::<serde_yaml::Value>(fm) else { return true };
+    fm.get("audio_retention").is_some_and(|v| is(v, "pinned")) || fm.get("keep_audio").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// A property of the meeting file that core's cleanup respects too.
@@ -124,6 +133,21 @@ fn has(meeting: &Path, key: &str, test: impl Fn(&serde_yaml::Value) -> bool) -> 
 mod tests {
     use super::*;
     use crate::audiofile::tests::temp_dir;
+
+    #[test]
+    fn a_meeting_that_cannot_be_read_counts_as_pinned() {
+        let dir = temp_dir("keepaudio-pinned");
+        let md = dir.join("m.md");
+        let pinned = |properties: &str| {
+            std::fs::write(&md, format!("---\n{properties}\n---\n\n## Transcript\n")).unwrap();
+            is_pinned(&md)
+        };
+        assert!(pinned("keep_audio: true") && pinned("audio_retention: Pinned"));
+        assert!(!pinned("title: Standup") && !pinned("keep_audio: false"));
+        assert!(pinned("title: [open"), "properties that do not parse");
+        assert!(is_pinned(&dir.join("gone.md")), "a file that cannot be read");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn only_the_file_that_a_record_names_goes() {

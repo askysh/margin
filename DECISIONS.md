@@ -4439,10 +4439,15 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   visible `.md` file at the depth the library reads) once it has been quiet for 600 ms, or
   after 3 s for a file that never goes quiet. The page gets `meetings-changed` with the
   changed and removed paths. The library reads again. The open meeting reads again, or,
-  with unsaved notes, shows *Changed on disk. Reload?* and holds the autosave until you
-  answer: *Reload* drops the unsaved notes, *Keep mine* saves them over the file's notes
-  section. During processing or a summary the view leaves the change to those, which
+  with unsaved notes, shows *Changed on disk. Reload?* and saves the notes only in a draft
+  until you answer: *Reload* drops the unsaved notes, *Keep mine* saves them over the file's
+  notes section. During processing or a summary the view leaves the change to those, which
   reload it themselves. A removed open meeting closes.
+- A save compares the file with what the view loaded (`library::Loaded`), not only with
+  Margin's own writes, because that table is empty after a start. When another app changed the
+  notes, nothing is written and the view asks. When it changed another part, the save keeps
+  that part and the view reads the file again. When nobody can answer (you leave the meeting,
+  or a draft waits at launch or at the end of a summary), the file gets both texts.
 - Margin's own saves: `fsutil::write_atomic` records a hash of each file it writes, and a
   summary records the file that core wrote. A change whose file still has that hash is
   dropped. A hash, not a time window, so a sync client that rewrites the file a second
@@ -4483,16 +4488,24 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Pick: **a move after the meeting is ready** (`localaudio.rs`), behind *Keep audio on this
   Mac* in Settings → General, off by default and kept in prefs.json.
   - When a job that this Margin just finished is complete, the recording and its stems
-    move to `<Margin>/audio/<same relative path>`, and the meeting's frontmatter gets
+    move to `<audio folder>/<same relative path>`, and the meeting's frontmatter gets
     `local_audio: "<path>"` as its last key, under the file lock. The other keys keep
     their bytes, and a summary keeps the key (D24, unknown keys). A move across volumes
     copies, keeps the change time, checks the length and then removes the source.
+  - The audio folder must stay after an uninstall. On a Mac it is `audio` in Margin's folder,
+    which only the Homebrew `zap` touched, so `zap` leaves it out. On Windows the Store
+    deletes `%LOCALAPPDATA%\Margin`, so it is `%USERPROFILE%\Margin Notes Audio`.
+  - A small file in the audio folder names a move that has begun. After a quit in the middle,
+    the next launch puts the files back beside the meeting or finishes the move.
   - The meeting plays the moved file, and Move to Trash takes it with the meeting. A
     `local_audio` path outside Margin's audio folder is ignored, so a synced file cannot
-    make Margin play or delete anything else.
+    make Margin play or delete anything else. A move of the meeting to another folder leaves
+    the audio where it is, so it does not come back into a synced folder.
   - *Keep audio* applies to the moved files with the same switch and days as core's
-    cleanup (`auto_cleanup`, `successful_audio_days`), by each file's change time. A
-    meeting with `audio_retention: pinned` keeps its audio, as in core.
+    cleanup (`auto_cleanup`, `successful_audio_days`), by the recording's change
+    time. These files go to the Trash. A meeting with `audio_retention: pinned` or
+    `keep_audio: true` keeps its audio. Audio stays too when no meeting that Margin can read
+    names it, because then nobody knows if it is pinned.
   - The voice embeddings sidecar stays beside the meeting: *Remember this voice* reads it
     there, and it is a few KB.
 - Not done: meetings recorded before the switch was turned on keep their audio where it
@@ -4653,7 +4666,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   - **Time and retry** (UPSTREAM-PATCHES #66): one Ollama request may take 600 s, and a
     chunk is asked for up to 3 times. The forwarder follows the limit.
   - **A queue** (`summary_queue.rs`): at launch and every 2 minutes, the newest meeting
-    that is `transcript-only` or `degraded`, has no `## Summary` and has at least 150 words
+    that is `transcript-only` or `degraded`, has none of the five sections that a
+    summary replaces (Summary, Decisions, Action Items, Open Questions, Commitments, which
+    a person may have written) and has at least 150 words
     gets the same call as the Summarize button, one at a time. It waits while a recording, a
     transcription or a summary runs, and while Ollama does not answer with the model. A
     failure counts: the second try is 10 minutes later, the third an hour later, then the

@@ -182,6 +182,7 @@ in an app of the computer.
 | What | Where |
 |---|---|
 | Meetings (`.md` and `.wav`) | the folder you chose, default `~/Documents/Meetings` |
+| Audio, with *Keep audio on this Mac* on | `~/Library/Application Support/Margin/audio/` |
 | Settings (minutes-core config) | `~/Library/Application Support/Margin/config.toml` |
 | Models, jobs, logs, state | `~/Library/Application Support/Margin/state/` |
 | Ask conversations | `~/Library/Application Support/Margin/state/chat/` |

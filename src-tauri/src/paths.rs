@@ -5,7 +5,7 @@
 //! folder is `Meetings` in the Documents folder that Windows gives. Nothing is written
 //! next to `margin.exe`: a Store package folder is read-only.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `~/Library/Application Support/Margin`, or `$MARGIN_HOME` when set (used by tests and
 /// for trying the app against a throwaway directory).
@@ -62,6 +62,22 @@ pub fn prefs_path() -> PathBuf {
     app_root().join("prefs.json")
 }
 
+/// The audio that *Keep audio on this Mac* moves out of the meetings folder (D213).
+pub fn local_audio_dir() -> PathBuf {
+    let sandbox = std::env::var_os("MARGIN_HOME").is_some();
+    local_audio_in(&app_root(), &home(), cfg!(windows) && !sandbox)
+}
+
+/// Windows deletes the app root of a Store package with the app. The profile folder stays, and
+/// OneDrive does not copy a folder directly in it.
+fn local_audio_in(app_root: &Path, home: &Path, windows: bool) -> PathBuf {
+    if windows {
+        home.join("Margin Notes Audio")
+    } else {
+        app_root.join("audio")
+    }
+}
+
 /// Notes typed during a recording, kept until the meeting file exists.
 pub fn drafts_dir() -> PathBuf {
     app_root().join("drafts")
@@ -97,4 +113,20 @@ pub fn point_core() {
 pub fn ensure_dirs() {
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::create_dir_all(drafts_dir());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_audio_on_windows_is_not_in_the_folder_that_an_uninstall_deletes() {
+        let profile = Path::new("/Users/maya");
+        let root = profile.join("AppData/Local/Margin");
+        let audio = local_audio_in(&root, profile, true);
+        assert!(!audio.starts_with(profile.join("AppData")), "{}", audio.display());
+        assert_eq!(audio.parent(), Some(profile), "not in Documents, which OneDrive can upload");
+        // Links that were made before point here.
+        assert_eq!(local_audio_in(&root, profile, false), root.join("audio"));
+    }
 }

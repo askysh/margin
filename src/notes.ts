@@ -1,3 +1,5 @@
+import type { LoadedNotes } from "./api";
+
 /** The characters that Rust's `str::trim` removes (the Unicode White_Space property). The
  * JavaScript `trim` differs: it removes U+FEFF and keeps U+0085. */
 const RUST_SPACE = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
@@ -20,4 +22,10 @@ export function storedNotes(notes: string): string {
  * caret where it is, and does not take the stored copy. */
 export function sameNotes(local: string, disk: string): boolean {
   return local === disk || storedNotes(local) === disk;
+}
+
+/** What a save compares the file with, after the view read `disk`. With unsaved edits the
+ * editor does not show the notes of `disk`, so a change in them must still raise the question. */
+export function loadedNotes(before: LoadedNotes, disk: LoadedNotes, unsaved: boolean): LoadedNotes {
+  return { notes: unsaved ? before.notes : disk.notes, revision: disk.revision };
 }

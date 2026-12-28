@@ -13,6 +13,7 @@
 //! button. The tries are kept in `state/summary-queue.json`.
 
 use crate::{corecfg, library, paths, processing, recorder::recorder, summaries};
+use minutes_core::resummarize::AI_SECTIONS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -61,8 +62,9 @@ fn record_failure(state: &mut State, path: &str, error: &str, now: u64) {
 }
 
 /// True for a finished meeting with a real transcript and no summary: transcript-only or
-/// degraded, no `## Summary`. Imported notes, meetings with no speech and meetings that
-/// have a summary are left alone.
+/// degraded, and none of the sections that core replaces with a summary (`AI_SECTIONS`),
+/// because the user can have written them. Imported notes and meetings with no speech are left
+/// alone.
 pub fn needs_summary(content: &str) -> bool {
     let (front, body) = minutes_core::markdown::split_frontmatter(content);
     let front: serde_yaml::Value = serde_yaml::from_str(front).unwrap_or(serde_yaml::Value::Null);
@@ -70,7 +72,8 @@ pub fn needs_summary(content: &str) -> bool {
     if !matches!(status, Some("transcript-only" | "degraded")) {
         return false;
     }
-    if body.lines().any(|l| l.trim_end() == "## Summary") {
+    // Two sections with one name are an error here, and that meeting is left alone too.
+    if AI_SECTIONS.iter().any(|name| !matches!(minutes_core::markdown::find_unique_section(body, name), Ok(None))) {
         return false;
     }
     let transcript = body.split_once("\n## Transcript").map_or("", |(_, t)| t);
@@ -190,6 +193,19 @@ mod tests {
         assert!(!needs_summary(&file("transcript-only", true, 400)), "already has a summary");
         assert!(!needs_summary(&file("transcript-only", false, 20)), "a stray start");
         assert!(!needs_summary("no frontmatter here\n## Transcript\nword word"), "not a meeting file");
+    }
+
+    #[test]
+    fn a_meeting_with_a_section_that_a_summary_replaces_is_left_alone() {
+        let plain = file("transcript-only", false, 400);
+        for heading in ["Summary", "Decisions", "Action Items", "Open Questions", "Commitments"] {
+            let own = plain.replace("## Transcript", &format!("## {heading}\n\n- Written by hand.\n\n## Transcript"));
+            assert!(!needs_summary(&own), "{heading}");
+            assert!(!needs_summary(&own.replace('\n', "\r\n")), "{heading} with CRLF");
+            let twice = own.replace("## Transcript", &format!("## {heading}\n\n- Again.\n\n## Transcript"));
+            assert!(!needs_summary(&twice), "{heading} twice");
+        }
+        assert!(needs_summary(&plain.replace("## Transcript", "## Notes\n\n- mine\n\n## Transcript")), "typed notes stay, so they do not count");
     }
 
     #[test]

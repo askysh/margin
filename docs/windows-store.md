@@ -37,7 +37,7 @@ installed copy carries them.
 | One package for each CPU. | x64 first. An arm64 package can come later with a lower or equal version. |
 | The Store updates an MSIX. | The Store build has no update check of its own. |
 | A package cannot write inside its own folder. | Margin keeps models and state in its data folder, never next to `margin.exe`. |
-| Windows redirects writes under `%APPDATA%` and `%LOCALAPPDATA%` to a private store. | Settings and models (`%LOCALAPPDATA%\Margin`) go away on uninstall. The meetings folder is under Documents, so it stays. The saved voices are in `%USERPROFILE%\.minutes`, so they stay too. |
+| Windows redirects writes under `%APPDATA%` and `%LOCALAPPDATA%` to a private store. | Settings and models (`%LOCALAPPDATA%\Margin`) go away on uninstall. The meetings folder is under Documents, so it stays. The saved voices are in `%USERPROFILE%\.minutes`, so they stay too. Audio that the user keeps out of the meetings folder is in `%USERPROFILE%\Margin Notes Audio`, so it stays (D213). |
 
 `windows/msix/Assets/` holds the package logos. `scripts/make-icons.swift` draws them, with
 the rest of Margin's icons. Do not edit them by hand.
@@ -244,7 +244,7 @@ Summaries and Ask are optional and off by default. They use live generative AI. 
 
 The app downloads speech models only. These are data files. It does not download or run code.
 The app changes no Windows setting. It needs no administrator rights. It starts at sign-in only when the user turns on "Open Margin when you sign in" in Settings. The package has one startup task for this, off by default.
-Uninstall removes the app, its settings and its models. The meetings folder and the saved voices stay, because they belong to the user. Calendar links stay in the Credential Manager, so do a Reset first.
+Uninstall removes the app, its settings and its models. The meetings folder, the audio kept on the computer and the saved voices stay, because they belong to the user. Calendar links stay in the Credential Manager, so do a Reset first.
 ```
 
 ## What the Windows build must have for the Store

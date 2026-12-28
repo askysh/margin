@@ -4,6 +4,7 @@
 
 use crate::appname::APP_NAME;
 use crate::recorder::LiveLine;
+use crate::summaries::How;
 use crate::{corecfg, events, library, paths};
 use minutes_core::jobs::{self, JobState};
 use serde::Serialize;
@@ -576,17 +577,27 @@ pub fn notes_draft_for(path: &Path) -> Option<String> {
 /// file again with the notes from Stop. So its draft stays, and the notes go into the
 /// file too. Then the file has them even if nobody retries, and after a Reset, which
 /// deletes the drafts.
-pub fn save_notes(path: &Path, notes: &str) -> Result<(), String> {
+pub fn save_notes(path: &Path, notes: &str, how: How, loaded: Option<library::Loaded>) -> Result<library::Saved, String> {
     let drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((id, failed)) = notes_job_for(path) {
         // An empty draft is kept too: it means "the notes were cleared".
         crate::fsutil::write_atomic(&notes_draft_path(&id), notes.as_bytes(), Some(0o600)).map_err(|e| e.to_string())?;
         if !failed {
-            return Ok(());
+            return Ok(library::Saved::Saved);
         }
     }
     drop(drafts);
-    crate::summaries::save_notes(&path.display().to_string(), notes, || library::replace_notes(path, notes))
+    crate::summaries::save_notes(&path.display().to_string(), notes, how, loaded)
+}
+
+/// *Reload*: the typed notes go, and the notes of the file count.
+pub fn drop_typed_notes(path: &Path) -> Result<(), String> {
+    let _drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some((id, true)), Some(written)) = (notes_job_for(path), library::notes_section(path)) {
+        crate::fsutil::write_atomic(&notes_draft_path(&id), written.as_bytes(), Some(0o600)).map_err(|e| e.to_string())?;
+    }
+    crate::summaries::drop_notes_draft(&path.display().to_string());
+    Ok(())
 }
 
 /// A meeting is queued or being processed.
@@ -1021,6 +1032,11 @@ fn copy_notes_to_failed(job: &JobView, out: &Path) {
     if let Err(error) = library::replace_notes(out, &notes) {
         tracing::warn!(%error, job = %job.id, "could not copy notes into the file of a failed job");
     }
+}
+
+/// The notes that another app wrote in the file, and the typed lines that they do not have.
+pub(crate) fn with_both_notes(written: &str, typed: &str) -> String {
+    with_notes_of_the_file(written, None, typed.to_string())
 }
 
 /// The notes for a file whose draft is `typed`. Core wrote the notes sent with Stop, as cleaned

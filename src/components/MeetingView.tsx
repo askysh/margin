@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, errorText, on, type Job, type JobFacts, type MeetingDetail, type MeetingsChanged, type Question, type Speaker, type Turn } from "../api";
+import { api, errorText, on, type Job, type JobFacts, type LoadedNotes, type MeetingDetail, type MeetingsChanged, type Question, type Speaker, type Turn } from "../api";
 import { bySpeaker, copyText, hasJoined, isRawSpeaker, saySlow, speakerNames, useDebounced, withNames } from "../util";
 import { factRows } from "../facts";
 import { durationSecs, durationText, readyNote, whenParts } from "../times";
@@ -19,7 +19,7 @@ import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
 import { FolderChip } from "./Folders";
 import { topLines, type TopLine } from "../topLines";
-import { sameNotes } from "../notes";
+import { loadedNotes, sameNotes, storedNotes } from "../notes";
 import { renameChoices } from "../people";
 import { missingLine, missingRows } from "../missing";
 import { speakerTones } from "../speakerColors";
@@ -90,6 +90,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
 
   // Focus and save refreshes usually read back the same file: keep the rendered one then.
   const lastRead = useRef("");
+  const loaded = useRef<LoadedNotes>({ notes: "", revision: "" });
   const notesNow = useRef(notes);
   notesNow.current = notes;
   const load = useCallback(() => {
@@ -100,6 +101,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         if (json === lastRead.current) return;
         lastRead.current = json;
         setM(d);
+        loaded.current = loadedNotes(loaded.current, d, unsaved());
         // The file has the trimmed copy of a save. Taking it would move the caret.
         if (edits.current === saved.current && !sameNotes(notesNow.current, d.notes)) setNotes(d.notes);
       })
@@ -150,25 +152,36 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   // Another app changed this file while it is open (D211). Unsaved notes are never
   // overwritten: the view asks first. A job or a summary rewrites the file itself and
   // reloads the view, so those changes are left to them.
-  // While the question shows, autosave waits, so the answer decides what the file gets.
+  // While the question shows, autosave writes only a draft, so the answer decides what the
+  // file gets, and a crash or a Quit loses nothing.
   const [diskChanged, setDiskChanged] = useState(false);
   const diskChangedRef = useRef(false);
   diskChangedRef.current = diskChanged;
   const busyRef = useRef(false);
   busyRef.current = processing || writing || summarizing;
-  useEffect(() => setDiskChanged(false), [path]);
+  const askAboutDisk = () => {
+    diskChangedRef.current = true;
+    setDiskChanged(true);
+  };
   useEffect(() => {
     const sub = on<MeetingsChanged>("meetings-changed", ({ changed }) => {
       if (!changed.includes(path) || busyRef.current) return;
-      if (unsaved()) setDiskChanged(true);
-      else load();
+      if (!unsaved()) return load();
+      askAboutDisk();
+      saveNotes(notesNow.current);
     });
     return () => { sub.then((u) => u()); };
   }, [path, load]);
   const reloadFromDisk = () => {
     setDiskChanged(false);
     // Waits for a save already under way, then drops the edits that are not saved.
-    queue.current = queue.current.then(() => {
+    queue.current = queue.current.then(async () => {
+      try {
+        await api.dropTypedNotes(path);
+      } catch (e) {
+        askAboutDisk();
+        return notify(errorText(e), "error");
+      }
       saved.current = edits.current;
       setSave("idle");
       lastRead.current = "";
@@ -178,33 +191,39 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const keepMine = () => {
     diskChangedRef.current = false;
     setDiskChanged(false);
-    saveNotes(notesNow.current);
+    saveNotes(notesNow.current, "replace");
   };
-  useDebounced(notes, 600, (v) => {
-    if (!diskChangedRef.current) saveNotes(v);
-  });
-  // Leaving the meeting while the question shows must not drop the typed notes, so they
-  // win as they did before D211. Only the Notes section is written.
-  useEffect(() => () => {
-    if (diskChangedRef.current) saveNotes(notesNow.current);
-  }, []);
-  function saveNotes(v: string) {
+  useDebounced(notes, 600, (v) => saveNotes(v));
+  // After the view is gone, nobody can answer the question. So the file gets both texts.
+  const leave = useRef(() => {});
+  leave.current = () => saveNotes(notesNow.current, "merge");
+  useEffect(() => () => leave.current(), []);
+  function saveNotes(v: string, how: "save" | "merge" | "replace" = "save") {
     if (!unsaved()) return;
     const upTo = edits.current;
     setSave("saving");
-    queue.current = queue.current.then(() =>
-      api
-        .saveNotes(path, v)
-        .then(() => {
-          saved.current = Math.max(saved.current, upTo);
-          if (!unsaved()) setSave("saved");
-          onChanged();
-        })
-        .catch((e) => {
-          setSave("error");
-          notify(`Notes not saved: ${errorText(e)}`, "error");
-        }),
-    );
+    queue.current = queue.current.then(async () => {
+      // An earlier save in the queue wrote these edits, or Reload dropped them.
+      if (saved.current >= upTo) return;
+      const hold = how === "save" && diskChangedRef.current;
+      try {
+        const result = await api.saveNotes(path, v, hold ? "hold" : how, loaded.current);
+        if (result === "ask") askAboutDisk();
+        if (hold || result === "ask") return setSave("idle");
+        // The file has these notes and the change of the other app, so nothing is left to ask.
+        const outside = result === "reload" || diskChangedRef.current;
+        diskChangedRef.current = false;
+        setDiskChanged(false);
+        saved.current = Math.max(saved.current, upTo);
+        loaded.current = { ...loaded.current, notes: storedNotes(v) };
+        if (!unsaved()) setSave("saved");
+        if (outside) load();
+        onChanged();
+      } catch (e) {
+        setSave("error");
+        notify(`Notes not saved: ${errorText(e)}`, "error");
+      }
+    });
   }
 
   // One display name per label, used by chips and transcript rows alike.

@@ -36,6 +36,7 @@ pub fn serve(port: u16) -> Result<(), String> {
         q.ready.notify_all();
     }));
     crate::moves::recover();
+    crate::localaudio::recover();
     crate::added::recover();
     processing::spawn_watcher();
     crate::inbox::spawn();

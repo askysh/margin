@@ -23,7 +23,7 @@ Last change: 25 December 2026.
 
 | Data | Why | Where it is kept |
 |---|---|---|
-| Microphone audio | To record a meeting, only between Start and Stop. | A `.wav` file next to the meeting file, on your computer. |
+| Microphone audio | To record a meeting, only between Start and Stop. | A `.wav` file next to the meeting file, on your computer. With *Keep audio on this Mac* (or *PC*), in a folder of its own. |
 | System audio (the other people on a call) | To record a call, only between Start and Stop. | The same `.wav` file. |
 | Audio files that you add, or that are in the folder for phone recordings | To transcribe them. Margin reads the file and makes a copy. It never changes, moves or deletes the original. | The copy is next to the meeting file, on your computer. |
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
@@ -229,15 +229,19 @@ share a recording with anyone.
   content, so that the phone folder does not add it again. Your calendar can hold the event of the
   meeting, and Margin's copy of the calendar has it until the day after.
 - **Delete old audio.** *Keep audio* in Settings deletes the audio of a meeting after 7
-  days or 30 days. The transcript and your notes stay.
+  days or 30 days. The transcript and your notes stay. Audio in the meetings folder is deleted
+  for good. Audio that *Keep audio on this Mac* (or *PC*) moved goes to the Trash. A meeting that
+  is marked to keep its audio keeps it, and so does moved audio whose meeting Margin cannot read.
 - **Delete everything.** *Reset Margin…* in Settings clears Margin's settings and your
   calendars. You choose
   if it also removes the models, the saved voices and the meetings.
 - **Remove a calendar.** *Remove* in Settings → Calendar. See *Your calendar*.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
   settings of macOS or Windows. On a Mac, Calendars works the same way.
-- **Uninstall.** Uninstalling removes the app. Your meetings folder and the saved voices
-  stay, because the files are yours. *Reset Margin…* can remove the voices.
+- **Uninstall.** Uninstalling removes the app. Your meetings folder, the audio
+  that you keep on this computer and the saved voices stay, because the files are yours. That
+  audio is in `~/Library/Application Support/Margin/audio` on a Mac and in `Margin Notes Audio` in
+  your user folder on Windows. *Reset Margin…* can remove the voices.
 - **Calendar links after an uninstall.** On Windows, the uninstaller deletes your calendar links
   and the keys of Google accounts from the Credential Manager, when you installed Margin Notes
   with the installer. An update keeps them. The copy from the Microsoft Store and the Mac app

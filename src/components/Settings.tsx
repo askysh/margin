@@ -13,7 +13,7 @@ export { SettingsNav } from "./SettingsNav";
 
 /** Settings stored outside config.toml. A save sends them only when they changed. */
 const EXTRA_KEYS = ["vocabulary", "summary_instructions", "open_at_login"] as const;
-const NO_OPTIONS: SettingsOptions = { languages: [], input_devices: [], silence_stop_minutes: [], keep_audio_days: [] };
+const NO_OPTIONS: SettingsOptions = { languages: [], input_devices: [], silence_stop_minutes: [], keep_audio_days: [], local_audio_dir: "" };
 
 export type Notify = (t: string, tone?: "info" | "error") => void;
 
