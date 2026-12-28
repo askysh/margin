@@ -306,4 +306,21 @@ mod tests {
         assert!(!is_copy("---\ntitle: t\n---\n", "---\ntitle: t\n---\n"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn a_choice_does_not_wait_for_a_running_summary() {
+        let out = minutes_core::config::Config::load().output_dir;
+        std::fs::create_dir_all(&out).unwrap();
+        let (original, copy) = (out.join("conflict-running.md"), out.join("conflict-running (1).md"));
+        for file in [&original, &copy] {
+            std::fs::write(file, format!("{FM}text\n")).unwrap();
+        }
+        let _running = crate::summaries::start(&original.display().to_string()).unwrap();
+        let refused = crate::commands::ops::keep_conflict(copy.display().to_string(), false).unwrap_err();
+        assert!(refused.contains("writing the summary"), "{refused}");
+        assert!(original.exists() && copy.exists());
+        for file in [&original, &copy] {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
 }

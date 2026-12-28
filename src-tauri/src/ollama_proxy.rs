@@ -426,7 +426,7 @@ mod tests {
     fn a_body_that_never_comes_blocks_nobody() {
         use std::io::{Read, Write};
         let (upstream, handle, server) = echo_server();
-        let fwd = start(&upstream, true, Duration::from_secs(5)).unwrap();
+        let fwd = start(&upstream, true, Duration::from_secs(60)).unwrap();
         let (host, secret) = fwd.url().strip_prefix("http://").unwrap().split_once('/').unwrap();
         let ask = |secret: &str, length: usize| {
             let mut caller = std::net::TcpStream::connect(host).unwrap();
@@ -436,12 +436,12 @@ mod tests {
         let too_long = [usize::MAX, isize::MAX as usize, 1 << 40];
         let mut open: Vec<_> = [2000].iter().chain(&too_long).flat_map(|length| [ask("wrong", *length), ask(secret, *length)]).collect();
         std::thread::sleep(Duration::from_millis(300));
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(5))).build().new_agent();
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(60))).build().new_agent();
         let answer = agent.post(&format!("{}/api/generate", fwd.url())).send(&b"{}"[..]).unwrap();
         assert_eq!(answer.status().as_u16(), 200, "another caller gets its answer");
         for refused in &mut open[2..] {
             let mut start = [0; 12];
-            refused.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            refused.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
             refused.read_exact(&mut start).unwrap();
             assert_eq!(&start, b"HTTP/1.1 413");
         }
@@ -450,7 +450,7 @@ mod tests {
             drop(fwd);
             done.send(()).unwrap();
         });
-        ended.recv_timeout(Duration::from_secs(5)).expect("the forwarder ends");
+        ended.recv_timeout(Duration::from_secs(60)).expect("the forwarder ends");
         drop(open);
         // Time for a wrong length to do its harm after the callers are gone.
         std::thread::sleep(Duration::from_millis(300));

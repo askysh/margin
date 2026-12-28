@@ -686,6 +686,10 @@ pub mod ops {
         let copy = PathBuf::from(&path);
         if let Some(original) = crate::conflicts::original_of(&copy) {
             processing::ensure_not_processing(&original)?;
+            // A summary holds the lock of the file, so the choice would wait as long as the model.
+            if summaries::is_running_file(&original) || summaries::is_running_file(&copy) {
+                return Err(concat!(app_name!(), " is writing the summary. Choose a file when it is done.").into());
+            }
         }
         crate::conflicts::keep(&copy, keep_copy)
     }
