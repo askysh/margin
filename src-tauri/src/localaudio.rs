@@ -264,7 +264,15 @@ fn settle(journal: &Path, moving: &Moving, output: &Path, local: &Path) -> bool 
     let folder = moving.meeting.parent().filter(|dir| dir.is_dir());
     let places = folder.into_iter().chain(Some(output).filter(|_| !moving.meeting.exists()));
     let linked = match moving.main.canonicalize() {
-        Ok(main) => places.map(|dir| is_linked(dir, local, &main)).find(|found| !matches!(found, Ok(false))).unwrap_or(Ok(false)),
+        Ok(main) => {
+            let found = places.map(|dir| is_linked(dir, local, &main)).find(|found| !matches!(found, Ok(false))).unwrap_or(Ok(false));
+            // The meeting in its place says it alone, so another file that cannot be read does
+            // not hold the audio back.
+            found.or_else(|error| match std::fs::read(&moving.meeting) {
+                Ok(bytes) => Ok(linked_in(&String::from_utf8_lossy(&bytes), local).as_ref() == Some(&main)),
+                Err(_) => Err(error),
+            })
+        }
         Err(_) => Ok(false),
     };
     if let Err(error) = &linked {
@@ -664,6 +672,42 @@ mod tests {
         recover_in(&out, &local);
         assert!(to.is_file() && !out.join("Standup.wav").exists() && !journal.exists());
         assert_eq!(linked_in(&std::fs::read_to_string(&now).unwrap(), &local), Some(to));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_does_not_keep_the_audio_from_its_meeting() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = folder("unreadable");
+        let (out, local) = (root.join("Meetings"), root.join("audio"));
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let (meeting, other) = (recorded(&out, "Standup", FM), out.join("Other.md"));
+        let (from, to) = (out.join("Standup.wav"), local.join("Standup.wav"));
+        std::fs::rename(&from, &to).unwrap();
+        let journal = journal_of(&meeting, &local);
+        std::fs::write(&journal, serde_json::to_vec(&Moving { meeting: meeting.clone(), main: to.clone(), files: vec![(from.clone(), to.clone())] }).unwrap()).unwrap();
+        std::fs::write(&other, FM).unwrap();
+        let readable = |file: &Path, mode| std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+        readable(&other, 0o000);
+
+        readable(&meeting, 0o000);
+        assert!(recover_in(&out, &local).is_empty() && to.is_file(), "the meeting itself can link it");
+        readable(&meeting, 0o600);
+        assert_eq!(recover_in(&out, &local), [meeting.clone()]);
+        assert_eq!(std::fs::read(&from).unwrap(), b"RIFFdata");
+        assert!(!to.exists() && !journal.exists());
+
+        // The move was complete, and nobody can list the folder of the meeting.
+        std::fs::rename(&from, &to).unwrap();
+        std::fs::write(&meeting, with_link(FM, &to).unwrap()).unwrap();
+        std::fs::write(&journal, serde_json::to_vec(&Moving { meeting: meeting.clone(), main: to.clone(), files: vec![(from.clone(), to.clone())] }).unwrap()).unwrap();
+        readable(&out, 0o300);
+        recover_in(&out, &local);
+        readable(&out, 0o700);
+        assert!(to.is_file() && !from.exists() && !journal.exists(), "the audio stays where the link leads");
+        readable(&other, 0o600);
         let _ = std::fs::remove_dir_all(&root);
     }
 

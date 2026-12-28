@@ -630,9 +630,13 @@ pub mod ops {
     }
 
     pub fn trash_meeting(path: String) -> Res<()> {
+        // No new summary starts before the file is in the Trash.
+        let gate = moves::gate();
         let p = moves::follow(Path::new(&path));
         processing::ensure_not_processing(&p)?;
         library::ensure_inside_output(&p)?;
+        // A summary holds the lock of the file for as long as the model writes.
+        claude_job::stop_for_move(&p)?;
         processing::settle_notes(&p);
         // Read what the meeting is called while its file is there (forget.rs, D122).
         let places = forget::Places::of_margin();
@@ -640,6 +644,7 @@ pub mod ops {
         let others: Vec<String> = library::list().into_iter().filter(|m| m.path != shown).map(|m| m.title).collect();
         let meeting = forget::Meeting::read(&places, &p, &others, corecfg::load().identity.name.as_deref());
         library::trash(&p)?;
+        drop(gate);
         summaries::drop_notes_draft(&shown);
         let _ = chat::clear(chat::About::Meeting(&shown));
         for step in forget::forget(&places, &meeting, recorder().is_recording(), moves::gate) {
@@ -807,11 +812,19 @@ pub mod ops {
     /// must not rename it. `fallback_title`: the title Stop left on a meeting that had none
     /// (D59).
     pub fn summarize_meeting_with(path: String, after_processing: bool, fallback_title: Option<String>) -> Res<()> {
-        while !summarize_once(Path::new(&path), after_processing, fallback_title.as_deref())? {}
-        Ok(())
+        let mut stopped = false;
+        loop {
+            match summarize_once(Path::new(&path), after_processing, fallback_title.as_deref()) {
+                Ok(true) => return Ok(()),
+                Ok(false) => stopped = true,
+                // A delete stopped the run, so nobody waits for this summary.
+                Err(_) if stopped && !moves::follow(Path::new(&path)).exists() => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
     }
 
-    /// False when a move stopped the run.
+    /// False when a move or a delete stopped the run.
     fn summarize_once(path: &Path, after_processing: bool, fallback_title: Option<&str>) -> Res<bool> {
         // Until the run is registered, no meeting moves.
         let gate = moves::gate();

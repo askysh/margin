@@ -24,8 +24,6 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// A transcript with fewer words than this is a stray start, not a meeting.
-const MIN_WORDS: usize = 150;
 pub const MAX_ATTEMPTS: u32 = 3;
 const FIRST_LOOK: Duration = Duration::from_secs(90);
 const LOOK_EVERY: Duration = Duration::from_secs(120);
@@ -76,8 +74,8 @@ fn record_failure(state: &mut State, path: &str, error: &str, now: u64) {
     entry.last_error = error.chars().take(300).collect();
 }
 
-/// True for a finished meeting with a real transcript and no summary: transcript-only or
-/// degraded, and none of the sections that core replaces with a summary (`AI_SECTIONS`),
+/// True for a finished meeting with a transcript of any length and no summary: transcript-only
+/// or degraded, and none of the sections that core replaces with a summary (`AI_SECTIONS`),
 /// because the user can have written them. Imported notes and meetings with no speech are left
 /// alone.
 pub fn needs_summary(content: &str) -> bool {
@@ -92,7 +90,7 @@ pub fn needs_summary(content: &str) -> bool {
         return false;
     }
     let transcript = body.split_once("\n## Transcript").map_or("", |(_, t)| t);
-    transcript.split_whitespace().count() >= MIN_WORDS
+    !transcript.trim().is_empty()
 }
 
 static STATE_LOCK: Mutex<()> = Mutex::new(());
@@ -327,18 +325,19 @@ mod tests {
     }
 
     #[test]
-    fn a_long_transcript_without_a_summary_needs_one() {
+    fn a_transcript_without_a_summary_needs_one() {
         assert!(needs_summary(&file("transcript-only", false, 400)));
+        assert!(needs_summary(&file("transcript-only", false, 20)), "its first summary had no lower limit either");
         assert!(needs_summary(&file("degraded", false, 400)));
     }
 
     #[test]
-    fn finished_imported_short_and_summarized_meetings_are_left_alone() {
+    fn finished_imported_empty_and_summarized_meetings_are_left_alone() {
         assert!(!needs_summary(&file("complete", false, 400)), "complete");
         assert!(!needs_summary(&file("imported", false, 400)), "a Granola import");
         assert!(!needs_summary(&file("no-speech", false, 400)), "no speech");
         assert!(!needs_summary(&file("transcript-only", true, 400)), "already has a summary");
-        assert!(!needs_summary(&file("transcript-only", false, 20)), "a stray start");
+        assert!(!needs_summary("---\ntitle: T\nstatus: transcript-only\n---\n\n## Transcript\n\n"), "nothing was said");
         assert!(!needs_summary("no frontmatter here\n## Transcript\nword word"), "not a meeting file");
     }
 

@@ -1,10 +1,14 @@
 //! What a recording leaves for its meeting file beyond the audio: the spans on Hold (D205)
 //! and the screen snapshots (D207).
 //!
-//! The recorder saves one log per job in the drafts folder at Stop, as it does with the
-//! notes draft. The meeting file does not exist before the worker writes it. When the job is
-//! ready, `apply` writes the `## Held` section before `## Transcript`. A failed job keeps its
+//! The log of the running recording is `current.capture.json` in the drafts folder. The recorder
+//! writes it with each snapshot and at Stop, before the queue takes the audio, and then gives it
+//! the name of the job. The meeting file does not exist before the worker writes it. When the job
+//! is ready, `apply` writes the `## Held` section before `## Transcript`. A failed job keeps its
 //! log for a retry, like the notes draft.
+//!
+//! A recording that made no job keeps its images. Its log gets the name of the audio that Margin
+//! put away, so a meeting that the user makes from that audio has them (`settle`, D229).
 //!
 //! The snapshots stay on this computer (D222). The images and their text go into a folder of
 //! the job in the local audio folder (`paths::local_audio_dir`), and the meeting file gets only
@@ -43,6 +47,9 @@ pub struct CaptureLog {
     /// Where the images wait until the meeting file exists.
     pub screens_dir: Option<PathBuf>,
     pub snaps: Vec<Snap>,
+    /// The job of the recording has the same time as its `recording_started_at`.
+    #[serde(default)]
+    pub started_at: Option<DateTime<Local>>,
 }
 
 impl CaptureLog {
@@ -53,6 +60,9 @@ impl CaptureLog {
 
 /// How the file name of a log ends in the drafts folder.
 pub const LOG: &str = ".capture.json";
+
+/// In place of a job id in the name of the log, until the recording has a job.
+pub const CURRENT: &str = "current";
 
 fn log_path(dir: &Path, job_id: &str) -> PathBuf {
     dir.join(format!("{job_id}{LOG}"))
@@ -263,26 +273,75 @@ fn gone(removed: std::io::Result<()>) -> std::io::Result<()> {
     removed.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
 }
 
-/// At launch, before a recording can start: the images of a recording that made no meeting. A
-/// recording that a crash ended still waits as `current.wav`, so then all of them stay.
-pub fn drop_unnamed() {
-    use minutes_core::pid;
-    if pid::current_wav_path().exists() || !matches!(pid::check_recording(), Ok(None)) {
-        return;
-    }
-    let dropped = drop_unnamed_in(&paths::drafts_dir());
-    if dropped > 0 {
-        tracing::info!(folders = dropped, "deleted screen snapshots of recordings that made no meeting");
+/// The recording was too short to keep, so its images and its log go.
+pub fn discard(log: &CaptureLog) {
+    let gone = forget(&paths::drafts_dir(), CURRENT).and_then(|()| log.screens_dir.as_ref().map_or(Ok(()), |dir| gone(std::fs::remove_dir_all(dir))));
+    if let Err(error) = gone {
+        tracing::warn!(%error, "could not delete the snapshots of a recording that was too short");
     }
 }
 
-fn drop_unnamed_in(drafts: &Path) -> usize {
-    let all: Vec<PathBuf> = std::fs::read_dir(drafts).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    let is_log = |p: &&PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(LOG));
-    // A log that cannot be read can name any of them.
-    let Some(logs) = all.iter().filter(is_log).map(|p| log_in(p)).collect::<Option<Vec<_>>>() else { return 0 };
-    let named = |dir: &Path| logs.iter().any(|log| log.screens_dir.as_deref().and_then(Path::file_name) == dir.file_name());
-    all.iter().filter(|p| is_waiting(p) && p.is_dir() && !named(p)).filter(|p| std::fs::remove_dir_all(p).is_ok()).count()
+/// The recording is the job `job_id` now.
+pub fn hand_over(job_id: &str, log: &CaptureLog) {
+    let drafts = paths::drafts_dir();
+    let done = save_in(&drafts, job_id, log).and_then(|()| gone(std::fs::remove_file(log_path(&drafts, CURRENT)))).or_else(|_| give_in(&drafts, CURRENT, job_id));
+    if let Err(error) = done {
+        tracing::warn!(%error, job = job_id, "could not give the holds and snapshots to the job");
+    }
+}
+
+/// The job `job_id` makes a meeting from `audio`, which Margin put away.
+pub fn give_to_job(audio: &Path, job_id: &str) {
+    if let Some(Err(error)) = stem(audio).map(|from| give_in(&paths::drafts_dir(), &from, job_id)) {
+        tracing::warn!(%error, job = job_id, "could not give the holds and snapshots to the job");
+    }
+}
+
+/// The log of `from` is the log of `to` now. A log of another recording is never replaced.
+fn give_in(drafts: &Path, from: &str, to: &str) -> std::io::Result<()> {
+    let (from, to) = (log_path(drafts, from), log_path(drafts, to));
+    if !to.exists() {
+        return gone(std::fs::rename(from, to));
+    }
+    let same = log_in(&from).zip(log_in(&to)).is_some_and(|(a, b)| a.screens_dir == b.screens_dir);
+    if same { gone(std::fs::remove_file(from)) } else { Ok(()) }
+}
+
+/// At launch, before a recording can start: a crash can leave the log of a recording that has a
+/// job already. While its audio is in its first place, the log waits with it.
+pub fn settle_at_launch() {
+    if crate::recorder::leftover().is_empty() && matches!(minutes_core::pid::check_recording(), Ok(None)) {
+        settle(None);
+    }
+}
+
+/// The recording ended without `hand_over`, and `audio` is where its sound is now. The next
+/// recording needs the name of the log, so the log goes to the job of the recording, or to
+/// the audio, or stays under the name of its images.
+pub fn settle(audio: Option<&Path>) {
+    let drafts = paths::drafts_dir();
+    if log_path(&drafts, CURRENT).exists() {
+        let jobs = minutes_core::jobs::display_jobs(None, true);
+        let started = jobs.iter().filter_map(|j| Some((j.id.as_str(), j.recording_started_at?))).collect::<Vec<_>>();
+        settle_in(&drafts, &started, audio);
+    }
+}
+
+fn settle_in(drafts: &Path, jobs: &[(&str, DateTime<Local>)], audio: Option<&Path>) {
+    let log = log_in(&log_path(drafts, CURRENT)).unwrap_or_default();
+    let job = jobs.iter().find(|(_, at)| Some(*at) == log.started_at).map(|(id, _)| id.to_string());
+    for to in [job, audio.and_then(stem), log.screens_dir.as_deref().and_then(stem)].into_iter().flatten() {
+        if let Err(error) = give_in(drafts, CURRENT, &to) {
+            tracing::warn!(%error, to, "could not give the holds and snapshots to their recording");
+        }
+        if !log_path(drafts, CURRENT).exists() {
+            return;
+        }
+    }
+}
+
+fn stem(path: &Path) -> Option<String> {
+    Some(path.file_stem()?.to_str()?.to_string())
 }
 
 const HELD_HEADING: &str = "Held";
@@ -455,6 +514,7 @@ mod tests {
         let log = CaptureLog {
             holds: vec![Hold { from: at(10, 0, 0), to: at(10, 5, 0), at_secs: 60 }],
             screens_dir: Some(waiting.clone()),
+            started_at: None,
             snaps: vec![
                 Snap { at: at(10, 32, 15), at_secs: 90, file: "103215.png".into(), app: "zoom.us".into(), title: String::new(), text: "Hello".into() },
                 // Its image was never written: it is left out, and nothing fails.
@@ -501,7 +561,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("103215.png"), b"png").unwrap();
         let snap = Snap { at: at(10, 32, 15), at_secs: 90, file: "103215.png".into(), app: String::new(), title: String::new(), text: String::new() };
-        CaptureLog { holds: vec![], screens_dir: Some(dir), snaps: vec![snap] }
+        CaptureLog { screens_dir: Some(dir), snaps: vec![snap], ..Default::default() }
     }
 
     #[test]
@@ -538,16 +598,41 @@ mod tests {
     }
 
     #[test]
-    fn pictures_that_no_log_names_go_at_the_next_start() {
-        let tmp = TmpRoot(std::env::temp_dir().join(format!("margin-capturelog-unnamed-{}", std::process::id())));
+    fn the_log_of_a_recording_with_no_hand_over_goes_to_its_job_or_its_audio() {
+        let tmp = TmpRoot(std::env::temp_dir().join(format!("margin-capturelog-settle-{}", std::process::id())));
         let drafts = tmp.path().join("drafts");
+        let current = |folder: &str, second| save_in(&drafts, CURRENT, &CaptureLog { started_at: Some(at(10, 0, second)), ..one_picture(&drafts, folder) }).unwrap();
+        let folder_of = |id: &str| log_in(&log_path(&drafts, id)).and_then(|log| log.screens_dir).and_then(|dir| Some(dir.file_name()?.to_str()?.to_string()));
+        let audio = tmp.path().join("2026-12-28-101500-interrupted.wav");
+        let jobs = [("job-1", at(10, 0, 1)), ("job-2", at(10, 0, 2))];
+
+        // A crash after the queue took the audio.
+        current("screens-2", 2);
+        settle_in(&drafts, &jobs, None);
+        assert_eq!(folder_of("job-2").as_deref(), Some("screens-2"));
+
+        // A crash before that, or a queue that failed.
+        current("screens-3", 3);
+        settle_in(&drafts, &jobs, Some(&audio));
+        assert_eq!(folder_of("2026-12-28-101500-interrupted").as_deref(), Some("screens-3"));
+
+        // Its audio is gone, or its job has the log of other pictures.
+        current("screens-4", 4);
+        settle_in(&drafts, &jobs, None);
+        assert_eq!(folder_of("screens-4").as_deref(), Some("screens-4"));
+        current("screens-5", 1);
         save_in(&drafts, "job-1", &one_picture(&drafts, "screens-1")).unwrap();
-        one_picture(&drafts, "screens-2");
-        std::fs::write(drafts.join("job-2.capture.json"), "{ broken").unwrap();
-        assert_eq!(drop_unnamed_in(&drafts), 0, "the broken log can name them");
-        std::fs::remove_file(drafts.join("job-2.capture.json")).unwrap();
-        assert_eq!(drop_unnamed_in(&drafts), 1);
-        assert!(drafts.join("screens-1/103215.png").is_file() && !drafts.join("screens-2").exists());
+        settle_in(&drafts, &jobs, None);
+        assert_eq!(folder_of("job-1").as_deref(), Some("screens-1"));
+        assert_eq!(folder_of("screens-5").as_deref(), Some("screens-5"));
+        for n in 1..=5 {
+            assert!(drafts.join(format!("screens-{n}/103215.png")).is_file(), "{n}");
+        }
+
+        // A crash between the log of the job and the end of `hand_over` leaves one log twice.
+        std::fs::copy(log_path(&drafts, "job-2"), log_path(&drafts, CURRENT)).unwrap();
+        give_in(&drafts, CURRENT, "job-2").unwrap();
+        assert!(folder_of(CURRENT).is_none() && folder_of("job-2").is_some());
     }
 
     #[test]

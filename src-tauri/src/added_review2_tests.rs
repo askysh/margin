@@ -236,7 +236,7 @@ fn a_delete_in_the_middle() {
     std::fs::create_dir_all(&pictures).unwrap();
     std::fs::write(pictures.join("100001.png"), b"png").unwrap();
     let snap = capturelog::Snap { at: Local::now(), at_secs: 1, file: "100001.png".into(), app: String::new(), title: String::new(), text: String::new() };
-    capturelog::save("j1", &capturelog::CaptureLog { holds: vec![], screens_dir: Some(pictures.clone()), snaps: vec![snap] });
+    capturelog::save("j1", &capturelog::CaptureLog { screens_dir: Some(pictures.clone()), snaps: vec![snap], ..Default::default() });
     ops::trash_meeting(md.display().to_string()).unwrap();
     assert!(!wav.exists() && !moved.exists() && !journal.exists());
     assert!(bin.join("Retro.wav").is_file());
@@ -265,12 +265,9 @@ fn typed_notes_and_a_missing_folder() {
     summaries::recover_notes_drafts();
     assert_eq!(crate::library::notes_section(&md).unwrap(), "- typed before the disk went");
 
-    // A delete in Margin during a summary, when the notes cannot go into the file.
-    let running = summaries::start(&path).unwrap();
-    hold("- typed during the summary").unwrap();
+    hold("- typed before the delete").unwrap();
     ops::trash_meeting(path.clone()).unwrap();
     assert!(hold("- a late save").is_err());
-    drop(running);
     assert_eq!(summaries::notes_draft(&path), None);
 }
 

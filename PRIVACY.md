@@ -226,7 +226,8 @@ share a recording with anyone.
   the Trash (the Recycle Bin on Windows). It also takes the title, the people and the text
   of that meeting out of its own folder. The pictures of the screen go to the Trash with it. Some
   things stay: the names that you merged in Settings → Knowledge → Review, the record of a recording that
-  failed to process, the audio of a recording with no speech, saved voices, and the history
+  failed to process, the audio of a recording with no speech, the pictures of a recording that never became a meeting
+  (until you use *Reset Margin…*), saved voices, and the history
   that Claude Code keeps of an Ask session. For a file that you added, Margin keeps a code of its
   content, so that the phone folder does not add it again. Your calendar can hold the event of the
   meeting, and Margin's copy of the calendar has it until the day after.

@@ -1005,10 +1005,14 @@ names.
   facts of every source whose bytes changed, and the update then reads only its own meeting. So
   after an edit of one meeting, an update for another meeting or a merge of two people deleted the
   facts of the edited one. Nothing read it again.
-- **Patch:** `ingest_file`, `update_from_meeting` and `refresh_after_source_change` first list the
-  other sources in the manifest with a changed revision (`changed_sources`). After the update they
-  read these again, under the same lock and with the same authorization. A source that is now
-  restricted, malformed or deleted stays out, as before. A source that was never in the manifest
-  is not added. `reconcile_knowledge_derivatives` and `knowledge_status_snapshot` do not change:
-  they still only retire. Margin does not call them.
+- **Patch:** each step that takes a source out of the manifest writes its key into a new list
+  `retired` there, in the same save. `ingest_file`, `update_from_meeting` and
+  `refresh_after_source_change` read the sources of that list again after the update, under the
+  same lock and with the same authorization. A source leaves the list when it is recorded again,
+  and also when it is restricted or deleted: then it stays out, as before. One that cannot be read
+  or is malformed at that moment stays in the list, and the next update tries again. A source that
+  was never in the manifest is not added. An old manifest has no list and loads as before.
+  `reconcile_knowledge_derivatives` still only retires. Margin does not call it.
+  `calendar::percent_decode` is `pub(crate)` now, to get the path from a key.
+- **Tests:** `a_source_that_could_not_be_read_comes_back_and_a_restricted_one_does_not`.
 - **Margin:** `an_edited_meeting_keeps_its_facts_in_the_wiki` in `src-tauri/tests/wall.rs`.

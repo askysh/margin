@@ -132,6 +132,7 @@ pub fn make_meeting(path: &str) -> Result<crate::added::First, String> {
         Some(Outcome::Refused { name, reason } | Outcome::NotNow { name, reason }) => return Err(format!("“{name}” {reason}")),
         _ => return Err(concat!(app_name!(), " could not make a meeting from this audio.").into()),
     };
+    crate::capturelog::give_to_job(&from, &made.job_id);
     dismiss(from.to_str());
     Ok(made)
 }

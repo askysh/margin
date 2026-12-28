@@ -228,7 +228,7 @@ fn main() {
             locks::watch_show_requests();
             moves::recover();
             localaudio::recover();
-            capturelog::drop_unnamed();
+            capturelog::settle_at_launch();
             summaries::recover_notes_drafts();
             added::recover();
             processing::spawn_watcher();

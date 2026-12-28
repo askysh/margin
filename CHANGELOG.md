@@ -105,8 +105,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
-- Quit during the first summary of a new meeting no longer loses it: Margin writes the summary at
-  the next start, and the command after each meeting waits for it (D229).
+- Quit during the first summary of a new meeting no longer loses it, also when the meeting is
+  short: Margin writes the summary at the next start, and the command after each meeting waits for
+  it (D229).
+- Delete during a summary no longer waits for the model. Margin stops the summary, and the notes
+  that you typed go to the Trash with the meeting (D229).
 - The first folder and the first *Hide* wait for one command after a meeting, not for all of them,
   and Margin says what it waits for. A change to the knowledge wiki cannot end after the first
   folder is there (D229).
@@ -115,7 +118,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - When a meeting gets another name in its new folder, the links to its old screen pictures follow
   (D229).
 - Delete also takes audio that is on its way to this computer, and pictures of the screen that are
-  not with their meeting yet. Pictures of a recording that made no meeting are deleted (D229).
+  not with their meeting yet (D229).
+- The pictures of a recording stay when Margin could not process it or stopped in the middle. When
+  you make a meeting from its audio on the start page, the meeting gets them. The pictures of a
+  recording that is too short to save are deleted (D229).
+- A recording that failed is no longer deleted as too short when one side of the call has sound
+  (D229).
+- One file that cannot be read in the meetings folder no longer keeps the audio of another meeting
+  away from it (D229).
 - *Keep* on a conflict copy keeps the link to the audio and the pictures on this computer (D229).
 - Notes that wait in a draft stay when the meetings folder is not there at the start, for example on
   a disk that is not connected (D229).

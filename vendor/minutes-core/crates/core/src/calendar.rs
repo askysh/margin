@@ -235,7 +235,7 @@ fn extract_google_redirect_url(url: &str) -> Option<String> {
     })
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut i = 0;

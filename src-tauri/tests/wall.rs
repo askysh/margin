@@ -453,6 +453,31 @@ fn a_move_stops_the_summary_and_the_new_folder_decides() {
     assert_eq!(s.calls().len(), 2);
 }
 
+#[test]
+fn a_delete_stops_the_summary_and_takes_the_typed_notes_to_the_trash() {
+    let s = Sandbox::new("delete-run");
+    let (_, _, [w, ..]) = s.two_folders();
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    std::thread::scope(|t| {
+        let summary = t.spawn(|| s.try_call("summarize_meeting", json!({ "path": w })));
+        let run = wait_for("the run", || s.calls().into_iter().next());
+        s.call("save_notes", json!({ "path": w, "notes": "- typed meanwhile" }));
+        let started = Instant::now();
+        let deleted = s.try_call("trash_meeting", json!({ "path": w }));
+        let took = started.elapsed();
+        std::fs::remove_file(s.bin().join("hold")).unwrap();
+        assert!(deleted.is_ok() && took < Duration::from_secs(15), "{deleted:?} after {took:?}");
+        assert_eq!(summary.join().unwrap(), Ok(Value::Null), "the user ended it, so it is no error");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!run.dir.join("finished").exists(), "claude was stopped");
+    });
+    assert_eq!(s.calls().len(), 1);
+    assert!(!Path::new(&w).exists());
+    let trashed = std::fs::read_to_string(s.base.join("margin/trash/w.md")).unwrap();
+    assert!(trashed.contains("- typed meanwhile"), "{trashed}");
+    assert!(s.try_call("save_notes", json!({ "path": w, "notes": "- too late" })).is_err());
+}
+
 /// The switch "Show on the home page" (D140) is for the look only.
 #[test]
 fn the_home_switch_changes_nothing_for_claude() {
@@ -940,6 +965,18 @@ fn an_edited_meeting_keeps_its_facts_in_the_wiki() {
     assert!(daniel.contains("Send the budget") && !daniel.contains("Send the deck"), "{daniel}");
     assert!(!page("leo-quokka").contains("Call the bank"), "a meeting that is not in the wiki stays out");
 
+    // Another program has the file for a moment, for example a sync.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let readable = |mode| std::fs::set_permissions(&edited, std::fs::Permissions::from_mode(mode)).unwrap();
+        readable(0o000);
+        s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya Num" }));
+        readable(0o600);
+        s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya Numb" }));
+        assert!(page("daniel-okafor").contains("Send the budget"), "{}", page("daniel-okafor"));
+    }
+
     std::fs::remove_file(&edited).unwrap();
     s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya N" }));
     assert!(!page("daniel-okafor").contains("Send the budget"), "a deleted meeting leaves the wiki");
@@ -1002,6 +1039,71 @@ fn pictures_reach_their_meeting_later_or_go() {
     let error = s.try_call("stop_recording", json!({ "notes": "", "title": "" })).unwrap_err();
     assert!(error.contains("too short") || error.contains("Recording failed"), "{error}");
     assert_eq!(folders.iter().filter(|dir| dir.exists()).count(), folders.len() - 1, "only its own pictures go");
+}
+
+/// A queue that fails leaves the audio for the start page, so the pictures wait for the meeting
+/// that the user makes from it.
+#[test]
+fn the_pictures_of_a_recording_that_was_not_queued_wait_for_its_meeting() {
+    let s = queue_sandbox("pictures-not-queued");
+    let drafts = s.base.join("margin/drafts");
+    let now = chrono::Local::now();
+    let folders: Vec<PathBuf> = (0..5).map(|n| drafts.join(format!("screens-{}", (now + chrono::Duration::seconds(n)).format("%Y%m%d-%H%M%S")))).collect();
+    for dir in &folders {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("100001.png"), b"png").unwrap();
+    }
+    s.call("start_recording", json!({ "kind": "in-person", "title": "Standup" }));
+    let snap = json!({ "at": now, "at_secs": 1, "file": "100001.png", "app": "", "title": "", "text": "" });
+    std::fs::write(drafts.join("current.capture.json"), json!({ "holds": [], "screens_dir": folders[0], "snaps": [snap] }).to_string()).unwrap();
+    std::thread::sleep(Duration::from_millis(2500));
+    let jobs = s.base.join("margin/state/jobs");
+    let _ = std::fs::remove_dir_all(&jobs);
+    std::fs::write(&jobs, "in the way").unwrap();
+    let error = s.try_call("stop_recording", json!({ "notes": "", "title": "" })).unwrap_err();
+    assert!(error.contains("The audio is safe"), "{error}");
+    assert!(folders.iter().all(|dir| dir.join("100001.png").is_file()), "the pictures stay");
+
+    std::fs::remove_file(&jobs).unwrap();
+    let audio = s.call("home_notes", json!({}))["audio"][0]["path"].as_str().unwrap().to_string();
+    let job = s.call("kept_audio_to_meeting", json!({ "path": audio }))["job_id"].as_str().unwrap().to_string();
+    let log: Value = serde_json::from_slice(&std::fs::read(drafts.join(format!("{job}.capture.json"))).unwrap()).unwrap();
+    assert_eq!(log["screens_dir"], json!(folders[0]));
+    assert!(!drafts.join("current.capture.json").exists());
+}
+
+/// The log of a recording is on disk before the queue takes the audio, and it stays with a side
+/// that has sound when the mix has none.
+#[test]
+fn the_holds_and_the_audio_of_a_recording_that_failed_stay_together() {
+    let s = queue_sandbox("log-not-queued");
+    let state = s.base.join("margin/state");
+    let hold_and_stop = |recorded_ms, before_stop: &dyn Fn()| {
+        s.call("start_recording", json!({ "kind": "in-person", "title": "Standup" }));
+        std::thread::sleep(Duration::from_millis(recorded_ms));
+        s.call("hold_recording", json!({ "held": true }));
+        before_stop();
+        s.try_call("stop_recording", json!({ "notes": "", "title": "" })).unwrap_err()
+    };
+    let kept_with_its_hold = |end: &str| {
+        let audio = PathBuf::from(s.call("home_notes", json!({}))["audio"][0]["path"].as_str().unwrap());
+        assert!(audio.is_file() && audio.display().to_string().ends_with(end), "{audio:?}");
+        let log = s.base.join(format!("margin/drafts/{}.capture.json", audio.file_stem().unwrap().to_str().unwrap()));
+        let log: Value = serde_json::from_slice(&std::fs::read(log).unwrap()).unwrap();
+        assert_eq!(log["holds"].as_array().unwrap().len(), 1, "{log}");
+    };
+
+    let error = hold_and_stop(2000, &|| {
+        let _ = std::fs::remove_dir_all(state.join("jobs"));
+        std::fs::write(state.join("jobs"), "in the way").unwrap();
+    });
+    assert!(error.contains("The audio is safe"), "{error}");
+    std::fs::remove_file(state.join("jobs")).unwrap();
+    kept_with_its_hold("-interrupted.wav");
+
+    let error = hold_and_stop(0, &|| std::fs::write(state.join("current.voice.wav"), vec![1; 64_000]).unwrap());
+    assert!(error.contains("The audio is safe"), "{error}");
+    kept_with_its_hold("-interrupted.voice.wav");
 }
 
 /// Core's job record keeps the calendar event of a recording (D105). It is in Margin's own
@@ -1158,12 +1260,6 @@ impl Sandbox {
     fn tries(&self, path: &str) -> Value {
         std::fs::read(self.queue_file()).ok().map_or(Value::Null, |list| serde_json::from_slice::<Value>(&list).unwrap()[path]["attempts"].clone())
     }
-
-    /// The command after these meetings did not run yet, as a Quit leaves it.
-    fn owes(&self, paths: &[&str]) {
-        let entry = json!({ "attempts": 0, "last_try": 0, "last_error": "", "after_meeting": false, "command_since": chrono::Local::now().timestamp() });
-        std::fs::write(self.queue_file(), paths.iter().map(|path| (path.to_string(), entry.clone())).collect::<Value>().to_string()).unwrap();
-    }
 }
 
 const SOME_LOOKS_OF_THE_QUEUE: Duration = Duration::from_millis(2000);
@@ -1254,6 +1350,12 @@ fn command_sandbox(name: &str, engine: &str) -> Sandbox {
 
 #[cfg(unix)]
 impl Sandbox {
+    /// The command after these meetings did not run yet, as a Quit leaves it.
+    fn owes(&self, paths: &[&str]) {
+        let entry = json!({ "attempts": 0, "last_try": 0, "last_error": "", "after_meeting": false, "command_since": chrono::Local::now().timestamp() });
+        std::fs::write(self.queue_file(), paths.iter().map(|path| (path.to_string(), entry.clone())).collect::<Value>().to_string()).unwrap();
+    }
+
     fn ran(&self) -> Option<String> {
         std::fs::read_to_string(self.base.join("ran")).ok().filter(|text| text.contains("the command ran"))
     }

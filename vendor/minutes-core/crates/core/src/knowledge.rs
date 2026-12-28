@@ -306,6 +306,9 @@ struct KnowledgeProvenanceManifest {
     records: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     managed_logs: BTreeSet<String>,
+    /// The sources that a reconcile step took out and that no update read again yet.
+    #[serde(default)]
+    retired: BTreeSet<String>,
 }
 
 #[cfg(any(windows, test))]
@@ -1938,6 +1941,7 @@ fn load_provenance_manifest(config: &Config) -> (KnowledgeProvenanceManifest, bo
                         sources: BTreeMap::new(),
                         records: legacy.records,
                         managed_logs: BTreeSet::new(),
+                        retired: BTreeSet::new(),
                     },
                     true,
                 )
@@ -2948,6 +2952,7 @@ fn record_authorized_source(
     manifest
         .sources
         .insert(key.clone(), source_revision(&authorized.content));
+    manifest.retired.remove(&key);
     manifest.records.insert(key.clone(), records);
     if let Some(log) = managed_log_relative_path(config) {
         manifest.managed_logs.insert(log);
@@ -10077,9 +10082,12 @@ fn retract_meeting_derivatives_locked(
     })
     .map_err(|error| format!("targeted knowledge log retirement failed: {error}"))?;
     for key in &keys {
-        manifest.sources.remove(key);
+        if manifest.sources.remove(key).is_some() {
+            manifest.retired.insert(key.clone());
+        }
         manifest.records.remove(key);
     }
+    manifest.retired.retain(|key| !is_out_for_good(key, config));
     manifest.managed_logs = managed_log_relative_path(config).into_iter().collect();
     manifest.schema = 4;
     save_provenance_manifest(config, &manifest)
@@ -10153,9 +10161,12 @@ fn reconcile_knowledge_derivatives_locked(
     })
     .map_err(|error| format!("knowledge log retirement failed: {error}"))?;
     manifest.schema = 4;
-    manifest
-        .sources
-        .retain(|source, revision| live_revisions.get(source) == Some(revision));
+    let (live, retired): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut manifest.sources)
+        .into_iter()
+        .partition(|(source, revision)| live_revisions.get(source) == Some(revision));
+    manifest.sources = live;
+    manifest.retired.extend(retired.into_keys());
+    manifest.retired.retain(|key| !is_out_for_good(key, config));
     manifest
         .records
         .retain(|source, _| manifest.sources.contains_key(source));
@@ -10184,48 +10195,52 @@ pub fn update_from_meeting(
         });
     }
     let _lock = acquire_policy_lock(KNOWLEDGE_POLICY_LOCK)?;
-    update_path_and_changed_sources_locked(&result.path, config, false)
+    update_path_and_retired_sources_locked(&result.path, config, false)
 }
 
-/// The other meetings in the knowledge base whose file changed since they were read
-/// (Margin patch #68).
-fn changed_sources(path: &Path, config: &Config) -> Vec<PathBuf> {
-    let (manifest, manifest_valid) = load_provenance_manifest(config);
-    if !manifest_valid {
-        return Vec::new();
-    }
-    let updated = exact_source_key(path, config);
-    corpus_markdown_entries(config)
-        .filter_map(|entry| authorized_meeting(entry.path(), config).ok())
-        .filter(|meeting| {
-            exact_source_key(&meeting.path, config).is_some_and(|exact| {
-                Some(&exact) != updated.as_ref()
-                    && manifest
-                        .sources
-                        .get(&exact)
-                        .is_some_and(|revision| *revision != source_revision(&meeting.content))
-            })
-        })
-        .map(|meeting| meeting.path)
-        .collect()
+fn source_path(key: &str, config: &Config) -> Option<PathBuf> {
+    let relative = crate::calendar::percent_decode(key.strip_prefix("v2:")?);
+    Some(config.output_dir.join(format!("{relative}.md")))
+}
+
+/// A source that is restricted or deleted never comes back into the knowledge base. One that
+/// only cannot be read at this moment does (Margin patch #68).
+fn is_out_for_good(key: &str, config: &Config) -> bool {
+    let Some(path) = source_path(key, config) else {
+        return true;
+    };
+    let deleted = fs::symlink_metadata(&path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && canonical_output_root(config).is_ok();
+    deleted
+        || authorized_meeting(&path, config)
+            .is_err_and(|error| policy_reason(&error.to_string()) == "restricted")
 }
 
 /// The reconcile step of an update retires the facts of every source whose bytes changed,
-/// for example after an edit in another app. Nothing else reads such a source again, so it
-/// is read here (Margin patch #68).
-fn update_path_and_changed_sources_locked(
+/// for example after an edit in another app, or that cannot be read. Nothing else reads such
+/// a source again, so it is read here, now or at a later update (Margin patch #68).
+fn update_path_and_retired_sources_locked(
     path: &Path,
     config: &Config,
     deny_is_error: bool,
 ) -> Result<UpdateResult, Box<dyn std::error::Error>> {
-    let changed = changed_sources(path, config);
     let result = update_path_transaction_locked(path, config, deny_is_error, &mut |_| {});
-    for source in changed {
-        if let Err(error) = update_path_transaction_locked(&source, config, false, &mut |_| {}) {
+    let updated = exact_source_key(path, config);
+    let (manifest, _) = load_provenance_manifest(config);
+    for source in manifest
+        .retired
+        .iter()
+        .filter(|key| Some(*key) != updated.as_ref())
+        .filter_map(|key| source_path(key, config))
+    {
+        let read = authorized_meeting(&source, config)
+            .and_then(|_| update_path_transaction_locked(&source, config, false, &mut |_| {}));
+        if let Err(error) = read {
             tracing::warn!(
                 source_scope = %privacy_safe_source_scope(&source),
                 reason = %policy_reason(&error.to_string()),
-                "a changed meeting was not read into the knowledge base again"
+                "a meeting was not read into the knowledge base again; the next update tries"
             );
         }
     }
@@ -10448,7 +10463,7 @@ pub fn ingest_file(
         return Ok(zero_update());
     }
     let _lock = acquire_policy_lock(KNOWLEDGE_POLICY_LOCK)?;
-    update_path_and_changed_sources_locked(meeting_path, config, true)
+    update_path_and_retired_sources_locked(meeting_path, config, true)
 }
 
 /// The meeting's facts as the authorized write extracts them now, with the source key they
@@ -10675,7 +10690,7 @@ where
     {
         match acquire_policy_lock(KNOWLEDGE_POLICY_LOCK) {
             Ok(_lock) => {
-                update_path_and_changed_sources_locked(meeting_path, config, false).map(|_| ())
+                update_path_and_retired_sources_locked(meeting_path, config, false).map(|_| ())
             }
             Err(error) => Err(error),
         }
@@ -16234,6 +16249,7 @@ mod tests {
             sources: BTreeMap::from([("source".into(), "revision".into())]),
             records: BTreeMap::from([("source".into(), BTreeSet::from(["record".into()]))]),
             managed_logs: BTreeSet::new(),
+            retired: BTreeSet::new(),
         };
         let _lock = acquire_policy_lock(KNOWLEDGE_POLICY_LOCK).unwrap();
 
@@ -16369,6 +16385,7 @@ mod tests {
             )]),
             records: BTreeMap::from([(source, BTreeSet::from([forged_id]))]),
             managed_logs: BTreeSet::new(),
+            retired: BTreeSet::new(),
         };
         let public_manifest = legacy_public_provenance_manifest_path(&config);
         fs::write(
@@ -16817,6 +16834,59 @@ mod tests {
         let error = authorized_meeting(&path, &config).unwrap_err().to_string();
         assert!(error.contains(&privacy_safe_source_scope(&path)));
         assert!(!error.contains("private-codename"));
+    }
+
+    /// Margin patch #68.
+    #[test]
+    fn a_source_that_could_not_be_read_comes_back_and_a_restricted_one_does_not() {
+        let meetings = TempDir::new().unwrap();
+        let knowledge = TempDir::new().unwrap();
+        let (config, _home) = knowledge_config(&meetings, &knowledge, "wiki");
+        let write = |name: &str, sensitivity: Option<&str>, fact: &str| {
+            let path = meetings.path().join(name);
+            fs::write(&path, meeting_markdown(name, sensitivity, fact)).unwrap();
+            path
+        };
+        let broken = |path: &Path| fs::write(path, "---\ntitle: [bad\n---\n").unwrap();
+        let profile = config.knowledge.path.join("people/alex-kim.md");
+        let facts = || fs::read_to_string(&profile).unwrap_or_default();
+        let retired = || load_provenance_manifest(&config).0.retired;
+        let other = write("other.md", None, "OTHER-FACT");
+        let source = write("Plan 5% \u{fc}ber.md", None, "FIRST-FACT");
+        ingest_file(&source, &config).unwrap();
+        ingest_file(&other, &config).unwrap();
+
+        broken(&source);
+        ingest_file(&other, &config).unwrap();
+        ingest_file(&other, &config).unwrap();
+        assert!(!facts().contains("FIRST-FACT"));
+        assert_eq!(retired().len(), 1);
+        write("Plan 5% \u{fc}ber.md", None, "SECOND-FACT");
+        ingest_file(&other, &config).unwrap();
+        assert!(facts().contains("SECOND-FACT") && facts().contains("OTHER-FACT"));
+        assert!(retired().is_empty());
+
+        // A crash after an update took the facts out, and before it wrote the new ones.
+        retract_meeting_derivatives(&source, &config).unwrap();
+        assert!(!facts().contains("SECOND-FACT"));
+        ingest_file(&other, &config).unwrap();
+        assert!(facts().contains("SECOND-FACT"));
+
+        broken(&source);
+        ingest_file(&other, &config).unwrap();
+        assert_eq!(retired().len(), 1);
+        write("Plan 5% \u{fc}ber.md", Some("restricted"), "SECRET-FACT");
+        ingest_file(&other, &config).unwrap();
+        assert!(!facts().contains("SECRET-FACT") && retired().is_empty());
+
+        write("Plan 5% \u{fc}ber.md", None, "THIRD-FACT");
+        ingest_file(&source, &config).unwrap();
+        broken(&source);
+        ingest_file(&other, &config).unwrap();
+        assert_eq!(retired().len(), 1);
+        fs::remove_file(&source).unwrap();
+        retract_meeting_derivatives(&source, &config).unwrap();
+        assert!(retired().is_empty(), "a deleted meeting is not named any more");
     }
 
     #[test]

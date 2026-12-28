@@ -4680,7 +4680,7 @@ recording starts.
 
 ### D218. A summary is tried again, in the background, until it is written
 **Changed by D229 on 28 December 2026:** a new meeting is in the queue from the start of its first
-summary.
+summary, and the limit of 150 words is gone.
 **Changed by D224 and D225 on 27 December 2026:** a part is asked for 2 times at most, and only
 after a lost connection or a 5xx. The command of Margin Desk starts after the summary.
 
@@ -4711,7 +4711,7 @@ after a lost connection or a 5xx. The command of Margin Desk starts after the su
   - **A queue** (`summary_queue.rs`): at launch and every 2 minutes, the newest meeting
     whose first summary failed (`note_failure`), and that is `transcript-only` or `degraded`, has none of the five sections that a
     summary replaces (Summary, Decisions, Action Items, Open Questions, Commitments, which
-    a person may have written) and has at least 150 words
+    a person may have written) and has a transcript
     gets the same call as the Summarize button, one at a time. It waits while a recording, a
     transcription or a summary runs, and while Ollama does not answer with the model. A
     failure counts: the second try is 10 minutes later, the third an hour later, then the
@@ -4971,7 +4971,11 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
 - **First summary.** A new meeting goes into the queue of D218 just before its first summary, with
   no try used up. It leaves the queue when the summary is written, or when none is wanted. After a
   Quit, the next start writes the summary, and the command of D224 waits for it. An old meeting
-  still never gets into the queue.
+  still never gets into the queue. So the lower limit of 150 words in D218 is gone. It was there to
+  leave short old recordings alone, and it left out a short new meeting after a Quit.
+- **A delete during a summary.** The summary holds the lock of the file for as long as the model
+  writes. A delete stops it first, as a move does (D107), and puts the notes that you typed in the
+  meanwhile into the file. Then the file goes to the Trash. The stopped summary shows no error.
 - **The command and the first folder.** Options: (a) stop the command of the user, (b) wait for all
   commands, (c) wait for the one that runs. Pick: (c). To stop a program of the user halfway can
   leave its work half done. The first folder and the first Hide wait at most 15 seconds, and then
@@ -4981,18 +4985,23 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
   as a summary. So the wall starts before them or after them, and never in the middle.
 - **Pictures.** The name of the folder goes into the meeting file before the first picture goes into
   the folder. So a delete finds all pictures of a meeting, also after a crash. A delete also takes
-  the ones that still wait in the drafts folder. A recording that makes no meeting has nothing that
-  can show its pictures, so they are deleted: at Stop, or at the next start after a crash. This is
-  also so when Margin could not queue the recording. The audio stays then, but a meeting that you
-  make from it has no list of the pictures. At a start, all pictures stay while the audio of a
-  crashed recording is still in its first place, or while Margin cannot read the list of a job.
+  the ones that still wait in the drafts folder. The list of the pictures is on disk from the first
+  picture, and before Margin queues the recording. Options for a recording that made no meeting:
+  (a) delete its pictures at the next start, (b) keep them. Pick: (b), because a start cannot know
+  that no meeting comes: the audio can wait in `failed-captures`. The list then has the name of
+  that audio, and a meeting that you make from it on the start page gets the pictures. Margin
+  deletes pictures only with a recording that is too short to save, also on each side of a call,
+  with a delete of the meeting,
+  with *Keep audio* and with a Reset. Cost: when you never make that meeting, its pictures stay in
+  the drafts folder until a Reset.
 - **The question about typed notes.** After a reload of the page, the draft of D211 showed as if it
   was saved. Now `read_meeting` says that a draft waits, and the meeting asks again at once.
 - **Edited meetings and the wiki.** Core's update of the wiki takes out the facts of each meeting
   whose file changed, and read only one of them again. Options: (a) Margin updates the wiki after
   each edit, (b) core reads all changed meetings again. Pick: (b) (UPSTREAM-PATCHES #68), because
   (a) does not see an edit that another app made while Margin was closed. A meeting that was never
-  in the wiki still stays out.
+  in the wiki still stays out. A meeting that cannot be read at that moment is read at a later
+  update. A restricted or a deleted one is not.
 - **Size of an Ollama model.** Ollama tells the size only after a download starts. Options: (a) ask
   the registry of Ollama on the internet, (b) keep the size of the model that Margin starts with.
   Pick: (b), because (a) is a new connection that tells Ollama which model you look at. Cost: for
@@ -5000,7 +5009,8 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
 - **Audio on its way.** A delete waits for the move of D213 that runs. After a cut-off move, the
   audio goes back beside the meeting first, and then to the Trash with it. A meeting that is not at
   its old place is looked for in all of the meetings folder. When a file there cannot be read, the
-  audio waits for the next start.
+  audio waits for the next start. When the meeting is at its old place and has no link, the audio
+  goes back, whatever the other files say.
 - **Conflict copies.** The kept file gets the links to the audio and the pictures that only the
   other file has.
 - **Typed notes.** A draft goes only with a delete in Margin. Options for a meeting that is not
@@ -5015,10 +5025,15 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
 - Test: `a_quit_during_the_first_summary_loses_neither_the_summary_nor_the_command` and
   `the_first_folder_waits_for_one_command_and_says_so` in `tests/wall.rs`, and
   `claude_job::tests::the_wall_waits_for_a_change_to_the_wiki`. For the files:
-  `pictures_reach_their_meeting_later_or_go` in `tests/wall.rs`,
+  `pictures_reach_their_meeting_later_or_go`,
+  `the_pictures_of_a_recording_that_was_not_queued_wait_for_its_meeting`,
+  `the_holds_and_the_audio_of_a_recording_that_failed_stay_together` and
+  `a_delete_stops_the_summary_and_takes_the_typed_notes_to_the_trash` in `tests/wall.rs`,
+  `capturelog::tests::the_log_of_a_recording_with_no_hand_over_goes_to_its_job_or_its_audio`,
   `a_delete_takes_audio_and_pictures_that_were_on_their_way`,
   `typed_notes_stay_when_the_meetings_folder_is_not_there`,
   `typed_notes_wait_in_a_draft_while_the_view_asks`,
   `an_edited_meeting_keeps_its_facts_in_the_wiki` in `tests/wall.rs`,
-  `localaudio::tests::a_cut_off_move_finds_a_meeting_that_went_to_another_folder` and
+  `localaudio::tests::a_cut_off_move_finds_a_meeting_that_went_to_another_folder`,
+  `localaudio::tests::a_file_that_cannot_be_read_does_not_keep_the_audio_from_its_meeting` and
   `conflicts::tests::the_kept_file_gets_the_links_that_only_the_other_one_has`.

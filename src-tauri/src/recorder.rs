@@ -152,6 +152,10 @@ impl Active {
     fn recorded_secs(&self, now: DateTime<Local>) -> u64 {
         recorded_secs(self.started_at, self.held_total, self.held_since, now)
     }
+
+    fn capture_log(&self) -> crate::capturelog::CaptureLog {
+        crate::capturelog::CaptureLog { holds: self.holds.clone(), screens_dir: Some(self.screens_dir.clone()), snaps: self.snaps.clone(), started_at: Some(self.started_at) }
+    }
 }
 
 fn recorded_secs(started_at: DateTime<Local>, held_total: chrono::Duration, held_since: Option<DateTime<Local>>, now: DateTime<Local>) -> u64 {
@@ -468,6 +472,8 @@ impl Recorder {
             let Some(a) = guard.as_mut().filter(|a| !a.stopping && a.held_since.is_none()) else { return false };
             a.snap_policy.kept(now, hash);
             a.snaps.push(snap);
+            // A crash must not part the pictures from their recording.
+            crate::capturelog::save(crate::capturelog::CURRENT, &a.capture_log());
         }
         events::emit("recorder", self.view());
         true
@@ -731,18 +737,23 @@ impl Recorder {
             // Lines the sidecar wrote after the last tick, such as the final utterance.
             let tail = read_live_lines(a.kind, &a.wav, a.lines.last().map_or(0, |l| l.line), &a.loudness);
             append_lines(&mut a.lines, tail);
-            let capture_log = crate::capturelog::CaptureLog { holds: a.holds.clone(), screens_dir: Some(a.screens_dir.clone()), snaps: a.snaps.clone() };
-            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.timeline.clone(), a.calendar.clone(), std::mem::take(&mut a.asked), capture_log)
+            (a.wav.clone(), job_titles(fixed_title.as_ref().map(|t| t.as_deref()), a.title.as_deref()), a.started_at, a.notes.clone(), a.lines.clone(), a.kind, a.machine_at_start.clone(), a.call_lost.clone(), a.core_log_from, a.timeline.clone(), a.calendar.clone(), std::mem::take(&mut a.asked), a.capture_log())
         };
         // Core writes the last lost part when the capture ends, so read its log once more.
         lost.extend(capturewatch::CoreLog::at(minutes_core::logging::log_path(), core_log_from).parts().into_iter().map(|p| timeline.lost(p)));
 
         let result = (|| {
-            let size = std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0);
+            crate::capturelog::save(crate::capturelog::CURRENT, &capture_log);
+            let bytes = |file: &Path| std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+            let size = bytes(&wav);
             // Under a second there's nothing to keep, so don't leave files in the meetings
             // folder (which may be an Obsidian vault) for an accidental Start/Stop.
             if size < MIN_USEFUL_WAV_BYTES {
+                if leftover().iter().any(|(file, _)| bytes(file) >= MIN_USEFUL_WAV_BYTES) {
+                    return Err(format!("Recording failed. {}", put_away()));
+                }
                 discard_current_capture();
+                crate::capturelog::discard(&capture_log);
                 return Err(match &capture_result {
                     Err(error) => format!("Recording failed: {error}"),
                     Ok(()) => "The recording was too short to save.".into(),
@@ -783,15 +794,10 @@ impl Recorder {
                 checkpoint.as_ref(),
             )
             .map_err(|e| {
-                // Core moves the audio back when queueing fails. Say where it is now. On a full
-                // disk that is still the place where core recorded it.
-                let place = match recover_leftover_capture(&corecfg::load()) {
-                    Ok(Some(audio)) | Err(audio) => audio.parent().map(Path::to_path_buf).unwrap_or(audio),
-                    Ok(None) => jobs::jobs_dir(),
-                };
-                let saved_in = place.display().to_string();
-                tracing::error!(error = %e, saved_in, "could not queue the recording");
-                format!("Couldn't queue the recording for processing: {e}. The audio is safe in {saved_in}. The start page can make a meeting from it.")
+                // Core moves the audio back when queueing fails.
+                let kept = put_away();
+                tracing::error!(error = %e, kept, "could not queue the recording");
+                format!("Couldn't queue the recording for processing: {e}. {kept}")
             })?;
             let cfg = corecfg::load();
             crate::hinttitle::settle(&job.id, &cfg);
@@ -826,7 +832,7 @@ impl Recorder {
             crate::calendar::suggest::remember(&job.id, &pending);
             processing::save_draft(&job.id, &draft);
             processing::save_live_draft(&job.id, &lines);
-            crate::capturelog::save(&job.id, &capture_log);
+            crate::capturelog::hand_over(&job.id, &capture_log);
             processing::save_lost(&job.id, &lost);
             let _ = pid::set_processing_status(
                 job.stage.as_deref(),
@@ -843,9 +849,6 @@ impl Recorder {
         if result.is_ok() {
             let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
             processing::spawn_worker();
-        } else if let Some(images) = &capture_log.screens_dir {
-            // There is no job, so no meeting can show them.
-            let _ = std::fs::remove_dir_all(images);
         }
         *self.active.lock().unwrap() = None;
         if let Ok(stopped) = &result {
@@ -991,17 +994,32 @@ pub fn has_sound(wav: &Path) -> bool {
     std::fs::metadata(wav).is_ok_and(|m| m.is_file() && m.len() > 128)
 }
 
+/// `current.wav` and its stems, those that exist, each with the end of its name.
+pub fn leftover() -> Vec<(PathBuf, &'static str)> {
+    let wav = pid::current_wav_path();
+    let Some(stems) = capture::stem_paths_for(&wav) else { return vec![] };
+    [(wav, ".wav"), (stems.voice, ".voice.wav"), (stems.system, ".system.wav")].into_iter().filter(|(p, _)| p.exists()).collect()
+}
+
+/// Keeps the audio of a recording that got no job, and says where it is. On a full disk that is
+/// still the place where core recorded it.
+fn put_away() -> String {
+    let place = match recover_leftover_capture(&corecfg::load()) {
+        Ok(Some(audio)) | Err(audio) => audio.parent().map(Path::to_path_buf).unwrap_or(audio),
+        Ok(None) => jobs::jobs_dir(),
+    };
+    format!("The audio is safe in {}. The start page can make a meeting from it.", place.display())
+}
+
 /// Move `current.wav` and its stems to `<meetings>/failed-captures/`, if any exist. The answer
 /// is where the audio is now. Err: it is still at that place, because the disk is full or the
 /// folder cannot be made.
 pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf> {
-    let wav = pid::current_wav_path();
-    let Some(stems) = capture::stem_paths_for(&wav) else { return Ok(None) };
-    let found: Vec<(PathBuf, &str)> = [(wav, ".wav"), (stems.voice, ".voice.wav"), (stems.system, ".system.wav")]
-        .into_iter()
-        .filter(|(p, _)| p.exists())
-        .collect();
-    let Some((first, _)) = found.first().cloned() else { return Ok(None) };
+    let found = leftover();
+    let Some((first, _)) = found.first().cloned() else {
+        crate::capturelog::settle(None);
+        return Ok(None);
+    };
     let dir = cfg.output_dir.join("failed-captures");
     let gone = crate::homenotes::is_gone(&cfg.output_dir);
     std::fs::create_dir_all(&dir).map_err(|_| first)?;
@@ -1009,7 +1027,7 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
         crate::homenotes::made_again(&cfg.output_dir);
     }
     let stamp = Local::now().format("%Y-%m-%d-%H%M%S");
-    let (mut moved, mut left) = (None, None);
+    let (mut moved, mut left) = (Vec::new(), None);
     for (src, suffix) in found {
         let dest = dir.join(format!("{stamp}-interrupted{suffix}"));
         if std::fs::rename(&src, &dest).is_err() {
@@ -1022,10 +1040,15 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
             }
             let _ = std::fs::remove_file(&src);
         }
-        moved.get_or_insert(dest);
+        moved.push(dest);
     }
+    // The side of a call can have sound when the mix has none.
+    let moved = moved.iter().find(|m| has_sound(m)).or(moved.first()).cloned();
     if let Some(moved) = moved.as_ref().filter(|m| has_sound(m)) {
         crate::homenotes::keep_audio(moved);
+    }
+    if left.is_none() {
+        crate::capturelog::settle(moved.as_deref());
     }
     left.map_or(Ok(moved), Err)
 }
