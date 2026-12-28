@@ -312,8 +312,8 @@ pub fn recover_notes_drafts() {
 
 /// After a meeting is ready: write its summary, if summaries are on (D40). `untitled`: the
 /// meeting had no title at Stop, so it has core's fallback title. Then the summary engine
-/// names it too (D59).
-pub fn summarize_in_background(path: String, untitled: bool) {
+/// names it too (D59). `first_step` ends with this step, also when there is no summary.
+pub fn summarize_in_background(path: String, untitled: bool, first_step: crate::aftermeeting::FirstStep) {
     if crate::corecfg::load().summarization.engine == "none" {
         return;
     }
@@ -357,6 +357,7 @@ pub fn summarize_in_background(path: String, untitled: bool) {
                 serde_json::json!({ "path": path, "running": false, "error": result.err() }),
             );
             crate::events::refresh_tray();
+            drop(first_step);
         })
         .expect("spawn summary");
 }
@@ -554,6 +555,48 @@ pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -
         &cfg,
         &minutes_core::resummarize::ResummarizeOptions { apply: true, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
     )
+}
+
+/// What the user reads when Ollama wrote no summary. Only a timeout is about the time limit and
+/// a slow model.
+pub fn ollama_failure(error: &str, minutes: u64, thinking: bool) -> String {
+    let lower = error.to_lowercase();
+    if !["http 504", "timeout", "timed out"].iter().any(|sign| lower.contains(sign)) {
+        return format!("Ollama couldn't write the summary. Check that Ollama works, then try again. ({error})");
+    }
+    // With the switch on, the model already answers without thinking first.
+    let next = if thinking { "Turn on \u{201c}Answer without thinking first\u{201d} in Settings \u{2192} Summaries, or try" } else { "Try" };
+    format!(
+        "Ollama didn't finish the summary. Margin waits up to {minutes} minutes for each part of the meeting, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({error})"
+    )
+}
+
+/// Core wrote a summary in the file at `path` since it held `before`: core's own `last_run`
+/// changed. An edit by another app does not change it.
+pub fn core_wrote_summary(path: &Path, before: &str) -> bool {
+    let last_run = |content: &str| {
+        let (fm, _) = minutes_core::markdown::split_frontmatter(content);
+        serde_yaml::from_str::<serde_yaml::Value>(fm).ok()?.get("summarization")?.get("last_run").cloned()
+    };
+    let now = crate::fsutil::read_meeting(path).ok().and_then(|now| last_run(&now));
+    now.is_some() && now != last_run(before)
+}
+
+/// After core wrote a summary over the file that held `before`: the frontmatter keys that core
+/// does not know go back, and the model's lead-in and closing offer go (D94). The caller holds
+/// the file's lock.
+pub fn settle_written_summary(path: &Path, before: &str) {
+    if let Err(error) = crate::frontmatter::restore_unknown_keys(path, before) {
+        tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
+    }
+    match clean_summary_locked(path) {
+        Ok(true) => tracing::info!("removed chatter from the summary"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "could not clean the summary"),
+    }
+    // Core wrote the file itself, so the folder watcher must not take it for another app's
+    // change (D211). The summary event reloads the view.
+    crate::fswatch::note_written_file(path);
 }
 
 const PREAMBLE_OPENERS: &[&str] = &[
@@ -891,5 +934,34 @@ mod tests {
         assert_eq!(super::clean_summary_locked(&path), Ok(true));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), file("Ship.", "\n"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A recording or a move can stop a run just after core wrote the file. The keys of Margin
+    /// and Obsidian must still go back, and an edit by another app must stay.
+    #[test]
+    fn a_summary_that_core_wrote_is_finished_also_when_the_run_was_stopped() {
+        let dir = std::env::temp_dir().join(format!("margin-stopped-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.md");
+        let before = "---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\nduration: 5m\nlocal_screens: m.screens\n---\n\n## Transcript\n\n[A 0:00] hi\n";
+        std::fs::write(&path, before.replace("local_screens: m.screens\n", "")).unwrap();
+        assert!(!super::core_wrote_summary(&path, before), "another app took the key out");
+        let after = "---\ntitle: T\ntype: meeting\ndate: 2026-03-17T12:00:00-07:00\nduration: 5m\nsummarization:\n  status: success\n  last_run: 2026-06-30T12:00:00-07:00\n---\n\n## Summary\n\nHere is a summary of the meeting:\n\nShip.\n\n## Transcript\n\n[A 0:00] hi\n";
+        std::fs::write(&path, after).unwrap();
+        assert!(super::core_wrote_summary(&path, before));
+        super::settle_written_summary(&path, before);
+        let settled = std::fs::read_to_string(&path).unwrap();
+        assert!(settled.contains("local_screens: m.screens\n") && settled.contains("## Summary\n\nShip.\n"), "{settled}");
+        assert!(!super::core_wrote_summary(&path, &settled));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_timeout_of_ollama_talks_about_the_time_limit() {
+        let slow = super::ollama_failure("HTTP 504: \"timeout: global\"", 10, false);
+        assert!(slow.contains("10 minutes") && slow.contains("Try llama3.2"), "{slow}");
+        assert!(super::ollama_failure("timeout: global", 10, true).contains("Turn on"));
+        let broken = super::ollama_failure("HTTP 500: out of memory", 10, false);
+        assert!(!broken.contains("minutes") && broken.contains("HTTP 500: out of memory"), "{broken}");
     }
 }

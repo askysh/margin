@@ -283,7 +283,9 @@ it says that the job is complete, so the watcher waits for that, for 2 minutes a
    the folder (D107). With no title at Stop, the engine then
    names the meeting in the frontmatter (D59). Notes typed during the summary wait in
    `drafts/summary-<hash>.json` (D40).
-6. The audio retention runs (`corecfg::audio_cleanup`).
+6. `aftermeeting.rs` runs the command of the user once, when the summary is written or will
+   not come. With folders it does not run (D224).
+7. The audio retention runs (`corecfg::audio_cleanup`).
 
 ### Failures
 

@@ -28,24 +28,29 @@ on) point to [DECISIONS.md](DECISIONS.md).
   folder goes to the Trash. The audio stays when you uninstall Margin. Off by default (D213).
 - A conflict copy from your sync app (`Plan (1).md` beside `Plan.md`) is marked in the
   library. The meeting compares both versions and keeps the one you pick. The other goes
-  to the Trash (D212).
+  to the Trash (D212). Two meetings with one name and different dates or lengths are not
+  marked (D227).
 - A meeting that another app changes (Obsidian, Google Drive, iCloud) shows the change at
   once. With unsaved notes, Margin asks "Changed on disk. Reload?" and keeps your notes in a
   draft until you answer (D211).
 - Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
-  downloads it on a click. Margin asks Ollama to keep the model in memory for 30 minutes
-  after each use, so the next summary starts at once (D210).
+  downloads it on a click. Margin asks Ollama to keep the model in memory for 10 minutes
+  after each use. When a recording starts, the model leaves the memory (D210, D225).
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
-  qwen3 now finish a summary inside the 2-minute limit. On by default (D69).
+  qwen3 now answer at once, so a summary takes less time. On by default (D69).
 - *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a
   test with four people it found all four and gave a third as many wrong speaker labels,
   and it takes about 7 minutes per hour of meeting instead of 2. Choosing it downloads its
-  32 MB set at once (D72).
+  32 MB set at once. After a change, name each person again, because saved voices do not match
+  the other model. On a slow computer, a long meeting can pass the 15-minute limit of core and
+  get no speaker names (D72).
 - Settings → Knowledge: keep core's knowledge wiki after each meeting, with the meeting's
   people and, when Margin writes a summary, its decisions and action items. No model
   writes the wiki. A meeting whose summary fails still goes in, without the summary's
   decisions and action items. Also a command to run after each meeting, with *Use Margin
-  Desk*, which quotes the paths of Node and Margin Desk (D70).
+  Desk*, which quotes the paths of Node and Margin Desk (D70). It runs once, when your notes,
+  the clean-up and the summary are in the file (D224). While you have folders or hidden
+  meetings, the wiki and the command do not run, and Settings says so.
 - The last setup step says that Margin Desk is in Settings → Knowledge (D74).
 - A Hindi + English model for Hindi-heavy calls, from a file you add: `ggml-hinglish.bin`
   in the models folder. Margin refuses it until the file is there and complete. While it is
@@ -57,10 +62,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   ready or not a whole model (D204).
 - Hold and Resume on the recording chip, in the live view and in the menu bar. Nothing is
   recorded while on hold, and the note lists each hold under *Held* with its clock times
-  (D205).
+  (D205). Margin reminds you every 10 minutes that the recording is on hold (D228).
 - Mute your microphone during a call, from the chip, the live view or the menu bar. The
   call audio is still recorded, and the silent-microphone warning stays quiet while you
-  are muted (D206).
+  are muted (D206). Margin shows the real state: when another app ends the mute, the button
+  changes and Margin tells you (D228).
 - Mac only: Snap the shared screen from the chip or the live view. The image and its text show
   in the meeting under *Screens*. They stay in Margin's own folder on this Mac. They are not in
   the meeting file, so a synced folder, Ask, the MCP server, search and *Copy* do not get them
@@ -124,19 +130,25 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Fixed: the log no longer fills with the "calendar access not granted" warning; it says so
   once an hour (core patch #67).
 - A long meeting's summary with Ollama no longer fails when one part takes longer than 2
-  minutes: each part may take 10 minutes and is asked for again up to 3 times (D218).
+  minutes: each part may take 10 minutes. A lost connection or a server error is asked again
+  once (D218, D225).
 - Summaries made with Ollama no longer lose part of a long meeting: Margin asks Ollama for
-  a 16384-token window instead of its default 4096, which cut each part of the transcript
-  short without saying so (D217).
+  a window that fits each part, 8192 tokens or more, instead of its default 4096, which cut
+  each part of the transcript short without saying so. A larger `num_ctx` in your Modelfile
+  stays (D217, D225).
+- A recording that starts right after a summary is written no longer removes Margin's own marks
+  from the meeting file, such as the link to its *Screens* (D222).
 - Search excerpts no longer show `**`, `__` and backticks.
 - The ruling of the notes now sits under each line of text, also under the placeholder.
 - Lines that Whisper makes up on silence or noise are removed from a new meeting's
   transcript before its summary: "Thanks for watching", "Продолжение следует...", subtitle
   credits, and its own prompt read back ("Preserve spelling exactly when heard"). Each
   removed line is kept in a hidden `.<meeting>.scrubbed.txt` beside the meeting, and Delete
-  takes that file too. A silence phrase goes only when it is the whole line, so "Thank you
-  for listening, any questions?" stays. A line in another script goes only when it is the
-  one short stray line of a longer meeting, and Indic scripts never go (D71, D90).
+  takes that file too. The meeting shows how many lines went, with *Show* and *Put back* for
+  each line. A silence phrase goes only when it is the whole line, so "Thank you for
+  listening, any questions?" stays. "Thank you for listening." stays after real talk, and the
+  first words of a meeting with no title stay. A line in another script goes only when it is the
+  one short stray line of a longer meeting, and Indic scripts never go (D71, D90, D226).
 - A recording with nothing real left is marked *no speech*, and an untitled one is named
   "No speech recorded", instead of getting an invented title and summary (D91).
 - A meeting that finished while Margin was closed is cleaned and summarized at the next

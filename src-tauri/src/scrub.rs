@@ -5,7 +5,8 @@
 //! it writes subtitle lines from its training data on silence ("Thanks for watching",
 //! "Продолжение следует..."). The summary and the title then come from those lines. Margin
 //! removes them once, when a meeting has just finished (processing.rs), before the summary.
-//! Every removed line goes to a hidden file beside the meeting, so a wrong guess can be undone.
+//! Every removed line goes to a hidden file beside the meeting. The meeting view shows these
+//! lines, and *Put back* writes one into the transcript again (D226).
 
 use crate::library::{parse_transcript, turn_re};
 use minutes_core::markdown::{split_frontmatter, Frontmatter, OutputStatus, ProcessingWarning};
@@ -14,9 +15,10 @@ use std::path::{Path, PathBuf};
 
 /// The transcript with prompt echoes and silence hallucinations removed. Only lines of
 /// `## Transcript` can go, and every other byte stays. Returns the cleaned content and the
-/// lines removed.
-pub fn clean_text(content: &str, title: &str) -> (String, Vec<String>) {
-    let (without_echoes, mut removed) = drop_prompt_echoes(content, title);
+/// lines removed. `title`: the one that Whisper had in its prompt, or None for a meeting that
+/// had none. Core names such a meeting after its first words, so its title is speech.
+pub fn clean_text(content: &str, title: Option<&str>) -> (String, Vec<String>) {
+    let (without_echoes, mut removed) = drop_prompt_echoes(content, title.unwrap_or_default());
     let (clean, hallucinations) = drop_silence_hallucinations(&without_echoes);
     removed.extend(hallucinations);
     (clean, removed)
@@ -32,13 +34,16 @@ fn spoken(line: &str) -> Option<String> {
 /// Core gives Whisper the prompt "Names and terms that may appear in this audio: <title,
 /// names>. Preserve spelling exactly when heard.", and on room noise Whisper reads it back
 /// (benchmark 26 Nov 2026: 8 echoes in 225 s of room tone). A line goes when it holds the
-/// prompt's fixed words, or when it is only the meeting title and that line occurs at least
-/// twice. One title-only line can be real speech.
+/// prompt's fixed words, or when it is only the meeting title, and that line occurs at least
+/// twice with one speaker label. One title-only line can be real speech, and two people who
+/// say the title are two people.
 fn drop_prompt_echoes(content: &str, title: &str) -> (String, Vec<String>) {
     let title_n = normalise(title);
     let Some(start) = content.find("\n## Transcript") else { return (content.to_string(), vec![]) };
     let (head, tail) = content.split_at(start);
-    let title_lines = tail.lines().filter(|l| spoken(l).is_some_and(|t| !title_n.is_empty() && normalise(&t) == title_n)).count();
+    let title_lines: Vec<&str> = tail.lines().filter(|l| spoken(l).is_some_and(|t| !title_n.is_empty() && normalise(&t) == title_n)).collect();
+    let label = |line: &str| turn_re().captures(line.trim()).and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
+    let title_echoes = title_lines.len() >= 2 && title_lines.iter().all(|l| label(l) == label(title_lines[0]));
     let mut removed = Vec::new();
     let mut last_was_echo = false;
     let kept: Vec<&str> = tail
@@ -60,7 +65,7 @@ fn drop_prompt_echoes(content: &str, title: &str) -> (String, Vec<String>) {
             let t = normalise(&text);
             let echo = t.contains("preserve spelling exactly")
                 || t.contains("names and terms that may appear")
-                || (title_lines >= 2 && !title_n.is_empty() && t == title_n);
+                || (title_echoes && t == title_n);
             if echo {
                 removed.push(l.trim_end().to_string());
             }
@@ -80,9 +85,8 @@ fn is_repeat_marker(line: &str) -> bool {
 /// microphone in an English meeting (26 Nov 2026). A line goes only when nothing is left
 /// after every phrase in it is taken out.
 const SILENCE_PHRASES: &[&str] = &[
-    "thanks for watching", "thank you for watching", "thank you so much for watching", "thanks for listening",
-    "thank you for listening", "please subscribe", "like and subscribe", "please like and subscribe",
-    "don't forget to subscribe", "subscribe to my channel", "see you in the next video",
+    "thanks for watching", "thank you for watching", "thank you so much for watching",
+    "subscribe to my channel", "see you in the next video",
     "продолжение следует", "спасибо за просмотр", "подписывайтесь на канал",
     "vielen dank fürs zuschauen",
     "sous-titres", "sous-titrage", "merci d'avoir regardé", "merci d'avoir regarde",
@@ -91,6 +95,13 @@ const SILENCE_PHRASES: &[&str] = &[
     "ご視聴ありがとうございました", "チャンネル登録", "チャンネル登録をお願いします", "请不要忘记订阅",
     "谢谢观看", "感谢观看", "謝謝觀看", "시청해 주셔서 감사합니다",
     "اشتركوا في القناة",
+];
+
+/// Phrases of the same kind that also end a real talk, or that people say about a product. A
+/// line of these alone goes only when nothing else real is in the transcript (D226).
+const SAYABLE_PHRASES: &[&str] = &[
+    "thanks for listening", "thank you for listening", "please subscribe", "like and subscribe",
+    "please like and subscribe", "don't forget to subscribe",
 ];
 
 /// Subtitle credits from Whisper's training data. Nobody says these in a meeting, so a line
@@ -144,31 +155,43 @@ fn is_marker_only(text: &str) -> bool {
     true
 }
 
-fn is_silence_phrase(text: &str) -> bool {
+#[derive(PartialEq)]
+enum Phrases {
+    /// The line has other words, or no phrase.
+    No,
+    /// Only `SAYABLE_PHRASES`.
+    Sayable,
+    /// Only phrases, and at least one that nobody says in a meeting.
+    Silence,
+}
+
+fn phrases_of(text: &str) -> Phrases {
     let n = normalise(text);
     if n.is_empty() {
-        return false;
+        return Phrases::No;
     }
     if SUBTITLE_CREDITS.iter().any(|credit| n.contains(&normalise(credit))) {
-        return true;
+        return Phrases::Silence;
     }
-    let mut phrases: Vec<String> = SILENCE_PHRASES.iter().map(|p| normalise(p)).collect();
+    let mut phrases: Vec<(String, Phrases)> = SILENCE_PHRASES.iter().map(|p| (normalise(p), Phrases::Silence)).chain(SAYABLE_PHRASES.iter().map(|p| (normalise(p), Phrases::Sayable))).collect();
     // "thank you so much for watching" before "thank you for watching".
-    phrases.sort_by_key(|p| std::cmp::Reverse(p.chars().count()));
+    phrases.sort_by_key(|(p, _)| std::cmp::Reverse(p.chars().count()));
     let mut rest = format!(" {n} ");
-    let mut matched = false;
-    for phrase in phrases {
+    let mut found = Phrases::No;
+    for (phrase, kind) in phrases {
         // A phrase in a script with spaces matches whole words only. CJK has no spaces.
         let pattern = if phrase.chars().any(is_unspaced) { phrase } else { format!(" {phrase} ") };
         while let Some(at) = rest.find(&pattern) {
             rest.replace_range(at..at + pattern.len(), " ");
-            matched = true;
+            if found != Phrases::Silence {
+                found = if kind == Phrases::Silence { Phrases::Silence } else { Phrases::Sayable };
+            }
         }
     }
     // People say "thank you for listening" inside real sentences ("Thank you for listening,
     // any questions?"), so one word left over keeps the line (D90). Whisper strings phrases
     // together ("Thank you for watching. Please subscribe."), so a line of phrases only goes.
-    matched && spoken_words(&rest) == 0
+    if spoken_words(&rest) == 0 { found } else { Phrases::No }
 }
 
 /// A letter of a script written without spaces between words (Chinese, Japanese, Thai).
@@ -188,7 +211,7 @@ fn spoken_words(text: &str) -> usize {
 }
 
 fn is_weak_phrase(text: &str) -> bool {
-    WEAK_PHRASES.contains(&normalise(text).as_str())
+    WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -281,20 +304,20 @@ const CORE_TRAILING_NOISE_MARKER: &str = "[Recording ended - ";
 /// Whisper writes lines nobody said when the microphone hears silence or noise (D90). A
 /// transcript line goes when:
 /// - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
-/// - it holds a subtitle credit, or the whole line is silence phrases.
+/// - it holds a subtitle credit, or the whole line is silence phrases (`SILENCE_PHRASES`).
 /// - it is the one short stray line in a script the rest of the transcript does not use.
 /// - it is a dangling fragment that starts with "..." in a transcript of at most 12 words
 ///   in which something else was just removed (a silent recording yields a subtitle credit
 ///   and a half sentence together).
 /// - it is core's trailing-noise marker and no speech is left.
-/// - it is a "thank you" or one-word line, and nothing real is left (silence often becomes
-///   a lone "Thank you").
+/// - it is a "thank you", a one-word line or a sayable phrase, and nothing real is left (silence
+///   often becomes a lone "Thank you").
 fn drop_silence_hallucinations(content: &str) -> (String, Vec<String>) {
     let Some(start) = content.find("\n## Transcript") else { return (content.to_string(), vec![]) };
     let (head, tail) = content.split_at(start);
     let lines: Vec<&str> = tail.split_inclusive('\n').collect();
     let spoken: Vec<Option<String>> = lines.iter().map(|l| turn_re().captures(l.trim()).map(|c| strip_source_tag(&c[3]).to_string())).collect();
-    let mut dropped: Vec<bool> = spoken.iter().map(|t| t.as_deref().is_some_and(|t| is_marker_only(t) || is_silence_phrase(t))).collect();
+    let mut dropped: Vec<bool> = spoken.iter().map(|t| t.as_deref().is_some_and(|t| is_marker_only(t) || phrases_of(t) == Phrases::Silence)).collect();
     let live = |dropped: &[bool]| -> Vec<(usize, String)> {
         spoken.iter().enumerate().filter(|(i, _)| !dropped[*i]).filter_map(|(i, t)| t.clone().map(|t| (i, t))).collect()
     };
@@ -344,22 +367,20 @@ fn drop_silence_hallucinations(content: &str) -> (String, Vec<String>) {
 /// `clean_text` on a meeting file, under its lock. Writes only when a line goes. The removed
 /// lines are first appended to the sidecar (`scrubbed_path`), so no line is lost to a wrong
 /// guess, and a `processing_warnings` entry gives their count. Returns the number of lines
-/// removed.
-pub fn clean_file(path: &Path) -> Result<usize, String> {
+/// removed. `untitled`: the meeting had no title at Stop, so its title came from its words.
+pub fn clean_file(path: &Path, untitled: bool) -> Result<usize, String> {
     crate::fsutil::with_file_lock(path, || {
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let title = serde_yaml::from_str::<Frontmatter>(split_frontmatter(&content).0).map(|f| f.title).unwrap_or_default();
-        let (cleaned, removed) = clean_text(&content, &title);
+        let (cleaned, removed) = clean_text(&content, (!untitled).then_some(title.as_str()));
         if removed.is_empty() {
             return Ok(0);
         }
         let sidecar = scrubbed_path(path);
         keep_scrubbed_lines(&sidecar, &removed).map_err(|e| format!("Couldn't keep the removed lines in {}: {e}", sidecar.display()))?;
-        let sidecar_name = sidecar.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let message = format!("Margin removed {} transcript line(s) that Whisper makes up on silence. They are kept in {sidecar_name}.", removed.len());
         // The lines are kept in the sidecar either way. A frontmatter that Margin cannot edit
         // safely gets the cleaned transcript without the note.
-        let noted = crate::frontmatter::edit(&cleaned, |fm| fm.processing_warnings.push(warning("lines_removed", message))).unwrap_or_else(|error| {
+        let noted = crate::frontmatter::edit(&cleaned, |fm| fm.processing_warnings.push(removed_warning(removed.len(), &sidecar))).unwrap_or_else(|error| {
             tracing::warn!(%error, "could not note the removed lines in the meeting");
             cleaned.clone()
         });
@@ -371,6 +392,14 @@ pub fn clean_file(path: &Path) -> Result<usize, String> {
 fn warning(reason: &str, message: String) -> ProcessingWarning {
     ProcessingWarning { step: "transcribe".into(), reason: reason.into(), timeout_secs: None, message: Some(message) }
 }
+
+fn removed_warning(lines: usize, sidecar: &Path) -> ProcessingWarning {
+    let name = sidecar.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    warning(LINES_REMOVED, format!("Margin removed {lines} transcript line(s) that Whisper makes up on silence. They are kept in {name}."))
+}
+
+const LINES_REMOVED: &str = "lines_removed";
+const NO_SPEECH: &str = "no_speech";
 
 /// `.<meeting file name>.scrubbed.txt` beside the meeting: every line the scrub removed.
 pub fn scrubbed_path(meeting: &Path) -> PathBuf {
@@ -442,11 +471,106 @@ pub fn mark_no_speech(path: &Path, untitled: bool, removed: usize) -> Result<boo
                 fm.title = NO_SPEECH_TITLE.to_string();
                 fm.entities = Default::default();
             }
-            fm.processing_warnings.push(warning("no_speech", "Only lines that Whisper makes up on silence were heard, so Margin removed them.".into()));
+            fm.processing_warnings.push(warning(NO_SPEECH, "Only lines that Whisper makes up on silence were heard, so Margin removed them.".into()));
         })
         .map_err(|e| format!("Couldn't mark the meeting as having no speech: {e}"))?;
         crate::fsutil::write_atomic(path, marked.as_bytes(), None).map_err(|e| e.to_string())?;
         Ok(true)
+    })
+}
+
+/// The transcript lines that the scrub took out of this meeting, as they were in the file.
+/// Core's own markers hold no words, so they are left out.
+pub fn removed_lines(meeting: &Path) -> Vec<String> {
+    read_sidecar(&scrubbed_path(meeting)).iter().filter(|line| turn_re().is_match(line)).cloned().collect()
+}
+
+fn read_sidecar(sidecar: &Path) -> Vec<String> {
+    if !std::fs::symlink_metadata(sidecar).is_ok_and(|meta| meta.is_file()) {
+        return Vec::new();
+    }
+    let text = std::fs::read_to_string(sidecar).unwrap_or_default();
+    text.lines().filter(|line| !line.is_empty() && !(line.starts_with("# ") && line.ends_with(" removed by Margin"))).map(String::from).collect()
+}
+
+/// Seconds of a `m:ss` or `h:mm:ss` stamp.
+fn turn_secs(line: &str) -> Option<u64> {
+    let stamp = turn_re().captures(line.trim())?;
+    stamp[2].split(':').try_fold(0u64, |secs, part| Some(secs * 60 + part.parse::<u64>().ok()?))
+}
+
+/// `content` with `line` in its transcript, before the first later line. A line that is there
+/// already is not added again.
+fn with_line(content: &str, line: &str) -> Result<String, String> {
+    let secs = turn_secs(line).ok_or("That line has no time.")?;
+    let (_, body) = split_frontmatter(content);
+    let base = content.len() - body.len();
+    let span = crate::library::section_spans(body).into_iter().find(|s| s.heading == "Transcript").ok_or("This meeting has no transcript.")?;
+    let (mut at, mut later, mut offset) = (None, None, base + span.content_start);
+    for there in content[base + span.content_start..base + span.end].split_inclusive('\n') {
+        if there.trim_end() == line {
+            return Ok(content.to_string());
+        }
+        match turn_secs(there) {
+            Some(t) if t > secs && later.is_none() => later = Some(offset),
+            Some(_) => at = Some(offset + there.len()),
+            None => {}
+        }
+        offset += there.len();
+    }
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let at = later.or(at);
+    let position = at.unwrap_or(base + span.end);
+    let (before, after) = content.split_at(position);
+    let gap = match at {
+        _ if !before.ends_with('\n') => eol,
+        // The heading of an empty transcript, with no blank line after it.
+        None if before[..before.len() - 1].trim_end_matches('\r').ends_with("## Transcript") => eol,
+        _ => "",
+    };
+    let updated = format!("{before}{gap}{line}{eol}{after}");
+    crate::library::only_section_changed(content, &updated, "Transcript", "a section other than Transcript would change")?;
+    Ok(updated)
+}
+
+/// *Put back*: `lines` go into the transcript at their time, and out of the list of removed
+/// lines. The transcript is written first, so a line is never lost. A stop between the two
+/// leaves the line in both, and the next *Put back* only takes it out of the list.
+///
+/// A meeting that was marked as having no speech has speech now, and no summary yet.
+pub fn put_back(path: &Path, lines: &[String]) -> Result<(), String> {
+    crate::fsutil::with_file_lock(path, || {
+        let sidecar = scrubbed_path(path);
+        let mut kept = read_sidecar(&sidecar);
+        for line in lines {
+            let at = kept.iter().position(|k| k == line).ok_or("That line is in the transcript already. Reopen the meeting.")?;
+            kept.remove(at);
+        }
+        let content = crate::fsutil::read_meeting(path).map_err(|e| e.to_string())?;
+        let mut updated = content.clone();
+        for line in lines {
+            updated = with_line(&updated, line)?;
+        }
+        let words = transcript_words(&updated) > 0;
+        let left = kept.iter().filter(|line| turn_re().is_match(line)).count();
+        updated = crate::frontmatter::edit(&updated, |fm| {
+            fm.processing_warnings.retain(|w| w.reason != LINES_REMOVED);
+            if left > 0 {
+                fm.processing_warnings.push(removed_warning(left, &sidecar));
+            }
+            if words && fm.status == Some(OutputStatus::NoSpeech) {
+                fm.status = Some(OutputStatus::TranscriptOnly);
+                fm.processing_warnings.retain(|w| w.reason != NO_SPEECH);
+                if fm.title == NO_SPEECH_TITLE {
+                    let said = lines.iter().filter_map(|l| turn_re().captures(l).map(|c| strip_source_tag(&c[3]).to_string())).collect::<Vec<_>>().join(" ");
+                    fm.title = said.trim_start_matches(['.', '…', ' ']).split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+                }
+            }
+        })?;
+        crate::fsutil::write_atomic(path, updated.as_bytes(), None).map_err(|e| e.to_string())?;
+        crate::fswatch::note_written_file(path);
+        let listed = if left == 0 { std::fs::remove_file(&sidecar) } else { crate::fsutil::write_atomic(&sidecar, (kept.join("\n") + "\n").as_bytes(), Some(0o600)) };
+        listed.map_err(|e| format!("The transcript has the line, but the list of removed lines keeps it too: {e}"))
     })
 }
 
@@ -456,7 +580,7 @@ mod tests {
 
     /// The cleaned content and how many lines went.
     fn scrub(content: &str, title: &str) -> (String, usize) {
-        let (clean, removed) = clean_text(content, title);
+        let (clean, removed) = clean_text(content, Some(title));
         (clean, removed.len())
     }
 
@@ -510,7 +634,7 @@ mod tests {
     #[test]
     fn a_meeting_with_nothing_real_left_is_marked_no_speech_with_a_plain_title() {
         let file = temp_meeting("mark", HALLUCINATION_MEETING);
-        let removed = clean_file(&file).unwrap();
+        let removed = clean_file(&file, false).unwrap();
         assert_eq!(removed, 2);
         assert!(mark_no_speech(&file, true, removed).unwrap());
         let fm = frontmatter_of(&file);
@@ -531,7 +655,7 @@ mod tests {
     fn the_scrub_keeps_frontmatter_keys_that_core_does_not_know() {
         let md = HALLUCINATION_MEETING.replace("status: complete\n", "status: complete\naliases:\n- zoo call\ncssclasses: wide\n");
         let file = temp_meeting("keys", &md);
-        let removed = clean_file(&file).unwrap();
+        let removed = clean_file(&file, false).unwrap();
         assert!(mark_no_speech(&file, true, removed).unwrap());
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains("aliases:\n- zoo call\ncssclasses: wide\n"), "{content}");
@@ -542,7 +666,7 @@ mod tests {
     fn removed_lines_are_appended_to_a_private_sidecar() {
         let md = "---\ntitle: Planning\ntype: meeting\ndate: 2026-11-26\nduration: 10m\n---\n\n## Transcript\n\n[A 0:00] We ship on Friday.\n[A 0:05] Thanks for watching!\n";
         let file = temp_meeting("sidecar", md);
-        assert_eq!(clean_file(&file).unwrap(), 1);
+        assert_eq!(clean_file(&file, false).unwrap(), 1);
         let sidecar = scrubbed_path(&file);
         assert_eq!(sidecar.file_name().unwrap(), ".m.md.scrubbed.txt");
         #[cfg(unix)]
@@ -552,7 +676,7 @@ mod tests {
         }
         let again = std::fs::read_to_string(&file).unwrap() + "[A 0:09] Продолжение следует...\n";
         std::fs::write(&file, again).unwrap();
-        assert_eq!(clean_file(&file).unwrap(), 1);
+        assert_eq!(clean_file(&file, false).unwrap(), 1);
         let kept = std::fs::read_to_string(&sidecar).unwrap();
         assert_eq!(kept.matches(" removed by Margin\n").count(), 2, "{kept}");
         assert!(kept.contains("[A 0:05] Thanks for watching!\n") && kept.contains("[A 0:09] Продолжение следует...\n"), "{kept}");
@@ -585,7 +709,7 @@ mod tests {
         let md = "---\ntitle: Planning\ntype: meeting\ndate: 2026-11-26\nduration: 10m\n---\n\n## Transcript\n\n[A 0:00] We ship on Friday.\n[A 0:05] Thanks for watching!\n";
         let file = temp_meeting("blocked", md);
         std::fs::create_dir(scrubbed_path(&file)).unwrap();
-        assert!(clean_file(&file).is_err());
+        assert!(clean_file(&file, false).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), md, "no line goes that is not kept");
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
@@ -594,7 +718,7 @@ mod tests {
     fn core_trailing_noise_marker_alone_is_a_silent_recording() {
         let silent = "---\ntitle: QA silent\ntype: meeting\ndate: 2026-11-27\nduration: 6s\nstatus: transcript-only\n---\n\n## Transcript\n\n[Recording ended - 1 lines of trailing noise removed]\n";
         let file = temp_meeting("noise-marker", silent);
-        let removed = clean_file(&file).unwrap();
+        let removed = clean_file(&file, false).unwrap();
         assert_eq!(removed, 1);
         assert!(mark_no_speech(&file, false, removed).unwrap());
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
@@ -605,7 +729,7 @@ mod tests {
     #[test]
     fn a_user_title_survives_the_no_speech_mark() {
         let file = temp_meeting("kept", &HALLUCINATION_MEETING.replace("Royal Descents Global Zoos Update", "Standup"));
-        let removed = clean_file(&file).unwrap();
+        let removed = clean_file(&file, false).unwrap();
         assert!(mark_no_speech(&file, false, removed).unwrap());
         let fm = frontmatter_of(&file);
         assert_eq!(fm.title, "Standup");
@@ -618,7 +742,7 @@ mod tests {
         let english: String = (0..11).map(|i| format!("[SPEAKER_1 0:{i:02}] We ship on Friday, item {i}.\n")).collect();
         let md = format!("---\ntitle: Planning\ntype: meeting\ndate: 2026-11-26\nduration: 10m\n---\n\n## Transcript\n\n{english}[SPEAKER_1 0:30] Продолжение следует...\n");
         let file = temp_meeting("real", &md);
-        let removed = clean_file(&file).unwrap();
+        let removed = clean_file(&file, false).unwrap();
         assert_eq!(removed, 1);
         assert!(!mark_no_speech(&file, true, removed).unwrap());
         assert!(std::fs::read_to_string(&file).unwrap().contains("title: Planning"));
@@ -657,8 +781,12 @@ mod tests {
     #[test]
     fn only_a_whole_line_of_silence_phrases_goes_and_a_phrase_with_real_words_stays() {
         let md = "---\ntitle: T\n---\n\n## Transcript\n\n[A 40:00] That is the whole roadmap.\n[A 41:00] Thank you for listening, so the next item is the Q3 budget.\n[A 41:02] Thank you for listening, any questions?\n[A 41:05] Thank you for listening.\n";
-        let (out, removed) = clean_text(md, "T");
-        assert_eq!(removed, ["[A 41:05] Thank you for listening."]);
+        let (out, removed) = clean_text(md, Some("T"));
+        assert!(removed.is_empty(), "the end of a real talk (D226)");
+        let silent = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:01] Thank you for listening.\n[A 0:04] Thank you.\n[A 0:09] Please subscribe.\n";
+        assert_eq!(scrub(silent, "T").1, 3, "nothing real is left");
+        let talk = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:01] The button on the page says this.\n[A 0:04] Please subscribe.\n";
+        assert_eq!(scrub(talk, "T").1, 0);
         assert!(out.contains("[A 41:00] Thank you for listening, so the next item is the Q3 budget.\n"));
         assert!(out.contains("[A 41:02] Thank you for listening, any questions?\n"), "one real word keeps the line");
         let strung = "---\ntitle: T\n---\n\n## Transcript\n\n[A 0:00] Thank you for watching. Please subscribe.\n";
@@ -716,5 +844,56 @@ mod tests {
         let (out, n) = scrub(&md, "T");
         assert_eq!(n, 0, "five Russian lines are someone speaking Russian");
         assert_eq!(spoken_lines(&out).iter().filter(|t| t.as_str() == "Да, это правда.").count(), 5);
+    }
+
+    #[test]
+    fn the_first_words_of_an_untitled_meeting_are_not_an_echo() {
+        let md = "---\ntitle: Can You Hear Me\ntype: meeting\ndate: 2026-11-26\nduration: 10m\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] Can you hear me?\n[SPEAKER_1 0:04] Can you hear me?\n[SPEAKER_2 0:06] Yes, now I can.\n";
+        let file = temp_meeting("untitled", md);
+        assert_eq!(clean_file(&file, true).unwrap(), 0, "core made the title from the first line");
+        assert_eq!(clean_file(&file, false).unwrap(), 2, "a typed title that one voice reads back");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        let two_people = md.replace("[SPEAKER_1 0:04]", "[SPEAKER_2 0:04]");
+        assert_eq!(scrub(&two_people, "Can You Hear Me").1, 0);
+    }
+
+    #[test]
+    fn a_removed_line_goes_back_to_its_time_once() {
+        let md = "---\ntitle: Planning\ntype: meeting\ndate: 2026-11-26\nduration: 10m\nstatus: complete\n---\n\n## Notes\n\n- [A 0:05] mine\n\n## Transcript\n\n[A 0:00] We ship on Friday.\n[A 0:05] Thanks for watching!\n[A 1:00:09] Bye now, all.\n[A 1:00:10] (music)\n";
+        for eol in ["\n", "\r\n"] {
+            let file = temp_meeting("put-back", &md.replace('\n', eol));
+            assert_eq!(clean_file(&file, false).unwrap(), 2);
+            let removed = removed_lines(&file);
+            assert_eq!(removed, ["[A 0:05] Thanks for watching!", "[A 1:00:10] (music)"]);
+            let sidecar = std::fs::read(scrubbed_path(&file)).unwrap();
+            put_back(&file, &removed[..1]).unwrap();
+            assert_eq!(removed_lines(&file), removed[1..]);
+            assert!(frontmatter_of(&file).processing_warnings[0].message.as_deref().unwrap().contains("removed 1 transcript line(s)"));
+            assert!(put_back(&file, &removed[..1]).is_err(), "a second click");
+            // Margin stopped after it wrote the transcript: the line is still in the list.
+            std::fs::write(scrubbed_path(&file), sidecar).unwrap();
+            put_back(&file, &removed).unwrap();
+            let back = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(back.split_once("## Notes").unwrap().1, md.replace('\n', eol).split_once("## Notes").unwrap().1, "as it was, each line once");
+            assert!(frontmatter_of(&file).processing_warnings.is_empty());
+            assert!(!scrubbed_path(&file).exists() && removed_lines(&file).is_empty());
+            let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_line_put_back_ends_the_no_speech_mark() {
+        let file = temp_meeting("put-back-silent", HALLUCINATION_MEETING);
+        let removed = clean_file(&file, true).unwrap();
+        assert!(mark_no_speech(&file, true, removed).unwrap());
+        let first = removed_lines(&file).into_iter().find(|l| l.contains("royal descent")).unwrap();
+        put_back(&file, &[first]).unwrap();
+        let fm = frontmatter_of(&file);
+        assert_eq!((fm.title.as_str(), fm.status), ("of royal descent in zoos across the world.", Some(OutputStatus::TranscriptOnly)));
+        assert_eq!(fm.processing_warnings.iter().map(|w| w.reason.as_str()).collect::<Vec<_>>(), ["lines_removed"]);
+        let content = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(spoken_lines(&content), ["...of royal descent in zoos across the world."]);
+        assert!(content.contains("## Notes\n\nmy note\n\n## Transcript\n\n[MICROPHONE 0:00]"), "{content}");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 }

@@ -312,6 +312,10 @@ button { cursor: default; }
 .callout p { margin: 0; }
 .callout-actions { display: flex; gap: 8px; }
 .callout-error { border-color: color-mix(in srgb, var(--danger) 40%, var(--hair)); }
+.removed-lines ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.removed-lines li { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+.removed-lines li span { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.removed-lines li button { flex: none; }
 .callout.conflict { max-width: none; justify-items: stretch; }
 .conflict-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
 .conflict-side { min-width: 0; display: grid; gap: 4px; align-content: start; }

@@ -257,7 +257,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           <SelectRow
             id="set-speaker-model"
             label="Speaker model"
-            help="Better tells similar voices apart, about 3 times fewer mix-ups. Slower: 7 min per hour of meeting. 32 MB download."
+            help={SPEAKER_MODEL_HELP}
             value={s.speaker_model ?? "legacy"}
             choices={[{ value: "legacy", label: "Standard (faster)" }, { value: "community-1", label: "Better (slower)" }]}
             onChange={(m) => save({ speaker_model: m })}
@@ -308,7 +308,7 @@ function SummaryOptions({ s, options, save }: { s: Settings; options: SettingsOp
       {s.summary_engine === "ollama" && (
         <ToggleRow
           title="Answer without thinking first"
-          help="Models such as qwen3 think before they answer, and often run past the 2-minute limit for a summary. With this on, they answer at once."
+          help="Models such as qwen3 think before they answer, and that can run past the 10-minute limit for each part of a meeting. With this on, they answer at once."
           checked={s.ollama_fast ?? true}
           onChange={(on) => save({ ollama_fast: on })}
         />
@@ -344,7 +344,24 @@ const KNOWLEDGE_FORMATS: Choice<"obsidian" | "wiki" | "para">[] = [
   { value: "para", label: "PARA folders" },
 ];
 
+const NOT_WITH_FOLDERS = "Off now, because you have folders or hidden meetings.";
+
+export const wikiHelp = (hasPath: boolean, folders: boolean) =>
+  folders ? `${NOT_WITH_FOLDERS} It is one wiki for all meetings, so it would mix them.`
+  : hasPath ? "Adds a page for each person and a dated log entry for each meeting." : "Choose a wiki folder first.";
+
+export const commandHelp = (folders: boolean) =>
+  folders ? `${NOT_WITH_FOLDERS} The command would get meetings of every folder.`
+  : `${APP_NAME} runs it once for each new meeting, when your notes, the clean-up and the summary are in the file. The path of the file is added at the end. It does not run while you have folders or hidden meetings.`;
+
+export const SPEAKER_MODEL_HELP =
+  "Better mixed up similar voices about 3 times less in the one meeting we measured. It takes about 7 minutes for each hour, and a 32 MB download. On a slow computer, a long meeting can pass the limit of 15 minutes and get no speaker names. After a change, the voices you saved are not recognized until you name each person again.";
+
 export function KnowledgeSection({ s, save, notify }: SettingsView) {
+  const [folders, setFolders] = useState(false);
+  useEffect(() => {
+    api.foldersState().then((f) => setFolders(f.started)).catch(() => {});
+  }, []);
   const chooseFolder = async () => {
     const chosen = await open({ directory: true, multiple: false, title: "Choose a folder for the knowledge wiki", defaultPath: s.knowledge_path || s.output_dir });
     if (typeof chosen === "string") save({ knowledge_path: chosen });
@@ -374,9 +391,9 @@ export function KnowledgeSection({ s, save, notify }: SettingsView) {
         />
         <ToggleRow
           title="Update the wiki after each meeting"
-          help={s.knowledge_path ? "Adds a page for each person and a dated log entry for each meeting." : "Choose a wiki folder first."}
+          help={wikiHelp(!!s.knowledge_path, folders)}
           checked={s.knowledge_enabled ?? false}
-          disabled={!s.knowledge_path}
+          disabled={!s.knowledge_path || (folders && !s.knowledge_enabled)}
           onChange={(on) => save({ knowledge_enabled: on })}
         />
       </Card>
@@ -386,12 +403,12 @@ export function KnowledgeSection({ s, save, notify }: SettingsView) {
         <TextRow
           id="set-post-record"
           label="Run this command"
-          help="Margin runs it when a meeting is ready, with the meeting file's path added at the end. Leave it empty to run nothing."
+          help={commandHelp(folders)}
           placeholder="/path/to/script.sh"
           value={s.post_record ?? ""}
           onSave={(text) => save({ post_record: text })}
         />
-        <Row title="Margin Desk" help="Turns each meeting into tasks, notes pages and a searchable brain on this Mac.">
+        <Row title="Margin Desk" help={`Turns each meeting into tasks, notes pages and a searchable brain on this ${DEVICE}.`}>
           <button className="btn btn-quiet" onClick={useDesk}>Use Margin Desk</button>
         </Row>
       </Card>

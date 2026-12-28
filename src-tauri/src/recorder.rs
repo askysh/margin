@@ -122,7 +122,8 @@ struct Active {
     held_total: chrono::Duration,
     /// A Resume the ticker has not told its watch about yet.
     resumed: bool,
-    /// The microphone stem gets digital silence (D206). Calls only.
+    /// The mute that the user was told about (D206). Core follows its own file, so `mic_muted`
+    /// has the real state.
     muted: bool,
     /// Screen snapshots of this recording (D207), and the folder their images wait in.
     snaps: Vec<crate::capturelog::Snap>,
@@ -287,7 +288,7 @@ impl Recorder {
                         _ => None,
                     },
                     held,
-                    muted: a.muted,
+                    muted: mic_muted(a.kind),
                     snaps: a.snaps.len(),
                 }
             }
@@ -416,11 +417,16 @@ impl Recorder {
             if a.kind != Kind::Call {
                 return Err("Mute works on a call. To pause a meeting in the room, use Hold.".into());
             }
-            if a.muted != muted {
+            if mic_muted(a.kind) != muted {
                 minutes_core::streaming::set_mic_muted_with_sentinel(muted);
-                a.muted = muted;
+                a.muted = mic_muted(a.kind);
+                if a.muted != muted {
+                    let failed = if muted { "Your microphone is still recorded." } else { "Your microphone is still muted." };
+                    return Err(format!("{failed} {APP_NAME} can't change the file {}.", minutes_core::streaming::mic_mute_sentinel_path().display()));
+                }
                 tracing::info!(muted, "microphone mute changed");
             }
+            a.muted = muted;
         }
         let view = self.view();
         events::emit("recorder", &view);
@@ -645,6 +651,7 @@ impl Recorder {
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
         crate::claude_job::stop_for_recording();
+        crate::ollama_proxy::let_go_while_recording(crate::claude_job::any_run);
         spawn_ticker(session);
         // A shared screen is a call's; an in-person meeting has none to snap.
         if kind == Kind::Call {
@@ -1031,6 +1038,27 @@ pub fn notes_for_summarizer(notes: &str) -> Option<String> {
     (!cleaned.is_empty()).then(|| cleaned.join("\n"))
 }
 
+/// Core writes silence for the microphone of a call while this file is there. Another program,
+/// such as the minutes CLI, can make it and take it away.
+fn mic_muted(kind: Kind) -> bool {
+    kind == Kind::Call && minutes_core::streaming::mic_mute_sentinel_path().exists()
+}
+
+/// A forgotten Hold loses the rest of the meeting, so the user hears of it this often.
+const HOLD_REMINDER_MINUTES: i64 = 10;
+
+/// The reminder that is due after `held` on Hold, when `told` were given: its number and text.
+fn hold_reminder(held: chrono::Duration, told: i64) -> Option<(i64, String)> {
+    let due = held.num_minutes() / HOLD_REMINDER_MINUTES;
+    (due > told).then(|| (due, format!("Nothing was recorded for {} minutes. Resume or stop the recording in {APP_NAME}.", due * HOLD_REMINDER_MINUTES)))
+}
+
+/// Say it in the window too: the notification stays away while the window is in front.
+fn tell_now(title: &str, body: String) {
+    events::emit("error-toast", format!("{title}. {body}"));
+    events::notify(events::Notice { title: title.into(), body, meeting: None, call_app: None, job: None, calendar: None });
+}
+
 fn spawn_ticker(session: u64) {
     std::thread::Builder::new()
         .name("margin-recorder-tick".into())
@@ -1042,20 +1070,25 @@ fn spawn_ticker(session: u64) {
             let log_from = r.active.lock().unwrap().as_ref().map_or(0, |a| a.core_log_from);
             let mut core_log = capturewatch::CoreLog::at(minutes_core::logging::log_path(), log_from);
             let mut last_watch = Instant::now();
+            let mut hold_reminders = 0;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (kind, wav, ended, loudness, held, muted, resumed) = {
+                let (kind, wav, ended, loudness, held_since, muted, mute_changed, resumed) = {
                     let mut guard = r.active.lock().unwrap();
                     match guard.as_mut() {
-                        Some(a) if a.session == session && !a.stopping => (
-                            a.kind,
-                            a.wav.clone(),
-                            a.handle.as_ref().is_some_and(|h| h.is_finished()),
-                            a.loudness.clone(),
-                            a.held_since.is_some(),
-                            a.muted,
-                            std::mem::take(&mut a.resumed),
-                        ),
+                        Some(a) if a.session == session && !a.stopping => {
+                            let muted = mic_muted(a.kind);
+                            (
+                                a.kind,
+                                a.wav.clone(),
+                                a.handle.as_ref().is_some_and(|h| h.is_finished()),
+                                a.loudness.clone(),
+                                a.held_since,
+                                muted,
+                                std::mem::replace(&mut a.muted, muted) != muted,
+                                std::mem::take(&mut a.resumed),
+                            )
+                        }
                         _ => return,
                     }
                 };
@@ -1078,9 +1111,24 @@ fn spawn_ticker(session: u64) {
                 }
                 if let Some(minutes) = silencewatch::take() {
                     let (title, body) = silencewatch::notice(minutes);
-                    // The notification stays away while the window is in front.
-                    events::emit("error-toast", format!("{title}. {body}"));
-                    events::notify(events::Notice { title, body, meeting: None, call_app: None, job: None, calendar: None });
+                    tell_now(&title, body);
+                }
+                if mute_changed {
+                    tracing::warn!(muted, "another program changed the mute of the microphone");
+                    events::emit("recorder", r.view());
+                    events::refresh_tray();
+                    if !muted {
+                        tell_now("Your microphone is on again", concat!("Something other than ", app_name!(), " ended the mute, so this call records you. Mute it again if you want.").into());
+                    }
+                }
+                let held = held_since.is_some();
+                match held_since.and_then(|since| hold_reminder(Local::now() - since, hold_reminders)) {
+                    Some((number, body)) => {
+                        hold_reminders = number;
+                        tell_now("The recording is still on hold", body);
+                    }
+                    None if !held => hold_reminders = 0,
+                    None => {}
                 }
                 // While held no file grows, which the watch would take for a stall (D205).
                 if !held && last_watch.elapsed() >= capturewatch::EVERY {
@@ -1534,6 +1582,17 @@ mod tests {
 
     /// D205: the clock counts recorded time. A finished hold and the hold now both come off,
     /// and a hold records the recorded time where the transcript goes on.
+    #[test]
+    fn a_forgotten_hold_is_told_every_ten_minutes() {
+        assert!(hold_reminder(chrono::Duration::minutes(9), 0).is_none());
+        let (number, text) = hold_reminder(chrono::Duration::minutes(10), 0).unwrap();
+        assert!(number == 1 && text.contains("10 minutes"), "{text}");
+        assert!(hold_reminder(chrono::Duration::minutes(19), 1).is_none(), "once in ten minutes");
+        assert_eq!(hold_reminder(chrono::Duration::minutes(20), 1).unwrap().0, 2, "and again");
+        // A computer that slept says it once.
+        assert_eq!(hold_reminder(chrono::Duration::minutes(65), 1).unwrap().0, 6);
+    }
+
     #[test]
     fn the_clock_skips_the_time_on_hold() {
         use chrono::TimeZone;

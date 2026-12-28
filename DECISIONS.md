@@ -3920,6 +3920,9 @@ hand onto 0.0.13 with the vendored core of D80. The first line says what differs
 pull request, which also drew on its last unmerged session (`wip/ship-session-2026-11-28`).
 
 ### D69. Ollama summaries ask the model not to think first, through a local forwarder
+**Changed by D218 and D225 on 27 December 2026:** a part of a meeting may take 10 minutes, and
+the forwarder gives up 5 seconds earlier.
+
 - From pull request 25. Differs: the timeout message suggests the switch only while it is
   off, from the unmerged session.
 - New fact: core's Ollama request has no `think` field and a fixed 2-minute limit, also at
@@ -3939,6 +3942,10 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   and needs no change to the patch set. Remove the forwarder when core sends `think`.
 
 ### D72. A choice of speaker model in Settings → Transcription
+**Added on 27 December 2026:** Settings now says two costs. A saved voice of one model does not
+match the other, so the user names each person again. Core stops the speaker step after 15
+minutes (`DIARIZATION_WORKER_DEADLINE`), and on a slow computer a long meeting can pass it.
+
 - From pull request 25. Differs: none in the choice. Start names the models it still waits
   for, and the download header names the files.
 - New fact (benchmark on the core of pull request 25, `209265f`, AMI ES2004a, four
@@ -3958,6 +3965,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Not measured on v0.34.2.
 
 ### D70. Settings → Knowledge: the wiki with no model, and a command after each meeting
+**Changed by D224 on 27 December 2026:** Margin runs the command, not core, and it runs after the
+first summary.
+
 - From pull request 25, with its final review (28 Nov 2026). Differs: the wiki update after
   the first summary runs after the title step, from the unmerged session, so the wiki log
   names the meeting with its final title. The command parser also expands an unquoted `~/`,
@@ -3999,6 +4009,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - The refusal's toast closes when the same setting saves.
 
 ### D71. Whisper's prompt echoes are removed from the transcript
+**Changed by D226 on 27 December 2026:** a title that came from the spoken words is not used to
+find echoes, and a title line that two speakers say stays.
+
 - From pull request 25. Differs: the scrub is its own module (`scrub.rs`), and it runs when
   a job has just finished, by the clean marker of D90.
 - New fact (benchmark, 26 Nov 2026): on room tone, keyboard noise and hum, Whisper wrote
@@ -4013,6 +4026,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Not measured again on v0.34.2, which changed how core feeds Whisper (D102).
 
 ### D90. Lines Whisper makes up on silence are removed, once, and kept beside the meeting
+**Changed by D226 on 27 December 2026:** a phrase that a person can say ("Thank you for
+listening.") goes only when nothing else real is left, and *Put back* returns a line.
+
 - From pull request 25, with its final review (28 Nov 2026). Differs, from the unmerged
   session: silence phrases are taken out of a line one by one and the line goes only when
   nothing is left (the owner's whole-line rule, below), subtitle credits go at any length, and a clean marker decides which meetings are new. The
@@ -4076,6 +4092,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   is not touched here. A meeting core already marked `no-speech` also gets no summary.
 
 ### D203. Known gap: the command after each meeting sees the transcript before Margin cleans it
+**Closed by D224 on 27 December 2026** for the command. With summaries off, the wiki can still
+get people from a transcript that is not cleaned.
+
 - From the unmerged session of pull request 25, where it was D96.
 - New fact (code review of pull request 25): core runs `hooks.post_record` (Use Margin Desk)
   in the processing worker, and with summaries off the worker also updates the wiki. Margin
@@ -4271,6 +4290,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   passes, and core's fallback (D83) catches it at load.
 
 ### D205. Hold skips the held time: the recording and its times leave out the gap
+**Added by D228 on 27 December 2026:** a reminder every 10 minutes while on hold.
+
 - New need (owner, 6 Dec 2026): pause a recording during a private stretch of a meeting and
   go on after it, from the chip, the live view and the menu bar.
 - Options: keep wall-clock time (write silence for the held span, so every time in the
@@ -4304,6 +4325,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   is the map back. A stop while held closes the hold at the stop.
 
 ### D206. Mute the microphone of a call, without the silent-microphone warning
+**Changed by D228 on 27 December 2026:** Margin shows the state of the sentinel, not its own copy.
+
 - New need (owner, 6 Dec 2026): mute only my side of a call mid-call, flippable.
 - Pick: reuse core's mute. Core already had it: `streaming::set_mic_muted_with_sentinel`
   writes `~/.minutes/mic_mute`, and the dual-source mixer zero-fills the voice stem while
@@ -4406,6 +4429,9 @@ pictures are.
   points to.
 
 ### D210. One resident Ollama brain model, kept in memory by the forwarder
+**Changed by D225 on 27 December 2026:** the model stays 10 minutes, not 30, and leaves when a
+recording starts.
+
 - New fact (owner, 6 Dec 2026): the brain is a resident Ollama model, not Apple's on-device
   model. Core's summary calls (`summarize.rs` `/api/generate`, three places) send no
   `keep_alive`, so Ollama unloads the model 5 minutes after each call. Core's prewarm
@@ -4465,6 +4491,8 @@ pictures are.
   (by size and time) keeps the reread cheap.
 
 ### D212. Sync conflict copies: a badge, a compare, and keep one
+**Changed by D227 on 27 December 2026:** the date and the recording must match too.
+
 - New fact: Google Drive keeps both versions when a meeting file changes on two computers:
   `<name>.md` and `<name> (1).md`, then ` (2)`. Margin listed both with the same title,
   and nothing said which was which.
@@ -4586,6 +4614,8 @@ pictures are.
   - With the switch off, or with no helper or model, search is word search only, as before.
 
 ### D217. A 27-minute meeting on resident Ollama: the summary ran, but its context is 4096 tokens
+**Changed by D225 on 27 December 2026:** the window follows the size of the part, from 8192.
+
 - New fact (7 Dec 2026, EVIDENCE unless marked): AMI IS1003b, 27 min 26 s, 4 speakers, run
   through the release build in a sandbox. Transcription `large-v3-turbo`, speakers
   `community-1`, then the summary the way the app makes it (`margin --dev process` with the
@@ -4649,6 +4679,9 @@ pictures are.
   time or memory on this Mac). The 60-minute measurement is still open.
 
 ### D218. A summary is tried again, in the background, until it is written
+**Changed by D224 and D225 on 27 December 2026:** a part is asked for 2 times at most, and only
+after a lost connection or a 5xx. The command of Margin Desk starts after the summary.
+
 - Report (owner, 19 Dec 2026): "look at all the meetings recorded on Margin, see how many
   failed summary creation, have summary creation automatic after the meeting end".
 - EVIDENCE, the meetings folder on 19 Dec: 42 meetings Margin recorded since 24 Nov (the 15
@@ -4837,3 +4870,92 @@ label.
   in the view. Issue #81 has the next step: count again with core 0.46, then mark very small
   voices as unknown.
 - Test: `corecfg::tests::no_limit_on_speakers_puts_real_people_on_one_label`.
+
+## D224 - The command after each meeting runs when the meeting file is complete
+
+New fact: a review of 0.0.16. Core ran `hooks.post_record` in the worker, right after the
+transcript. The last typed notes, the clean-up and the summary were not in the file yet. D203
+listed this as a known gap.
+
+- **Options:** (a) leave it, (b) move the clean-up into the worker, (c) Margin runs the command.
+  Pick: (c). Only Margin knows when the first summary is written.
+- **When.** Once for each new meeting: after the first summary, or at once when no summary will
+  come (no summary engine, no speech, *No Claude*). After a failed summary it waits for the last
+  try of the queue (D218), and never more than 24 hours. *Summarize again* does not run it.
+- **How.** The worker never gets the command. `aftermeeting.rs` starts it in a process of its own,
+  so it goes on when Margin closes. What is owed is on disk, in the list of the summary queue.
+- **Folders.** With folders or hidden meetings it does not run, as before (D107). Settings →
+  Knowledge now says so, also for the wiki.
+- Cost: a summary that fails can delay the command by more than an hour. When Margin quits during
+  the first summary, the command runs at the next start, and the summary may not be in the file.
+  `margin --dev process` does not run the command.
+- Test: `summary_queue::tests::the_command_after_a_meeting_waits_for_the_last_try_and_is_given_out_once`
+  and three tests in `tests/wall.rs` whose names start with `the_command_after_a_meeting`.
+
+## D225 - Ollama gets a window that fits the part, and less memory for less time
+
+New fact: the same review. A window of 16384 for 30 minutes takes memory that a recording needs,
+and three tries of a part that times out keep the computer busy for half an hour.
+
+- **Window.** 8192 tokens fit a part in English. They do not fit a part in Hindi: core cuts at
+  16,000 bytes, which is about 5,300 Devanagari characters, and a small model can need two tokens
+  for each. A window that is too small cuts the text without an error (D217). Options: (a) always
+  16384, (b) smaller parts, (c) a window from the size of the request. Pick: (c), from 8192 up, in
+  steps of 2048, with 1024 tokens for the answer and 4096 more when the model thinks first (not
+  measured). A full part in Hindi gets about 14,336.
+- **Fewer loads.** Ollama loads the model again when the window changes. So the window does not get
+  smaller during one summary, and a larger window that is already in memory stays.
+- **Modelfile.** A larger `num_ctx` in the Modelfile of the user wins (`/api/show`).
+- **Memory.** `keep_alive` is 10 minutes. A recording that starts sends `keep_alive: 0`, but not
+  while Margin still uses the model.
+- **Tries.** One more try, only after a lost connection or a 5xx. The forwarder answers 504 for its
+  own timeout, and core does not ask again.
+- Not measured: tokens for each Devanagari character, and the memory on a real Ollama.
+- Test: `ollama_proxy::tests::a_full_part_fits_in_english_and_in_hindi` and the tests beside it,
+  `summarize::tests::a_timeout_or_a_refusal_is_not_asked_again`.
+
+## D226 - The clean-up keeps what a person can say, and each line can go back
+
+New fact: the same review. "Can you hear me?" from two people at the start of a meeting with no
+title went, because the title came from those words. "Thank you for listening." went at the end of
+a real talk.
+
+- **Title echoes.** Whisper reads back only a title that it got. A meeting with no title at Stop
+  has none, so its title is not used. A line equal to the title goes only when one speaker label
+  has all of them.
+- **Phrases.** "Thank you for listening" and the phrases about subscribing are things that
+  people say. A line of these alone goes only when nothing else real is in the transcript.
+- **Put back.** The meeting says how many lines went. *Show* lists them from the hidden
+  `.scrubbed.txt` file, and *Put back* writes one into the transcript at its time.
+- Cost: more made-up lines stay at the end of a recording. A line that goes back has the speaker
+  label that it had, also after a rename. The clean-up can still take a "(laughs)" line and one
+  short line in another script.
+- Test: `scrub::tests::the_first_words_of_an_untitled_meeting_are_not_an_echo`,
+  `a_removed_line_goes_back_to_its_time_once`, and
+  `a_line_that_the_clean_up_took_can_go_back` in `tests/wall.rs`.
+
+## D227 - A conflict copy has the date and the recording of its original
+
+New fact: the same review. The name alone made "Standup (1).md" a copy of "Standup.md", also when
+they were two meetings. *Keep* then moved a real meeting to the Trash.
+
+- **Pick:** both files must have the same `date`. When the date has no time, both must have the same
+  `duration` too. A different duration or a different `local_audio` means two meetings. A file with
+  no date is not a copy.
+- *Keep* now uses the Trash code of the rest of the app (`trashcan.rs`).
+- Cost: a copy whose date the user edited is not marked.
+- Test: `conflicts::tests::two_meetings_with_one_name_are_not_copies`.
+
+## D228 - Margin shows the real mute, and reminds you of a hold
+
+New fact: the same review. Core mutes while `~/.minutes/mic_mute` exists. Another Minutes program
+can remove or make that file, and Margin showed its own copy of the state. A forgotten hold recorded
+nothing, and nothing said so.
+
+- **Mute.** The chip, the live view and the menu bar read the file. When the mute ends by itself,
+  Margin says that the microphone is on again. When Margin cannot change the file, the button gives
+  an error and does not change.
+- **Hold.** A notification every 10 minutes. A hold does not end by itself, because it is there for
+  private talk.
+- Test: `recorder::tests::a_forgotten_hold_is_told_every_ten_minutes`, and
+  `a_mute_that_ends_by_itself_is_shown` in `tests/wall.rs`.

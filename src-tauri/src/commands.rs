@@ -645,6 +645,27 @@ pub mod ops {
         Ok(())
     }
 
+    /// The lines that the clean-up took out of the transcript, for *Show* (D226).
+    pub fn removed_lines(path: String) -> Res<Vec<String>> {
+        let p = moves::follow(Path::new(&path));
+        library::ensure_inside_output(&p)?;
+        Ok(crate::scrub::removed_lines(&p))
+    }
+
+    /// *Put back* on a removed line, or on all of them.
+    pub fn put_lines_back(path: String, lines: Vec<String>) -> Res<()> {
+        moves::at_current(Path::new(&path), |p| {
+            library::ensure_inside_output(p)?;
+            processing::ensure_not_processing(p)?;
+            if summaries::is_running_file(p) {
+                return Err(concat!(app_name!(), " is writing the summary. Put the line back when it is done.").into());
+            }
+            crate::scrub::put_back(p, &lines)?;
+            let _ = minutes_core::derived::refresh_derived_views(p, &corecfg::load(), &Default::default());
+            Ok(())
+        })
+    }
+
     /// Both files of a sync conflict copy, for the compare view (D212).
     pub fn conflict_pair(path: String) -> Res<crate::conflicts::Pair> {
         crate::conflicts::pair(Path::new(&path))
@@ -826,8 +847,9 @@ pub mod ops {
         // Hold the file's lock while core rewrites the file, so a title or speaker edit
         // waits for it. Notes typed meanwhile go into a draft (summaries::save_notes).
         let report = crate::fsutil::with_file_lock(&p, || {
-            // Core writes the whole file, and drops the frontmatter keys it does not know.
-            // Read the file first, then put those keys back before the lock is released.
+            // Core writes the whole file, and drops the frontmatter keys it does not know. A
+            // recording or a move can stop the run just after that write. So the file, and not
+            // only the answer of the run, says if there is a summary to finish.
             let before = crate::fsutil::read_meeting(&p).ok();
             let applied = match claude_job::run(&registered, grant.as_ref(), &p, claude_job::Kind::Summary) {
                 claude_job::Outcome::Done { applied, .. } => Ok(applied),
@@ -837,23 +859,14 @@ pub mod ops {
                     Ok(false)
                 }
             };
-            if let (Ok(applied), Some(before)) = (&applied, &before) {
-                if *applied {
-                    if let Err(error) = crate::frontmatter::restore_unknown_keys(&p, before) {
-                        tracing::warn!(%error, "frontmatter keys that core does not know were not put back");
-                    }
-                    // The model's lead-in and closing offer go, under the same lock (D94).
-                    match summaries::clean_summary_locked(&p) {
-                        Ok(true) => tracing::info!("removed chatter from the summary"),
-                        Ok(false) => {}
-                        Err(error) => tracing::warn!(%error, "could not clean the summary"),
-                    }
-                    // Core wrote the file itself, so the folder watcher must not take it
-                    // for another app's change (D211). The summary event reloads the view.
-                    crate::fswatch::note_written_file(&p);
+            match before {
+                Some(before) if applied == Ok(true) || summaries::core_wrote_summary(&p, &before) => {
+                    summaries::settle_written_summary(&p, &before);
+                    interrupted = false;
+                    Ok(true)
                 }
+                _ => applied,
             }
-            applied
         });
         if interrupted {
             return Ok(false);
@@ -861,16 +874,7 @@ pub mod ops {
         let applied = report
         .map_err(|e| {
             if cfg.summarization.engine == "ollama" {
-                // With the switch on, the model already answers without thinking first.
-                let next = if crate::prefs::load().ollama_thinking {
-                    "Turn on \u{201c}Answer without thinking first\u{201d} in Settings \u{2192} Summaries, or try"
-                } else {
-                    "Try"
-                };
-                let minutes = cfg.summarization.ollama_timeout_secs / 60;
-                format!(
-                    "Ollama didn't finish the summary. Margin waits up to {minutes} minutes for each part of the meeting, and local models that think before answering (such as qwen3) are often slower than that. {next} llama3.2 or gemma3, or Claude. ({e})"
-                )
+                summaries::ollama_failure(&e, cfg.summarization.ollama_timeout_secs / 60, crate::prefs::load().ollama_thinking)
             } else {
                 format!("Summary failed: {e}")
             }
@@ -1154,6 +1158,8 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "search_meetings" => out(ops::search_meetings(arg(a, "query")?, arg(a, "place")?)),
         "set_meeting_title" => out(ops::set_meeting_title(arg(a, "path")?, arg(a, "title")?)),
         "trash_meeting" => out(ops::trash_meeting(arg(a, "path")?)),
+        "removed_lines" => out(ops::removed_lines(arg(a, "path")?)),
+        "put_lines_back" => out(ops::put_lines_back(arg(a, "path")?, arg(a, "lines")?)),
         "conflict_pair" => out(ops::conflict_pair(arg(a, "path")?)),
         "keep_conflict" => out(ops::keep_conflict(arg(a, "path")?, arg(a, "keepCopy")?)),
         "knowledge_review" => out(ops::knowledge_review()),
@@ -1303,6 +1309,8 @@ pub mod tauri_cmds {
     cmd!(search_meetings(query: String, place: Option<String>) -> library::SearchResults);
     cmd!(set_meeting_title(path: String, title: String) -> ());
     cmd!(trash_meeting(path: String) -> ());
+    cmd!(removed_lines(path: String) -> Vec<String>);
+    cmd!(put_lines_back(path: String, lines: Vec<String>) -> ());
     cmd!(conflict_pair(path: String) -> crate::conflicts::Pair);
     cmd!(keep_conflict(path: String, keep_copy: bool) -> String);
     cmd!(knowledge_review() -> ops::KnowledgeReview);

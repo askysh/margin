@@ -14,6 +14,7 @@ import { AudioPlayer, type AudioHandle } from "./AudioPlayer";
 import { MoreMenu } from "./MoreMenu";
 import { CopyMenu } from "./CopyMenu";
 import { ConflictPanel } from "./ConflictPanel";
+import { RemovedLines } from "./RemovedLines";
 import { PeopleLine } from "./PeopleLine";
 import { TitleField } from "./TitleField";
 import { SideSwitch, useOneColumn, type Side } from "./Compact";
@@ -547,6 +548,8 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
             <Markdown source={m.screens.text} />
           </section>
         )}
+
+        <RemovedLines path={path} version={m} locked={processing || writing || summarizing} notify={notify} onBack={() => { load(); onChanged(); }} />
 
         <section className="your-notes">
           <h2 className="eyebrow">

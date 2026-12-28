@@ -148,6 +148,11 @@ pub fn stop_for_recording() {
     }
 }
 
+/// A run is registered, or a summary step is not over.
+pub fn any_run() -> bool {
+    !runs().lock().unwrap_or_else(|e| e.into_inner()).is_empty() || summaries::any_running()
+}
+
 /// Takes the run out of the list when it ends.
 pub struct Registered {
     key: String,
@@ -261,7 +266,9 @@ pub fn run(registered: &Registered, grant: Option<&Grant>, path: &Path, kind: Ki
     if run.gave_way.load(Ordering::SeqCst) || (run.gives_way && crate::recorder::recorder().is_recording()) {
         return Outcome::Failed(STOPPED_FOR_RECORDING.into());
     }
+    crate::ollama_proxy::note_use(&corecfg::load());
     let result = start(run, grant, path, kind);
+    crate::ollama_proxy::let_go_while_recording(any_run);
     if run.gave_way.load(Ordering::SeqCst) {
         return match result {
             // It was ready before the stop, and the file has it.
@@ -404,7 +411,7 @@ pub fn script_in_worker() -> Option<PathBuf> {
 pub fn safe_worker(cfg: &minutes_core::config::Config) -> Option<crate::locks::Held> {
     let relayed = script_in_worker().is_some_and(|script| cfg.summarization.agent_command == script.display().to_string());
     let sends_nothing = cfg.summarization.agent_command == crate::processing::no_claude();
-    let quiet = cfg.hooks.post_record.is_none() && !cfg.knowledge.enabled;
+    let quiet = !cfg.knowledge.enabled;
     ((relayed || sends_nothing) && quiet).then(|| crate::locks::share(SAFE_WORKER)).flatten()
 }
 

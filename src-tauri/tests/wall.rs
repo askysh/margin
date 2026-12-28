@@ -729,7 +729,10 @@ fn ollama_gets_a_closed_meeting_only_on_this_computer() {
             } else {
                 let mut body = String::new();
                 let _ = request.as_reader().read_to_string(&mut body);
-                sent.send(body).unwrap();
+                // The forwarder also asks for the window of the model.
+                if request.url() == "/api/generate" {
+                    sent.send(body).unwrap();
+                }
                 json!({ "response": "KEY POINTS:\n- Written here\n\nDECISIONS:\n- Ship\n" })
             };
             let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
@@ -1169,4 +1172,185 @@ fn a_first_summary_that_fails_goes_into_the_queue() {
     std::fs::remove_file(s.bin().join("fail")).unwrap();
     s.failed_once(&listed);
     wait_for("the summary", || s.read("w.md").contains(&format!("Written by {DEFAULT}")).then_some(()));
+}
+
+/// Settings with a command after each meeting. It writes the file it got into `ran`.
+#[cfg(unix)]
+fn command_sandbox(name: &str, engine: &str) -> Sandbox {
+    let s = queue_sandbox(name);
+    let script = s.base.join("after.sh");
+    std::fs::write(&script, format!("cat \"$1\" >> '{0}'\necho 'the command ran' >> '{0}'\n", s.base.join("ran").display())).unwrap();
+    s.set("post_record", json!(format!("/bin/sh {}", script.display())));
+    s.set("summary_engine", json!(engine));
+    s
+}
+
+#[cfg(unix)]
+impl Sandbox {
+    fn ran(&self) -> Option<String> {
+        std::fs::read_to_string(self.base.join("ran")).ok().filter(|text| text.contains("the command ran"))
+    }
+
+    fn ran_once(&self) -> String {
+        wait_for("the command after the meeting", || self.ran());
+        std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+        let text = self.ran().unwrap();
+        assert_eq!(text.matches("the command ran").count(), 1);
+        text
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_after_a_meeting_gets_the_file_with_its_summary() {
+    let s = command_sandbox("command-summary", "claude");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    s.start_job("j1", &path, false);
+    s.end_job("j1", &path);
+    wait_for("the summary run", || s.calls().into_iter().next());
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!(s.ran(), None, "the summary is not in the file yet");
+    std::fs::remove_file(s.bin().join("hold")).unwrap();
+    assert!(s.ran_once().contains(&format!("Written by {DEFAULT}")));
+    s.call("summarize_meeting", json!({ "path": path }));
+    s.ran_once();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_after_a_meeting_waits_for_the_second_try() {
+    let s = command_sandbox("command-second-try", "claude");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    std::fs::write(s.bin().join("fail"), "").unwrap();
+    s.start_job("j1", &path, false);
+    s.end_job("j1", &path);
+    let queue = || serde_json::from_slice::<Value>(&std::fs::read(s.queue_file()).ok()?).ok();
+    let mut entry = wait_for("the failed try", || queue().filter(|q| q[&path]["attempts"] == 1));
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!(s.ran(), None, "the queue tries again");
+    std::fs::remove_file(s.bin().join("fail")).unwrap();
+    entry[&path]["last_try"] = json!(0);
+    std::fs::write(s.queue_file(), entry.to_string()).unwrap();
+    assert!(s.ran_once().contains(&format!("Written by {DEFAULT}")));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_after_a_meeting_runs_without_summaries_and_not_with_folders() {
+    let s = command_sandbox("command-off", "none");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    s.start_job("j1", &path, false);
+    s.end_job("j1", &path);
+    assert!(s.ran_once().contains(WORK_WORD));
+
+    s.folder("Work", None);
+    let second = s.add_unsummarized("x.md", "Home plan", LOOSE_WORD);
+    s.start_job("j2", &second, false);
+    s.end_job("j2", &second);
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    s.ran_once();
+}
+
+/// The brain model holds several GB. It leaves the memory for a recording, and not before.
+#[test]
+fn a_recording_takes_the_brain_model_out_of_memory() {
+    let s = queue_sandbox("ollama-let-go");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+    let (sent, got) = std::sync::mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            if request.url() == "/api/generate" {
+                sent.send(serde_json::from_reader(request.as_reader()).unwrap()).unwrap();
+            }
+            let answer = json!({ "models": [{ "name": "llama3.2:latest" }], "response": "KEY POINTS:\n- Written here\n" });
+            let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
+        }
+    });
+    let config = s.base.join("margin/config.toml");
+    let of = |line: &str| match line.split(" = ").next() {
+        Some("engine") if line.contains("agent") => "engine = \"ollama\"".to_string(),
+        Some("ollama_url") => format!("ollama_url = \"{url}\""),
+        Some("ollama_model") => "ollama_model = \"llama3.2\"".to_string(),
+        _ => line.to_string(),
+    };
+    let text = std::fs::read_to_string(&config).unwrap().lines().map(of).collect::<Vec<_>>().join("\n");
+    std::fs::write(&config, text).unwrap();
+    s.call("summarize_meeting", json!({ "path": path }));
+    assert_eq!(got.try_iter().filter(|body| body["keep_alive"] == 0).count(), 0, "the model stays for the next question");
+    s.call("start_recording", json!({ "kind": "in-person", "title": "Standup" }));
+    let body = got.recv_timeout(Duration::from_secs(20)).expect("a request to let go");
+    assert_eq!(body, json!({ "model": "llama3.2", "keep_alive": 0 }));
+}
+
+/// The commands behind *Show* and *Put back*: the first line of an untitled call is speech, and
+/// a line that the clean-up took can go back.
+#[test]
+fn a_line_that_the_clean_up_took_can_go_back() {
+    let s = Sandbox::new("put-back");
+    s.set("summary_engine", json!("none"));
+    let path = s.root().join("w.md");
+    let text = "---\ntitle: Can You Hear Me\ntype: meeting\ndate: 2026-07-01T10:00:00Z\nduration: 10m\nstatus: complete\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] Can you hear me?\n[SPEAKER_2 0:02] Can you hear me?\n[SPEAKER_1 0:05] Thanks for watching!\n[SPEAKER_2 0:09] We ship on Friday. Thank you.\n[SPEAKER_1 0:12] Thank you for listening.\n";
+    std::fs::write(&path, text).unwrap();
+    let path = path.display().to_string();
+    s.start_job("j1", &path, true);
+    std::fs::write(s.base.join("margin/drafts/j1.clean"), "").unwrap();
+    s.end_job("j1", &path);
+    assert_eq!(s.call("removed_lines", json!({ "path": path })), json!(["[SPEAKER_1 0:05] Thanks for watching!"]));
+    assert!(s.try_call("put_lines_back", json!({ "path": "/etc/hosts", "lines": [] })).is_err());
+    s.call("put_lines_back", json!({ "path": path, "lines": ["[SPEAKER_1 0:05] Thanks for watching!"] }));
+    assert_eq!(s.call("removed_lines", json!({ "path": path })), json!([]));
+    assert_eq!(s.read("w.md").split_once("## Transcript").unwrap().1, text.split_once("## Transcript").unwrap().1);
+}
+
+impl Sandbox {
+    fn set(&self, key: &str, value: Value) {
+        let mut settings = self.call("boot", json!({}))["settings"].clone();
+        settings[key] = value;
+        self.call("save_settings", json!({ "settings": settings }));
+    }
+}
+
+/// *Keep* uses the Trash of trashcan.rs, as every delete does. In a sandbox that is a folder.
+#[test]
+fn a_conflict_copy_goes_to_the_trash_of_the_sandbox() {
+    let s = Sandbox::new("conflict");
+    let original = s.add("Plan.md", "Plan", WORK_WORD);
+    let copy = s.root().join("Plan (1).md");
+    std::fs::copy(&original, &copy).unwrap();
+    let listed = |title: &str| s.call("list_meetings", json!({})).as_array().unwrap().iter().filter(|m| m["title"] == title && !m["conflict_of"].is_null()).count();
+    assert_eq!(listed("Plan"), 1);
+    s.call("keep_conflict", json!({ "path": copy, "keepCopy": false }));
+    assert!(!copy.exists() && Path::new(&original).exists());
+    let trash = std::fs::read_dir(s.base.join("margin/trash")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>();
+    assert!(trash.iter().any(|name| name.contains("Plan (1)")), "{trash:?}");
+    let later = std::fs::read_to_string(&original).unwrap().lines().map(|l| if l.starts_with("date:") { "date: 2031-01-01T10:00:00Z" } else { l }).collect::<Vec<_>>().join("\n");
+    std::fs::write(&copy, later).unwrap();
+    assert_eq!(listed("Plan"), 0, "another meeting with the same name");
+}
+
+/// Core follows the file `mic_mute`, not Margin. When it goes, the call records the microphone,
+/// and the user must hear of it.
+#[cfg(unix)]
+#[test]
+fn a_mute_that_ends_by_itself_is_shown() {
+    let s = queue_sandbox("mute");
+    s.call("start_recording", json!({ "kind": "call", "title": "Standup" }));
+    assert_eq!(s.call("set_mic_muted", json!({ "muted": true }))["muted"], json!(true));
+    let sentinel = s.base.join("home/.minutes/mic_mute");
+    std::thread::sleep(Duration::from_millis(1500));
+    let told = || s.events().iter().any(|e| e["event"] == "error-toast" && e["payload"].as_str().is_some_and(|text| text.contains("Your microphone is on again")));
+    assert!(sentinel.exists() && !told());
+    std::fs::remove_file(&sentinel).unwrap();
+    wait_for("the warning", || told().then_some(()));
+    let last = s.events().into_iter().rfind(|e| e["event"] == "recorder").unwrap();
+    assert_eq!(last["payload"]["muted"], json!(false));
+    // A folder in its place: the file cannot be written, and Margin does not say "muted".
+    let minutes = sentinel.parent().unwrap();
+    std::fs::rename(minutes, minutes.with_extension("away")).unwrap();
+    std::fs::write(minutes, "").unwrap();
+    let error = s.try_call("set_mic_muted", json!({ "muted": true })).unwrap_err();
+    assert!(error.contains("still recorded"), "{error}");
 }

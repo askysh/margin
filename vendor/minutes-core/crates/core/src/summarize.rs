@@ -3034,10 +3034,23 @@ fn summarize_with_apple_fm(
     Ok(parse_concatenated_chunk_summaries(&all_text, chunks.len()))
 }
 
-/// A chunk that timed out, met a 5xx or lost the connection is asked for again. One lost
-/// chunk used to lose the whole summary, and a meeting of an hour has six of them.
-const OLLAMA_CHUNK_ATTEMPTS: usize = 3;
+/// A chunk that met a 5xx or lost the connection is asked for once more. One lost chunk used
+/// to lose the whole summary, and a meeting of an hour has six of them.
+const OLLAMA_CHUNK_ATTEMPTS: usize = 2;
 const OLLAMA_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A timeout (also a 504) takes as long the second time, and a 4xx gives the same answer.
+fn is_worth_another_try(error: &(dyn std::error::Error + 'static)) -> bool {
+    if let Some(error) = error.downcast_ref::<ureq::Error>() {
+        return match error {
+            ureq::Error::Io(e) => e.kind() != std::io::ErrorKind::TimedOut,
+            ureq::Error::ConnectionFailed => true,
+            _ => false,
+        };
+    }
+    let message = error.to_string();
+    message.starts_with("HTTP 5") && !message.starts_with("HTTP 504")
+}
 
 fn with_retries<T>(
     attempts: usize,
@@ -3048,7 +3061,7 @@ fn with_retries<T>(
     loop {
         match call() {
             Ok(value) => return Ok(value),
-            Err(error) if attempt >= attempts => return Err(error),
+            Err(error) if attempt >= attempts || !is_worth_another_try(error.as_ref()) => return Err(error),
             Err(error) => {
                 tracing::warn!(attempt, attempts, %error, "Ollama request failed; asking again");
                 std::thread::sleep(pause);
@@ -6067,16 +6080,38 @@ EOF
         let mut calls = 0;
         let out: Result<u32, _> = with_retries(3, std::time::Duration::ZERO, || {
             calls += 1;
-            if calls < 3 { Err("down".into()) } else { Ok(7) }
+            if calls < 3 { Err("HTTP 502: down".into()) } else { Ok(7) }
         });
         assert_eq!((out.unwrap(), calls), (7, 3));
 
         let mut calls = 0;
         let out: Result<u32, Box<dyn std::error::Error>> = with_retries(3, std::time::Duration::ZERO, || {
             calls += 1;
-            Err("still down".into())
+            Err("HTTP 503: still down".into())
         });
-        assert_eq!((out.unwrap_err().to_string(), calls), ("still down".to_string(), 3));
+        assert_eq!((out.unwrap_err().to_string(), calls), ("HTTP 503: still down".to_string(), 3));
+    }
+
+    /// Margin patch: only a lost connection or a 5xx is worth a second try.
+    #[test]
+    fn a_timeout_or_a_refusal_is_not_asked_again() {
+        let calls = |error: fn() -> Box<dyn std::error::Error>| {
+            let mut calls = 0;
+            let _: Result<(), _> = with_retries(2, std::time::Duration::ZERO, || {
+                calls += 1;
+                Err(error())
+            });
+            calls
+        };
+        let io = |kind: std::io::ErrorKind| ureq::Error::Io(kind.into());
+        assert_eq!(calls(|| "HTTP 500: out of memory".into()), 2);
+        assert_eq!(calls(|| "HTTP 504: too slow".into()), 1);
+        assert_eq!(calls(|| "HTTP 404: no such model".into()), 1);
+        assert_eq!(calls(|| "API error: bad template".into()), 1);
+        assert!(is_worth_another_try(&io(std::io::ErrorKind::ConnectionReset)));
+        assert!(!is_worth_another_try(&io(std::io::ErrorKind::TimedOut)));
+        assert!(!is_worth_another_try(&ureq::Error::Timeout(ureq::Timeout::Global)));
+        assert_eq!(OLLAMA_CHUNK_ATTEMPTS, 2, "one second try");
     }
 
     /// Margin patch: a 500 on one chunk used to lose the whole summary.
@@ -6087,7 +6122,7 @@ EOF
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             for status_and_body in [
-                ("500 Internal Server Error", r#"{"error":"timeout: global"}"#),
+                ("500 Internal Server Error", r#"{"error":"model runner stopped"}"#),
                 ("200 OK", r#"{"response":"- Said hello."}"#),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();

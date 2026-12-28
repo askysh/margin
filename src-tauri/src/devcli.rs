@@ -91,7 +91,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             // The app removes what Whisper made up when a meeting is ready (D71, D90). The
             // harness does the same, so it measures what the app shows.
             if let Some(out) = done.as_ref().and_then(|j| j.output_path.clone()) {
-                match crate::scrub::clean_file(std::path::Path::new(&out)) {
+                match crate::scrub::clean_file(std::path::Path::new(&out), done.as_ref().is_some_and(|j| j.title.is_none())) {
                     Ok(n) if n > 0 => eprintln!("removed {n} line(s) that Whisper made up"),
                     Ok(_) => {}
                     Err(error) => eprintln!("could not check for lines Whisper made up: {error}"),

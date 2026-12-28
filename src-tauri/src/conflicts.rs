@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 /// Drive numbers copies from 1. A larger number is almost surely part of a real name.
 const MAX_COPY: u32 = 99;
 
-/// The file that `path` is a conflict copy of: `<name> (N).md` with `<name>.md` beside it.
-/// None for any other file, and for a numbered name whose original is not there (a meeting
-/// that is really called "Plan (2)").
+/// The file that `path` is a conflict copy of: `<name> (N).md` with `<name>.md` beside it, both
+/// of one recording. None for any other file, for a numbered name whose original is not there (a
+/// meeting that is really called "Plan (2)"), and for two meetings that have the same name.
 pub fn original_of(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
     let stem = name.strip_suffix(".md")?;
@@ -26,7 +26,23 @@ pub fn original_of(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let original = path.with_file_name(format!("{}.md", &stem[..open]));
-    original.is_file().then_some(original)
+    (original.is_file() && same_recording(path, &original)).then_some(original)
+}
+
+/// The same start, and nothing that says it is another recording. *Keep* moves one of the two
+/// files to the Trash, so a file with no date is not taken for a copy (D227).
+fn same_recording(a: &Path, b: &Path) -> bool {
+    let front = |path: &Path| -> Option<serde_yaml::Value> {
+        let content = crate::fsutil::read_meeting(path).ok()?;
+        serde_yaml::from_str(minutes_core::markdown::split_frontmatter(&content).0).ok()
+    };
+    let (Some(a), Some(b)) = (front(a), front(b)) else { return false };
+    let text = |front: &serde_yaml::Value, key: &str| front.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    let same = |key: &str| text(&a, key).is_some() && text(&a, key) == text(&b, key);
+    let differs = |key: &str| matches!((text(&a, key), text(&b, key)), (Some(x), Some(y)) if x != y);
+    // A day alone can have two meetings of one name, so then the length must be there too.
+    let has_time = text(&a, "date").is_some_and(|date| date.contains(':'));
+    same("date") && (has_time || same("duration")) && !differs("duration") && !differs(crate::localaudio::KEY)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,7 +143,7 @@ pub fn pair(copy: &Path) -> Result<Pair, String> {
 /// original in the Trash and the copy under its numbered name.
 pub fn keep(copy: &Path, keep_copy: bool) -> Result<String, String> {
     crate::library::ensure_inside_output(copy)?;
-    keep_with(copy, keep_copy, &|p| trash::delete(p).map_err(|e| e.to_string()))
+    keep_with(copy, keep_copy, &|p| crate::trashcan::put(&[p.to_path_buf()]))
 }
 
 /// `keep`, with the move to the Trash given, so a test can stand in for the real Trash.
@@ -152,6 +168,8 @@ fn keep_with(copy: &Path, keep_copy: bool, to_trash: &dyn Fn(&Path) -> Result<()
 mod tests {
     use super::*;
 
+    const FM: &str = "---\ntitle: t\ndate: 2026-11-26T20:57:34+05:30\nduration: 5m\n---\n";
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("margin-conflicts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -163,7 +181,7 @@ mod tests {
     fn a_numbered_copy_is_found_only_beside_its_original() {
         let dir = folder("names");
         for f in ["Standup.md", "Standup (1).md", "Standup (2).md", "Plan (2).md", "Odd (0).md", "Odd.md", "Big (100).md", "Big.md", "x (1)", "x"] {
-            std::fs::write(dir.join(f), "---\ntitle: t\n---\n").unwrap();
+            std::fs::write(dir.join(f), FM).unwrap();
         }
         assert_eq!(original_of(&dir.join("Standup (1).md")), Some(dir.join("Standup.md")));
         assert_eq!(original_of(&dir.join("Standup (2).md")), Some(dir.join("Standup.md")));
@@ -207,8 +225,8 @@ mod tests {
         let original = out.join(format!("Sync {tag}.md"));
         let copy = out.join(format!("Sync {tag} (1).md"));
         let audio = original.with_extension("wav");
-        std::fs::write(&original, "---\ntitle: o\n---\n\n## Notes\n\nold\n").unwrap();
-        std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnew\n").unwrap();
+        std::fs::write(&original, format!("{FM}\n## Notes\n\nold\n")).unwrap();
+        std::fs::write(&copy, format!("{FM}\n## Notes\n\nnew\n")).unwrap();
         std::fs::write(&audio, b"RIFF").unwrap();
         assert_eq!(keep_with(&copy, true, &to_trash).unwrap(), original.display().to_string());
         assert!(!copy.exists());
@@ -216,7 +234,7 @@ mod tests {
         assert!(std::fs::read_to_string(bin.join(original.file_name().unwrap())).unwrap().contains("old"), "the original is in the Trash");
         assert!(audio.exists(), "the meeting's audio stays");
 
-        std::fs::write(&copy, "---\ntitle: o\n---\n\n## Notes\n\nnewer\n").unwrap();
+        std::fs::write(&copy, format!("{FM}\n## Notes\n\nnewer\n")).unwrap();
         keep_with(&copy, false, &to_trash).unwrap();
         assert!(!copy.exists());
         assert!(std::fs::read_to_string(bin.join(copy.file_name().unwrap())).unwrap().contains("newer"), "the copy is in the Trash");
@@ -224,11 +242,34 @@ mod tests {
         assert!(keep_with(&copy, false, &to_trash).is_err(), "no copy left");
 
         // A Trash that refuses changes nothing.
-        std::fs::write(&copy, "x").unwrap();
+        std::fs::write(&copy, FM).unwrap();
         assert!(keep_with(&copy, true, &|_| Err("no Trash".into())).is_err());
         assert!(copy.exists() && original.exists());
         for f in [&original, &copy, &audio] {
             let _ = std::fs::remove_file(f);
         }
+    }
+
+    #[test]
+    fn two_meetings_with_one_name_are_not_copies() {
+        let dir = folder("two-meetings");
+        let (first, second) = (dir.join("Plan.md"), dir.join("Plan (1).md"));
+        let is_copy = |a: &str, b: &str| {
+            std::fs::write(&first, a).unwrap();
+            std::fs::write(&second, b).unwrap();
+            original_of(&second).is_some()
+        };
+        assert!(is_copy(FM, &FM.replace("title: t", "title: Renamed")));
+        assert!(is_copy(FM, &FM.replace("duration: 5m\n", "duration: 5m\nlocal_audio: /a/Plan.wav\n")), "a key that one side does not have");
+        assert!(!is_copy(FM, &FM.replace("20:57", "21:57")), "another start");
+        assert!(!is_copy(FM, &FM.replace("5m", "50m")), "another recording");
+        let audio = |name: &str| FM.replace("duration", &format!("local_audio: /a/{name}\nduration"));
+        assert!(!is_copy(&audio("Plan.wav"), &audio("Plan 2.wav")));
+        let day = FM.replace("T20:57:34+05:30", "");
+        assert!(is_copy(&day, &day));
+        let day_only = day.replace("duration: 5m\n", "");
+        assert!(!is_copy(&day_only, &day_only), "one day can have two meetings of one name");
+        assert!(!is_copy("---\ntitle: t\n---\n", "---\ntitle: t\n---\n"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

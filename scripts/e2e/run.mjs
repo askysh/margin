@@ -1936,13 +1936,13 @@ await check("settings in a narrow window: labelled navigation while it fits, nam
   }
   await closeSettings();
 });
-await check("the calendar banner closes when the event is 5 minutes old", async () => {
+await check("the calendar banner closes when the meeting ends", async () => {
   if (windows) return;
-  const offer = { title: "QA standup", start: new Date().toISOString(), url: null, attendees: ["a@example.com"], open_minutes: 0.03 };
-  await page.evaluate((o) => window.__E2E__.emit("calendar-upcoming", o), offer);
+  const offer = { id: "qa-standup", title: "QA standup", start: "2026-12-27 10:00", end: Date.now() / 1000 + 2 };
+  await page.evaluate((o) => window.__E2E__.emit("calendar-upcoming", [o]), offer);
   const banner = page.locator(".call-banner", { hasText: "QA standup" });
   await banner.waitFor({ timeout: 3000 });
-  await banner.waitFor({ state: "detached", timeout: 6000 });
+  await banner.waitFor({ state: "detached", timeout: 20000 });
 });
 
 missing = nothing;

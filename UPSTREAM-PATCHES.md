@@ -53,7 +53,7 @@ names.
 - **Also:** send `options.num_ctx` big enough for a chunk. Core's 4000-token chunks are
   counted at 4 characters per token, but a labelled transcript runs about 2.9, so a chunk
   is about 5500 tokens and Ollama's default 4096 window cuts it without an error (D217).
-  Margin's forwarder sends 16384 until core does.
+  Until core does, Margin's forwarder sends 8192, or more when the part needs it (D225).
 
 ## 4. Rename a speaker in the Markdown itself
 - **Where:** `crates/core/src/overlays.rs` (`write_speaker_confirmation`) and the CLI's
@@ -981,8 +981,9 @@ names.
   Margin recorded 66 Ollama summaries from 24 Nov to 19 Dec, and 9 finished. A meeting of
   an hour has about 6 chunks.
 - **Patch:** the Ollama request uses `ollama_timeout_secs` (at least 10), and a chunk that
-  fails for any reason is asked for up to 3 times, 3 s apart, before the summary fails. With
-  the default, a first try behaves as upstream.
+  fails with a lost connection or a 5xx is asked for once more, 3 s later, before the
+  summary fails. A timeout, a refusal (4xx) and a 504 are not asked again, because the same
+  part fails the same way (D225). With the default, a first try behaves as upstream.
 - **Margin:** `corecfg` pins `ollama_timeout_secs` to at least 600 and the forwarder
   (`ollama_proxy.rs`) gives up 5 s before core does.
 - **Tests:** `summarize::tests::with_retries_asks_again_and_stops_at_the_limit` and

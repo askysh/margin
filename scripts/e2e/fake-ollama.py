@@ -12,6 +12,9 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0)); req = json.loads(self.rfile.read(n) or b"{}")
+        # Only a question goes into the log: not the size of the window, and not "let the model go".
+        if not req.get("prompt"):
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b"{}"); return
         open(sys.argv[2], "a").write(json.dumps({"path": self.path, "model": req.get("model"), "prompt_chars": len(req.get("prompt", "")), "system": req.get("system", ""), "prompt": req.get("prompt", ""), "think": req.get("think")}) + "\n")
         if os.path.exists(sys.argv[2] + ".slow"): time.sleep(6)
         if os.path.exists(sys.argv[2] + ".fail"):

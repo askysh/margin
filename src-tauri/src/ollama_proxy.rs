@@ -1,9 +1,7 @@
 //! A local forwarder for every Ollama call core makes.
 //!
-//! Core's Ollama calls set neither `keep_alive` nor `think`. Without `keep_alive`, Ollama
-//! unloads the model 5 minutes after the last call, so the next summary first waits for the
-//! model to load again (D210). Models that think first, such as qwen3, spend most of core's
-//! 2-minute summary limit on hidden reasoning, so the summary fails. Ollama turns this off
+//! Core's Ollama calls set neither `keep_alive` nor `think`. Models that think first, such as
+//! qwen3, spend most of the time limit on hidden reasoning, so the summary fails. Ollama turns this off
 //! with `"think": false` in the request body, and an Ollama Modelfile cannot set it. So for
 //! the length of one call Margin points core's `ollama_url` at this forwarder. It adds
 //! `keep_alive`, a `num_ctx` that fits core's summary chunks (D217) and, when "Answer
@@ -16,18 +14,18 @@
 //! each forwarder. It takes only a POST to those two paths, and only under its own `Host`, so a
 //! web page whose name points at this computer gets nothing (`admit`).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The only paths that are forwarded.
 const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
 
-/// How long Ollama keeps the brain model in memory after a call (D210). One meeting makes
-/// up to three calls within minutes (summary, title, a Summarize click), and meetings
-/// often follow each other within half an hour. Longer would hold several GB of memory
-/// through a whole idle afternoon. Core's own prewarm uses "10m" (ollama.rs), which runs
-/// out between two meetings of a normal day.
-pub const KEEP_ALIVE: &str = "30m";
+/// How long Ollama keeps the brain model in memory after a call (D210, D225). One meeting
+/// makes up to three calls within minutes (summary, title, a Summarize click). The model holds
+/// several GB, so it goes earlier when a recording starts (`let_go_while_recording`).
+pub const KEEP_ALIVE: &str = "10m";
 
 /// Core gives up on an Ollama call after `summarization.ollama_timeout_secs`. Ollama stops
 /// generating only when its client disconnects, so the forwarder gives up a little earlier,
@@ -36,12 +34,116 @@ pub fn upstream_timeout(core_secs: u64) -> Duration {
     Duration::from_secs(core_secs.saturating_sub(5).max(5))
 }
 
-/// The context window asked of Ollama (D217). Core sends no `num_ctx`, so Ollama ran
-/// qwen3.5:4b at 4096 tokens and cut each summary chunk to about 2050 evaluated tokens.
-/// Core's chunks are 16000 characters, and a speaker-labelled transcript runs about 2.9
-/// characters per token, so a chunk is about 5500 tokens plus the prompt and the answer.
-/// At 16384 the whole 7032-token test meeting was evaluated.
-pub const NUM_CTX: u64 = 16384;
+/// The smallest context window asked of Ollama (D217, D225). Core sends no `num_ctx`, so Ollama
+/// ran qwen3.5:4b at 4096 tokens and read about 2050 tokens of each part of a meeting.
+pub const NUM_CTX: u64 = 8192;
+/// A larger window grows in these steps, because each new size makes Ollama load the model again.
+const NUM_CTX_STEP: u64 = 2048;
+/// Room for the answer to one part.
+const ANSWER_TOKENS: u64 = 1024;
+/// Room for the hidden reasoning, which is in the same window. Not measured.
+const THINKING_TOKENS: u64 = 4096;
+
+/// The window that `request` needs. Ollama drops what does not fit and says nothing, so this
+/// guesses high. Core cuts a part at 16,000 bytes. In English that is about 5,700 tokens. In
+/// Devanagari it is 5,300 characters, and a small model can need two tokens for each.
+///
+/// Measured: 2.9 characters for each token of an English transcript with speaker labels (D217).
+/// Not measured: the 2 tokens for each other character.
+fn window_for(request: &serde_json::Map<String, serde_json::Value>) -> u64 {
+    let messages = request.get("messages").and_then(|m| m.as_array()).into_iter().flatten().filter_map(|m| m.get("content"));
+    let texts = ["system", "prompt"].iter().filter_map(|key| request.get(*key)).chain(messages).filter_map(|text| text.as_str());
+    let (ascii, other) = texts.flat_map(str::chars).fold((0u64, 0u64), |(ascii, other), c| if c.is_ascii() { (ascii + 1, other) } else { (ascii, other + 1) });
+    let answer = request.get("options").and_then(|o| o.get("num_predict")).and_then(|n| n.as_u64()).unwrap_or(ANSWER_TOKENS);
+    let thinking = if request.get("think") == Some(&false.into()) { 0 } else { THINKING_TOKENS };
+    (ascii * 10 / 28 + other * 2 + answer + thinking).div_ceil(NUM_CTX_STEP).saturating_mul(NUM_CTX_STEP).max(NUM_CTX)
+}
+
+/// The `num_ctx` that the user gave the model in its Modelfile, from Ollama's `/api/show`.
+fn window_of_modelfile(show: &serde_json::Value) -> Option<u64> {
+    show["parameters"].as_str()?.lines().find_map(|line| line.trim().strip_prefix("num_ctx")?.trim().parse().ok())
+}
+
+/// The window that the model has in memory now, from `/api/ps`. An older Ollama does not say it.
+fn window_in_memory(ps: &serde_json::Value, model: &str) -> Option<u64> {
+    let full = |name: &str| if name.contains(':') { name.to_string() } else { format!("{name}:latest") };
+    ps["models"].as_array()?.iter().find(|m| m["name"].as_str().is_some_and(|name| full(name) == full(model)))?["context_length"].as_u64()
+}
+
+/// The window for each model, as large as any request of this forwarder needed. A smaller last
+/// part must not make Ollama load the model again.
+struct Windows {
+    upstream: String,
+    largest: Mutex<HashMap<String, u64>>,
+}
+
+impl Windows {
+    fn window(&self, request: &serde_json::Map<String, serde_json::Value>) -> u64 {
+        let model = request.get("model").and_then(|m| m.as_str()).unwrap_or_default();
+        let mut largest = self.largest.lock().unwrap_or_else(|e| e.into_inner());
+        let window = largest.entry(model.to_string()).or_insert_with(|| self.window_at_ollama(model));
+        *window = window_for(request).max(*window);
+        *window
+    }
+
+    fn window_at_ollama(&self, model: &str) -> u64 {
+        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(2))).build().new_agent();
+        let show = agent.post(&format!("{}/api/show", self.upstream)).send_json(serde_json::json!({ "model": model })).ok().and_then(|mut a| a.body_mut().read_json().ok());
+        let ps = agent.get(&format!("{}/api/ps", self.upstream)).call().ok().and_then(|mut a| a.body_mut().read_json().ok());
+        let known = [show.as_ref().and_then(window_of_modelfile), ps.as_ref().and_then(|ps| window_in_memory(ps, model))];
+        known.into_iter().flatten().max().unwrap_or(0)
+    }
+}
+
+/// The Ollama and the model that this process used last.
+static USED: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// A run is about to use the brain model of `cfg`.
+pub fn note_use(cfg: &minutes_core::config::Config) {
+    if cfg.summarization.engine == "ollama" {
+        *USED.lock().unwrap_or_else(|e| e.into_inner()) = Some((cfg.summarization.ollama_url.clone(), cfg.summarization.ollama_model.clone()));
+    }
+}
+
+/// While a recording runs, the memory is for the recording (D225). So the brain model that
+/// Margin used leaves the memory, when the runs that still need it are over. Call this when a
+/// recording starts and when a run ends.
+pub fn let_go_while_recording(runs: fn() -> bool) {
+    static WAITS: AtomicBool = AtomicBool::new(false);
+    let recording = || crate::recorder::recorder().is_recording();
+    if !recording() || USED.lock().unwrap_or_else(|e| e.into_inner()).is_none() || WAITS.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("margin-ollama-release".into()).spawn(move || {
+        // The title comes right after the summary, so one quiet moment is not the end.
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if !runs() {
+                break;
+            }
+        }
+        WAITS.store(false, Ordering::SeqCst);
+        if !recording() {
+            return;
+        }
+        let used = USED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((url, model)) = used {
+            unload(&url, &model);
+        }
+    });
+    if spawned.is_err() {
+        WAITS.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Ollama unloads a model when a request with no prompt has a `keep_alive` of 0.
+fn unload(url: &str, model: &str) {
+    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().new_agent();
+    match agent.post(&format!("{}/api/generate", url.trim_end_matches('/'))).send_json(serde_json::json!({ "model": model, "keep_alive": 0 })) {
+        Ok(_) => tracing::info!(model, "a recording runs, so Ollama let go of the model"),
+        Err(error) => tracing::info!(%error, model, "Ollama did not let go of the model"),
+    }
+}
 
 /// A running forwarder. It stops when dropped.
 pub struct Forwarder {
@@ -89,7 +191,7 @@ pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder>
 /// A JSON object body with `keep_alive` and `options.num_ctx` added and, with `think_off`,
 /// `"think": false` added. A key the caller set stays as it is. Any other body comes back
 /// unchanged.
-pub fn rewrite(body: &[u8], think_off: bool) -> Vec<u8> {
+pub fn rewrite(body: &[u8], think_off: bool, window: impl FnOnce(&serde_json::Map<String, serde_json::Value>) -> u64) -> Vec<u8> {
     match serde_json::from_slice::<serde_json::Value>(body) {
         Ok(serde_json::Value::Object(mut map)) => {
             let mut changed = false;
@@ -101,12 +203,11 @@ pub fn rewrite(body: &[u8], think_off: bool) -> Vec<u8> {
                 map.insert("think".into(), serde_json::Value::Bool(false));
                 changed = true;
             }
-            match map.entry("options").or_insert_with(|| serde_json::json!({})) {
-                serde_json::Value::Object(options) if !options.contains_key("num_ctx") => {
-                    options.insert("num_ctx".into(), NUM_CTX.into());
-                    changed = true;
-                }
-                _ => {}
+            let own_options = map.get("options").is_some_and(|options| !options.is_object() || options.get("num_ctx").is_some());
+            if !own_options {
+                let window = window(&map);
+                map.entry("options").or_insert_with(|| serde_json::json!({}))["num_ctx"] = window.into();
+                changed = true;
             }
             if !changed {
                 return body.to_vec();
@@ -152,6 +253,7 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
         .http_status_as_error(false)
         .build()
         .new_agent();
+    let windows = Arc::new(Windows { upstream: upstream.clone(), largest: Mutex::default() });
     let listener = Arc::clone(&server);
     let thread = std::thread::Builder::new()
         .name("margin-ollama-forwarder".into())
@@ -168,29 +270,38 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
                 let url = format!("{upstream}{path}");
                 // One thread per request: core sends one chunk at a time, and a slow answer
                 // must not block a second caller.
-                std::thread::spawn(move || forward(&agent, &url, think_off, request));
+                let windows = Arc::clone(&windows);
+                std::thread::spawn(move || forward(&agent, &url, think_off, &windows, request));
             }
         })
         .map_err(|e| e.to_string())?;
     Ok(Forwarder { url, server, thread: Some(thread) })
 }
 
-fn forward(agent: &ureq::Agent, url: &str, think_off: bool, mut request: tiny_http::Request) {
+/// Core asks again after a 502, a lost connection. It does not ask again after a 504: the model
+/// was too slow, and a second try takes as long.
+fn failed(error: &ureq::Error) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let too_slow = matches!(error, ureq::Error::Timeout(_)) || matches!(error, ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::TimedOut);
+    let body = format!("{{\"error\":{}}}", serde_json::Value::String(error.to_string()));
+    tiny_http::Response::from_string(body).with_status_code(if too_slow { 504 } else { 502 })
+}
+
+fn forward(agent: &ureq::Agent, url: &str, think_off: bool, windows: &Windows, mut request: tiny_http::Request) {
     let mut body = Vec::new();
     if let Err(error) = request.as_reader().read_to_end(&mut body) {
         let _ = request.respond(tiny_http::Response::from_string(error.to_string()).with_status_code(400));
         return;
     }
-    let result = agent.post(url).header("Content-Type", "application/json").send(&rewrite(&body, think_off)[..]);
+    let result = agent.post(url).header("Content-Type", "application/json").send(&rewrite(&body, think_off, |request| windows.window(request))[..]);
     let response = match result {
         Ok(mut answer) => {
             let status = answer.status().as_u16();
             match answer.body_mut().with_config().limit(256 * 1024 * 1024).read_to_vec() {
                 Ok(bytes) => tiny_http::Response::from_data(bytes).with_status_code(status),
-                Err(error) => tiny_http::Response::from_string(format!("{{\"error\":{}}}", serde_json::Value::String(error.to_string()))).with_status_code(502),
+                Err(error) => failed(&error),
             }
         }
-        Err(error) => tiny_http::Response::from_string(format!("{{\"error\":{}}}", serde_json::Value::String(error.to_string()))).with_status_code(502),
+        Err(error) => failed(&error),
     };
     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("static header");
     let _ = request.respond(response.with_header(header));
@@ -202,38 +313,38 @@ mod tests {
 
     #[test]
     fn rewrite_adds_keep_alive_and_think_false() {
-        let generate = rewrite(br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#, true);
+        let generate = rewrite(br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#, true, window_for);
         let v: serde_json::Value = serde_json::from_slice(&generate).unwrap();
         assert_eq!(v["think"], false);
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["model"], "qwen3.5:4b");
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
-        let chat: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","messages":[]}"#, true)).unwrap();
+        let chat: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","messages":[]}"#, true, window_for)).unwrap();
         assert_eq!(chat["think"], false);
         assert_eq!(chat["keep_alive"], KEEP_ALIVE);
-        let kept: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"think":true,"keep_alive":"1m"}"#, true)).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"think":true,"keep_alive":"1m"}"#, true, window_for)).unwrap();
         assert_eq!(kept["think"], true, "a caller's own choice stays");
         assert_eq!(kept["keep_alive"], "1m", "a caller's own choice stays");
-        assert_eq!(rewrite(b"not json", true), b"not json".to_vec());
-        assert_eq!(rewrite(b"[1,2]", true), b"[1,2]".to_vec());
+        assert_eq!(rewrite(b"not json", true, window_for), b"not json".to_vec());
+        assert_eq!(rewrite(b"[1,2]", true, window_for), b"[1,2]".to_vec());
     }
 
     #[test]
     fn with_thinking_allowed_think_is_not_added() {
-        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m"}"#, false)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m"}"#, false, window_for)).unwrap();
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         assert!(v.get("think").is_none(), "the model may think first");
         let body = br#"{"model":"m","keep_alive":"5m","options":{"num_ctx":8192}}"#;
-        assert_eq!(rewrite(body, false), body.to_vec(), "nothing to add leaves the bytes as they were");
+        assert_eq!(rewrite(body, false, window_for), body.to_vec(), "nothing to add leaves the bytes as they were");
     }
 
     #[test]
     fn num_ctx_joins_the_callers_options_and_never_replaces_its_own() {
-        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"temperature":0.2}}"#, true)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"temperature":0.2}}"#, true, window_for)).unwrap();
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         assert_eq!(v["options"]["temperature"], 0.2, "the caller's other options stay");
-        let own: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"num_ctx":4096}}"#, true)).unwrap();
+        let own: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"num_ctx":4096}}"#, true, window_for)).unwrap();
         assert_eq!(own["options"]["num_ctx"], 4096, "a caller's own num_ctx stays");
     }
 
@@ -309,5 +420,92 @@ mod tests {
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
         let answer = agent.post(&format!("{}/api/generate", fwd.url())).send(&b"{}"[..]).unwrap();
         assert_eq!(answer.status().as_u16(), 502);
+    }
+
+    fn asks(prompt: &str) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::json!({ "model": "m", "prompt": prompt, "think": false }).as_object().unwrap().clone()
+    }
+
+    /// Core cuts a part at 16,000 bytes, and puts about 3,000 characters of instructions first.
+    #[test]
+    fn a_full_part_fits_in_english_and_in_hindi() {
+        let instructions = "i".repeat(3000);
+        assert_eq!(window_for(&asks("hi")), 8192);
+        assert_eq!(window_for(&asks(&format!("{instructions}{}", "e".repeat(16_000)))), 8192);
+        let hindi = "\u{915}".repeat(16_000 / 3);
+        assert!(window_for(&asks(&format!("{instructions}{hindi}"))) >= 1072 + 2 * 5333 + 1024, "2 tokens for each character, and room for the answer");
+        let chat = serde_json::json!({ "think": false, "messages": [{ "content": hindi }], "options": { "num_predict": 4096 } });
+        assert_eq!(window_for(chat.as_object().unwrap()), 16_384, "10,666 + 4,096, in steps of 2,048");
+        let mut thinks = asks(&format!("{instructions}{}", "e".repeat(16_000)));
+        thinks.remove("think");
+        assert_eq!(window_for(&thinks), 12_288, "the hidden reasoning is in the same window");
+    }
+
+    /// A stand-in for Ollama with a model in memory. It keeps the bodies that `/api/generate` got.
+    fn ollama(show: &'static str, ps: &'static str) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let all = got.clone();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let answer = match request.url() {
+                    "/api/show" => show,
+                    "/api/ps" => ps,
+                    _ => {
+                        all.lock().unwrap().push(serde_json::from_reader(request.as_reader()).unwrap());
+                        r#"{"response":"ok"}"#
+                    }
+                };
+                let _ = request.respond(tiny_http::Response::from_string(answer));
+            }
+        });
+        (url, got)
+    }
+
+    fn windows_asked(show: &'static str, ps: &'static str, prompts: &[&str]) -> Vec<u64> {
+        let (url, got) = ollama(show, ps);
+        let forwarder = start(&url, true, Duration::from_secs(5)).unwrap();
+        for prompt in prompts {
+            ureq::post(&format!("{}/api/generate", forwarder.url())).send_json(asks(prompt)).unwrap();
+        }
+        let got = got.lock().unwrap();
+        got.iter().map(|body| body["options"]["num_ctx"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_larger_window_of_the_modelfile_wins() {
+        assert_eq!(windows_asked(r#"{"parameters":"stop \"x\"\nnum_ctx                        32768"}"#, "{}", &["hi"]), [32_768]);
+        assert_eq!(windows_asked(r#"{"parameters":"num_ctx 2048"}"#, "{}", &["hi"]), [8192], "a smaller one cuts the meeting");
+        assert_eq!(windows_asked("no JSON", "{}", &["hi"]), [8192]);
+    }
+
+    #[test]
+    fn the_window_does_not_shrink_so_the_model_loads_once() {
+        let hindi = "\u{915}".repeat(16_000 / 3);
+        let asked = windows_asked("{}", "{}", &[&hindi, "a short last part"]);
+        assert_eq!(asked[0], asked[1]);
+        let title = windows_asked("{}", r#"{"models":[{"name":"m:latest","context_length":12288}]}"#, &["a title"]);
+        assert_eq!(title, [12_288], "the summary before it loaded the model with this window");
+    }
+
+    #[test]
+    fn a_slow_answer_is_a_504_and_a_lost_connection_a_502() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let slow = start(&url, true, Duration::from_millis(300)).unwrap();
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+        let body = r#"{"model":"m","options":{"num_ctx":8192}}"#;
+        assert_eq!(agent.post(&format!("{}/api/generate", slow.url())).send(body).unwrap().status().as_u16(), 504);
+        drop(server);
+        let gone = start(&url, true, Duration::from_secs(5)).unwrap();
+        assert_eq!(agent.post(&format!("{}/api/generate", gone.url())).send(body).unwrap().status().as_u16(), 502);
+    }
+
+    #[test]
+    fn to_let_go_of_a_model_asks_for_no_answer() {
+        let (url, got) = ollama("{}", "{}");
+        unload(&url, "m");
+        assert_eq!(*got.lock().unwrap(), [serde_json::json!({ "model": "m", "keep_alive": 0 })]);
     }
 }

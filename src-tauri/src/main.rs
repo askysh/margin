@@ -5,6 +5,7 @@ mod appname;
 mod added;
 mod addedlist;
 mod adts;
+mod aftermeeting;
 mod applespeech;
 mod audio;
 mod brain;
@@ -165,6 +166,9 @@ fn main() {
     // One part of a summary, on its way from core to `claude` (claude_job.rs).
     if std::env::args().nth(1).as_deref() == Some(claude_job::RELAY_FLAG) {
         minutes_core::exit_without_cxx_teardown(claude_job::relay());
+    }
+    if std::env::args().nth(1).as_deref() == Some(aftermeeting::FLAG) {
+        minutes_core::exit_without_cxx_teardown(aftermeeting::child(&args[1..]));
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -348,6 +352,8 @@ fn main() {
             commands::tauri_cmds::search_meetings,
             commands::tauri_cmds::set_meeting_title,
             commands::tauri_cmds::trash_meeting,
+            commands::tauri_cmds::removed_lines,
+            commands::tauri_cmds::put_lines_back,
             commands::tauri_cmds::conflict_pair,
             commands::tauri_cmds::keep_conflict,
             commands::tauri_cmds::knowledge_review,
@@ -482,7 +488,7 @@ fn init_logging() {
     let filter = EnvFilter::try_new(logs::filter(std::env::var("MARGIN_LOG").ok())).unwrap_or_else(|_| EnvFilter::new(logs::filter(None)));
     let log_path = dir.join("margin.log");
     let worker = std::env::args().any(|a| a == processing::WORKER_FLAG);
-    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG);
+    let dev = std::env::args().nth(1).is_some_and(|a| a == "--dev" || a == claude_job::FLAG || a == claude_job::RELAY_FLAG || a == aftermeeting::FLAG);
     // Only the app rotates the log, as it starts. A worker or a dev command that starts
     // later would rotate the file under a running app.
     if !worker && !dev {

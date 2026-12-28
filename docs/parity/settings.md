@@ -75,7 +75,7 @@ Status:
 | Summary instructions (template `additional_instructions`) | Extra prompt text. Upstream needs a template file. | added | "Instructions for summaries". Margin writes a project template (see DECISIONS.md). |
 | Search by meaning (semantic index) | Embedding search over meetings. | skipped | Power feature. A 310 MB extra download. |
 | Coach (`copilot.*`) | Live coaching during meetings. | skipped | Power feature. Out of scope. |
-| Pipeline hook (`hooks.post_record`) | A shell command after each meeting. | skipped | Developer feature. |
+| Pipeline hook (`hooks.post_record`) | A shell command after each meeting. | built | Settings → Knowledge → *Run this command*. Margin runs it after the notes, the clean-up and the summary, not core (D224). |
 | Calendar filters (`calendar.*`) | Which events are suggested and matched. | skipped | Calendar is off in v1 (D9). |
 | Call detection (`call_detection.enabled`) | Notices call apps. | added | "Suggest recording when a call starts". |
 | Call detection interval, cooldown, Meet and Teams web detection, auto-record, stop when call ends | Tuning and automation for call detection. | skipped | Browser detection needs an automation permission. Auto-record is a large product decision. Few choices. |

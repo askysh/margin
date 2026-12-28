@@ -46,6 +46,9 @@ struct Entry {
     /// False in a file from the builds that put every old meeting with no summary in the queue.
     #[serde(default)]
     after_meeting: bool,
+    /// The command after each meeting did not run for this meeting yet (aftermeeting.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command_since: Option<u64>,
 }
 
 type State = BTreeMap<String, Entry>;
@@ -64,7 +67,7 @@ fn pick<'a>(paths: &'a [String], state: &State, now: u64, ready: impl Fn(&str) -
 fn record_failure(state: &mut State, path: &str, error: &str, now: u64) {
     let entry = state.entry(path.to_string()).or_default();
     if !entry.after_meeting {
-        *entry = Entry { after_meeting: true, ..Entry::default() };
+        *entry = Entry { after_meeting: true, command_since: entry.command_since, ..Entry::default() };
     }
     entry.attempts += 1;
     entry.last_try = now;
@@ -118,11 +121,15 @@ fn now_secs() -> u64 {
 /// looks again in 10 minutes. The meeting can have moved during the try, or gone to the Trash.
 /// Then its old path must not come back into the list (D122).
 pub fn note_failure(path: &str, error: &str) {
-    // The job can have another spelling of the path, for example with a link in it. The queue
-    // looks for the one of the library.
-    let now = crate::moves::follow(Path::new(path));
+    note_failure_in(&state_path(), &as_listed(Path::new(path)), error);
+}
+
+/// The job can have another spelling of the path, for example with a link in it. The queue
+/// looks for the one of the library.
+fn as_listed(path: &Path) -> String {
+    let now = crate::moves::follow(path);
     let listed = library::list().into_iter().map(|m| m.path).find(|listed| processing::same_file(Path::new(listed), &now));
-    note_failure_in(&state_path(), listed.as_deref().unwrap_or(path), error);
+    listed.unwrap_or_else(|| path.display().to_string())
 }
 
 fn note_failure_in(file: &Path, path: &str, error: &str) {
@@ -130,6 +137,53 @@ fn note_failure_in(file: &Path, path: &str, error: &str) {
     if now.is_file() {
         change_state(file, |state| record_failure(state, &now.display().to_string(), error, now_secs()));
     }
+}
+
+/// The command after each meeting waits this long at most for a summary, for example while
+/// Claude is signed out. Then it gets the file as it is.
+const COMMAND_WAITS: u64 = 24 * 60 * 60;
+
+/// The command after each meeting must run for this meeting (aftermeeting.rs).
+pub fn owe_command(path: &Path) {
+    let path = as_listed(path);
+    change_state(&state_path(), |state| state.entry(path).or_default().command_since = Some(now_secs()));
+}
+
+/// The meetings whose command must run now. Each one is given out once.
+pub fn take_due_commands() -> Vec<String> {
+    let off = corecfg::load().summarization.engine == "none";
+    take_commands(&state_path(), now_secs(), |path, entry| {
+        let path = Path::new(path);
+        let next_try = !off && wait_after(entry.attempts).is_some() && entry.after_meeting;
+        crate::aftermeeting::in_first_step(path) || summaries::is_running_file(path) || (next_try && std::fs::read_to_string(path).is_ok_and(|c| needs_summary(&c)))
+    })
+}
+
+fn take_commands(file: &Path, now: u64, waits: impl Fn(&str, &Entry) -> bool) -> Vec<String> {
+    let due = |path: &str, entry: &Entry| entry.command_since.is_some_and(|since| now >= since + COMMAND_WAITS || (Path::new(path).is_file() && !waits(path, entry)));
+    if !load_state(file).iter().any(|(path, entry)| due(path, entry)) {
+        return Vec::new();
+    }
+    let mut taken = Vec::new();
+    change_state(file, |state| {
+        taken = state.iter().filter(|(path, entry)| due(path, entry)).map(|(path, _)| path.clone()).collect();
+        for path in &taken {
+            if let Some(entry) = state.get_mut(path) {
+                entry.command_since = None;
+            }
+        }
+        state.retain(|_, entry| entry.after_meeting || entry.command_since.is_some());
+    });
+    taken.retain(|path| Path::new(path).is_file());
+    taken
+}
+
+/// The summary is there: no more tries. The command after the meeting is still to run.
+fn summary_done(file: &Path, is_meeting: impl Fn(&str) -> bool) {
+    change_state(file, |state| {
+        state.retain(|path, entry| !is_meeting(path) || entry.command_since.is_some());
+        state.iter_mut().filter(|(path, _)| is_meeting(path)).for_each(|(_, entry)| *entry = Entry { command_since: entry.command_since, ..Entry::default() });
+    });
 }
 
 /// A meeting moved: its tries go with it.
@@ -193,7 +247,7 @@ fn work_once() {
     match crate::commands::ops::summarize_meeting_with(path.clone(), true, None) {
         Ok(()) => {
             let now = crate::moves::follow(Path::new(&path)).display().to_string();
-            forget(&state_path(), &|tried| tried == path || tried == now);
+            summary_done(&state_path(), |tried| tried == path || tried == now);
         }
         Err(error) if error == summaries::ALREADY_WRITING => {}
         // Not a failure of the summary, so it does not use up a try.
@@ -228,6 +282,7 @@ fn spawn(first: Duration, every: Duration) {
         std::thread::sleep(first);
         loop {
             work_once();
+            crate::aftermeeting::run_due();
             std::thread::sleep(every);
         }
     });
@@ -341,6 +396,38 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
         assert_eq!(noted, 1, "a meeting that is there");
+    }
+
+    /// The list is read from the disk each time, so a new start of Margin changes nothing.
+    #[test]
+    fn the_command_after_a_meeting_waits_for_the_last_try_and_is_given_out_once() {
+        let dir = std::env::temp_dir().join(format!("margin-queue-command-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, meeting) = (dir.join("queue.json"), dir.join("m.md"));
+        std::fs::write(&meeting, "x").unwrap();
+        let path = meeting.display().to_string();
+        let owe = |since| change_state(&file, |state| state.entry(path.clone()).or_default().command_since = Some(since));
+        let next_try = |_: &str, entry: &Entry| entry.after_meeting && wait_after(entry.attempts).is_some();
+
+        owe(100);
+        assert_eq!(take_commands(&file, 101, |_, _| true), Vec::<String>::new(), "the first summary still runs");
+        change_state(&file, |state| record_failure(state, &path, "timeout", 101));
+        assert_eq!(take_commands(&file, 102, next_try), Vec::<String>::new(), "the queue tries again");
+        assert_eq!(load_state(&file)[&path].attempts, 1, "to wait uses up no try");
+        change_state(&file, |state| (0..2).for_each(|_| record_failure(state, &path, "timeout", 103)));
+        assert_eq!(take_commands(&file, 104, next_try), [path.clone()], "no more tries");
+        assert_eq!(take_commands(&file, 105, next_try), Vec::<String>::new(), "once");
+
+        change_state(&file, |state| state.clear());
+        change_state(&file, |state| record_failure(state, &path, "timeout", 101));
+        owe(100);
+        summary_done(&file, |tried| tried == path);
+        assert_eq!(take_commands(&file, 105, next_try), [path.clone()], "the second try wrote the summary");
+        assert!(load_state(&file).is_empty());
+
+        owe(100);
+        assert_eq!(take_commands(&file, 100 + COMMAND_WAITS, |_, _| true), [path.clone()], "a day is the longest wait");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

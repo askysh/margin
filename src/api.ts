@@ -821,6 +821,8 @@ export const api = {
   /** The meetings of today that are still to come, when the calendars are on. */
   todayEvents: () => invoke<CalendarOffer[]>("today_events"),
   trashMeeting: (path: string) => invoke<void>("trash_meeting", { path }),
+  removedLines: (path: string) => invoke<string[]>("removed_lines", { path }),
+  putLinesBack: (path: string, lines: string[]) => invoke<void>("put_lines_back", { path, lines }),
   conflictPair: (path: string) => invoke<ConflictPair>("conflict_pair", { path }),
   keepConflict: (path: string, keepCopy: boolean) => invoke<string>("keep_conflict", { path, keepCopy }),
   knowledgeReview: () => invoke<KnowledgeReview>("knowledge_review"),

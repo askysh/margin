@@ -64,7 +64,7 @@ Upstream paths are relative to `~/dev/minutes-upstream/tauri/`.
 | Elapsed time and level meter | recording bar ~6383 | has (the red rule and the clock) |
 | Audio cues on start, stop, ready and failure | `index.html` 8489, 8682; `src/audio/` | **added**: the same four sounds, with a Settings switch (on by default) |
 | Pause and resume | not upstream, not in core | skipped: core v0.32.1 has no pause (UPSTREAM-PATCHES.md #10) |
-| Mute my mic (call recordings only) | tray, `streaming::toggle_mic_mute_with_sentinel` | skipped: the sentinel is in `~/.minutes`, so it would mute the upstream app too (UPSTREAM-PATCHES.md #9) |
+| Mute my mic (call recordings only) | tray, `streaming::toggle_mic_mute_with_sentinel` | built in the chip, the live view and the menu bar (D206). The sentinel is in `~/.minutes`, so it mutes the upstream app too (UPSTREAM-PATCHES.md #9) |
 | Add Note window and inline note field | `note.html`, `cmd_add_note` | skipped: the live notepad is the note field |
 | Memo (quick thought) mode | `CaptureMode::QuickThought` | skipped: not a meeting notepad feature |
 | Live-transcript-only mode | `cmd_start_live_transcript` | skipped: the live notepad already shows live lines |

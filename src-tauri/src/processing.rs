@@ -121,12 +121,6 @@ pub fn run_worker_mode() -> i32 {
         crate::homenotes::made_again(&folder);
     }
     facts.finish();
-    minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE);
-    // A hook of the user can start a program that goes on.
-    #[cfg(windows)]
-    if let Err(error) = crate::win::let_children_go() {
-        tracing::warn!(%error, "a program that a hook started ends with the worker");
-    }
     // The one line that says the worker ended on its own. A worker that has no such line
     // was killed, or crashed.
     tracing::info!(exit_code = code, jobs = ran.len(), "processing worker finished");
@@ -191,12 +185,11 @@ fn worker_config_with(mut cfg: minutes_core::config::Config, folders: bool) -> m
         cfg.summarization.agent_command = no_claude();
     }
     cfg.summarization.engine = "none".into();
+    // The app runs it when the notes, the clean-up and the summary are in the file
+    // (aftermeeting.rs, D224).
+    cfg.hooks.post_record = None;
     if folders {
-        // Core runs the user's own `post_record` command with the path of each new meeting, and
-        // its knowledge base can run an agent. At that moment the meeting is in no folder.
-        if cfg.hooks.post_record.take().is_some() {
-            tracing::warn!("the post_record hook did not run: with folders, a new meeting goes to no other program (D107)");
-        }
+        // Core's knowledge base can run an agent. At that moment the meeting is in no folder.
         cfg.knowledge.enabled = false;
     }
     cfg
@@ -234,23 +227,27 @@ pub fn spawn_worker() {
     // The state directory, where core finds the summary-instructions template.
     cmd.arg(WORKER_FLAG).current_dir(paths::state_dir()).stdin(std::process::Stdio::null());
     crate::claude_job::order_for_worker(&mut cmd);
+    match start_to_outlive_margin(&mut cmd, log.ok()) {
+        Ok(_) => tracing::info!("processing worker started"),
+        Err(error) => tracing::error!(%error, "could not start processing worker"),
+    }
+}
+
+/// Start Margin's own program as a process that goes on when Margin closes.
+pub fn start_to_outlive_margin(cmd: &mut std::process::Command, log: Option<std::fs::File>) -> std::io::Result<()> {
     #[cfg(windows)]
-    let started = crate::win::start_worker(&cmd, log.ok());
+    return crate::win::start_worker(cmd, log);
     #[cfg(unix)]
-    let started = {
+    {
         use std::os::unix::process::CommandExt;
-        if let Ok(log) = log {
+        if let Some(log) = log {
             if let Ok(clone) = log.try_clone() {
                 cmd.stdout(clone);
             }
             cmd.stderr(log);
         }
         cmd.process_group(0);
-        minutes_core::spawn_reaped(&mut cmd)
-    };
-    match started {
-        Ok(_) => tracing::info!("processing worker started"),
-        Err(error) => tracing::error!(%error, "could not start processing worker"),
+        minutes_core::spawn_reaped(cmd).map(|_| ())
     }
 }
 
@@ -963,12 +960,16 @@ fn model_fallback_notice(output: &str, content: &str) -> Option<events::Notice> 
 /// A meeting with no speech gets no summary and no title made from nothing (D91). It still
 /// reaches the wiki once.
 fn summarize_or_ingest(output: &str, untitled: bool, no_speech: bool) {
+    let first_step = crate::aftermeeting::begin(Path::new(output));
     if no_speech {
         tracing::info!("no speech in the meeting; no summary or title is made from nothing");
         let output = output.to_string();
-        std::thread::spawn(move || crate::summaries::ingest_without_summary(Path::new(&output)));
+        std::thread::spawn(move || {
+            crate::summaries::ingest_without_summary(Path::new(&output));
+            drop(first_step);
+        });
     } else {
-        crate::summaries::summarize_in_background(output.to_string(), untitled);
+        crate::summaries::summarize_in_background(output.to_string(), untitled, first_step);
     }
 }
 
@@ -977,7 +978,7 @@ fn summarize_or_ingest(output: &str, untitled: bool, no_speech: bool) {
 /// true for a meeting with no speech. The worker synced the derived views (the vault copy)
 /// before these edits, so they sync again.
 fn clean_transcript(path: &Path, untitled: bool) -> bool {
-    let removed = crate::scrub::clean_file(path).unwrap_or_else(|error| {
+    let removed = crate::scrub::clean_file(path, untitled).unwrap_or_else(|error| {
         tracing::warn!(%error, "could not check the transcript for lines Whisper made up");
         0
     });
@@ -1163,7 +1164,8 @@ mod tests {
         cfg.hooks.post_record = Some("upload.sh".into());
         cfg.knowledge.enabled = true;
         let open = worker_config_with(cfg.clone(), false);
-        assert!(open.hooks.post_record.is_some() && !open.knowledge.enabled, "the wiki waits for the summary");
+        assert!(!open.knowledge.enabled, "the wiki waits for the summary");
+        assert!(open.hooks.post_record.is_none(), "the command waits for the notes, the clean-up and the summary (D224)");
         let mut no_summaries = cfg.clone();
         no_summaries.summarization.engine = "none".into();
         assert!(worker_config_with(no_summaries, false).knowledge.enabled, "as before folders");
