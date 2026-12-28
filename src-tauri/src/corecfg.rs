@@ -669,8 +669,10 @@ mod tests {
     #[test]
     fn knowledge_and_hook_settings_round_trip() {
         let (mut cfg, mut s) = base();
+        // "/tmp/..." is not absolute on Windows.
+        let wiki = std::env::temp_dir().join("margin-test-wiki").to_str().unwrap().to_string();
         s.knowledge_adapter = Some("obsidian".into());
-        s.knowledge_path = Some("/tmp/margin-test-wiki".into());
+        s.knowledge_path = Some(wiki.clone());
         s.knowledge_enabled = Some(true);
         s.post_record = Some("  /bin/echo /opt/desk.mjs run  ".into());
         apply(&mut cfg, &s).unwrap();
@@ -680,7 +682,7 @@ mod tests {
         assert_eq!(cfg.hooks.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
         let back = settings(&cfg);
         assert_eq!(back.knowledge_enabled, Some(true));
-        assert_eq!(back.knowledge_path.as_deref(), Some("/tmp/margin-test-wiki"));
+        assert_eq!(back.knowledge_path.as_deref(), Some(wiki.as_str()));
         assert_eq!(back.post_record.as_deref(), Some("/bin/echo /opt/desk.mjs run"));
         let mut off = back.clone();
         off.post_record = Some("".into());
@@ -720,7 +722,7 @@ mod tests {
     fn a_hook_command_with_spaces_in_its_paths_runs() {
         let dir = std::env::temp_dir().join(format!("margin-hook-{}", std::process::id())).join("Program Files");
         std::fs::create_dir_all(&dir).unwrap();
-        let node = dir.join("node js");
+        let node = dir.join(format!("node js{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&node, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {

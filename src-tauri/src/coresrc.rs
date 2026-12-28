@@ -11,7 +11,8 @@ use std::process::Command;
 /// The text of `crates/core/src/<file>` of the pinned minutes-core.
 pub fn core_source(file: &str) -> String {
     let path = core_file(file);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+    // A Windows checkout has CRLF endings; the tests look for "\n}\n".
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 /// A file of the pinned minutes-core's `src/`, found with `cargo metadata`.
