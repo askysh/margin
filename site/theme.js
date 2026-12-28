@@ -10,7 +10,9 @@ const isDark = () => (root.dataset.theme ?? (system.matches ? "dark" : "light"))
 const first = saved();
 if (first === "dark" || first === "light") root.dataset.theme = first;
 
-document.addEventListener("DOMContentLoaded", () => {
+// The page is complete here. DOMContentLoaded is later: it waits for the script of the analytics server too,
+// and the button must not wait for another server.
+document.addEventListener("readystatechange", () => {
   const button = document.getElementById("theme");
   const colours = [...document.querySelectorAll('meta[name="theme-color"]')];
   const own = colours.map((m) => m.content); // light, dark
@@ -39,4 +41,4 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   system.addEventListener("change", show);
   show();
-});
+}, { once: true });

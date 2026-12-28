@@ -2,15 +2,17 @@
 
 This policy covers Margin for macOS and Margin Notes for Windows. Both are the same app,
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
-[github.com/askysh/margin](https://github.com/askysh/margin).
+[github.com/askysh/margin](https://github.com/askysh/margin). The website,
+[margin.akashmishra.com](https://margin.akashmishra.com), has [its own section](#the-website).
 
-Last change: 25 December 2026.
+Last change: 28 December 2026.
 
 ## The short version
 
-- Margin has no account, no analytics and no advertising.
-- The publisher has no server that receives your data. The publisher cannot see your
+- The app has no account, no analytics and no advertising.
+- The publisher has no server that receives data from the app. The publisher cannot see your
   meetings.
+- The website counts visits, without cookies.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
   connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
   OneDrive (on Windows).
@@ -215,6 +217,14 @@ recordings, turn them off in Settings.
 Those services see your IP address, as with any download. The Microsoft Store has its own
 privacy terms for installs and updates.
 
+## The website
+
+[margin.akashmishra.com](https://margin.akashmishra.com) uses [Umami](https://umami.is) on the
+publisher's own server to count visits and clicks on downloads and links. It sets no cookies. It
+records the page, the referrer, the browser and device, and an approximate location from the IP
+address. Umami does not store the IP address, but the logs of the server and of GitHub Pages,
+which hosts the site, do. Browsers with *Do Not Track* on are not counted.
+
 ## Other people in your meetings
 
 A recording holds the voices of the other people in the meeting. You are responsible for
@@ -258,13 +268,13 @@ use HTTPS.
 
 ## Children
 
-Margin is a work tool. It is not directed at children, and it collects no data from
+Margin is a work tool. It is not directed at children, and the app collects no data from
 anyone.
 
 ## Changes
 
 A change to this policy is a change to this file. The
-[history of the file](https://github.com/askysh/margin/commits/main/PRIVACY.md) shows
+[history of the file](https://github.com/askysh/margin/commits/next-release/PRIVACY.md) shows
 every version.
 
 ## Contact

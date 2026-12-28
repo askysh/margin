@@ -1,8 +1,12 @@
 // The sample call on the front page. Without this script the page shows the finished call, so nothing is lost.
-// Nothing here sends or stores anything.
+// The notes that a visitor types stay in the page: nothing here sends or stores them.
+// The site counts visits with Umami (DECISIONS.md D151). This file adds three clicks to that count: a
+// download, a copy of the Homebrew command, and a link to another site.
 
 const byId = (id) => document.getElementById(id);
 const notes = byId("notes");
+// Umami can be blocked or off, and the page must work the same without it.
+const track = (name, data) => window.umami?.track(name, { ...data, from: location.pathname });
 
 // The download button for this computer comes first and is the dark one.
 if (/Windows/.test(navigator.userAgent)) {
@@ -18,11 +22,31 @@ const copy = byId("copy");
 if (copy && navigator.clipboard) {
   copy.hidden = false;
   copy.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(byId("brew").textContent);
+    const command = byId("brew").textContent;
+    await navigator.clipboard.writeText(command);
     copy.textContent = "Copied";
     setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+    track("command-copy", { command });
   });
 }
+
+const countLink = (event) => {
+  // "auxclick" is also the right button, which opens a menu and not the link.
+  if (event.type === "auxclick" && event.button !== 1) return;
+  const link = event.target.closest?.("a[href]");
+  if (!link || !/^https?:$/.test(link.protocol) || link.origin === location.origin) return;
+  const platform = link.dataset.os;
+  if (platform) {
+    // Without a known release the button goes to the page of the latest one.
+    const version = /\/releases\/download\/v([^/]+)\//.exec(link.pathname)?.[1] ?? "latest";
+    track("download-click", { platform, version });
+  } else {
+    // Without the query, which can hold more than the address.
+    track("outbound-click", { host: link.host, path: link.pathname });
+  }
+};
+document.addEventListener("click", countLink);
+document.addEventListener("auxclick", countLink);
 
 if (notes) {
   const SPEED = 5; // seconds of the call in one real second
