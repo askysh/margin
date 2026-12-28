@@ -5080,8 +5080,9 @@ about subtitles, and a half sentence beside a real answer.
   Reset that deletes the meetings also moves the pictures and the typed notes that an earlier Reset
   kept in `failed-captures` to the Trash. It knows them by the names that Margin makes, so another
   note or folder there stays.
-- **Ollama errors.** Only a 504 or a lost wait is about the time limit. Another HTTP error is not,
-  whatever its text says.
+- **Ollama errors.** Core gives only `provider_error` for a failed summary. So the forwarder keeps
+  the last failure, and Margin puts it in the place of `provider_error`. Only a 504 of the
+  forwarder is about the time limit. Another HTTP error is not, whatever its text says.
 - **Download size.** The table has llama3.2, gemma3 and qwen3, from the manifests of the Ollama
   registry on 28 December 2026: 2.0, 3.4 and 5.2 GB. For another model Settings shows no size. The
   app asks nothing. Cost: a new version of `latest` can make a size old.
@@ -5093,6 +5094,7 @@ about subtitles, and a half sentence beside a real answer.
   `a_phrase_that_a_person_can_say_stays_after_real_talk`, `talk_about_subtitles_is_not_a_credit` and
   `a_half_sentence_goes_only_beside_a_made_up_line_and_no_real_one` in `scrub.rs`,
   `only_a_timeout_of_ollama_talks_about_the_time_limit` in `summaries.rs`,
+  `the_message_says_if_ollama_was_too_slow_or_had_an_error` in `tests/wall.rs`,
   `a_new_meeting_leaves_the_facts_of_an_edited_one_in_the_wiki` in `tests/wall.rs` for the wiki part
   of D229, `lines_without_a_speaker_are_read_too` in `scrub.rs`,
   `a_sentence_in_brackets_is_speech` in `scrub.rs`,

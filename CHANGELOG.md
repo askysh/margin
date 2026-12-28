@@ -191,8 +191,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - That clean-up keeps more real speech: a call of only "Yes.", "No." and "Okay.", one short line in
   another script such as Russian or Arabic, "(laughs)", a title that is said twice, and talk about
   subtitles (D230).
-- An error from Ollama that holds the words "timed out", such as a model that does not start, no
-  longer says that Ollama did not finish in 10 minutes (D230).
+- When Ollama is too slow for a summary, the message now says so and names the time limit. For
+  another failure, such as a model that does not start, it shows the error of Ollama. Before, the
+  reason was only "provider_error" (D230).
 - Settings shows no guess for the download size of a model that Margin does not know (D230).
 - A recording with nothing real left is marked *no speech*, and an untitled one is named
   "No speech recorded", instead of getting an invented title and summary (D91).

@@ -798,6 +798,48 @@ fn ollama_gets_a_closed_meeting_only_on_this_computer() {
     assert!(s.calls().is_empty(), "no claude");
 }
 
+/// Core drops the reason of a failed summary, so it must come from the forwarder (D230).
+#[test]
+fn the_message_says_if_ollama_was_too_slow_or_had_an_error() {
+    let s = Sandbox::with_env("ollama-slow", &[("MARGIN_OLLAMA_PART_MS", "1500")]);
+    let meeting = s.add("m.md", "Plan", LOOSE_WORD);
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+    let config = s.base.join("margin/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let lines = text.lines().map(|line| match line.split(" =").next() {
+        Some("engine") if line.contains("agent") => "engine = \"ollama\"".into(),
+        Some("ollama_url") => format!("ollama_url = \"{url}\""),
+        Some("ollama_model") => "ollama_model = \"llama3.2\"".into(),
+        _ => line.to_string(),
+    });
+    std::fs::write(&config, lines.collect::<Vec<_>>().join("\n")).unwrap();
+    let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let now_broken = broken.clone();
+    std::thread::spawn(move || {
+        let mut never_answered = Vec::new();
+        for request in server.incoming_requests() {
+            let (status, answer) = match request.url() {
+                "/api/tags" => (200, json!({ "models": [{ "name": "llama3.2:latest" }] })),
+                "/api/generate" if now_broken.load(std::sync::atomic::Ordering::SeqCst) => (500, json!({ "error": "timed out waiting for llama runner to start" })),
+                "/api/generate" => {
+                    never_answered.push(request);
+                    continue;
+                }
+                _ => (200, json!({})),
+            };
+            let _ = request.respond(tiny_http::Response::from_string(answer.to_string()).with_status_code(status));
+        }
+    });
+    let before = s.read("m.md");
+    let slow = s.try_call("summarize_meeting", json!({ "path": meeting })).unwrap_err();
+    assert!(slow.contains("Ollama didn't finish the summary") && slow.contains("up to 10 minutes") && slow.contains("HTTP 504"), "{slow}");
+    broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = s.try_call("summarize_meeting", json!({ "path": meeting })).unwrap_err();
+    assert!(error.contains("Ollama couldn't write the summary") && error.contains("HTTP 500: timed out waiting for llama runner"), "{error}");
+    assert_eq!(s.read("m.md"), before);
+}
+
 /// The relay stands between core and `claude`: it checks the account for each part, and it
 /// uses its own arguments.
 #[test]

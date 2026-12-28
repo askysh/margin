@@ -151,6 +151,7 @@ fn unload(url: &str, model: &str) {
 /// A running forwarder. It stops when dropped.
 pub struct Forwarder {
     url: String,
+    failure: Arc<Mutex<Option<String>>>,
     server: Arc<tiny_http::Server>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -159,6 +160,11 @@ impl Forwarder {
     /// The base URL to give core in place of the real Ollama URL.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The last failure that core got, as `HTTP <status>: <reason>`. Core only logs it.
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -179,7 +185,10 @@ pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder>
         return None;
     }
     let think_off = !crate::prefs::load().ollama_thinking;
-    match start(&cfg.summarization.ollama_url, think_off, upstream_timeout(cfg.summarization.ollama_timeout_secs)) {
+    // For tests/wall.rs. Debug builds only.
+    let short = std::env::var("MARGIN_OLLAMA_PART_MS").ok().and_then(|ms| ms.parse().ok()).filter(|_| cfg!(debug_assertions));
+    let time = short.map_or_else(|| upstream_timeout(cfg.summarization.ollama_timeout_secs), Duration::from_millis);
+    match start(&cfg.summarization.ollama_url, think_off, time) {
         Ok(forwarder) => {
             cfg.summarization.ollama_url = forwarder.url().to_string();
             Some(forwarder)
@@ -257,12 +266,13 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
         .build()
         .new_agent();
     let windows = Arc::new(Windows { upstream: upstream.clone(), largest: Mutex::default() });
-    let listener = Arc::clone(&server);
+    let failure = Arc::new(Mutex::new(None));
+    let (listener, last_failure) = (Arc::clone(&server), Arc::clone(&failure));
     let thread = std::thread::Builder::new()
         .name("margin-ollama-forwarder".into())
         .spawn(move || {
             for request in listener.incoming_requests() {
-                let (agent, base, upstream, windows) = (agent.clone(), base.clone(), upstream.clone(), Arc::clone(&windows));
+                let (agent, base, upstream, windows, last_failure) = (agent.clone(), base.clone(), upstream.clone(), Arc::clone(&windows), Arc::clone(&last_failure));
                 // One thread per request, also for a refusal: `respond` waits for the rest of a
                 // body, so a caller that never sends it would block all others.
                 std::thread::spawn(move || {
@@ -270,22 +280,22 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
                         return refuse_unread(request);
                     }
                     match admit(&base, &request) {
-                        Ok(path) => forward(&agent, &format!("{upstream}{path}"), think_off, &windows, request),
+                        Ok(path) => forward(&agent, &format!("{upstream}{path}"), think_off, &windows, &last_failure, request),
                         Err(status) => drop(request.respond(tiny_http::Response::empty(status))),
                     }
                 });
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(Forwarder { url, server, thread: Some(thread) })
+    Ok(Forwarder { url, failure, server, thread: Some(thread) })
 }
 
 /// Core asks again after a 502, a lost connection. It does not ask again after a 504: the model
 /// was too slow, and a second try takes as long.
-fn failed(error: &ureq::Error) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+fn failed(error: &ureq::Error) -> (u16, Vec<u8>) {
     let too_slow = matches!(error, ureq::Error::Timeout(_)) || matches!(error, ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::TimedOut);
     let body = format!("{{\"error\":{}}}", serde_json::Value::String(error.to_string()));
-    tiny_http::Response::from_string(body).with_status_code(if too_slow { 504 } else { 502 })
+    (if too_slow { 504 } else { 502 }, body.into_bytes())
 }
 
 /// tiny_http allocates memory for all of an unread body when the request goes away, and a wrong
@@ -294,7 +304,7 @@ fn refuse_unread(request: tiny_http::Request) {
     std::mem::forget(request.upgrade("none", tiny_http::Response::empty(413)));
 }
 
-fn forward(agent: &ureq::Agent, url: &str, think_off: bool, windows: &Windows, mut request: tiny_http::Request) {
+fn forward(agent: &ureq::Agent, url: &str, think_off: bool, windows: &Windows, last_failure: &Mutex<Option<String>>, mut request: tiny_http::Request) {
     use std::io::Read;
     let mut body = Vec::new();
     // A chunked body has no length to refuse before.
@@ -304,16 +314,22 @@ fn forward(agent: &ureq::Agent, url: &str, think_off: bool, windows: &Windows, m
         Err(error) => return drop(request.respond(tiny_http::Response::from_string(error.to_string()).with_status_code(400))),
     }
     let result = agent.post(url).header("Content-Type", "application/json").send(&rewrite(&body, think_off, |request| windows.window(request))[..]);
-    let response = match result {
+    let (status, answer) = match result {
         Ok(mut answer) => {
             let status = answer.status().as_u16();
             match answer.body_mut().with_config().limit(256 * 1024 * 1024).read_to_vec() {
-                Ok(bytes) => tiny_http::Response::from_data(bytes).with_status_code(status),
+                Ok(bytes) => (status, bytes),
                 Err(error) => failed(&error),
             }
         }
         Err(error) => failed(&error),
     };
+    if status >= 400 {
+        let said: serde_json::Value = serde_json::from_slice(&answer).unwrap_or_default();
+        // Before the answer, because core can end its run right after it.
+        *last_failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("HTTP {status}: {}", said["error"].as_str().unwrap_or("no reason")));
+    }
+    let response = tiny_http::Response::from_data(answer).with_status_code(status);
     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("static header");
     let _ = request.respond(response.with_header(header));
 }

@@ -563,22 +563,27 @@ pub fn ask_title(path: &std::path::Path, cfg: &minutes_core::config::Config) -> 
 /// Core's rewrite of the summary, with the instructions from Settings. It runs in a process of
 /// its own (claude_job.rs).
 pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -> Result<minutes_core::resummarize::ResummarizeReport, minutes_core::error::ResummarizeError> {
+    use minutes_core::error::ResummarizeError::SummarizeFailed;
     let mut cfg = cfg.clone();
-    let _forwarder = crate::ollama_proxy::route_ollama(&mut cfg);
-    minutes_core::resummarize::resummarize_meeting(
+    let forwarder = crate::ollama_proxy::route_ollama(&mut cfg);
+    let report = minutes_core::resummarize::resummarize_meeting(
         path,
         &cfg,
         &minutes_core::resummarize::ResummarizeOptions { apply: true, template_override: crate::extras::summary_template_slug(), refresh: Default::default() },
-    )
+    );
+    // Core gives `provider_error` for each failure of Ollama. The forwarder knows which one.
+    report.map_err(|error| match (error, forwarder.and_then(|f| f.failure())) {
+        (SummarizeFailed { engine, reason }, Some(failure)) if reason == "provider_error" => SummarizeFailed { engine, reason: failure },
+        (error, _) => error,
+    })
 }
 
 /// What the user reads when Ollama wrote no summary. Only a timeout is about the time limit and
 /// a slow model.
 pub fn ollama_failure(error: &str, minutes: u64, thinking: bool) -> String {
-    let lower = error.to_lowercase();
-    // Ollama's own error can hold "timed out" too, for example when the model does not start.
-    let too_slow = lower.contains("http 504") || (!lower.contains("http ") && ["timeout", "timed out"].iter().any(|sign| lower.contains(sign)));
-    if !too_slow {
+    // The status of the forwarder. An error of Ollama itself can hold "timed out" too, for example
+    // when the model does not start.
+    if !error.contains("HTTP 504") {
         return format!("Ollama couldn't write the summary. Check that Ollama works, then try again. ({error})");
     }
     // With the switch on, the model already answers without thinking first.
@@ -975,9 +980,9 @@ mod tests {
 
     #[test]
     fn only_a_timeout_of_ollama_talks_about_the_time_limit() {
-        let slow = super::ollama_failure("HTTP 504: \"timeout: global\"", 10, false);
+        let slow = super::ollama_failure("HTTP 504: timeout: global", 10, false);
         assert!(slow.contains("10 minutes") && slow.contains("Try llama3.2"), "{slow}");
-        assert!(super::ollama_failure("timeout: global", 10, true).contains("Turn on"));
+        assert!(super::ollama_failure("HTTP 504: timeout: global", 10, true).contains("Turn on"));
         let broken = super::ollama_failure("HTTP 500: out of memory", 10, false);
         assert!(!broken.contains("minutes") && broken.contains("HTTP 500: out of memory"), "{broken}");
         let not_started = super::ollama_failure("HTTP 500: timed out waiting for llama runner to start", 10, false);
