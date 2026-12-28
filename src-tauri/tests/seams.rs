@@ -333,6 +333,9 @@ fn a_reset_leaves_what_it_must_and_nothing_else() {
         for file in ["Work/w.wav", "Work/w.voice.wav", "Work/w.system.wav", "Work/.w.embeddings", "Work/.w.md.pre-resummarize.1.bak", "Work/.w.md.before-retry.2.bak", "Work/.w.md.margin-tmp-1-1", "loose.m4a", "Hidden/h.ogg", "failed-captures/f.wav", "failed-captures/f.mp3"] {
             s.put(file, file);
         }
+        s.put("failed-captures/screens-1/103215.png", "picture");
+        s.put("failed-captures/f.md", "# Budget\n\n## Notes\n\n- typed\n");
+        s.put("failed-captures/interrupted recording.md", "# Interrupted recording\n\n## Notes\n\n- typed\n");
         s.put("loose.md", &meeting("Loose", LOOSE_WORD, "", false));
         s.put("Hidden/h.md", &meeting("Hidden", LOOSE_WORD, "", false));
         s.put("notes of the user.md", "# Not a meeting");
@@ -380,7 +383,7 @@ fn a_reset_leaves_what_it_must_and_nothing_else() {
             assert_eq!(meetings.keys().collect::<Vec<_>>(), ["notes of the user.md"]);
             // The Trash has them all, also the audio of a job that failed.
             let trash = files(&margin.join("trash"));
-            for file in ["w.md", "w.system.wav", ".w.embeddings", ".w.md.pre-resummarize.1.bak", ".w.md.before-retry.2.bak", ".w.md.margin-tmp-1-1", "loose.m4a", "h.ogg", "f.mp3", "failed.m4a"] {
+            for file in ["w.md", "w.system.wav", ".w.embeddings", ".w.md.pre-resummarize.1.bak", ".w.md.before-retry.2.bak", ".w.md.margin-tmp-1-1", "loose.m4a", "h.ogg", "f.mp3", "failed.m4a", "screens-1/103215.png", "f.md", "interrupted recording.md"] {
                 assert!(trash.keys().any(|t| t.ends_with(file)), "{file} is not in the Trash: {:?}", trash.keys());
             }
         } else {

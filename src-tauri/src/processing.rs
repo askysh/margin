@@ -789,7 +789,7 @@ impl Watch {
             let now = (view, ends);
             // A job is announced once, when it ends. A later change of what it left (notes that
             // were typed in a failed job) runs `finish` again, with no second notice.
-            if (ended || self.done.get(&now.0.id) != Some(&now)) && finish(&now.0, announce) {
+            if (ended || self.done.get(&now.0.id) != Some(&now)) && finish_or_leave(&now.0.id, || finish(&now.0, announce)) {
                 let _ = std::fs::remove_file(paths::drafts_dir().join(format!("{}{NEW}", now.0.id)));
             }
             if !now.1.is_empty() {
@@ -840,6 +840,15 @@ fn failure_notice(job_id: &str) -> events::Notice {
         job: Some(job_id.to_string()),
         calendar: None,
     }
+}
+
+/// A job that makes `finish` panic must not end the thread that watches all jobs. It counts as not
+/// finished, so the next start tries it again.
+fn finish_or_leave(id: &str, finish: impl FnOnce() -> bool) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(finish)).unwrap_or_else(|_| {
+        tracing::error!(job = id, "a panic while Margin finished a job; the other jobs go on");
+        false
+    })
 }
 
 /// Everything that Margin does with a job that ended. `announce` is false for a job that had
@@ -1375,6 +1384,12 @@ mod tests {
         assert!(at(&JobTimes::of(&failed).recording_finished_at, "2026-11-10T12:24:03+05:30"));
         let active = job(serde_json::json!({ "state": "transcribing", "started_at": "2026-11-10T12:24:10+05:30" }));
         assert_eq!(JobTimes::of(&active), JobTimes::default());
+    }
+
+    #[test]
+    fn a_job_that_panics_is_not_finished_and_the_thread_goes_on() {
+        assert!(!finish_or_leave("bad", || panic!("one bad file")));
+        assert!(finish_or_leave("good", || true));
     }
 
     #[test]

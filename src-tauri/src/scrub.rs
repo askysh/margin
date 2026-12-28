@@ -123,16 +123,16 @@ const SUBTITLE_CREDITS: &[(&str, &str)] = &[
     ("请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", ""),
 ];
 
-/// Short lines that Whisper also writes on silence but that a person can say, and sounds that
-/// people make. They go only when nothing else real is in the transcript. An answer ("Yes.",
+/// Short lines that Whisper also writes on silence but that a person can say. They go only
+/// when nothing else real is in the transcript. An answer ("Yes.",
 /// "No.", "Okay.") is not here: a short call can hold nothing else (D230).
 const WEAK_PHRASES: &[&str] = &[
     "thank you", "thanks", "thank you very much", "thank you so much", "bye", "bye bye", "goodbye", "you",
-    "so", "hmm", "mm", "uh", "um", "oh", "music", "applause", "laughs", "laughter", "laughing", "спасибо", "музыка",
+    "so", "hmm", "mm", "uh", "um", "oh", "music", "applause", "спасибо", "музыка",
 ];
 
 /// What Whisper writes in brackets for silence and noise. Other words in brackets can be a sound
-/// that a person made ("(laughs)") or speech, so they are not here.
+/// that a person made ("(laughs)") or speech, so such a line is a weak one (`is_weak_phrase`).
 const SILENCE_MARKERS: &[&str] = &["blank audio", "no audio", "no speech", "silence", "silencio", "тишина", "musique", "música", "musik", "музыка", "音楽", "音乐", "음악", "موسيقى"];
 const NOISE_WORDS: &[&str] = &["music", "noise", "static"];
 
@@ -156,6 +156,15 @@ fn normalise(s: &str) -> String {
 
 /// `[BLANK_AUDIO]`, `(music)`, `♪`: markers of silence or noise, and no words.
 fn is_marker_only(text: &str) -> bool {
+    is_only_brackets(text, is_silence_marker)
+}
+
+/// `(laughs)`, `(wind blowing)`, `[inaudible]`: no line that Whisper heard as words.
+fn is_in_brackets(text: &str) -> bool {
+    is_only_brackets(text, |_| true)
+}
+
+fn is_only_brackets(text: &str, counts: impl Fn(&str) -> bool) -> bool {
     let mut rest = text.trim();
     while let Some(first) = rest.chars().next() {
         let close = match first {
@@ -168,7 +177,7 @@ fn is_marker_only(text: &str) -> bool {
             _ => return false,
         };
         match rest.find(close) {
-            Some(i) if is_silence_marker(&rest[1..i]) => rest = rest[i + 1..].trim_start(),
+            Some(i) if counts(&rest[1..i]) => rest = rest[i + 1..].trim_start(),
             _ => return false,
         }
     }
@@ -240,7 +249,7 @@ fn spoken_words(text: &str) -> usize {
 }
 
 fn is_weak_phrase(text: &str) -> bool {
-    WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable
+    WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable || is_in_brackets(text)
 }
 
 fn word_count(text: &str) -> usize {
@@ -259,8 +268,9 @@ const CORE_TRAILING_NOISE_MARKER: &str = "[Recording ended - ";
 ///   removed, and at most 12 words and no real line are left (a silent recording yields a
 ///   subtitle credit and a half sentence together).
 /// - it is core's trailing-noise marker and no speech is left.
-/// - it is a weak phrase (`WEAK_PHRASES`, `SAYABLE_PHRASES`), and nothing real is left (silence
-///   often becomes a lone "Thank you"). Two speakers who say different ones are a conversation.
+/// - it is a weak phrase (`WEAK_PHRASES`, `SAYABLE_PHRASES`) or only words in brackets, and
+///   nothing real is left (silence often becomes a lone "Thank you"). Two speakers who say
+///   different phrases are a conversation.
 ///
 /// The language of a line is no reason to remove it: one short Russian or Arabic line in an
 /// English meeting can be speech (D230).
@@ -283,8 +293,9 @@ fn drop_silence_hallucinations(content: &str) -> (String, Vec<String>) {
         }
     }
     let remaining = live(&dropped);
-    let label = |i: usize| turn_re().captures(lines[i].trim()).map(|c| c[1].to_string());
-    let conversation = remaining.iter().any(|(i, t)| remaining.iter().any(|(j, other)| label(*i) != label(*j) && normalise(t) != normalise(other)));
+    let label = |i: usize| turn_re().captures(lines[i].trim()).and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
+    let worded: Vec<_> = remaining.iter().filter(|(_, t)| !is_in_brackets(t)).collect();
+    let conversation = worded.iter().any(|(i, t)| worded.iter().any(|(j, other)| label(*i) != label(*j) && normalise(t) != normalise(other)));
     if !conversation && remaining.iter().all(|(_, t)| is_weak_phrase(t)) {
         for (i, _) in &remaining {
             dropped[*i] = true;
@@ -800,12 +811,26 @@ mod tests {
         assert_eq!(scrub(&transcript(silent_call), "T").1, 2, "both sides of a silent call");
     }
 
+    /// A voice memo, or a meeting with the speaker names off, has only times.
+    #[test]
+    fn lines_without_a_speaker_are_read_too() {
+        let memo = "[0:00] ask about the pricing\n[0:04] Yes.\n[1:02:03] (laughs)\n";
+        assert_eq!(scrub(&transcript(memo), "T").1, 0);
+        assert_eq!(scrub(&transcript("[0:01] Thank you.\n"), "T").1, 1);
+        assert_eq!(scrub(&transcript("[0:01] Thank you.\n[0:03] Bye.\n"), "T").1, 2);
+        assert_eq!(scrub(&transcript("[0:01] Budget.\n[0:03] Budget.\n[0:05] First item.\n"), "Budget").1, 0);
+    }
+
     #[test]
     fn a_sound_that_people_make_stays_and_a_mark_for_silence_goes() {
         let talk = "[A 0:01] That was the budget.\n[B 0:04] (laughs)\n[B 0:06] [Applause]\n[A 0:08] (see you at five)\n";
         assert_eq!(scrub(&transcript(talk), "T").1, 0);
         assert_eq!(scrub(&transcript("[A 0:01] That was the budget.\n[A 0:04] [ Silence ]\n[A 0:06] (upbeat music)\n[A 0:08] ♪♪\n"), "T").1, 3);
-        assert_eq!(scrub(&transcript("[A 0:01] (laughs)\n[A 0:06] (music)\n"), "T").1, 2, "no word in the recording");
+        for sound in ["(laughs)", "(wind blowing)", "[inaudible]"] {
+            assert_eq!(scrub(&transcript(&format!("[A 0:01] {sound}\n[A 0:06] (music)\n")), "T").1, 2, "no word in the recording: {sound}");
+            assert_eq!(scrub(&transcript(&format!("[MICROPHONE 0:01] Thank you.\n[SYSTEM 0:06] {sound}\n")), "T").1, 2, "a silent call: {sound}");
+            assert_eq!(scrub(&transcript(&format!("[A 0:01] Yes.\n[B 0:06] {sound}\n")), "T").1, 0, "beside an answer: {sound}");
+        }
     }
 
     #[test]

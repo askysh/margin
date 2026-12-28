@@ -1053,11 +1053,12 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
     left.map_or(Ok(moved), Err)
 }
 
-/// The file that the start page offers. A mix can stop in its first second while a side of the
-/// call holds all of it, and the mix can have no sound at all.
+/// The file that the start page offers: the mix comes first, because it has both sides. A mix can
+/// stop early while a side of the call goes on, so a file more than twice as long wins. All of
+/// them are 16 kHz mono, and the length in the header is wrong after a crash, so the bytes count.
 fn offered(moved: &[PathBuf]) -> Option<&PathBuf> {
-    let long = moved.iter().find(|m| std::fs::metadata(m).is_ok_and(|d| d.len() >= MIN_USEFUL_WAV_BYTES));
-    long.or_else(|| moved.iter().find(|m| has_sound(m))).or(moved.first())
+    let bytes = |file: &PathBuf| if has_sound(file) { std::fs::metadata(file).map_or(0, |m| m.len()) } else { 0 };
+    moved.iter().reduce(|best, file| if bytes(file) > 2 * bytes(best) { file } else { best })
 }
 
 /// The pipeline turns each notes line into a bullet, so strip the user's own list markers
@@ -1661,6 +1662,11 @@ mod tests {
         let files = [file("mix.wav", 500), file("voice.wav", MIN_USEFUL_WAV_BYTES as usize)];
         assert_eq!(offered(&files), Some(&files[1]));
         assert_eq!(offered(&files[..1]), Some(&files[0]));
+        let secs = |name: &str, secs: usize| file(name, 44 + 32_000 * secs);
+        let short_mix = [secs("m1.wav", 5), secs("v1.wav", 60), secs("s1.wav", 61)];
+        assert_eq!(offered(&short_mix), Some(&short_mix[1]));
+        let whole_mix = [secs("m2.wav", 50), secs("v2.wav", 60), secs("s2.wav", 60)];
+        assert_eq!(offered(&whole_mix), Some(&whole_mix[0]), "the mix has both sides");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

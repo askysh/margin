@@ -101,6 +101,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
         for ext in crate::audiofile::STORED {
             items.extend(files_with_ext(&root.join("failed-captures"), ext));
         }
+        items.extend(saved_by_a_reset(&root.join("failed-captures")));
         items.extend(orphaned_audio.iter().cloned());
         items.sort();
         items.dedup();
@@ -212,6 +213,31 @@ fn keep_pictures(drafts: &Path, dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What an earlier Reset that kept the meetings put beside the audio: the pictures and the
+/// typed notes. Another note in that folder is the user's own.
+fn saved_by_a_reset(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let pictures = |p: &Path| p.is_dir() && screens_name(p);
+    entries.flatten().map(|e| e.path()).filter(|p| pictures(p) || is_saved_draft(p)).collect()
+}
+
+/// `screens-1`, or `2 screens-1` from `free_name`.
+fn screens_name(folder: &Path) -> bool {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let own = name.split_once(' ').filter(|(n, _)| n.parse::<u32>().is_ok()).map_or(&*name, |(_, rest)| rest);
+    own.starts_with(crate::capturelog::WAITING)
+}
+
+/// A file of `save_typed`, by its text: the title, and then the time, the notes or the lines.
+fn is_saved_draft(file: &Path) -> bool {
+    if !file.extension().is_some_and(|x| x == "md") {
+        return false;
+    }
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let has_audio = || crate::audiofile::STORED.iter().any(|ext| file.with_extension(ext).is_file());
+    text.starts_with("# ") && (["\nRecorded on ", "\n## Notes\n", "\n## Live transcript\n"].iter().any(|part| text.contains(part)) || has_audio())
+}
+
 /// Audio files under state/jobs (recursively): captures whose processing failed.
 fn job_audio() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -263,5 +289,21 @@ mod tests {
         keep_pictures(&drafts, &kept).unwrap();
         assert!(kept.join(folder.file_name().unwrap()).join("103215.png").is_file());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_reset_knows_what_an_earlier_one_kept_from_a_note_of_the_user() {
+        let dir = std::env::temp_dir().join(format!("margin-reset-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["screens-1", "2 screens-1", "screenshots"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        for (file, text) in [("job-1.wav", "audio"), ("job-1.md", "# Budget\n"), ("job-2.md", "# Plan\n\n## Notes\n\n- typed\n"), ("shopping.md", "# Things to buy\n"), ("plain.md", "milk")] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let mut found: Vec<_> = saved_by_a_reset(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        found.sort();
+        assert_eq!(found, ["2 screens-1", "job-1.md", "job-2.md", "screens-1"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
