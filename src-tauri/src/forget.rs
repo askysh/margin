@@ -195,7 +195,7 @@ pub fn forget<G>(places: &Places, meeting: &Meeting, recording: bool, gate: impl
         note("job record", scrub_record(&places.jobs, &job.id, &meeting.key));
         note("rolling pieces", gone(&places.jobs.join(format!("{}.checkpoint.json", job.id))));
         // The notes draft is not here: processing.rs puts it into the file before the Trash.
-        for suffix in ["live.json", "title", "untitled", "folder", "event", "new"] {
+        for suffix in ["live.json", "title", "untitled", "folder", "event", "new", "capture.json"] {
             note("draft", gone(&places.drafts.join(format!("{}.{suffix}", job.id))));
         }
     }
@@ -212,6 +212,11 @@ pub fn forget<G>(places: &Places, meeting: &Meeting, recording: bool, gate: impl
     }
     let path = meeting.path.display().to_string();
     let is_source = |p: &str| p == path || p == meeting.key || processing::path_key(p) == meeting.key;
+    // The list of moves goes below, so its old paths are read first.
+    let old_paths = old_paths(&places.state.join("moved.json"), meeting);
+    let was_source = |p: &str| is_source(p) || old_paths.iter().any(|old| Path::new(old).components().eq(Path::new(p).components()));
+    crate::summary_queue::forget(&places.state.join("summary-queue.json"), &was_source);
+    note("knowledge review", drop_review_facts(&places.state, &was_source));
     note("Ask history", chat::forget_meeting(&places.chat, &is_source, &|text| meeting.names(text)));
     note("calendar question", crate::calendar::suggest::forget_meeting(&places.state.join("meeting-questions.json"), &is_source));
     note("event log", scrub_events(&places.state, meeting));
@@ -411,14 +416,48 @@ fn drop_live(file: &Path, meeting: &Meeting) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `moved.json` maps an old path of a meeting to the new one (moves.rs). Both have its name.
-/// The caller holds `moves::gate`.
+fn is_path_of(meeting: &Meeting, path: &str) -> bool {
+    let path = Path::new(path);
+    path.components().eq(meeting.path.components()) || path.components().eq(Path::new(&meeting.key).components())
+}
+
+/// `moved.json`: an old path of a meeting, and the new one (moves.rs).
+type Moves = std::collections::BTreeMap<String, String>;
+
+fn read_moves(file: &Path) -> Moves {
+    std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// The paths that the meeting had before its moves.
+fn old_paths(file: &Path, meeting: &Meeting) -> Vec<String> {
+    read_moves(file).into_iter().filter(|(_, to)| is_path_of(meeting, to)).map(|(from, _)| from).collect()
+}
+
+/// Core's list of facts to review (D214) has the path of the meeting, a person and a text in each
+/// one. Core has no call to remove them. The worker writes the file too, under this lock.
+/// The merges stay: a merge is about a person, and names no meeting.
+fn drop_review_facts(state: &Path, is_source: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
+    let file = state.join("knowledge-review.json");
+    if !file.is_file() {
+        return Ok(());
+    }
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(state.join("knowledge-review.lock"))?;
+    lock.lock()?;
+    let mut store: Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    let Some(items) = store["items"].as_object_mut() else { return Ok(()) };
+    let before = items.len();
+    items.retain(|_, item| !item["meeting_path"].as_str().is_some_and(is_source));
+    if items.len() == before {
+        return Ok(());
+    }
+    crate::fsutil::write_atomic(&file, &serde_json::to_vec_pretty(&store)?, Some(0o600))
+}
+
+/// Both paths of a move have the name of the meeting. The caller holds `moves::gate`.
 fn drop_moves(file: &Path, meeting: &Meeting) -> std::io::Result<()> {
-    let Ok(bytes) = std::fs::read(file) else { return Ok(()) };
-    let Ok(mut trail) = serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes) else { return Ok(()) };
+    let mut trail = read_moves(file);
     let before = trail.len();
-    let same = |p: &str| Path::new(p).components().eq(meeting.path.components()) || Path::new(p).components().eq(Path::new(&meeting.key).components());
-    trail.retain(|from, to| !same(from) && !same(to));
+    trail.retain(|from, to| !is_path_of(meeting, from) && !is_path_of(meeting, to));
     if trail.len() == before {
         return Ok(());
     }
@@ -624,6 +663,32 @@ mod tests {
         put(&file, &s.job("j1", "complete", &s.root.join("meetings/the-old-zebra-name.md").display().to_string()).to_string());
         s.trash();
         assert_eq!(s.leaks(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_summary_queue_and_the_facts_to_review_lose_the_meeting() {
+        let s = Sandbox::new("queue");
+        s.write_job("j1", "complete");
+        put(&s.places.drafts.join("j1.capture.json"), "{\"snaps\":[{\"title\":\"Zebra\",\"text\":\"the pangolin clause\"}]}");
+        let old = s.root.join("meetings/Work").join(FILE);
+        put(&s.places.state.join("moved.json"), &serde_json::json!({ old.display().to_string(): s.meeting.display().to_string() }).to_string());
+        let queue = s.places.state.join("summary-queue.json");
+        let tried = serde_json::json!({ "attempts": 1, "last_try": 5, "last_error": "Zebra timed out" });
+        put(&queue, &serde_json::json!({ s.meeting.display().to_string(): tried, "/m/other.md": { "attempts": 2, "last_try": 6, "last_error": "" } }).to_string());
+        let review = s.places.state.join("knowledge-review.json");
+        let fact = |path: &Path, name: &str| serde_json::json!({ "id": "x", "meeting_path": path, "source": path.file_stem().unwrap().to_str(), "person_name": name, "text": "the clause", "decision": null });
+        // The second fact was noted before the meeting moved.
+        put(&review, &serde_json::json!({
+            "items": { "a": fact(&s.meeting, "Quokka Vendor"), "b": fact(&old, "Quokka Vendor"), "c": fact(Path::new("/m/other.md"), "Maya Chen") },
+            "merges": { "dan": { "into_slug": "daniel", "into_name": "Daniel" } },
+        }).to_string());
+
+        assert_eq!(s.trash(), Vec::<String>::new());
+        assert_eq!(s.leaks(), Vec::<String>::new());
+        let read = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(read(&queue)["/m/other.md"]["attempts"], 2);
+        assert_eq!(read(&review)["items"].as_object().unwrap().keys().collect::<Vec<_>>(), ["c"]);
+        assert_eq!(read(&review)["merges"]["dan"]["into_slug"], "daniel");
     }
 
     #[test]

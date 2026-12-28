@@ -872,6 +872,68 @@ fn a_search_and_its_correction_leave_hidden_meetings_out() {
     assert!(s.calls().is_empty());
 }
 
+/// The wiki is one wiki for all meetings. A merge reads every meeting of a person, so with
+/// folders it would put Work, Personal and Hidden on one page (D214).
+#[test]
+fn review_and_merge_do_nothing_once_there_are_folders() {
+    let s = Sandbox::new("review");
+    let wiki = s.base.join("wiki");
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["knowledge_enabled"] = json!(true);
+    settings["knowledge_path"] = json!(wiki.display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    for (at, person) in [("a.md", "Daniel Okafor"), ("b.md", "Danielokafor")] {
+        std::fs::write(s.root().join(at), meeting("Plan", LOOSE_WORD, &[person])).unwrap();
+    }
+    let open = s.call("knowledge_review", json!({}));
+    assert_eq!((open["people"].as_array().unwrap().len(), &open["folders"]), (1, &json!(false)), "one wiki, one group to review: {open}");
+    s.call("knowledge_merge", json!({ "from": "Danielokafor", "into": "Daniel Okafor" }));
+    let kept = || std::fs::read_to_string(s.base.join("margin/state/knowledge-review.json")).unwrap().to_lowercase();
+    assert!(kept().contains("okafor"));
+
+    s.two_folders();
+    for (at, person) in [("Work/w.md", "Maya Numbat"), ("Personal/p.md", "Mayanumbat"), ("Hidden/h.md", "Maya Num Bat")] {
+        std::fs::create_dir_all(s.root().join(at).parent().unwrap()).unwrap();
+        std::fs::write(s.root().join(at), meeting("Plan", LOOSE_WORD, &[person])).unwrap();
+    }
+    assert_eq!(s.call("knowledge_review", json!({})), json!({ "facts": [], "people": [], "folders": true }));
+    let merged = s.try_call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya Numbat" }));
+    assert!(merged.as_ref().is_err_and(|e| e.contains("wiki is off")), "{merged:?}");
+    let decided = s.try_call("knowledge_decide", json!({ "id": "any", "accept": true, "text": "x" }));
+    assert!(decided.as_ref().is_err_and(|e| e.contains("wiki is off")), "{decided:?}");
+    assert!(!kept().contains("numbat"), "{}", kept());
+}
+
+/// The pictures of the screen are in Margin's own folder, and the meeting names them (D222). The
+/// list of summaries to try again has the path of the meeting, so it follows a move, and a
+/// meeting in the Trash leaves both.
+#[test]
+fn the_pictures_and_the_tries_of_a_meeting_go_with_it_to_the_trash() {
+    let s = Sandbox::new("screens");
+    let (_, _, [w, ..]) = s.two_folders();
+    let pictures = s.base.join("margin/audio/screens/job-1");
+    std::fs::create_dir_all(&pictures).unwrap();
+    std::fs::write(pictures.join("103215.png"), b"png").unwrap();
+    std::fs::write(pictures.join("screens.md"), "### 10:32:15 · zoom.us\n\n![Screen at 10:32](103215.png)\n\n> Q4 plan").unwrap();
+    let text = s.read("Work/w.md").replacen("type: meeting\n", "type: meeting\nlocal_screens: \"job-1\"\n", 1);
+    std::fs::write(&w, text).unwrap();
+    let queue = s.base.join("margin/state/summary-queue.json");
+    std::fs::write(&queue, json!({ &w: { "attempts": 1, "last_try": 5, "last_error": "x" } }).to_string()).unwrap();
+    let tries = || std::fs::read_to_string(&queue).unwrap();
+
+    let shown = s.call("read_meeting", json!({ "path": &w }));
+    assert!(shown["screens"]["text"].as_str().unwrap().ends_with("> Q4 plan"), "{shown}");
+    assert!(!shown["sections"].to_string().contains("Q4 plan"));
+
+    let hidden = s.call("move_meetings", json!({ "paths": [&w], "to": "hidden" }))["moved"][0]["path"].clone();
+    assert!(tries().contains("Hidden") && !tries().contains("Work"), "{}", tries());
+    assert!(pictures.join("103215.png").is_file(), "a move leaves them out of the meetings folder");
+
+    s.call("trash_meeting", json!({ "path": hidden }));
+    assert!(!pictures.exists());
+    assert!(!tries().contains("w.md"), "{}", tries());
+}
+
 /// Core's job record keeps the calendar event of a recording (D105). It is in Margin's own
 /// folder, which no run can read, and a folder cannot be that place.
 #[test]

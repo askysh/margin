@@ -537,6 +537,17 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           <ActionItems path={path} items={m.action_items} names={names} locked={processing || writing || summarizing} notify={notify} onChanged={() => { load(); onChanged(); }} />
         )}
 
+        {m.screens && (
+          <section className="summary-block" data-section="Screens">
+            <h2 className="eyebrow">Screens</h2>
+            <p className="quiet-note">
+              The pictures and this text stay on this {DEVICE}. They are not in the meeting file, so Ask and Copy do not have them.{" "}
+              <button className="link-btn" onClick={() => api.reveal(m.screens!.folder)}>{SHOW_IN_FILES}</button>
+            </p>
+            <Markdown source={m.screens.text} />
+          </section>
+        )}
+
         <section className="your-notes">
           <h2 className="eyebrow">
             Your notes

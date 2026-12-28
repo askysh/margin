@@ -46,6 +46,15 @@ describe("speakers", () => {
     expect(meetingMarkdown(m, names, "")).toContain("## Summary\n\nSpeaker 1 sends the deck. SPEAKER_20 waits. The SYSTEM is down.");
   });
 
+  test("Copy leaves out what was on the screen", () => {
+    const old = { heading: "Screens", body: "### 10:32:15 · zoom.us\n\n![Screen at 10:32](T.screens/103215.png)\n\n> old secret" };
+    const own = { heading: "Screens", body: "Two screens in the room." };
+    const screens = { folder: "/audio/screens/job-1", text: "> new secret" };
+    const copied = meetingMarkdown({ ...meeting, sections: [...meeting.sections, old, own], screens }, new Map(), "");
+    expect(copied).not.toContain("secret");
+    expect(copied).toContain("Two screens in the room.");
+  });
+
   test("the user can look at each label of the file", () => {
     expect(hasJoined(meeting)).toBe(true);
     const m = bySpeaker(meeting, true);

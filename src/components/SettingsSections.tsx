@@ -104,7 +104,7 @@ function NameRow({ s, save }: { s: Settings; save: Save }) {
   );
 }
 
-export function RecordingSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+export function RecordingSection({ s, save, options, prefs, changePrefs, perms, refreshPerms }: SettingsView) {
   const device = s.input_device ?? "";
   const devices = options?.input_devices ?? [];
   const mics: Choice<string>[] = [
@@ -174,9 +174,14 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
         {!isWindows && (
           <ToggleRow
             title="Snap the shared screen when it changes"
-            help="During a call, the app saves a picture of the call or browser window when its content changes, at most every 20 seconds, and reads its text into the meeting. Margin's own windows are never in it. macOS asks for Screen Recording at your first call."
+            help={`Works for a Zoom call, and for Google Meet installed as an app. ${APP_NAME} saves a picture of the call window when it changes, at most every 20 seconds, and reads its text. For a call in a browser or in Teams, use the Snap button. The pictures and the text stay on this Mac, and the people on the call are not told.${prefs.screen_auto_capture && perms && perms.screen_recording !== "granted" ? " It does nothing now: allow Screen Recording in Permissions, then quit and reopen ${APP_NAME}." : ""}`}
             checked={prefs.screen_auto_capture}
-            onChange={(on) => changePrefs({ ...prefs, screen_auto_capture: on })}
+            onChange={async (on) => {
+              await changePrefs({ ...prefs, screen_auto_capture: on });
+              if (!on) return;
+              await api.requestPermission("screen-recording").catch(() => {});
+              await refreshPerms();
+            }}
           />
         )}
       </Card>

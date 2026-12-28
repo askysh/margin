@@ -3,7 +3,7 @@ import { api, chipApi, errorText, on, type RecorderView, type RollingProgress } 
 import { CHIP_ALERT, FINISHING, rollingChipHint } from "../facts";
 import { clock } from "../util";
 import { Logo } from "../components/Logo";
-import { APP_NAME } from "../platform";
+import { APP_NAME, isWindows } from "../platform";
 
 /** Room left of the pill for its shadow, in points. The same as PAD_LEFT in chip.rs. */
 const PAD = 20;
@@ -392,7 +392,7 @@ export function Chip() {
                 <MicGlyph off={ctl.muted} />
               </button>
             )}
-            <button
+            {!isWindows && <button
               type="button"
               className="cbtn snap"
               aria-label="Snap the shared screen"
@@ -404,7 +404,7 @@ export function Chip() {
                 <path d="M2.5 5.5h2.2l1.2-1.8h4.2l1.2 1.8h2.2v7h-11z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
                 <circle cx="8" cy="8.8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.4" />
               </svg>
-            </button>
+            </button>}
             <button type="button" className="cbtn notes" aria-label="Open notes" title="Open notes" onClick={openNotes}>
               <Logo size={16} />
             </button>

@@ -31,6 +31,7 @@ export function KnowledgeReview({ notify }: { notify: (t: string, tone?: "info" 
   };
 
   if (!review) return null;
+  if (review.folders) return <Card title="Review" note="The wiki is off, because it is one wiki for all meetings and you use folders. Nothing can go into it or merge.">{null}</Card>;
   const empty = review.facts.length === 0 && review.people.length === 0;
   return (
     <Card title="Review" note={empty ? "Nothing to review. Facts that Margin is not sure of wait here before they go into the wiki." : "Margin was not sure of these. Each goes into the wiki only when you accept it."}>

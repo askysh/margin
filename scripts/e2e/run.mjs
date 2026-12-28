@@ -367,7 +367,7 @@ await check("permissions step explains and never prompts", async () => {
   } else {
     // A given permission adds an "Allowed" badge to the title, so match its start.
     await page.locator(".perm-title", { hasText: /^System audio/ }).waitFor();
-    await page.getByText(`${ON.app} never records your screen`).waitFor();
+    await page.getByText(`${ON.app} asks here only for the sound`).waitFor();
   }
   await noteSetupHeader();
   await page.keyboard.press("Enter");

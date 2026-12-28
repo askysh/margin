@@ -4322,6 +4322,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
 - Test: `capturewatch::tests::a_muted_microphone_never_warns`.
 
 ### D207. Screen snapshots: a Swift helper with ScreenCaptureKit and Vision
+**Changed by D222 on 27 December 2026:** the pictures and their text stay in Margin's own
+folder, and `--meeting` replaces `--apps`.
+
 - New need (owner, 6 Dec 2026): keep what was on the shared screen, with its text, in the
   note.
 - Pick: `margin-screens`, a Swift helper built by `build.rs` like `calendar-events`, shipped
@@ -4352,6 +4355,9 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   in the call apps list. Snap works on any window.
 
 ### D208. Screen Recording is asked for only when needed, and auto-capture is off by default
+**Changed by D222 on 27 December 2026:** the window that auto-capture takes, and where the
+pictures are.
+
 - Pick: Margin asks macOS for Screen Recording on the first Snap, or when *Snap the shared
   screen when it changes* is turned on in Settings, never at setup or Start. Settings →
   Permissions shows the state with a Screen Recording row.
@@ -4513,6 +4519,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   syncs the folder sees the `local_audio` key and no audio, and plays nothing.
 
 ### D214. Settings → Knowledge → Review: Accept, Edit or Reject, and merges on a click
+**Changed by D222 on 27 December 2026:** Review does nothing while folders are in use.
+
 - New fact: core counts the facts below `min_confidence` ("strong") and drops them, for
   example "Mentioned in meeting" for a person who was discussed. Its name clustering
   (`entity_cluster`) finds likely duplicates but is private, and core has no merge.
@@ -4689,6 +4697,8 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   meetings folder on Drive).
 
 ### D219. Screenshots of a call are on by default, and Google Meet in Chrome counts
+**Replaced by D222 on 27 December 2026.** Only "call recordings only" stays.
+
 - Report (owner, 19 Dec 2026): "the screenshots should be taken automatically, look at the
   Granola feature where it takes screenshots automatically".
 - EVIDENCE, Granola's own record of one call (25 Nov, 79 minutes, someone sharing ERPNext):
@@ -4752,3 +4762,43 @@ pull request, which also drew on its last unmerged session (`wip/ship-session-20
   both sides, so nothing can drop out unseen.
 - **Wiki and folders:** once folders are in use, the knowledge wiki is off, in the worker
   (upstream, D107) and in the app's own update after a summary.
+
+## D222 - Pictures of the screen stay on this Mac, and only a click starts them
+
+New fact: a review of D219 found that a picture could show a private browser window, that the
+text of the screen went into the meeting file, and that macOS asked for Screen Recording at the
+start of a recording. The meeting file can sync, and Ask and the MCP server read it.
+
+- **Default.** Automatic pictures are off when the setting is missing. A saved
+  `no_screen_auto_capture: false` stays on, because it can be a choice. Each save on a test build
+  wrote that value, so those users stay on.
+- **Permission.** Only Snap and the switch in Settings ask for Screen Recording. The bridge of
+  the end-to-end pass refuses both, so no prompt can come there.
+- **Which window.** Options: (a) the call apps and browsers of D219, (b) a browser window with
+  the title of a call, (c) only a window that the app name and the title prove. Pick: (c). A
+  browser does not say that a window is private, and its tab can change. Zoom counts with the
+  title of its meeting window, and Google Meet counts as an installed app. Teams and Webex do
+  not count, because a chat can have the same title as a meeting. With no such window, nothing
+  is captured. The helper looks again after the capture and drops the picture if the window is
+  no longer the call.
+- **Where.** Options: (a) beside the meeting file, (b) a switch to share them, (c) the local
+  audio folder of D213. Pick: (c), with no switch. The pictures and `screens.md` are in
+  `audio/screens/<job>`. The meeting file has only `local_screens: "<job>"`. The meeting shows
+  them. *Copy*, Ask, the MCP server, search and the summary do not have them. The name can hold
+  only letters, digits, `-` and `_`, so a synced file cannot lead Margin to another folder.
+  They go with the meeting to the Trash, and with its audio when *Keep audio* removes it.
+- **Old files.** A test build wrote `## Screens` into the file. The MCP server and *Copy* leave
+  that section out. Margin does not change the file, so Ask can read it.
+- **Moves.** `moves.rs` reserved each new name with a file, and a folder cannot replace a file.
+  It now reserves a folder with a folder.
+- **Trash (adds to D122).** The entry in `summary-queue.json` and the facts of the meeting in
+  `knowledge-review.json` go. The names that the user merged stay, because a merge belongs to a
+  person and not to a meeting.
+- **Review (changes D214).** Review, Accept and *Merge* ask `wiki_open` first. A merge reads all
+  meetings of a person, so with folders it could mix them and *Hidden*.
+- **The Ollama forwarder (D69, D210).** Any program or web page could use its port. Its address
+  now has a random secret that is new for each call. It takes only POST to `/api/generate` and
+  `/api/chat`, and only with its own `Host`.
+- **Windows.** There is no helper, so the Snap buttons and the switch do not show.
+- Cost: a call in a browser, Teams or Webex gets no automatic pictures. Snap works there.
+- Not measured: a real capture of a call, and the titles of the windows of Zoom and Google Meet.

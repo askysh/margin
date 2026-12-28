@@ -81,7 +81,7 @@ Status:
 | Call detection interval, cooldown, Meet and Teams web detection, auto-record, stop when call ends | Tuning and automation for call detection. | skipped | Browser detection needs an automation permission. Auto-record is a large product decision. Few choices. |
 | Hide windows from screen sharing (`privacy.hide_from_screen_share`) | Keeps the app out of shared screens. | added | "Hide Margin from screen sharing", off by default (core defaults to on). Margin applies it to the main window and the recording chip (DECISIONS.md D54). |
 | Recording consent reminder (`consent.*`) | A disclosure before recording. | skipped | Margin leaves this to the user. Candidate for later. |
-| Desktop context, screen context (`desktop_context.*`, `screen_context.*`) | Window titles and screenshots during meetings. | skipped | Needs Accessibility and Screen Recording permissions. |
+| Desktop context, screen context (`desktop_context.*`, `screen_context.*`) | Window titles and screenshots during meetings. | skipped | Margin has its own snapshots of the screen, off by default (D207, D222). |
 | Vault sync (`vault.*`) | Symlinks or copies meetings into Obsidian. | skipped | Margin writes to the chosen folder directly (D4). |
 | Recall agent (`assistant.*`) | The AI chat panel's agent and flags. | skipped | Another branch owns AI chat. |
 

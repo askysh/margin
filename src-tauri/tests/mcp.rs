@@ -486,6 +486,22 @@ fn a_restricted_meeting_is_not_for_an_agent() {
     work.never_saw(&[LOOSE_WORD]);
 }
 
+/// The first builds with snapshots of the screen wrote their text into the meeting file (D222).
+#[test]
+fn what_was_on_the_screen_is_not_for_an_agent() {
+    let s = Sandbox::new("screens");
+    let text = meeting("Work plan", WORK_WORD, "2026-12-23T10:00:00+00:00", "")
+        .replace("## Transcript", "## Screens\n\n### 10:32:15 · zoom.us\n\n![Screen at 10:32](w.screens/103215.png)\n\n> gnuscreen\n\n## Transcript");
+    s.put("Work/w.md", &text);
+    let mut work = s.serve(WORK_ID);
+    let (error, read) = work.read("w");
+    assert!(!error && read.contains(WORK_WORD) && read.contains("we ship on Friday"), "{read}");
+    work.tool("search_meetings", json!({ "query": "ship on friday" }));
+    let (_, found) = work.tool("search_meetings", json!({ "query": "gnuscreem" }));
+    assert!(!found.contains("gnuscreen"), "{found}");
+    work.never_saw(&["gnuscreen"]);
+}
+
 #[test]
 fn a_broken_folder_file_closes_everything() {
     let s = Sandbox::new("broken");

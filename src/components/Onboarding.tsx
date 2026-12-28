@@ -221,7 +221,7 @@ function StepPermissions({ onNext }: { onNext: () => void }) {
           <PermissionRow
             icon={<SpeakerIcon />}
             title="System audio"
-            body={`The other people on a call, straight from Zoom, Meet or Teams. macOS lists this as Screen & System Audio Recording, but ${APP_NAME} never records your screen.`}
+            body={`The other people on a call, straight from Zoom, Meet or Teams. macOS lists this as Screen & System Audio Recording. ${APP_NAME} asks here only for the sound.`}
             state={p?.system_audio}
             onRequest={() => ask("system-audio")}
             onSettings={() => api.openPrivacySettings("system-audio")}

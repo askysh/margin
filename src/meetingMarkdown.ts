@@ -9,8 +9,12 @@ import { meetingDate, withNames } from "./util";
 
 export const ACTION_HEADING = "Action Items";
 
+/** The first builds with snapshots of the screen wrote them into the meeting file (D222). */
+const isScreens = (s: { heading: string; body: string }) => s.heading === "Screens" && s.body.includes("![Screen at ");
+
 export function summaryMarkdown(m: MeetingDetail, names: Map<string, string>): string {
   return m.sections
+    .filter((s) => !isScreens(s))
     .map((s) => ({ ...s, body: withNames(withoutCoverage(s.body).body, names) }))
     .filter((s) => s.body.trim())
     .map((s) => `## ${s.heading}\n\n${s.body.trim()}`)

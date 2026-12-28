@@ -108,14 +108,18 @@ fn is_copy_of(a: &Path, b: &Path) -> bool {
 /// value. The path is written as a JSON string, which YAML reads as a double-quoted
 /// scalar. None when the file has no frontmatter.
 pub fn with_link(content: &str, audio: &Path) -> Option<String> {
+    with_key(content, KEY, &audio.display().to_string())
+}
+
+pub fn with_key(content: &str, key: &str, value: &str) -> Option<String> {
     let eol = if content.starts_with("---\r\n") { "\r\n" } else { "\n" };
     let rest = content.strip_prefix(&format!("---{eol}"))?;
     let close = rest.find(&format!("{eol}---")).map(|i| i + eol.len()).or_else(|| rest.starts_with("---").then_some(0))?;
     let (fm, after) = rest.split_at(close);
-    let prefix = format!("{KEY}:");
+    let prefix = format!("{key}:");
     let kept: String = fm.split_inclusive(eol).filter(|l| !l.starts_with(&prefix)).collect();
-    let value = serde_json::to_string(&audio.display().to_string()).ok()?;
-    Some(format!("---{eol}{kept}{KEY}: {value}{eol}{after}"))
+    let value = serde_json::to_string(value).ok()?;
+    Some(format!("---{eol}{kept}{key}: {value}{eol}{after}"))
 }
 
 /// The moved recording that the meeting's frontmatter points at, when it is a file inside
@@ -171,17 +175,21 @@ pub fn owned_files(meeting: &Path) -> Vec<PathBuf> {
 /// meetings folder each time would read every file once per meeting.
 fn owned_files_in(meeting: &Path, local: &Path) -> Vec<PathBuf> {
     let Some(audio) = std::fs::read_to_string(meeting).ok().and_then(|c| linked_in(&c, local)) else { return vec![] };
-    let me = meeting.canonicalize().unwrap_or_else(|_| meeting.to_path_buf());
-    let siblings = meeting.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|e| e.path());
-    let shared = siblings
-        .filter(|p| p.extension().is_some_and(|e| e == "md") && p.is_file())
-        .filter(|p| p.canonicalize().map_or(true, |real| real != me))
-        .any(|p| std::fs::read_to_string(&p).ok().and_then(|c| linked_in(&c, local)).is_some_and(|a| a == audio));
-    if shared {
+    if beside_another(meeting, &|c| linked_in(c, local).is_some_and(|a| a == audio)) {
         vec![]
     } else {
         files_of(&audio)
     }
+}
+
+/// Another meeting file in the folder of `meeting` has a content for which `same` is true.
+pub fn beside_another(meeting: &Path, same: &dyn Fn(&str) -> bool) -> bool {
+    let me = meeting.canonicalize().unwrap_or_else(|_| meeting.to_path_buf());
+    let siblings = meeting.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|e| e.path());
+    siblings
+        .filter(|p| p.extension().is_some_and(|e| e == "md") && p.is_file())
+        .filter(|p| p.canonicalize().map_or(true, |real| real != me))
+        .any(|p| std::fs::read_to_string(&p).is_ok_and(|c| same(&c)))
 }
 
 /// A move that is not finished, as its journal on the disk.
@@ -375,8 +383,11 @@ fn cleanup_in(output: &Path, local: &Path, days: u32, now: SystemTime, to_trash:
     // The stems go with their recording: with no link of their own, nothing finds them later.
     let mut items: Vec<PathBuf> = old.iter().flat_map(|audio| files_of(audio)).collect();
     let removed = items.len();
-    let screens = linked.iter().filter(|(_, audio)| old.contains(audio)).map(|(meeting, _)| crate::capturelog::screens_dir_for(meeting));
-    items.extend(screens.filter(|d| d.is_dir()));
+    let screens = linked.iter().filter(|(_, audio)| old.contains(audio)).flat_map(|(meeting, _)| crate::capturelog::folders_of(meeting, local));
+    items.extend(screens);
+    // A conflict copy names the same snapshot folder as its original.
+    items.sort();
+    items.dedup();
     if items.is_empty() {
         return 0;
     }
@@ -620,13 +631,18 @@ mod tests {
         let screens = crate::capturelog::screens_dir_for(&meeting);
         std::fs::create_dir_all(&screens).unwrap();
         std::fs::write(screens.join("103215.png"), b"png").unwrap();
+        // A newer meeting has them in the audio folder.
+        let content = std::fs::read_to_string(&meeting).unwrap();
+        std::fs::write(&meeting, with_key(&content, crate::capturelog::KEY, "job-7").unwrap()).unwrap();
+        let kept = local.join("screens/job-7");
+        std::fs::create_dir_all(&kept).unwrap();
 
         let bin = root.join("trash");
         assert_eq!(cleanup_in(&out, &local, 30, SystemTime::now(), &|_| panic!("nothing is old yet")), 0);
         assert!(screens.is_dir());
         assert_eq!(clean(&out, &local, &bin), 2, "the recording and its stem");
         assert!(bin.join("Retro.screens/103215.png").is_file());
-        assert!(!screens.exists(), "the snapshots went with the audio");
+        assert!(!screens.exists() && !kept.exists(), "the snapshots went with the audio");
         assert!(meeting.is_file(), "the transcript stays");
         let _ = std::fs::remove_dir_all(&root);
     }

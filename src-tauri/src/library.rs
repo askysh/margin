@@ -53,6 +53,9 @@ pub struct MeetingDetail {
     pub summary: MeetingSummary,
     pub attendees: Vec<String>,
     pub sections: Vec<Section>,
+    /// The snapshots of the screen. They are not in the file (capturelog.rs), so they are not
+    /// one of its sections, and *Copy* does not take them.
+    pub screens: Option<crate::capturelog::Screens>,
     pub notes: String,
     /// Which content of the file this is (`Loaded`).
     pub revision: String,
@@ -519,6 +522,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
             .into_iter()
             .filter(|s| s.heading != "Notes" && s.heading != "Transcript")
             .collect(),
+        screens: crate::capturelog::screens_of(&content, &crate::paths::local_audio_dir()),
         notes,
         revision: crate::fswatch::revision(content.as_bytes()),
         transcript,
@@ -1350,12 +1354,13 @@ pub fn trash(path: &Path) -> Result<(), String> {
     crate::trashcan::put(&files_to_trash(path)).map_err(|e| format!("Could not move to Trash: {e}"))
 }
 
-/// What a delete takes: the files beside the meeting, and the audio that Margin keeps on this
-/// computer for it (D213). A move leaves that audio where it is, or it would go back into the
-/// synced folder.
+/// What a delete takes: the files beside the meeting, and the audio (D213) and the snapshots
+/// (D222) that Margin keeps on this computer for it. A move leaves those where they are, or
+/// they would go into the synced folder.
 pub fn files_to_trash(path: &Path) -> Vec<PathBuf> {
     let mut items = meeting_files(path);
     items.extend(crate::localaudio::owned_files(path));
+    items.extend(crate::capturelog::owned_folder(path, &crate::paths::local_audio_dir()));
     items
 }
 

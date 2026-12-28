@@ -4,7 +4,7 @@ This policy covers Margin for macOS and Margin Notes for Windows. Both are the s
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
 [github.com/askysh/margin](https://github.com/askysh/margin).
 
-Last change: 25 December 2026.
+Last change: 27 December 2026.
 
 ## The short version
 
@@ -25,6 +25,7 @@ Last change: 25 December 2026.
 |---|---|---|
 | Microphone audio | To record a meeting, only between Start and Stop. | A `.wav` file next to the meeting file, on your computer. With *Keep audio on this Mac* (or *PC*), in a folder of its own. |
 | System audio (the other people on a call) | To record a call, only between Start and Stop. | The same `.wav` file. |
+| Pictures of a window and the text in them (Mac only, off by default) | To show what was on the screen. Margin takes one when you click Snap. With *Snap the shared screen when it changes* on, it also takes pictures of the window of a Zoom call, or of Google Meet installed as an app, while a call records. The people on the call are not told. | Margin's own folder on your Mac, beside the audio of *Keep audio on this Mac*. They are not in the meeting file, so they do not sync, and Claude does not get them. |
 | Audio files that you add, or that are in the folder for phone recordings | To transcribe them. Margin reads the file and makes a copy. It never changes, moves or deletes the original. | The copy is next to the meeting file, on your computer. |
 | The transcript and your notes | They are the meeting. | A Markdown file in the meetings folder that you choose. |
 | Voice profiles | To put the same name on a speaker in later meetings. | A database on your computer. |
@@ -223,13 +224,14 @@ share a recording with anyone.
   copy and move it with any tool.
 - **Delete a meeting.** Delete it in Margin. Margin asks first, then moves the files to
   the Trash (the Recycle Bin on Windows). It also takes the title, the people and the text
-  of that meeting out of its own folder. Some things stay: the record of a recording that
+  of that meeting out of its own folder. The pictures of the screen go to the Trash with it. Some
+  things stay: the names that you merged in Settings → Knowledge → Review, the record of a recording that
   failed to process, the audio of a recording with no speech, saved voices, and the history
   that Claude Code keeps of an Ask session. For a file that you added, Margin keeps a code of its
   content, so that the phone folder does not add it again. Your calendar can hold the event of the
   meeting, and Margin's copy of the calendar has it until the day after.
 - **Delete old audio.** *Keep audio* in Settings deletes the audio of a meeting after 7
-  days or 30 days. The transcript and your notes stay. Audio in the meetings folder is deleted
+  days or 30 days, with the pictures of the screen. The transcript and your notes stay. Audio in the meetings folder is deleted
   for good. Audio that *Keep audio on this Mac* (or *PC*) moved goes to the Trash. A meeting that
   is marked to keep its audio keeps it, and so does moved audio whose meeting Margin cannot read.
 - **Delete everything.** *Reset Margin…* in Settings clears Margin's settings and your
@@ -237,8 +239,8 @@ share a recording with anyone.
   if it also removes the models, the saved voices and the meetings.
 - **Remove a calendar.** *Remove* in Settings → Calendar. See *Your calendar*.
 - **Take back a permission.** Turn off the microphone permission for Margin in the
-  settings of macOS or Windows. On a Mac, Calendars works the same way.
-- **Uninstall.** Uninstalling removes the app. Your meetings folder, the audio
+  settings of macOS or Windows. On a Mac, Calendars and Screen Recording work the same way.
+- **Uninstall.** Uninstalling removes the app. Your meetings folder, the audio and the pictures
   that you keep on this computer and the saved voices stay, because the files are yours. That
   audio is in `~/Library/Application Support/Margin/audio` on a Mac and in `Margin Notes Audio` in
   your user folder on Windows. *Reset Margin…* can remove the voices.

@@ -5,17 +5,21 @@
 //! line. Margin passes its own process id, so its main window and the chip are never in a
 //! snapshot, whatever "Hide Margin from screen sharing" says (screenshare.rs).
 //!
-//! - The snap button (chip, live view) takes one now. The first snap asks macOS for Screen
-//!   Recording, with the reason in the error when access is missing.
-//! - Auto-capture (Settings, on by default, calls only, D219) checks the frontmost call or
-//!   browser window every 10 s with a hash-only capture, and keeps a snapshot when its
-//!   content changed (`AutoPolicy`). The first call recording asks macOS for access once.
+//! - The snap button (chip, live view) takes the frontmost window now. The first snap asks
+//!   macOS for Screen Recording, with the reason in the error when access is missing.
+//! - Auto-capture (Settings, off by default, calls only, D222) checks the window of the call
+//!   every 10 s with a hash-only capture, and keeps a snapshot when its content changed
+//!   (`AutoPolicy`). The helper takes only a window that is a meeting for sure
+//!   (`isMeetingWindow` in screens-core.swift), and nothing when there is none.
+//!
+//! Only a click asks for Screen Recording: Snap, or the switch in Settings. A recording that
+//! starts never does.
 //!
 //! The images wait in the recording's folder in the drafts until the meeting file exists.
-//! Then capturelog.rs moves them beside it and writes the `## Screens` section.
+//! Then capturelog.rs keeps them in Margin's own folder. There is no helper on Windows.
 
 use crate::capturelog::Snap;
-use crate::{corecfg, events, permissions, prefs, recorder::recorder};
+use crate::{permissions, prefs, recorder::recorder};
 use chrono::Local;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -31,22 +35,9 @@ pub const MIN_CHANGED_BITS: u32 = 10;
 /// The helper gets this long before it is stopped.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Browsers a Meet or Teams call and a shared tab run in. A call app list that names only
-/// Zoom, Teams and Webex never matches a Google Meet call in Chrome (D219).
-pub const BROWSER_APPS: &[&str] = &["Google Chrome", "Safari", "Arc", "Microsoft Edge", "Brave Browser", "Firefox", "Google Meet"];
-
-/// The windows auto-capture may look at: the call apps in the settings and the browsers.
-fn auto_apps(call_apps: &[String]) -> Vec<String> {
-    let mut apps = call_apps.to_vec();
-    for browser in BROWSER_APPS {
-        if !apps.iter().any(|a| a.eq_ignore_ascii_case(browser)) {
-            apps.push((*browser).to_string());
-        }
-    }
-    apps
-}
-
 pub const ACCESS_TEXT: &str = "To snap the shared screen, Margin needs Screen Recording. Allow Margin in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Margin.";
+
+const MAC_ONLY: &str = "Screen snapshots work only on a Mac.";
 
 /// The helper's JSON line (`SnapAnswer` in screens-core.swift).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -174,15 +165,15 @@ fn run_helper(args: &[String]) -> Result<Answer, SnapError> {
     parse_answer(&out)
 }
 
-/// The helper's arguments. `apps` limits it to meeting windows (auto-capture).
-fn helper_args(out: Option<&Path>, apps: &[String]) -> Vec<String> {
+/// The helper's arguments. `meeting` limits it to the window of a call (auto-capture).
+fn helper_args(out: Option<&Path>, meeting: bool) -> Vec<String> {
     let mut args = vec!["snap".to_string(), "--exclude-pid".into(), std::process::id().to_string()];
     match out {
         Some(path) => args.extend(["--out".into(), path.display().to_string()]),
         None => args.push("--hash-only".into()),
     }
-    if !apps.is_empty() {
-        args.extend(["--apps".into(), apps.join(",")]);
+    if meeting {
+        args.push("--meeting".into());
     }
     args
 }
@@ -191,37 +182,15 @@ fn has_access() -> bool {
     permissions::state().screen_recording == "granted"
 }
 
-/// The first call recording with auto-capture on asks macOS for Screen Recording, once (D219).
-/// macOS applies a new grant at the next launch, so the first call may have no snapshots.
-fn should_ask_access(auto_capture_off: bool, already_asked: bool, has_access: bool) -> bool {
-    !auto_capture_off && !already_asked && !has_access
-}
-
-fn ask_access_once() {
-    let mut p = prefs::load();
-    if !should_ask_access(p.no_screen_auto_capture, p.screen_access_asked, has_access()) {
-        return;
-    }
-    p.screen_access_asked = true;
-    if let Err(error) = prefs::save(&p) {
-        tracing::warn!(%error, "could not remember that Screen Recording was asked for");
-    }
-    ensure_access_or_explain();
-}
-
-/// Settings turned auto-capture on: ask macOS now, and say what to do when access is missing.
-pub fn ensure_access_or_explain() {
-    if !has_access() && permissions::request_screen_recording() != "granted" {
-        events::emit("error-toast", ACCESS_TEXT);
-    }
-}
-
 /// Snap now, from the button. The first snap asks for access.
 pub fn snap_now() -> Result<Snap, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(MAC_ONLY.into());
+    }
     if !has_access() && permissions::request_screen_recording() != "granted" {
         return Err(ACCESS_TEXT.into());
     }
-    take(&[]).map_err(|e| e.text())
+    take(false).map_err(|e| e.text())
 }
 
 /// One snap at a time. The name is picked before the helper writes the image, up to 20 s
@@ -229,13 +198,13 @@ pub fn snap_now() -> Result<Snap, String> {
 static TAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Capture, keep the image, and give the snapshot to the recorder.
-fn take(apps: &[String]) -> Result<Snap, SnapError> {
+fn take(meeting: bool) -> Result<Snap, SnapError> {
     let _one_at_a_time = TAKING.lock().unwrap_or_else(|e| e.into_inner());
     let (dir, at_secs) = recorder().snap_target().map_err(SnapError::Failed)?;
     std::fs::create_dir_all(&dir).map_err(|e| SnapError::Failed(e.to_string()))?;
     let now = Local::now();
     let file = image_name(&dir, &now.format("%H%M%S").to_string());
-    let answer = run_helper(&helper_args(Some(&dir.join(&file)), apps))?;
+    let answer = run_helper(&helper_args(Some(&dir.join(&file)), meeting))?;
     let snap = Snap {
         at: now,
         at_secs,
@@ -254,10 +223,10 @@ fn take(apps: &[String]) -> Result<Snap, SnapError> {
 /// Auto-capture for the recording `session`, while it runs. The setting is read each turn,
 /// so turning it on or off during a call takes effect within `AUTO_EVERY`.
 pub fn spawn_auto(session: u64) {
-    let spawned = std::thread::Builder::new().name("margin-screens-auto".into()).spawn(move || {
-        ask_access_once();
-        auto_loop(session);
-    });
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("margin-screens-auto".into()).spawn(move || auto_loop(session));
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start auto-capture");
     }
@@ -269,11 +238,10 @@ fn auto_loop(session: u64) {
         if !recorder().is_session(session) {
             return;
         }
-        if prefs::load().no_screen_auto_capture || !has_access() || helper().is_none() {
+        if !prefs::load().screen_auto_capture() || !has_access() || helper().is_none() {
             continue;
         }
-        let apps = auto_apps(&corecfg::load().call_detection.apps);
-        let probe = match run_helper(&helper_args(None, &apps)) {
+        let probe = match run_helper(&helper_args(None, true)) {
             Ok(probe) => probe,
             Err(SnapError::NoWindow) => continue,
             Err(error) => {
@@ -285,7 +253,7 @@ fn auto_loop(session: u64) {
         if !recorder().snap_due(hash, Instant::now()) {
             continue;
         }
-        match take(&apps) {
+        match take(true) {
             Ok(_) => tracing::info!("auto-capture kept a snapshot of the meeting window"),
             Err(error) => tracing::info!(?error, "auto-capture could not keep a snapshot"),
         }
@@ -352,28 +320,56 @@ mod tests {
     }
 
     #[test]
-    fn the_helper_never_sees_margin_and_auto_capture_names_the_meeting_apps() {
+    fn the_helper_never_sees_margin_and_auto_capture_wants_a_meeting() {
         let pid = std::process::id().to_string();
-        assert_eq!(helper_args(Some(Path::new("/t/a b.png")), &[]), ["snap", "--exclude-pid", &pid, "--out", "/t/a b.png"]);
-        let apps = vec!["zoom.us".to_string(), "Microsoft Teams".to_string()];
-        assert_eq!(helper_args(None, &apps), ["snap", "--exclude-pid", &pid, "--hash-only", "--apps", "zoom.us,Microsoft Teams"]);
+        assert_eq!(helper_args(Some(Path::new("/t/a b.png")), false), ["snap", "--exclude-pid", &pid, "--out", "/t/a b.png"]);
+        assert_eq!(helper_args(None, true), ["snap", "--exclude-pid", &pid, "--hash-only", "--meeting"]);
     }
 
+    /// The prompt of macOS comes only after a click: Snap here, and the button and the switch in
+    /// Settings, which both go through the `request_permission` command. The bridge of the
+    /// end-to-end pass refuses both commands, so no prompt can appear in it.
     #[test]
-    fn auto_capture_looks_at_the_call_apps_and_the_browsers_once_each() {
-        let apps = auto_apps(&["zoom.us".to_string(), "google chrome".to_string()]);
-        assert_eq!(apps[..2], ["zoom.us", "google chrome"]);
-        assert_eq!(apps.iter().filter(|a| a.eq_ignore_ascii_case("Google Chrome")).count(), 1, "Chrome is not added twice");
-        for browser in ["Safari", "Arc", "Google Meet"] {
-            assert!(apps.iter().any(|a| a == browser), "{browser}");
-        }
+    fn only_a_click_asks_for_screen_recording() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers: Vec<(String, usize)> = std::fs::read_dir(src)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| {
+                let text = std::fs::read_to_string(e.path()).ok()?;
+                let calls = text.matches("permissions::request_screen_recording()").count();
+                Some((e.file_name().to_string_lossy().into_owned(), calls)).filter(|(_, calls)| *calls > 0)
+            })
+            .collect();
+        callers.sort();
+        // This file has the call in `snap_now`, and the text of this test.
+        assert_eq!(callers, [("commands.rs".to_string(), 1), ("screens.rs".to_string(), 2)]);
+        let here = include_str!("screens.rs");
+        let snap = here.split_once("pub fn snap_now()").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(snap.contains("request_screen_recording()"));
+        let bridge = include_str!("commands.rs");
+        assert!(bridge.contains(r#""snap_screen" => Err("#) && bridge.contains(r#""request_permission" => Err("#));
     }
 
+    /// Which window is a meeting is a rule of the helper. Its checks need only swiftc.
+    #[cfg(target_os = "macos")]
     #[test]
-    fn access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off() {
-        assert!(should_ask_access(false, false, false));
-        assert!(!should_ask_access(true, false, false), "turned off in Settings");
-        assert!(!should_ask_access(false, true, false), "asked before; macOS asks once");
-        assert!(!should_ask_access(false, false, true), "already granted");
+    fn the_checks_of_the_helper_pass() {
+        let dir = std::env::temp_dir().join(format!("margin-screens-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("checks");
+        let built = std::process::Command::new("xcrun")
+            .args(["swiftc", "-parse-as-library", "screens/screens-core.swift", "screens/screens-tests.swift", "-module-cache-path"])
+            .arg(dir.join("modules"))
+            .arg("-o")
+            .arg(&program)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = std::process::Command::new(&program).output().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
     }
 }

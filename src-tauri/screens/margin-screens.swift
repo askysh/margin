@@ -1,8 +1,9 @@
 // margin-screens: one snapshot of a shared screen for Margin (DECISIONS.md D207).
 //
-// `margin-screens snap --out <png> [--exclude-pid <pid>]... [--apps <a,b>] [--hash-only] [--no-ocr]`
+// `margin-screens snap --out <png> [--exclude-pid <pid>]... [--meeting] [--hash-only] [--no-ocr]`
 //
-// It picks the frontmost normal window that is not Margin's (screens-core.swift), captures
+// It picks the frontmost normal window that is not Margin's, and with `--meeting` only the
+// window of a call (screens-core.swift), captures
 // it with ScreenCaptureKit, writes a PNG, reads its text with Vision (accurate, with language
 // correction) and prints one JSON line (`SnapAnswer`). `--hash-only` captures and prints
 // only the image hash, for the auto-capture check, and writes nothing. It never asks for
@@ -21,7 +22,7 @@ struct MarginScreens {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         guard args.first == "snap" else {
-            print(encodeAnswer(.failure("usage", "usage: margin-screens snap --out <png> [--exclude-pid <pid>] [--apps <a,b>] [--hash-only] [--no-ocr]")))
+            print(encodeAnswer(.failure("usage", "usage: margin-screens snap --out <png> [--exclude-pid <pid>] [--meeting] [--hash-only] [--no-ocr]")))
             exit(2)
         }
         let parsed: SnapArgs
@@ -44,14 +45,18 @@ func snap(_ args: SnapArgs, excluded: Set<Int32>) async -> SnapAnswer {
     guard CGPreflightScreenCaptureAccess() else {
         return .failure("no-access", "Margin has no Screen Recording access.")
     }
-    guard let window = pickWindow(onScreenWindows(), excludedPids: excluded, apps: args.apps) else {
-        return .failure("no-window", args.apps.isEmpty ? "No window to capture." : "No meeting window is on screen.")
+    guard let window = pickWindow(onScreenWindows(), excludedPids: excluded, meeting: args.meeting) else {
+        return .failure("no-window", args.meeting ? "No meeting window is on screen." : "No window to capture.")
     }
     let image: CGImage
     do {
         image = try await capture(windowID: window.id)
     } catch {
         return .failure("capture-failed", error.localizedDescription)
+    }
+    // The window can show something else since it was picked.
+    if args.meeting && !onScreenWindows().contains(where: { $0.id == window.id && isMeetingWindow(owner: $0.owner, title: $0.title) }) {
+        return .failure("no-window", "The meeting window changed during the capture.")
     }
     var answer = SnapAnswer(ok: true, app: window.owner, title: window.title, pid: window.pid, width: image.width, height: image.height)
     answer.hash = thumbnailHash(image).map(hex16)

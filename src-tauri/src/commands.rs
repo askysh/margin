@@ -137,12 +137,7 @@ pub mod ops {
         p.no_auto_update = !prefs.auto_update;
         p.no_recording_chip = !prefs.recording_chip;
         p.no_gpu = !prefs.use_gpu;
-        // Turning auto-capture on is the moment to ask for Screen Recording (D207). The
-        // Settings row explains why first.
-        if prefs.screen_auto_capture && p.no_screen_auto_capture {
-            crate::screens::ensure_access_or_explain();
-        }
-        p.no_screen_auto_capture = !prefs.screen_auto_capture;
+        p.no_screen_auto_capture = Some(!prefs.screen_auto_capture);
         p.text_size = Some(crate::prefs::text_size_or_standard(prefs.text_size));
         let locale = Some(prefs.live_transcript.clone()).filter(|l| crate::applespeech::LOCALES.contains(&l.as_str()));
         let new_locale = locale.is_some() && locale != p.live_transcript;
@@ -671,31 +666,48 @@ pub mod ops {
         facts: Vec<minutes_core::knowledge_review::ReviewItem>,
         /// Names from the library that may be one person. Nothing merges without a click.
         people: Vec<Vec<String>>,
+        /// Folders are in use, so there is no wiki (D107, D221).
+        folders: bool,
+    }
+
+    /// The config for a change to the wiki. A merge reads every meeting of a person and writes one
+    /// page, so with folders it would mix them, also with *Hidden* (D107).
+    fn wiki_config() -> Res<minutes_core::config::Config> {
+        let cfg = corecfg::load();
+        if summaries::wiki_open(&cfg) {
+            Ok(cfg)
+        } else {
+            Err("The knowledge wiki is off. It works only while you have no folders and no hidden meetings.".into())
+        }
     }
 
     /// Settings → Knowledge → Review (D214). Reads core's review list.
     pub fn knowledge_review() -> Res<KnowledgeReview> {
-        let cfg = corecfg::load();
+        let Ok(cfg) = wiki_config() else {
+            return Ok(KnowledgeReview { facts: vec![], people: vec![], folders: folders::load().started });
+        };
         let mut names: Vec<String> = library::list().into_iter().flat_map(|m| m.people).collect();
         names.sort();
         names.dedup();
         Ok(KnowledgeReview {
             facts: minutes_core::knowledge_review::pending(&cfg)?,
             people: minutes_core::knowledge_review::suggest_person_merges(&names),
+            folders: false,
         })
     }
 
     /// Accept (with the text shown, edited or not) or reject one fact, through core.
     pub fn knowledge_decide(id: String, accept: bool, text: Option<String>) -> Res<KnowledgeReview> {
         use minutes_core::knowledge_review::Decision;
+        let cfg = wiki_config()?;
         let decision = if accept { Decision::Accepted { text: text.unwrap_or_default() } } else { Decision::Rejected };
-        minutes_core::knowledge_review::decide(&corecfg::load(), &id, decision)?;
+        minutes_core::knowledge_review::decide(&cfg, &id, decision)?;
         knowledge_review()
     }
 
     /// Files one person's facts under another, through core. Only a click calls this.
     pub fn knowledge_merge(from: String, into: String) -> Res<KnowledgeReview> {
-        minutes_core::knowledge_review::merge_people(&corecfg::load(), &from, &into)?;
+        minutes_core::knowledge_review::merge_people(&wiki_config()?, &from, &into)?;
         knowledge_review()
     }
 

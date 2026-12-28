@@ -13,10 +13,6 @@ on) point to [DECISIONS.md](DECISIONS.md).
   the background: Margin tries again 10 minutes later and an hour after that, one meeting at
   a time, only while it is not recording or transcribing. It leaves a meeting alone that has
   a section you wrote yourself, such as Decisions (D218).
-- *Screenshots of a call are on by default.* During a call, Margin saves a picture of the
-  call or browser window when its content changes and reads its text into the meeting, as
-  Granola does. macOS asks for Screen Recording at your first call. Turn it off in Settings
-  (D219).
 - *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
   thing in other words, ranked together with word matches. Off by default. The model
   (about 310 MB) downloads only when you click Download. It needs a helper that release
@@ -63,11 +59,16 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Mute your microphone during a call, from the chip, the live view or the menu bar. The
   call audio is still recorded, and the silent-microphone warning stays quiet while you
   are muted (D206).
-- Snap the shared screen from the chip or the live view. The image and its text go in the
-  note under *Screens*, and the images sit in a folder beside the meeting file. *Snap the
-  shared screen when it changes* in Settings → Recording does it by itself, at most every
-  20 seconds. Off by default. Margin asks for Screen Recording on the first snap, and
-  Settings → Permissions shows it (D207, D208).
+- Mac only: Snap the shared screen from the chip or the live view. The image and its text show
+  in the meeting under *Screens*. They stay in Margin's own folder on this Mac. They are not in
+  the meeting file, so a synced folder, Ask, the MCP server, search and *Copy* do not get them
+  (D207, D222).
+- Mac only: *Snap the shared screen when it changes* in Settings → Recording does it by itself,
+  at most every 20 seconds. Off by default. If a test build saved it as on, it stays on. It
+  works for a Zoom call and for Google Meet installed as an app. For all other calls it takes
+  nothing, and Snap still works (D222).
+- Margin asks for Screen Recording only when you click Snap or turn on that switch. The start
+  of a recording never asks (D222).
 
 ### Changed
 
@@ -96,6 +97,14 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- A meeting that has a folder of screen pictures beside its file can move to another folder. All
+  its files move, or none (D222).
+- Delete also takes a meeting out of the list of summaries to try again, and takes its facts out
+  of Settings → Knowledge → Review (D222).
+- Settings → Knowledge → Review and *Merge* do nothing while you use folders. Before, a merge
+  could put meetings of different folders, and hidden ones, on one page of the wiki (D222).
+- Another program on this computer, or a web page, can no longer reach Ollama through the port
+  that Margin opens for a summary (D222).
 - Notes that another app changed are no longer replaced without a question. If you leave the
   meeting before you answer, the file keeps both texts (D211).
 - The first change to your notes after a start no longer counts as a change of another app

@@ -606,7 +606,7 @@ pub fn audio_cleanup(cfg: &Config) -> usize {
         tracing::info!(count = removal.removed.len(), "deleted old meeting audio");
     }
     // Screen snapshots follow the audio of their meeting (D207).
-    for dir in crate::capturelog::screens_of_removed_audio(&removal.removed) {
+    for dir in crate::capturelog::screens_of_removed_audio(&removal.removed, &paths::local_audio_dir()) {
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => tracing::info!(path = %dir.display(), "deleted the screen snapshots of a meeting with its audio"),
             Err(error) => tracing::warn!(path = %dir.display(), %error, "could not delete old screen snapshots"),

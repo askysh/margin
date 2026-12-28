@@ -16,6 +16,7 @@ use crate::{corecfg, library, paths, processing, recorder::recorder, summaries};
 use minutes_core::resummarize::AI_SECTIONS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -86,16 +87,16 @@ fn state_path() -> std::path::PathBuf {
     paths::state_dir().join("summary-queue.json")
 }
 
-fn load_state() -> State {
-    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn load_state(file: &Path) -> State {
+    std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn change_state(change: impl FnOnce(&mut State)) {
+fn change_state(file: &Path, change: impl FnOnce(&mut State)) {
     let _one_at_a_time = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut state = load_state();
+    let mut state = load_state(file);
     change(&mut state);
     let Ok(bytes) = serde_json::to_vec_pretty(&state) else { return };
-    if let Err(error) = crate::fsutil::write_atomic(&state_path(), &bytes, None) {
+    if let Err(error) = crate::fsutil::write_atomic(file, &bytes, None) {
         tracing::warn!(%error, "could not save the summary queue");
     }
 }
@@ -105,9 +106,40 @@ fn now_secs() -> u64 {
 }
 
 /// The automatic summary of a new meeting failed. It counts as the first try, so the queue
-/// looks again in 10 minutes.
+/// looks again in 10 minutes. The meeting can have moved during the try, or gone to the Trash.
+/// Then its old path must not come back into the list (D122).
 pub fn note_failure(path: &str, error: &str) {
-    change_state(|state| record_failure(state, path, error, now_secs()));
+    note_failure_in(&state_path(), path, error);
+}
+
+fn note_failure_in(file: &Path, path: &str, error: &str) {
+    let now = crate::moves::follow(Path::new(path));
+    if now.is_file() {
+        change_state(file, |state| record_failure(state, &now.display().to_string(), error, now_secs()));
+    }
+}
+
+/// A meeting moved: its tries go with it.
+pub fn moved(from: &Path, to: &Path) {
+    moved_in(&state_path(), from, to);
+}
+
+fn moved_in(file: &Path, from: &Path, to: &Path) {
+    let (from, to) = (from.display().to_string(), to.display().to_string());
+    if load_state(file).contains_key(&from) {
+        change_state(file, |state| {
+            if let Some(entry) = state.remove(&from) {
+                state.insert(to, entry);
+            }
+        });
+    }
+}
+
+/// Take a meeting that went to the Trash out of `file`, the list of tries (forget.rs, D122).
+pub fn forget(file: &Path, is_source: &dyn Fn(&str) -> bool) {
+    if load_state(file).keys().any(|path| is_source(path)) {
+        change_state(file, |state| state.retain(|path, _| !is_source(path)));
+    }
 }
 
 /// Meetings that need a summary, newest first.
@@ -139,17 +171,18 @@ fn work_once() {
         return;
     }
     let waiting = meetings_without_summary();
-    let Some(path) = pick(&waiting, &load_state(), now_secs()).cloned() else { return };
+    let Some(path) = pick(&waiting, &load_state(&state_path()), now_secs()).cloned() else { return };
     tracing::info!(path, waiting = waiting.len(), "summary queue: writing a summary");
     // `true`: the meeting's first summary, which may also name an untitled meeting (D92).
     match crate::commands::ops::summarize_meeting_with(path.clone(), true, None) {
-        Ok(()) => change_state(|state| {
-            state.remove(&path);
-        }),
+        Ok(()) => {
+            let now = crate::moves::follow(Path::new(&path)).display().to_string();
+            forget(&state_path(), &|tried| tried == path || tried == now);
+        }
         Err(error) if error == summaries::ALREADY_WRITING => {}
         Err(error) => {
             tracing::warn!(%error, path, "summary queue: the summary failed");
-            change_state(|state| record_failure(state, &path, &error, now_secs()));
+            note_failure(&path, &error);
             crate::events::emit("summary-status", serde_json::json!({ "path": path, "running": false, "error": error }));
         }
     }
@@ -234,6 +267,35 @@ mod tests {
         record_failure(&mut state, "old", "x", 7);
         assert_eq!(pick(&paths, &state, 8), None, "everything is waiting");
         assert_eq!(pick(&paths, &state, 5 + 600).map(String::as_str), Some("new"));
+    }
+
+    #[test]
+    fn the_tries_of_a_meeting_move_with_it() {
+        let file = std::env::temp_dir().join(format!("margin-queue-moved-{}.json", std::process::id()));
+        change_state(&file, |state| {
+            record_failure(state, "/m/a.md", "timeout", 5);
+            record_failure(state, "/m/b.md", "timeout", 6);
+        });
+        moved_in(&file, Path::new("/m/a.md"), Path::new("/m/Work/a.md"));
+        let state = load_state(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(state.keys().collect::<Vec<_>>(), ["/m/Work/a.md", "/m/b.md"]);
+        assert_eq!((state["/m/Work/a.md"].attempts, state["/m/Work/a.md"].last_try), (1, 5));
+    }
+
+    #[test]
+    fn a_failure_of_a_meeting_that_is_gone_is_not_noted() {
+        let place = |ext: &str| std::env::temp_dir().join(format!("margin-queue-gone-{}.{ext}", std::process::id()));
+        let (file, meeting) = (place("json"), place("md"));
+        note_failure_in(&file, &meeting.display().to_string(), "timeout");
+        assert!(!file.exists());
+        std::fs::write(&meeting, "x").unwrap();
+        note_failure_in(&file, &meeting.display().to_string(), "timeout");
+        let noted = load_state(&file).len();
+        for path in [file, meeting] {
+            std::fs::remove_file(path).unwrap();
+        }
+        assert_eq!(noted, 1, "a meeting that is there");
     }
 
     #[test]

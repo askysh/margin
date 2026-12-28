@@ -87,7 +87,21 @@ fn plan(files: &[PathBuf], md: &Path, dest: &Path) -> Result<Vec<(PathBuf, PathB
 
 type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
-/// Rename every pair, or leave every file where it was. `create_new` reserves each name, so
+/// Take the name `to`, or fail when it is in use. macOS renames a folder only onto a folder.
+fn reserve(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir(to)
+    } else {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(to).map(drop)
+    }
+}
+
+/// Give a reserved name back. A folder with something in it is not Margin's any more, and stays.
+fn release(to: &Path) {
+    let _ = if to.is_dir() { std::fs::remove_dir(to) } else { std::fs::remove_file(to) };
+}
+
+/// Rename every pair, or leave every file where it was. `reserve` takes each name first, so
 /// a file that another program writes there in the meantime is never replaced.
 fn execute(journal: &Path, pairs: &[(PathBuf, PathBuf)], rename: Rename) -> Result<(), String> {
     let json = serde_json::to_vec(pairs).map_err(|e| e.to_string())?;
@@ -95,11 +109,15 @@ fn execute(journal: &Path, pairs: &[(PathBuf, PathBuf)], rename: Rename) -> Resu
     let mut reserved: Vec<&Path> = Vec::new();
     let mut done = 0;
     let result = (|| {
-        for (_, to) in pairs {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|e| (to.as_path(), e))?;
+        for (from, to) in pairs {
+            reserve(from, to).map_err(|e| (to.as_path(), e))?;
             reserved.push(to);
         }
         for (from, to) in pairs {
+            // Windows does not rename a folder onto a folder, also not onto an empty one.
+            if to.is_dir() {
+                std::fs::remove_dir(to).map_err(|e| (to.as_path(), e))?;
+            }
             rename(from, to).map_err(|e| (from.as_path(), e))?;
             done += 1;
         }
@@ -111,7 +129,7 @@ fn execute(journal: &Path, pairs: &[(PathBuf, PathBuf)], rename: Rename) -> Resu
     };
     let message = format!("“{}” couldn't be moved ({error}). Nothing was moved.", name_of(file));
     for to in reserved.iter().skip(done) {
-        let _ = std::fs::remove_file(to);
+        release(to);
     }
     let mut stuck = false;
     for (from, to) in pairs[..done].iter().rev() {
@@ -147,12 +165,11 @@ fn recover_from(journal: &Path) {
     let pairs: Vec<(PathBuf, PathBuf)> = serde_json::from_slice(&bytes).unwrap_or_default();
     let mut stuck = false;
     for (from, to) in pairs.iter().rev() {
-        let empty = std::fs::metadata(to).map(|m| m.len() == 0);
+        // An empty folder has a length on macOS. `release` leaves one that is not empty.
+        let empty = std::fs::metadata(to).map(|m| m.is_dir() || m.len() == 0);
         match (from.exists(), empty) {
             // Only the reserved name is there.
-            (true, Ok(true)) => {
-                let _ = std::fs::remove_file(to);
-            }
+            (true, Ok(true)) => release(to),
             (false, Ok(_)) => stuck |= fsutil::rename_patient(to, from).is_err(),
             _ => {}
         }
@@ -314,6 +331,7 @@ impl Links {
             crate::voicenote::note_moved(id, to);
         }
         crate::missingaudio::moved(&self.missing, to);
+        crate::summary_queue::moved(from, to);
         for name in &self.names {
             if let Err(error) = minutes_core::overlays::write_speaker_confirmation(to, &name.speaker_label, &name.name, name.reversible_to.as_deref(), name.note.as_deref()) {
                 tracing::warn!(%error, "a speaker confirmation did not follow its meeting");
@@ -573,6 +591,10 @@ mod tests {
         ".2026-11-10-sync.md.margin-tmp-4242-7",
     ];
 
+    const SCREENS: &str = "2026-11-10-sync.screens";
+    /// The files and the folder with the pictures.
+    const ITEMS: usize = FILES.len() + 1;
+
     struct Rig {
         base: PathBuf,
         root: PathBuf,
@@ -590,6 +612,8 @@ mod tests {
                 std::fs::write(root.join(f), format!("bytes of {f}")).unwrap();
             }
             std::fs::write(root.join("2026-11-10-sync-2.md"), "another meeting").unwrap();
+            std::fs::create_dir(root.join(SCREENS)).unwrap();
+            std::fs::write(root.join(SCREENS).join("103215.png"), "a picture").unwrap();
             Rig { journal: base.join("move.json"), base, root, dest }
         }
 
@@ -601,14 +625,21 @@ mod tests {
             plan(&library::meeting_files(&self.md()), &self.md(), &self.dest).unwrap()
         }
 
-        /// Every file under the meetings folder with its bytes.
+        /// Every file under the meetings folder with its bytes, and every folder.
         fn state(&self) -> BTreeMap<String, String> {
-            let mut out = BTreeMap::new();
-            for dir in [&self.root, &self.dest] {
-                for e in std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_file()) {
-                    out.insert(e.path().strip_prefix(&self.root).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read_to_string(e.path()).unwrap());
+            fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, String>) {
+                for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                    let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                    if path.is_dir() {
+                        walk(&path, root, out);
+                        out.insert(format!("{name}/"), String::new());
+                    } else {
+                        out.insert(name, std::fs::read_to_string(&path).unwrap());
+                    }
                 }
             }
+            let mut out = BTreeMap::new();
+            walk(&self.root, &self.root, &mut out);
             out
         }
     }
@@ -627,7 +658,7 @@ mod tests {
     fn a_move_takes_every_file_of_the_meeting_and_nothing_else() {
         let rig = Rig::new("all");
         let pairs = rig.plan();
-        assert_eq!(pairs.len(), FILES.len());
+        assert_eq!(pairs.len(), ITEMS);
         assert_eq!(pairs.last().unwrap().0, rig.md(), "the meeting file goes last");
         execute(&rig.journal, &pairs, &real).unwrap();
         let after = rig.state();
@@ -635,13 +666,15 @@ mod tests {
             assert_eq!(after.get(&format!("Work/{f}")), Some(&format!("bytes of {f}")));
             assert!(!after.contains_key(f));
         }
+        assert_eq!(after.get(&format!("Work/{SCREENS}/103215.png")).map(String::as_str), Some("a picture"));
+        assert!(!after.contains_key(&format!("{SCREENS}/")));
         assert_eq!(after.get("2026-11-10-sync-2.md").map(String::as_str), Some("another meeting"));
         assert!(!rig.journal.exists());
     }
 
     #[test]
     fn a_failure_at_any_file_leaves_everything_in_place() {
-        for at in 0..FILES.len() {
+        for at in 0..ITEMS {
             let rig = Rig::new(&format!("fail-{at}"));
             let before = rig.state();
             let n = std::cell::Cell::new(0);
@@ -669,7 +702,7 @@ mod tests {
         assert_eq!(after["Work/.2026-11-10-sync-2.embeddings"], format!("bytes of {}", FILES[4]));
         assert_eq!(after["Work/.2026-11-10-sync-2.md.pre-resummarize.1784000001.bak"], format!("bytes of {}", FILES[5]));
         // The files are found again under the new name.
-        assert_eq!(library::meeting_files(&rig.dest.join("2026-11-10-sync-2.md")).len(), FILES.len());
+        assert_eq!(library::meeting_files(&rig.dest.join("2026-11-10-sync-2.md")).len(), ITEMS);
     }
 
     #[test]
@@ -684,13 +717,13 @@ mod tests {
 
     #[test]
     fn a_crash_in_the_middle_is_put_back_at_the_next_launch() {
-        for moved in 0..=FILES.len() {
+        for moved in 0..=ITEMS {
             let rig = Rig::new(&format!("crash-{moved}"));
             let before = rig.state();
             let pairs = rig.plan();
             std::fs::write(&rig.journal, serde_json::to_vec(&pairs).unwrap()).unwrap();
-            for (_, to) in &pairs {
-                std::fs::write(to, "").unwrap();
+            for (from, to) in &pairs {
+                reserve(from, to).unwrap();
             }
             for (from, to) in &pairs[..moved] {
                 std::fs::rename(from, to).unwrap();

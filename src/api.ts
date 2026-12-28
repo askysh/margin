@@ -210,7 +210,7 @@ export interface AppPrefs {
   live_transcript: string;
   /** Windows: Whisper runs on the graphics card. Off sends it to the CPU (D63). */
   use_gpu: boolean;
-  /** Snap the meeting window when its content changes (D207). */
+  /** Snap the window of a call when its content changes. Off by default (D222). */
   screen_auto_capture: boolean;
   /** The text size of the main window in percent (D126). */
   text_size?: number;
@@ -364,6 +364,8 @@ export interface MeetingDetail extends MeetingSummary {
   revision: string;
   attendees: string[];
   sections: { heading: string; body: string }[];
+  /** The snapshots of the screen, from Margin's own folder. They are not in the meeting file (D222). */
+  screens: { folder: string; text: string } | null;
   notes: string;
   transcript: Turn[];
   speakers: Speaker[];
@@ -494,6 +496,8 @@ export interface KnowledgeReview {
   facts: ReviewFact[];
   /** Groups of names from the library that may be one person. */
   people: string[][];
+  /** Folders are in use, so the wiki is off and the two lists are empty (D214). */
+  folders: boolean;
 }
 
 /** One file of a sync conflict pair (D212). */

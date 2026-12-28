@@ -205,12 +205,13 @@ impl Shelf {
         (meta.is_file() && !second_name(path) && inside && still_there(path, &meta)).then_some(file)
     }
 
-    /// The whole text of a listed file, if it is still one for an agent.
+    /// The whole text of a listed file, if it is still one for an agent. What was on the screen
+    /// is not for an agent (D222).
     pub fn text(&self, path: &str) -> Option<String> {
         let mut bytes = Vec::new();
         self.file(Path::new(path))?.read_to_end(&mut bytes).ok()?;
         let text = String::from_utf8(bytes).ok()?;
-        (!library::is_restricted(&text)).then_some(text)
+        (!library::is_restricted(&text)).then(|| crate::capturelog::without_screens(text))
     }
 
     fn listed(&self, path: &Path) -> Option<Listed> {

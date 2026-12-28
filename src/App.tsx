@@ -385,7 +385,7 @@ export default function App() {
     api.setMicMuted(!recorder?.muted).then(setRecorder).catch((e) => notify(errorText(e), "error"));
   const snap = () =>
     api.snapScreen()
-      .then((s) => notify(`Snapped ${s.app || "the screen"}. It goes in the note under Screens.`))
+      .then((s) => notify(`Snapped ${s.app || "the screen"}. It goes under Screens in the meeting, and stays on this Mac.`))
       .catch((e) => notify(errorText(e), "error"));
 
   if (bootError) return <div className="fatal">{APP_NAME} couldn't start: {bootError}</div>;
@@ -527,10 +527,10 @@ export default function App() {
                       </svg>
                     </button>
                   )}
-                  <button
+                  {!isWindows && <button
                     className="icon-btn"
                     aria-label="Snap the shared screen"
-                    title={recorder?.held ? "Resume to snap the screen" : "Snap the shared screen into the note"}
+                    title={recorder?.held ? "Resume to snap the screen" : "Snap the front window for this meeting"}
                     disabled={!!recorder?.held}
                     onClick={snap}
                   >
@@ -538,7 +538,7 @@ export default function App() {
                       <path d="M3 6.5h2.8l1.5-2.2h5.4l1.5 2.2H17v9H3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
                       <circle cx="10" cy="10.8" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
                     </svg>
-                  </button>
+                  </button>}
                 </>
               )}
               {boot.prefs.recording_chip && !recorder?.stopping && (

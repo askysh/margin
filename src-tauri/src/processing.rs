@@ -878,7 +878,7 @@ fn finish(job: &JobView, announce: bool) -> bool {
     if announce {
         tidy_file_title(Path::new(output), library::set_title);
     }
-    // Before the scrub and the summary read the file: the held spans and the snapshots.
+    // Before the scrub and the summary read the file: the held spans.
     crate::capturelog::apply(&job.id, Path::new(output));
     // The folder comes before the summary: it decides which Claude account may see the
     // meeting (D107).

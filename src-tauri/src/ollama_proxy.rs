@@ -8,14 +8,18 @@
 //! the length of one call Margin points core's `ollama_url` at this forwarder. It adds
 //! `keep_alive`, a `num_ctx` that fits core's summary chunks (D217) and, when "Answer
 //! without thinking first" is on, `"think": false` to the
-//! JSON body of `/api/generate` and `/api/chat`, and passes every other request through
-//! unchanged. UPSTREAM-PATCHES.md asks core for `ollama_think` and `ollama_keep_alive`
-//! keys. This module goes away when core has them.
+//! JSON body of `/api/generate` and `/api/chat`. UPSTREAM-PATCHES.md asks core for
+//! `ollama_think` and `ollama_keep_alive` keys. This module goes away when core has them.
+//!
+//! Ollama refuses a web page by its `Origin`, and a request from here has none. So the forwarder
+//! answers only a caller that knows its address: the path starts with a secret that is new for
+//! each forwarder. It takes only a POST to those two paths, and only under its own `Host`, so a
+//! web page whose name points at this computer gets nothing (`admit`).
 
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Paths whose JSON body gets `keep_alive` and, when asked, `"think": false`.
+/// The only paths that are forwarded.
 const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
 
 /// How long Ollama keeps the brain model in memory after a call (D210). One meeting makes
@@ -82,14 +86,10 @@ pub fn route_ollama(cfg: &mut minutes_core::config::Config) -> Option<Forwarder>
     }
 }
 
-/// The request body for a model path and a JSON object body, with `keep_alive` and
-/// `options.num_ctx` added and, with `think_off`, `"think": false` added. A key the caller
-/// set stays as it is. Any other body comes back unchanged.
-pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
-    let path = path.split('?').next().unwrap_or(path);
-    if !MODEL_PATHS.contains(&path) {
-        return body.to_vec();
-    }
+/// A JSON object body with `keep_alive` and `options.num_ctx` added and, with `think_off`,
+/// `"think": false` added. A key the caller set stays as it is. Any other body comes back
+/// unchanged.
+pub fn rewrite(body: &[u8], think_off: bool) -> Vec<u8> {
     match serde_json::from_slice::<serde_json::Value>(body) {
         Ok(serde_json::Value::Object(mut map)) => {
             let mut changed = false;
@@ -117,11 +117,35 @@ pub fn rewrite(path: &str, body: &[u8], think_off: bool) -> Vec<u8> {
     }
 }
 
+fn new_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| format!("No random numbers for the Ollama forwarder: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The path at Ollama for a request that may go there, or the status of the refusal.
+/// `base` is the address that core got, without `http://`.
+fn admit(base: &str, request: &tiny_http::Request) -> Result<&'static str, u16> {
+    let (host, secret) = base.split_once('/').ok_or(404u16)?;
+    let sent = request.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str());
+    if sent != Some(host) {
+        return Err(403);
+    }
+    let path = request.url().strip_prefix('/').and_then(|url| url.strip_prefix(secret)).ok_or(404u16)?;
+    let path = MODEL_PATHS.iter().find(|p| **p == path).ok_or(404u16)?;
+    if *request.method() != tiny_http::Method::Post {
+        return Err(405);
+    }
+    Ok(path)
+}
+
 /// Start a forwarder to `upstream` (an Ollama base URL such as `http://localhost:11434`) on
 /// a free local port.
 pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwarder, String> {
     let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Could not start the Ollama forwarder: {e}"))?);
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("The Ollama forwarder has no port")?;
+    let base = format!("127.0.0.1:{port}/{}", new_secret()?);
+    let url = format!("http://{base}");
     let upstream = upstream.trim_end_matches('/').to_string();
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -134,28 +158,30 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
         .spawn(move || {
             for request in listener.incoming_requests() {
                 let agent = agent.clone();
-                let upstream = upstream.clone();
+                let path = match admit(&base, &request) {
+                    Ok(path) => path,
+                    Err(status) => {
+                        let _ = request.respond(tiny_http::Response::empty(status));
+                        continue;
+                    }
+                };
+                let url = format!("{upstream}{path}");
                 // One thread per request: core sends one chunk at a time, and a slow answer
                 // must not block a second caller.
-                std::thread::spawn(move || forward(&agent, &upstream, think_off, request));
+                std::thread::spawn(move || forward(&agent, &url, think_off, request));
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(Forwarder { url: format!("http://127.0.0.1:{port}"), server, thread: Some(thread) })
+    Ok(Forwarder { url, server, thread: Some(thread) })
 }
 
-fn forward(agent: &ureq::Agent, upstream: &str, think_off: bool, mut request: tiny_http::Request) {
-    let path = request.url().to_string();
+fn forward(agent: &ureq::Agent, url: &str, think_off: bool, mut request: tiny_http::Request) {
     let mut body = Vec::new();
     if let Err(error) = request.as_reader().read_to_end(&mut body) {
         let _ = request.respond(tiny_http::Response::from_string(error.to_string()).with_status_code(400));
         return;
     }
-    let url = format!("{upstream}{path}");
-    let result = match request.method() {
-        tiny_http::Method::Get => agent.get(&url).call(),
-        _ => agent.post(&url).header("Content-Type", "application/json").send(&rewrite(&path, &body, think_off)[..]),
-    };
+    let result = agent.post(url).header("Content-Type", "application/json").send(&rewrite(&body, think_off)[..]);
     let response = match result {
         Ok(mut answer) => {
             let status = answer.status().as_u16();
@@ -175,41 +201,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rewrite_adds_keep_alive_and_think_false_only_where_they_belong() {
-        let generate = rewrite("/api/generate", br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#, true);
+    fn rewrite_adds_keep_alive_and_think_false() {
+        let generate = rewrite(br#"{"model":"qwen3.5:4b","prompt":"hi","stream":false}"#, true);
         let v: serde_json::Value = serde_json::from_slice(&generate).unwrap();
         assert_eq!(v["think"], false);
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["model"], "qwen3.5:4b");
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
-        let chat: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat?x=1", br#"{"model":"m","messages":[]}"#, true)).unwrap();
+        let chat: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","messages":[]}"#, true)).unwrap();
         assert_eq!(chat["think"], false);
         assert_eq!(chat["keep_alive"], KEEP_ALIVE);
-        assert_eq!(rewrite("/api/tags", b"{}", true), b"{}".to_vec());
-        assert_eq!(rewrite("/api/embed", br#"{"model":"e"}"#, true), br#"{"model":"e"}"#.to_vec());
-        let kept: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"think":true,"keep_alive":"1m"}"#, true)).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"think":true,"keep_alive":"1m"}"#, true)).unwrap();
         assert_eq!(kept["think"], true, "a caller's own choice stays");
         assert_eq!(kept["keep_alive"], "1m", "a caller's own choice stays");
-        assert_eq!(rewrite("/api/generate", b"not json", true), b"not json".to_vec());
-        assert_eq!(rewrite("/api/generate", b"[1,2]", true), b"[1,2]".to_vec());
+        assert_eq!(rewrite(b"not json", true), b"not json".to_vec());
+        assert_eq!(rewrite(b"[1,2]", true), b"[1,2]".to_vec());
     }
 
     #[test]
     fn with_thinking_allowed_think_is_not_added() {
-        let v: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"model":"m"}"#, false)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m"}"#, false)).unwrap();
         assert_eq!(v["keep_alive"], KEEP_ALIVE);
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         assert!(v.get("think").is_none(), "the model may think first");
         let body = br#"{"model":"m","keep_alive":"5m","options":{"num_ctx":8192}}"#;
-        assert_eq!(rewrite("/api/generate", body, false), body.to_vec(), "nothing to add leaves the bytes as they were");
+        assert_eq!(rewrite(body, false), body.to_vec(), "nothing to add leaves the bytes as they were");
     }
 
     #[test]
     fn num_ctx_joins_the_callers_options_and_never_replaces_its_own() {
-        let v: serde_json::Value = serde_json::from_slice(&rewrite("/api/generate", br#"{"model":"m","options":{"temperature":0.2}}"#, true)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"temperature":0.2}}"#, true)).unwrap();
         assert_eq!(v["options"]["num_ctx"], NUM_CTX);
         assert_eq!(v["options"]["temperature"], 0.2, "the caller's other options stay");
-        let own: serde_json::Value = serde_json::from_slice(&rewrite("/api/chat", br#"{"model":"m","options":{"num_ctx":4096}}"#, true)).unwrap();
+        let own: serde_json::Value = serde_json::from_slice(&rewrite(br#"{"model":"m","options":{"num_ctx":4096}}"#, true)).unwrap();
         assert_eq!(own["options"]["num_ctx"], 4096, "a caller's own num_ctx stays");
     }
 
@@ -222,16 +246,15 @@ mod tests {
             for mut request in s.incoming_requests() {
                 let mut body = String::new();
                 request.as_reader().read_to_string(&mut body).unwrap();
-                let reply = if request.url() == "/api/tags" { r#"{"models":[{"name":"qwen3.5:4b"}]}"#.to_string() } else { body };
-                let status = if request.url() == "/missing" { 404 } else { 200 };
-                request.respond(tiny_http::Response::from_string(reply).with_status_code(status)).unwrap();
+                let status = if body.contains("missing-model") { 404 } else { 200 };
+                request.respond(tiny_http::Response::from_string(body).with_status_code(status)).unwrap();
             }
         });
         (format!("http://127.0.0.1:{port}"), handle, server)
     }
 
     #[test]
-    fn forwarder_injects_think_and_passes_the_rest_through() {
+    fn forwarder_injects_think_and_passes_the_answer_back() {
         let (upstream, handle, server) = echo_server();
         let fwd = start(&upstream, true, Duration::from_secs(5)).unwrap();
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
@@ -245,11 +268,33 @@ mod tests {
         assert_eq!(echoed["think"], false);
         assert_eq!(echoed["keep_alive"], KEEP_ALIVE);
         assert_eq!(echoed["prompt"], "hi");
-        let tags: serde_json::Value = agent.get(&format!("{}/api/tags", fwd.url())).call().unwrap().body_mut().read_json().unwrap();
-        assert_eq!(tags["models"][0]["name"], "qwen3.5:4b");
-        let missing = agent.post(&format!("{}/missing", fwd.url())).send(&b"{}"[..]).unwrap();
+        let missing = agent.post(&format!("{}/api/chat", fwd.url())).send(&br#"{"model":"missing-model"}"#[..]).unwrap();
         assert_eq!(missing.status().as_u16(), 404, "the upstream status reaches core");
         drop(fwd);
+        server.unblock();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn only_a_caller_with_the_secret_address_reaches_ollama() {
+        let (upstream, handle, server) = echo_server();
+        let fwd = start(&upstream, true, Duration::from_secs(5)).unwrap();
+        let (host, secret) = fwd.url().strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let port = host.rsplit(':').next().unwrap();
+        assert_eq!(secret.len(), 32);
+        let other = start(&upstream, true, Duration::from_secs(5)).unwrap();
+        assert!(!other.url().ends_with(secret), "each forwarder has its own");
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+        let post = |path: &str, host: &str| agent.post(&format!("http://127.0.0.1:{port}/{path}")).header("Host", host).send(&b"{}"[..]).unwrap().status().as_u16();
+        assert_eq!(post(&format!("{secret}/api/generate"), host), 200);
+        assert_eq!(post("api/generate", host), 404, "no secret");
+        assert_eq!(post(&format!("{}/api/generate", "0".repeat(32)), host), 404, "a wrong secret");
+        assert_eq!(post(&format!("{secret}/api/delete"), host), 404, "another path of Ollama");
+        assert_eq!(post(&format!("{secret}/api/generate/../delete"), host), 404);
+        assert_eq!(post(&format!("{secret}/api/generate"), "evil.example"), 403, "a web page whose name points here");
+        let get = agent.get(&format!("{}/api/generate", fwd.url())).call().unwrap();
+        assert_eq!(get.status().as_u16(), 405);
+        drop((fwd, other));
         server.unblock();
         handle.join().unwrap();
     }

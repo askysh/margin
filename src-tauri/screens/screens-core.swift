@@ -23,18 +23,36 @@ let systemOwners: Set<String> = ["Window Server", "Dock", "Control Center", "Not
 let minWindowWidth = 200.0
 let minWindowHeight = 150.0
 
+/// Is this the window of a call, for sure? The answer is no when the name of the app and the
+/// title of the window do not prove it, and then nothing is captured:
+///
+/// - Zoom: the meeting window has a title of its own. The other windows of Zoom (chat, the start
+///   window) have others.
+/// - Google Meet as an app of its own ("Install Google Meet" in Chrome). In a call its title is
+///   "Meet - <the meeting>".
+/// - A browser window never counts. The system does not say if it is a private one, and its tab
+///   can change at any time.
+/// - Teams and Webex never count: a chat can have the same title as a meeting.
+func isMeetingWindow(owner: String, title: String) -> Bool {
+    switch owner {
+    case "zoom.us":
+        return ["Zoom Meeting", "Zoom Webinar"].contains { title == $0 || title.hasPrefix($0 + " ") }
+    case "Google Meet":
+        let app = "Google Meet - "
+        let page = title.hasPrefix(app) ? String(title.dropFirst(app.count)) : title
+        return page.hasPrefix("Meet - ") || page.hasPrefix("Meet \u{2013} ")
+    default:
+        return false
+    }
+}
+
 /// The frontmost window that is a normal app window, not one of `excludedPids` (Margin's own
-/// windows and this helper), and, when `apps` is not empty, owned by one of those apps. An
-/// app matches when its name and the owner name contain one another, case ignored, so
-/// "Teams" finds "Microsoft Teams" and "zoom.us" finds "zoom.us".
-func pickWindow(_ windows: [WindowInfo], excludedPids: Set<Int32>, apps: [String]) -> WindowInfo? {
-    let wanted = apps.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
-    return windows.first { w in
+/// windows and this helper), and, with `meeting`, the window of a call.
+func pickWindow(_ windows: [WindowInfo], excludedPids: Set<Int32>, meeting: Bool) -> WindowInfo? {
+    windows.first { w in
         guard w.layer == 0, w.alpha > 0, w.width >= minWindowWidth, w.height >= minWindowHeight else { return false }
         guard !excludedPids.contains(w.pid), !systemOwners.contains(w.owner) else { return false }
-        if wanted.isEmpty { return true }
-        let owner = w.owner.lowercased()
-        return wanted.contains { owner.contains($0) || $0.contains(owner) }
+        return !meeting || isMeetingWindow(owner: w.owner, title: w.title)
     }
 }
 
@@ -64,7 +82,7 @@ func hex16(_ value: UInt64) -> String {
 struct SnapArgs: Equatable {
     var out: String?
     var excludedPids: Set<Int32> = []
-    var apps: [String] = []
+    var meeting = false
     var hashOnly = false
     var ocr = true
 }
@@ -73,7 +91,7 @@ enum ArgError: Error, Equatable {
     case usage(String)
 }
 
-/// `snap --out <png> [--exclude-pid <pid>]... [--apps <name,name>] [--hash-only] [--no-ocr]`
+/// `snap --out <png> [--exclude-pid <pid>]... [--meeting] [--hash-only] [--no-ocr]`
 func parseSnapArgs(_ args: [String]) throws -> SnapArgs {
     var parsed = SnapArgs()
     var i = 0
@@ -89,7 +107,7 @@ func parseSnapArgs(_ args: [String]) throws -> SnapArgs {
             let raw = try value("--exclude-pid")
             guard let pid = Int32(raw) else { throw ArgError.usage("--exclude-pid needs a number, not \(raw)") }
             parsed.excludedPids.insert(pid)
-        case "--apps": parsed.apps = try value("--apps").split(separator: ",").map(String.init)
+        case "--meeting": parsed.meeting = true
         case "--hash-only": parsed.hashOnly = true
         case "--no-ocr": parsed.ocr = false
         default: throw ArgError.usage("unknown argument \(args[i])")

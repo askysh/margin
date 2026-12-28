@@ -35,12 +35,10 @@ pub struct Prefs {
     /// Ollama summaries: let the model think before it answers. Off unless you turn it on,
     /// so a missing key sends `"think": false` through ollama_proxy.rs.
     pub ollama_thinking: bool,
-    /// Do not snap the meeting window when its content changes (screens.rs, D207, D219).
-    /// Stored inverted so a missing key is on.
-    pub no_screen_auto_capture: bool,
-    /// Margin has asked macOS for Screen Recording at a first call recording (D219). macOS
-    /// shows its prompt once per app, so Margin does not ask again.
-    pub screen_access_asked: bool,
+    /// Do not snap the meeting window when its content changes (screens.rs, D207). Only a
+    /// saved `false` turns it on: it was on by default before D222, and that choice stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_screen_auto_capture: Option<bool>,
     /// Move meeting audio out of the meetings folder into `<Margin>/audio` once the meeting
     /// is ready (localaudio.rs, D213). Off unless you turn it on.
     pub local_audio: bool,
@@ -82,8 +80,8 @@ pub struct AppPrefs {
     /// Windows: Whisper runs on the graphics card. Off sends it to the CPU.
     #[serde(default = "yes")]
     pub use_gpu: bool,
-    /// Snap the meeting window during a call when its content changes (D207). On unless turned off.
-    #[serde(default = "yes")]
+    /// Snap the meeting window during a call when its content changes (D207). Off unless turned on.
+    #[serde(default)]
     pub screen_auto_capture: bool,
     /// The text size in percent, one of `TEXT_SIZES`.
     #[serde(default = "standard")]
@@ -107,6 +105,10 @@ impl Prefs {
         !self.no_recording_chip
     }
 
+    pub fn screen_auto_capture(&self) -> bool {
+        self.no_screen_auto_capture == Some(false)
+    }
+
     /// The zoom of the main window: 1.0 is the standard text size.
     pub fn zoom(&self) -> f64 {
         f64::from(text_size_or_standard(self.text_size.unwrap_or(100))) / 100.0
@@ -120,7 +122,7 @@ impl Prefs {
             recording_chip: !self.no_recording_chip,
             live_transcript: self.live_transcript.clone().unwrap_or_else(whisper),
             use_gpu: !self.no_gpu,
-            screen_auto_capture: !self.no_screen_auto_capture,
+            screen_auto_capture: self.screen_auto_capture(),
             text_size: text_size_or_standard(self.text_size.unwrap_or(100)),
         }
     }
@@ -145,6 +147,20 @@ pub fn save(prefs: &Prefs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_screenshots_are_on_only_after_a_choice() {
+        let on = |json: &str| serde_json::from_str::<Prefs>(json).unwrap().screen_auto_capture();
+        assert!(!Prefs::default().screen_auto_capture(), "no file yet");
+        assert!(!on("{}") && !on(r#"{"onboarding_complete":true}"#), "a file without the setting");
+        assert!(!on(r#"{"no_screen_auto_capture":true}"#));
+        assert!(on(r#"{"no_screen_auto_capture":false}"#), "saved as on by an earlier version");
+        // A save of another setting does not turn it on.
+        let saved = serde_json::to_string(&Prefs { mute_cues: true, ..Default::default() }).unwrap();
+        assert!(!on(&saved), "{saved}");
+        let old_page: AppPrefs = serde_json::from_str(r#"{"sound_cues":true,"record_shortcut":false}"#).unwrap();
+        assert!(!old_page.screen_auto_capture);
+    }
 
     #[test]
     fn a_text_size_that_is_no_choice_is_100() {
