@@ -576,7 +576,9 @@ pub fn resummarize(path: &std::path::Path, cfg: &minutes_core::config::Config) -
 /// a slow model.
 pub fn ollama_failure(error: &str, minutes: u64, thinking: bool) -> String {
     let lower = error.to_lowercase();
-    if !["http 504", "timeout", "timed out"].iter().any(|sign| lower.contains(sign)) {
+    // Ollama's own error can hold "timed out" too, for example when the model does not start.
+    let too_slow = lower.contains("http 504") || (!lower.contains("http ") && ["timeout", "timed out"].iter().any(|sign| lower.contains(sign)));
+    if !too_slow {
         return format!("Ollama couldn't write the summary. Check that Ollama works, then try again. ({error})");
     }
     // With the switch on, the model already answers without thinking first.
@@ -978,5 +980,7 @@ mod tests {
         assert!(super::ollama_failure("timeout: global", 10, true).contains("Turn on"));
         let broken = super::ollama_failure("HTTP 500: out of memory", 10, false);
         assert!(!broken.contains("minutes") && broken.contains("HTTP 500: out of memory"), "{broken}");
+        let not_started = super::ollama_failure("HTTP 500: timed out waiting for llama runner to start", 10, false);
+        assert!(!not_started.contains("minutes"), "{not_started}");
     }
 }

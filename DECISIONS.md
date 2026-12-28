@@ -4009,6 +4009,9 @@ first summary.
 - The refusal's toast closes when the same setting saves.
 
 ### D71. Whisper's prompt echoes are removed from the transcript
+**Changed by D230 on 28 December 2026:** title-only lines go only beside a line with the prompt's
+fixed words.
+
 **Changed by D226 on 27 December 2026:** a title that came from the spoken words is not used to
 find echoes, and a title line that two speakers say stays.
 
@@ -4026,6 +4029,9 @@ find echoes, and a title line that two speakers say stays.
 - Not measured again on v0.34.2, which changed how core feeds Whisper (D102).
 
 ### D90. Lines Whisper makes up on silence are removed, once, and kept beside the meeting
+**Changed by D230 on 28 December 2026:** a line in another script stays, and the rules for markers,
+credits, half sentences and one-word lines are narrower.
+
 **Changed by D226 on 27 December 2026:** a phrase that a person can say ("Thank you for
 listening.") goes only when nothing else real is left, and *Put back* returns a line.
 
@@ -4919,6 +4925,9 @@ and three tries of a part that times out keep the computer busy for half an hour
 
 ## D226 - The clean-up keeps what a person can say, and each line can go back
 
+**Changed by D230 on 28 December 2026:** a title line goes only beside a line with the prompt's
+fixed words, and "(laughs)" and a line in another script stay.
+
 New fact: the same review. "Can you hear me?" from two people at the start of a meeting with no
 title went, because the title came from those words. "Thank you for listening." went at the end of
 a real talk.
@@ -5004,8 +5013,8 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
   update. A restricted or a deleted one is not.
 - **Size of an Ollama model.** Ollama tells the size only after a download starts. Options: (a) ask
   the registry of Ollama on the internet, (b) keep the size of the model that Margin starts with.
-  Pick: (b), because (a) is a new connection that tells Ollama which model you look at. Cost: for
-  another model, Settings says only that many models have several GB.
+  Pick: (b), because (a) is a new connection that tells Ollama which model you look at. Changed by
+  D230: a small table has the size of each model that Margin names.
 - **Audio on its way.** A delete waits for the move of D213 that runs. After a cut-off move, the
   audio goes back beside the meeting first, and then to the Trash with it. A meeting that is not at
   its old place is looked for in all of the meetings folder. When a file there cannot be read, the
@@ -5037,3 +5046,43 @@ goes to the Trash, or when the wall of D107 starts while other work runs.
   `localaudio::tests::a_cut_off_move_finds_a_meeting_that_went_to_another_folder`,
   `localaudio::tests::a_file_that_cannot_be_read_does_not_keep_the_audio_from_its_meeting` and
   `conflicts::tests::the_kept_file_gets_the_links_that_only_the_other_one_has`.
+
+## D230 - The clean-up needs strong evidence, and a size only for the models Margin names
+
+New fact: a run of pull request 66 on a Mac. The clean-up took real speech: every line of a call of
+"Yes.", "No." and "Okay.", one short Russian or Arabic line in an English meeting, and "(laughs)".
+A review of the rules found three more: a title said twice by people under one speaker label, talk
+about subtitles, and a half sentence beside a real answer.
+
+- **Options:** (a) keep the rules, because *Put back* returns a line, (b) remove a line only when its
+  own words show that Whisper made it up, or when the recording has no real line. Pick: (b). The
+  summary does not see a line that is gone, and nobody looks for it.
+- **Answers.** "Yes", "no", "okay" and "yeah" are speech, also alone. A lone "Thank you." or "Bye."
+  still goes. When two speaker labels say different ones, that is a conversation, and it stays.
+- **Another script.** The language of a line is no evidence. The rule for one stray line is gone.
+  The known phrases in Russian, Arabic and other languages still go.
+- **Brackets.** Only marks for silence, music and noise go. "(laughs)" and "(applause)" go only when
+  the recording has no word.
+- **Title.** Title-only lines go only when the same speaker label also has a line with the fixed words
+  of the prompt.
+- **Subtitles.** A credit must start the line, and a start that a person can say needs its known
+  second part, such as "Amara.org". "Sous-titres" and "suscríbete" alone go only when nothing real
+  is left.
+- **Half sentences.** A line that starts with "..." goes only when a made-up phrase was removed and no
+  real line is left. This can still take real words from a very short recording. *Put back* returns
+  them.
+- **Ollama errors.** Only a 504 or a lost wait is about the time limit. Another HTTP error is not,
+  whatever its text says.
+- **Download size.** The table has llama3.2, gemma3 and qwen3, from the manifests of the Ollama
+  registry on 28 December 2026: 2.0, 3.4 and 5.2 GB. For another model Settings shows no size. The
+  app asks nothing. Cost: a new version of `latest` can make a size old.
+- Cost: more made-up lines stay, for example "Okay." on a silent recording, or a new Russian credit
+  that is not in the list.
+- Test: `a_call_of_short_answers_keeps_every_line`,
+  `speech_in_another_language_is_never_scrubbed`, `the_title_said_by_two_people_stays`,
+  `a_sound_that_people_make_stays_and_a_mark_for_silence_goes`,
+  `a_phrase_that_a_person_can_say_stays_after_real_talk`, `talk_about_subtitles_is_not_a_credit` and
+  `a_half_sentence_goes_only_beside_a_made_up_line_and_no_real_one` in `scrub.rs`,
+  `only_a_timeout_of_ollama_talks_about_the_time_limit` in `summaries.rs`,
+  `a_new_meeting_leaves_the_facts_of_an_edited_one_in_the_wiki` in `tests/wall.rs` for the wiki part
+  of D229, and `settingsHelp.test.ts`.

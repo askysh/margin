@@ -423,11 +423,15 @@ const BRAIN_LINES: Record<BrainView["state"], string> = {
   loaded: "Loaded and ready.",
 };
 
-/** What a download takes. Ollama tells the size of a model only after the download starts, and
- * Margin does not ask the internet for it. So the size is here for the model that Margin starts
- * with (D229). Another name shows only when the user removed that model from Ollama. */
+/** The download sizes in GB of the models that Margin names in its texts. Ollama tells the size
+ * only after a download starts, and Margin does not ask the internet for it (D230). From the
+ * manifests of `latest` on registry.ollama.ai, 28 December 2026. */
+const DOWNLOAD_GB = new Map([["llama3.2", "2.0"], ["gemma3", "3.4"], ["qwen3", "5.2"]]);
+
+/** What a download takes, or nothing for a model whose size Margin does not know. */
 export function downloadSize(model: string): string {
-  return model.replace(/:latest$/, "") === "llama3.2" ? "The download has about 2 GB." : "Many models have several GB.";
+  const size = DOWNLOAD_GB.get(model.replace(/:latest$/, ""));
+  return size ? `The download has about ${size} GB.` : "";
 }
 
 /** The one Ollama model that writes summaries and titles (D210). A download starts only from the button. */
@@ -459,7 +463,7 @@ function BrainRow({ model }: { model: string }) {
   };
   if (!model) return null;
   const line = view ? BRAIN_LINES[view.state] : "Checking…";
-  const size = view?.state === "not_installed" ? ` ${downloadSize(model)}` : "";
+  const size = view?.state === "not_installed" ? ` ${downloadSize(model)}`.trimEnd() : "";
   const kept = view && (view.state === "ready" || view.state === "loaded") ? ` Stays in memory for ${view.keep_alive.replace("m", " minutes")} after each use.` : "";
   return (
     <Row title={<>Model <span className="mono">{model}</span></>} help={<span className={error ? "download-error" : undefined}>{error ?? line + size + kept}</span>}>

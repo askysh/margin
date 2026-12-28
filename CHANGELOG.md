@@ -34,7 +34,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   once. With unsaved notes, Margin asks "Changed on disk. Reload?" and keeps your notes in a
   draft until you answer (D211).
 - Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
-  downloads it on a click. It shows the size of the download for llama3.2. Margin asks Ollama
+  downloads it on a click. It shows the size of the download for the models that Margin
+  names: llama3.2, gemma3 and qwen3 (D230). Margin asks Ollama
   to keep the model in memory for 10 minutes after each use. When a recording starts, the model leaves the memory (D210, D225).
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
   qwen3 now answer at once, so a summary takes less time. On by default (D69).
@@ -182,8 +183,13 @@ on) point to [DECISIONS.md](DECISIONS.md).
   takes that file too. The meeting shows how many lines went, with *Show* and *Put back* for
   each line. A silence phrase goes only when it is the whole line, so "Thank you for
   listening, any questions?" stays. "Thank you for listening." stays after real talk, and the
-  first words of a meeting with no title stay. A line in another script goes only when it is the
-  one short stray line of a longer meeting, and Indic scripts never go (D71, D90, D226).
+  first words of a meeting with no title stay (D71, D90, D226).
+- That clean-up keeps more real speech: a call of only "Yes.", "No." and "Okay.", one short line in
+  another script such as Russian or Arabic, "(laughs)", a title that is said twice, and talk about
+  subtitles (D230).
+- An error from Ollama that holds the words "timed out", such as a model that does not start, no
+  longer says that Ollama did not finish in 10 minutes (D230).
+- Settings shows no guess for the download size of a model that Margin does not know (D230).
 - A recording with nothing real left is marked *no speech*, and an untitled one is named
   "No speech recorded", instead of getting an invented title and summary (D91).
 - A meeting that finished while Margin was closed is cleaned and summarized at the next

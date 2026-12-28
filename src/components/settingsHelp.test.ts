@@ -16,8 +16,10 @@ test("the speaker model row warns about saved voices and the 15-minute limit", (
 });
 
 test("the size of an Ollama model shows before its download", () => {
-  for (const model of ["llama3.2", "llama3.2:latest"]) expect(downloadSize(model)).toContain("2 GB");
-  expect(downloadSize("llama3.2:1b")).toBe("Many models have several GB.");
+  for (const model of ["llama3.2", "llama3.2:latest"]) expect(downloadSize(model)).toBe("The download has about 2.0 GB.");
+  expect(downloadSize("gemma3")).toContain("3.4 GB");
+  expect(downloadSize("qwen3")).toContain("5.2 GB");
+  for (const unknown of ["llama3.2:1b", "qwen3:4b", "mistral", "constructor"]) expect(downloadSize(unknown)).toBe("");
 });
 
 test("no text shows the name of a variable in place of its value", () => {

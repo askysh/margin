@@ -1015,4 +1015,5 @@ names.
   `reconcile_knowledge_derivatives` still only retires. Margin does not call it.
   `calendar::percent_decode` is `pub(crate)` now, to get the path from a key.
 - **Tests:** `a_source_that_could_not_be_read_comes_back_and_a_restricted_one_does_not`.
-- **Margin:** `an_edited_meeting_keeps_its_facts_in_the_wiki` in `src-tauri/tests/wall.rs`.
+- **Margin:** `an_edited_meeting_keeps_its_facts_in_the_wiki` and
+  `a_new_meeting_leaves_the_facts_of_an_edited_one_in_the_wiki` in `src-tauri/tests/wall.rs`.

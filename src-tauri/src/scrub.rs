@@ -1,4 +1,4 @@
-//! Lines that Whisper made up, removed from a finished transcript (DECISIONS.md D71, D90),
+//! Lines that Whisper made up, removed from a finished transcript (DECISIONS.md D71, D90, D230),
 //! and the no-speech mark for a meeting with nothing real left (D91).
 //!
 //! Whisper writes text nobody said: it reads core's vocabulary prompt back on room noise, and
@@ -10,7 +10,6 @@
 
 use crate::library::{parse_transcript, turn_re};
 use minutes_core::markdown::{split_frontmatter, Frontmatter, OutputStatus, ProcessingWarning};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The transcript with prompt echoes and silence hallucinations removed. Only lines of
@@ -34,16 +33,17 @@ fn spoken(line: &str) -> Option<String> {
 /// Core gives Whisper the prompt "Names and terms that may appear in this audio: <title,
 /// names>. Preserve spelling exactly when heard.", and on room noise Whisper reads it back
 /// (benchmark 26 Nov 2026: 8 echoes in 225 s of room tone). A line goes when it holds the
-/// prompt's fixed words, or when it is only the meeting title, and that line occurs at least
-/// twice with one speaker label. One title-only line can be real speech, and two people who
-/// say the title are two people.
+/// prompt's fixed words. A line that is only the meeting title can be real speech, also twice:
+/// two people can have one speaker label. So title-only lines go only when there are at least
+/// two, all with the speaker label of a line that holds the fixed words (D230).
 fn drop_prompt_echoes(content: &str, title: &str) -> (String, Vec<String>) {
     let title_n = normalise(title);
     let Some(start) = content.find("\n## Transcript") else { return (content.to_string(), vec![]) };
     let (head, tail) = content.split_at(start);
-    let title_lines: Vec<&str> = tail.lines().filter(|l| spoken(l).is_some_and(|t| !title_n.is_empty() && normalise(&t) == title_n)).collect();
     let label = |line: &str| turn_re().captures(line.trim()).and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
-    let title_echoes = title_lines.len() >= 2 && title_lines.iter().all(|l| label(l) == label(title_lines[0]));
+    let title_labels: Vec<_> = tail.lines().filter(|l| spoken(l).is_some_and(|t| !title_n.is_empty() && normalise(&t) == title_n)).map(label).collect();
+    let prompt_labels: Vec<_> = tail.lines().filter(|l| spoken(l).is_some_and(|t| holds_prompt(&normalise(&t)))).map(label).collect();
+    let title_echoes = title_labels.len() >= 2 && title_labels.iter().all(|l| *l == title_labels[0] && prompt_labels.contains(l));
     let mut removed = Vec::new();
     let mut last_was_echo = false;
     let kept: Vec<&str> = tail
@@ -63,9 +63,7 @@ fn drop_prompt_echoes(content: &str, title: &str) -> (String, Vec<String>) {
                 return true;
             };
             let t = normalise(&text);
-            let echo = t.contains("preserve spelling exactly")
-                || t.contains("names and terms that may appear")
-                || (title_echoes && t == title_n);
+            let echo = holds_prompt(&t) || (title_echoes && t == title_n);
             if echo {
                 removed.push(l.trim_end().to_string());
             }
@@ -74,6 +72,10 @@ fn drop_prompt_echoes(content: &str, title: &str) -> (String, Vec<String>) {
         })
         .collect();
     (format!("{head}{}", kept.concat()), removed)
+}
+
+fn holds_prompt(normalised: &str) -> bool {
+    normalised.contains("preserve spelling exactly") || normalised.contains("names and terms that may appear")
 }
 
 fn is_repeat_marker(line: &str) -> bool {
@@ -89,10 +91,10 @@ const SILENCE_PHRASES: &[&str] = &[
     "subscribe to my channel", "see you in the next video",
     "продолжение следует", "спасибо за просмотр", "подписывайтесь на канал",
     "vielen dank fürs zuschauen",
-    "sous-titres", "sous-titrage", "merci d'avoir regardé", "merci d'avoir regarde",
-    "gracias por ver el video", "suscríbete", "suscribete", "suscríbete al canal",
+    "merci d'avoir regardé", "merci d'avoir regarde",
+    "gracias por ver el video", "suscríbete al canal",
     "obrigado por assistir", "grazie per la visione", "bedankt voor het kijken",
-    "ご視聴ありがとうございました", "チャンネル登録", "チャンネル登録をお願いします", "请不要忘记订阅",
+    "ご視聴ありがとうございました", "チャンネル登録をお願いします", "请不要忘记订阅",
     "谢谢观看", "感谢观看", "謝謝觀看", "시청해 주셔서 감사합니다",
     "اشتركوا في القناة",
 ];
@@ -102,25 +104,43 @@ const SILENCE_PHRASES: &[&str] = &[
 const SAYABLE_PHRASES: &[&str] = &[
     "thanks for listening", "thank you for listening", "please subscribe", "like and subscribe",
     "please like and subscribe", "don't forget to subscribe",
+    "suscríbete", "suscribete", "チャンネル登録", "sous-titres", "sous-titrage",
 ];
 
-/// Subtitle credits from Whisper's training data. Nobody says these in a meeting, so a line
-/// that holds one goes, however long it is.
-const SUBTITLE_CREDITS: &[&str] = &[
-    "amara.org", "субтитры сделал", "субтитры создавал", "редактор субтитров",
-    "untertitel im auftrag des zdf",
-    "subtítulos realizados por la comunidad", "subtitulos realizados por la comunidad",
-    "legendas pela comunidade", "sottotitoli creati dalla comunità", "sottotitoli creati dalla comunita",
-    "ondertitels ingediend door de amara", "字幕由", "ترجمة نانسي قنقر",
-    "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
+/// Subtitle credits from Whisper's training data: how the line starts, and what else is in it.
+/// People talk about subtitles too, so a start that a person can say needs the second part
+/// (D230). Such a line goes, however long it is.
+const SUBTITLE_CREDITS: &[(&str, &str)] = &[
+    ("subtitles by", "amara.org"), ("субтитры сделал", "dimatorzok"), ("субтитры создавал", "dimatorzok"),
+    ("редактор субтитров", "корректор"),
+    ("untertitel im auftrag des zdf", ""), ("untertitel", "amara.org"),
+    ("sous-titres", "amara.org"), ("sous-titrage", "amara.org"),
+    ("subtítulos", "amara.org"), ("subtitulos", "amara.org"),
+    ("legendas", "amara.org"), ("sottotitoli", "amara.org"), ("ondertitels", "amara.org"),
+    ("subtítulos realizados por la comunidad", ""), ("subtitulos realizados por la comunidad", ""),
+    ("legendas pela comunidade", ""), ("sottotitoli creati dalla comunità", ""), ("sottotitoli creati dalla comunita", ""),
+    ("ondertitels ingediend door de amara", ""), ("字幕由", "amara.org"), ("ترجمة نانسي قنقر", ""),
+    ("请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", ""),
 ];
 
-/// Short lines that Whisper also writes on silence but that a person can say. They go only
-/// when nothing else real is in the transcript.
+/// Short lines that Whisper also writes on silence but that a person can say, and sounds that
+/// people make. They go only when nothing else real is in the transcript. An answer ("Yes.",
+/// "No.", "Okay.") is not here: a short call can hold nothing else (D230).
 const WEAK_PHRASES: &[&str] = &[
-    "thank you", "thanks", "thank you very much", "thank you so much", "bye", "bye bye", "goodbye", "you", "okay", "ok",
-    "yeah", "yes", "no", "so", "hmm", "mm", "uh", "um", "oh", "music", "applause", "спасибо", "музыка",
+    "thank you", "thanks", "thank you very much", "thank you so much", "bye", "bye bye", "goodbye", "you",
+    "so", "hmm", "mm", "uh", "um", "oh", "music", "applause", "laughs", "laughter", "laughing", "спасибо", "музыка",
 ];
+
+/// What Whisper writes in brackets for silence and noise. Other words in brackets can be a sound
+/// that a person made ("(laughs)") or speech, so they are not here.
+const SILENCE_MARKERS: &[&str] = &["blank audio", "no audio", "no speech", "silence", "silencio", "тишина", "musique", "música", "musik", "музыка", "音楽", "音乐", "음악", "موسيقى"];
+const NOISE_WORDS: &[&str] = &["music", "noise", "static"];
+
+fn is_silence_marker(in_brackets: &str) -> bool {
+    let n = normalise(in_brackets);
+    let words: Vec<&str> = n.split(' ').collect();
+    n.is_empty() || SILENCE_MARKERS.contains(&n.as_str()) || (words.len() <= 3 && words.iter().any(|w| NOISE_WORDS.contains(w)))
+}
 
 /// Core tags a call line's text with its capture source, `[SYSTEM] text`. That tag is real
 /// (a call's remote side), so a line is judged by what follows it.
@@ -134,7 +154,7 @@ fn normalise(s: &str) -> String {
     s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `[BLANK_AUDIO]`, `(music)`, `♪`: markers and no words.
+/// `[BLANK_AUDIO]`, `(music)`, `♪`: markers of silence or noise, and no words.
 fn is_marker_only(text: &str) -> bool {
     let mut rest = text.trim();
     while let Some(first) = rest.chars().next() {
@@ -148,8 +168,8 @@ fn is_marker_only(text: &str) -> bool {
             _ => return false,
         };
         match rest.find(close) {
-            Some(i) => rest = rest[i + 1..].trim_start(),
-            None => return false,
+            Some(i) if is_silence_marker(&rest[1..i]) => rest = rest[i + 1..].trim_start(),
+            _ => return false,
         }
     }
     true
@@ -165,12 +185,21 @@ enum Phrases {
     Silence,
 }
 
+fn is_subtitle_credit(normalised: &str) -> bool {
+    let line = format!("{normalised} ");
+    SUBTITLE_CREDITS.iter().any(|(start, also)| {
+        let start = normalise(start);
+        let start = if start.chars().any(is_unspaced) { start } else { format!("{start} ") };
+        line.starts_with(&start) && line.contains(&normalise(also))
+    })
+}
+
 fn phrases_of(text: &str) -> Phrases {
     let n = normalise(text);
     if n.is_empty() {
         return Phrases::No;
     }
-    if SUBTITLE_CREDITS.iter().any(|credit| n.contains(&normalise(credit))) {
+    if is_subtitle_credit(&n) {
         return Phrases::Silence;
     }
     let mut phrases: Vec<(String, Phrases)> = SILENCE_PHRASES.iter().map(|p| (normalise(p), Phrases::Silence)).chain(SAYABLE_PHRASES.iter().map(|p| (normalise(p), Phrases::Sayable))).collect();
@@ -196,7 +225,7 @@ fn phrases_of(text: &str) -> Phrases {
 
 /// A letter of a script written without spaces between words (Chinese, Japanese, Thai).
 fn is_unspaced(c: char) -> bool {
-    matches!(script_of(c), Some(Script::Cjk | Script::Thai))
+    c.is_alphabetic() && matches!(c as u32, 0x0E00..=0x0E7F | 0x3040..=0x30FF | 0x4E00..=0x9FFF)
 }
 
 /// Words in a text, where each letter of a script without spaces counts as a word. A whole
@@ -214,85 +243,6 @@ fn is_weak_phrase(text: &str) -> bool {
     WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Script {
-    Latin,
-    Cyrillic,
-    Greek,
-    Hebrew,
-    Arabic,
-    Thai,
-    Hangul,
-    Cjk,
-    Indic,
-}
-
-fn script_of(c: char) -> Option<Script> {
-    if !c.is_alphabetic() {
-        return None;
-    }
-    Some(match c as u32 {
-        0..=0x024F | 0x1E00..=0x1EFF => Script::Latin,
-        0x0370..=0x03FF => Script::Greek,
-        0x0400..=0x052F => Script::Cyrillic,
-        0x0590..=0x05FF => Script::Hebrew,
-        0x0600..=0x06FF => Script::Arabic,
-        // Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam.
-        0x0900..=0x0D7F => Script::Indic,
-        0x0E00..=0x0E7F => Script::Thai,
-        0x1100..=0x11FF | 0xAC00..=0xD7AF => Script::Hangul,
-        0x3040..=0x30FF | 0x4E00..=0x9FFF => Script::Cjk,
-        _ => return None,
-    })
-}
-
-fn script_letters(text: &str) -> HashMap<Script, usize> {
-    let mut counts = HashMap::new();
-    for script in text.chars().filter_map(script_of) {
-        *counts.entry(script).or_default() += 1;
-    }
-    counts
-}
-
-/// The script that holds at least 60% of a text's letters.
-fn line_script(text: &str) -> Option<Script> {
-    let counts = script_letters(text);
-    let total: usize = counts.values().sum();
-    let (script, n) = counts.into_iter().max_by_key(|&(_, n)| n)?;
-    (n * 10 >= total * 6).then_some(script)
-}
-
-/// A stray line in another script goes only when the meeting has more than this many other
-/// lines, so there is a clear language to stray from.
-const STRAY_MIN_OTHER_LINES: usize = 10;
-/// Whisper's stray lines are short credits and phrases. A longer line is someone talking.
-const STRAY_MAX_WORDS: usize = 6;
-
-/// The index of the one line Whisper wrote in a script the meeting does not use: a lone
-/// Cyrillic or Chinese line in an English meeting. It goes only when it is the meeting's
-/// single line in any foreign script, has at most `STRAY_MAX_WORDS` words, and the meeting
-/// has more than `STRAY_MIN_OTHER_LINES` other lines. Two or more such lines are someone
-/// speaking that language. Indic scripts are never foreign, since people mix Hindi, Kannada,
-/// Tamil and the rest into English speech. Latin is never foreign either, since English words
-/// are everywhere in speech in other languages.
-fn stray_script_line(texts: &[(usize, String)]) -> Option<usize> {
-    let mut letters: HashMap<Script, usize> = HashMap::new();
-    for (_, text) in texts {
-        for (script, n) in script_letters(text) {
-            *letters.entry(script).or_default() += n;
-        }
-    }
-    let (&dominant, _) = letters.iter().max_by_key(|&(script, n)| (*n, *script == Script::Latin))?;
-    let foreign: Vec<&(usize, String)> = texts
-        .iter()
-        .filter(|(_, text)| line_script(text).is_some_and(|s| s != dominant && !matches!(s, Script::Latin | Script::Indic)))
-        .collect();
-    match foreign.as_slice() {
-        [(i, text)] if texts.len() > STRAY_MIN_OTHER_LINES && word_count(text) <= STRAY_MAX_WORDS => Some(*i),
-        _ => None,
-    }
-}
-
 fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
 }
@@ -304,36 +254,38 @@ const CORE_TRAILING_NOISE_MARKER: &str = "[Recording ended - ";
 /// Whisper writes lines nobody said when the microphone hears silence or noise (D90). A
 /// transcript line goes when:
 /// - it is only markers (`[BLANK_AUDIO]`, `(music)`, a bare `[SYSTEM]`).
-/// - it holds a subtitle credit, or the whole line is silence phrases (`SILENCE_PHRASES`).
-/// - it is the one short stray line in a script the rest of the transcript does not use.
-/// - it is a dangling fragment that starts with "..." in a transcript of at most 12 words
-///   in which something else was just removed (a silent recording yields a subtitle credit
-///   and a half sentence together).
+/// - it is a subtitle credit, or the whole line is silence phrases (`SILENCE_PHRASES`).
+/// - it is a dangling fragment that starts with "...", a credit or a silence phrase was just
+///   removed, and at most 12 words and no real line are left (a silent recording yields a
+///   subtitle credit and a half sentence together).
 /// - it is core's trailing-noise marker and no speech is left.
-/// - it is a "thank you", a one-word line or a sayable phrase, and nothing real is left (silence
-///   often becomes a lone "Thank you").
+/// - it is a weak phrase (`WEAK_PHRASES`, `SAYABLE_PHRASES`), and nothing real is left (silence
+///   often becomes a lone "Thank you"). Two speakers who say different ones are a conversation.
+///
+/// The language of a line is no reason to remove it: one short Russian or Arabic line in an
+/// English meeting can be speech (D230).
 fn drop_silence_hallucinations(content: &str) -> (String, Vec<String>) {
     let Some(start) = content.find("\n## Transcript") else { return (content.to_string(), vec![]) };
     let (head, tail) = content.split_at(start);
     let lines: Vec<&str> = tail.split_inclusive('\n').collect();
     let spoken: Vec<Option<String>> = lines.iter().map(|l| turn_re().captures(l.trim()).map(|c| strip_source_tag(&c[3]).to_string())).collect();
-    let mut dropped: Vec<bool> = spoken.iter().map(|t| t.as_deref().is_some_and(|t| is_marker_only(t) || phrases_of(t) == Phrases::Silence)).collect();
+    let made_up: Vec<bool> = spoken.iter().map(|t| t.as_deref().is_some_and(|t| phrases_of(t) == Phrases::Silence)).collect();
+    let mut dropped: Vec<bool> = spoken.iter().zip(&made_up).map(|(t, made_up)| *made_up || t.as_deref().is_some_and(is_marker_only)).collect();
     let live = |dropped: &[bool]| -> Vec<(usize, String)> {
         spoken.iter().enumerate().filter(|(i, _)| !dropped[*i]).filter_map(|(i, t)| t.clone().map(|t| (i, t))).collect()
     };
-    if let Some(i) = stray_script_line(&live(&dropped)) {
-        dropped[i] = true;
-    }
+    let is_fragment = |t: &str| t.starts_with("...") || t.starts_with('…');
     let remaining = live(&dropped);
-    if dropped.iter().any(|d| *d) && remaining.iter().map(|(_, t)| word_count(t)).sum::<usize>() <= 12 {
-        for (i, t) in &remaining {
-            if t.starts_with("...") || t.starts_with('…') {
-                dropped[*i] = true;
-            }
+    let words: usize = remaining.iter().map(|(_, t)| word_count(t)).sum();
+    if made_up.contains(&true) && words <= 12 && remaining.iter().all(|(_, t)| is_fragment(t) || is_weak_phrase(t)) {
+        for (i, _) in remaining.iter().filter(|(_, t)| is_fragment(t)) {
+            dropped[*i] = true;
         }
     }
     let remaining = live(&dropped);
-    if remaining.iter().all(|(_, t)| is_weak_phrase(t)) {
+    let label = |i: usize| turn_re().captures(lines[i].trim()).map(|c| c[1].to_string());
+    let conversation = remaining.iter().any(|(i, t)| remaining.iter().any(|(j, other)| label(*i) != label(*j) && normalise(t) != normalise(other)));
+    if !conversation && remaining.iter().all(|(_, t)| is_weak_phrase(t)) {
         for (i, _) in &remaining {
             dropped[*i] = true;
         }
@@ -612,10 +564,12 @@ mod tests {
         assert!(out.contains("[SPEAKER_1 0:00] Hello everyone.") && out.contains("[SPEAKER_1 5:00] Thanks, bye."));
         assert!(out.contains("[UNKNOWN 4:45] Silence test."), "one title-only line may be real speech");
         assert!(out.contains("Preserve spelling exactly when heard is in my notes."), "notes are never touched");
-        let twice = "---\ntitle: Standup\n---\n## Transcript\n[A 0:01] Standup.\n[A 0:30] Standup.\n[B 0:40] Real words.\n";
-        let (out, n) = scrub(twice, "Standup");
-        assert_eq!(n, 2);
+        let echoes = "---\ntitle: Standup\n---\n## Transcript\n[A 0:01] Standup.\n[A 0:20] Standup. Preserve spelling exactly when heard.\n[A 0:30] Standup.\n[B 0:40] Real words.\n";
+        let (out, n) = scrub(echoes, "Standup");
+        assert_eq!(n, 3);
         assert!(out.ends_with("[B 0:40] Real words.\n"));
+        let no_prompt = echoes.replace(" Preserve spelling exactly when heard.", " First item.");
+        assert_eq!(scrub(&no_prompt, "Standup").1, 0, "no sign of the prompt, so a person can have said it twice");
         assert_eq!(scrub("no transcript", "x"), ("no transcript".to_string(), 0));
         let collapsed = "---\ntitle: T\n---\n## Transcript\n[U 1:15] T. Preserve spelling exactly when hearing.\n[...] [repeated audio removed - 7 identical segments collapsed]\n[A 2:00] Real.\n[...] [repeated audio removed - 2 identical segments collapsed]\n";
         let (out, n) = scrub(collapsed, "T");
@@ -812,29 +766,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stray_line_in_a_foreign_script_goes_and_a_real_share_stays() {
-        let english: String = (0..10).map(|i| format!("[A 0:{i:02}] This is a sentence number {i} about the launch.\n")).collect();
-        let stray = format!("---\ntitle: T\n---\n\n## Transcript\n\n{english}[A 0:30] Это совсем другой язык.\n");
-        let (out, n) = scrub(&stray, "T");
-        assert_eq!((n, spoken_lines(&out).len()), (1, 10));
-        let few = stray.replace("[A 0:09] This is a sentence number 9 about the launch.\n", "");
-        assert_eq!(scrub(&few, "T").1, 0, "nine other lines are too few to call a line stray");
-        let long = stray.replace("Это совсем другой язык.", "Это совсем другой язык, и я говорю на нём долго.");
-        assert_eq!(scrub(&long, "T").1, 0, "a line of more than six words is someone talking");
-
-        let mixed = format!("---\ntitle: T\n---\n\n## Transcript\n\n{english}[A 0:30] यह पूरी बात ठीक है।\n[A 0:31] ಇದು ಸರಿಯಾಗಿದೆ.\n[A 0:32] இது சரி.\n");
-        assert_eq!(scrub(&mixed, "T").1, 0);
-        let one_hindi_line = format!("---\ntitle: T\n---\n\n## Transcript\n\n{english}[A 0:30] धन्यवाद सब लोग।\n");
-        assert_eq!(scrub(&one_hindi_line, "T").1, 0, "an Indic line is never stray");
-        let mostly_telugu: String = (0..6).map(|i| format!("[A 1:{i:02}] ఇది సమావేశం భాగం {i}.\n")).collect();
-        let md = format!("---\ntitle: T\n---\n\n## Transcript\n\n{mostly_telugu}[A 2:00] Okay.\n");
-        assert_eq!(scrub(&md, "T").1, 0);
-        let long: String = (0..27).map(|i| format!("[A 1:{i:02}] This is a sentence number {i} about the launch.\n")).collect();
-        let three_japanese = format!("---\ntitle: T\n---\n\n## Transcript\n\n{long}[B 2:00] はい、そうです。\n[B 2:05] 来週また話しましょう。\n[B 2:10] ありがとうございます。\n");
-        assert_eq!(scrub(&three_japanese, "T").1, 0, "three lines in one script are a speaker, not a stray line");
-    }
-
-    #[test]
     fn speech_in_another_language_is_never_scrubbed() {
         let english = |n: usize| -> String { (0..n).map(|i| format!("[A {i}:00] We went over item {i} of the launch plan.\n")).collect() };
         let hindi = format!("---\ntitle: T\n---\n\n## Transcript\n\n{}[B 30:00] मुझे लगता है हमें यह काम शुक्रवार तक खत्म करना चाहिए।\n{}", english(12), english(12));
@@ -844,6 +775,78 @@ mod tests {
         let (out, n) = scrub(&md, "T");
         assert_eq!(n, 0, "five Russian lines are someone speaking Russian");
         assert_eq!(spoken_lines(&out).iter().filter(|t| t.as_str() == "Да, это правда.").count(), 5);
+        for one_line in ["Да, я согласен.", "نعم، أنا موافق.", "はい、そうです。", "धन्यवाद सब लोग।"] {
+            let md = transcript(&format!("{}[B 30:00] {one_line}\n{}", english(12), english(12)));
+            assert_eq!(scrub(&md, "T").1, 0, "one short line in another script: {one_line}");
+        }
+    }
+
+    fn transcript(lines: &str) -> String {
+        format!("---\ntitle: T\n---\n\n## Transcript\n\n{lines}")
+    }
+
+    #[test]
+    fn a_call_of_short_answers_keeps_every_line() {
+        for lines in [
+            "[A 0:01] Yes.\n[B 0:03] No.\n[A 0:05] Okay.\n",
+            "[A 0:01] Yes.\n",
+            "[A 0:01] No.\n",
+            "[A 0:01] Okay.\n[A 0:04] Thank you.\n",
+            "[MICROPHONE 0:01] Thank you.\n[SYSTEM 0:03] Bye.\n",
+        ] {
+            assert_eq!(scrub(&transcript(lines), "T").1, 0, "{lines}");
+        }
+        let silent_call = "[MICROPHONE 0:01] Thank you.\n[SYSTEM 0:01] Thank you.\n";
+        assert_eq!(scrub(&transcript(silent_call), "T").1, 2, "both sides of a silent call");
+    }
+
+    #[test]
+    fn a_sound_that_people_make_stays_and_a_mark_for_silence_goes() {
+        let talk = "[A 0:01] That was the budget.\n[B 0:04] (laughs)\n[B 0:06] [Applause]\n[A 0:08] (see you at five)\n";
+        assert_eq!(scrub(&transcript(talk), "T").1, 0);
+        assert_eq!(scrub(&transcript("[A 0:01] That was the budget.\n[A 0:04] [ Silence ]\n[A 0:06] (upbeat music)\n[A 0:08] ♪♪\n"), "T").1, 3);
+        assert_eq!(scrub(&transcript("[A 0:01] (laughs)\n[A 0:06] (music)\n"), "T").1, 2, "no word in the recording");
+    }
+
+    #[test]
+    fn a_phrase_that_a_person_can_say_stays_after_real_talk() {
+        for said in ["Please subscribe.", "Thank you for listening.", "Thank you.", "Suscríbete.", "Sous-titres ?"] {
+            assert_eq!(scrub(&transcript(&format!("[A 0:01] The page ends with a button.\n[B 0:04] {said}\n")), "T").1, 0, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_title_said_by_two_people_stays() {
+        for second in ["B", "A"] {
+            let md = transcript(&format!("[A 0:01] Budget review.\n[{second} 0:03] Budget review.\n[A 0:05] Let us start.\n"));
+            assert_eq!(scrub(&md, "Budget review").1, 0, "also with one label for both: {second}");
+        }
+        let echo_of_another = transcript("[A 0:01] Budget review.\n[A 0:03] Budget review.\n[UNKNOWN 9:00] Preserve spelling exactly when heard.\n");
+        assert_eq!(scrub(&echo_of_another, "Budget review").1, 1, "only the line with the prompt");
+    }
+
+    #[test]
+    fn talk_about_subtitles_is_not_a_credit() {
+        for said in [
+            "Amara organised the workshop.",
+            "We can order the captions from amara.org, I think.",
+            "Субтитры сделал наш подрядчик.",
+            "Нам нужен редактор субтитров.",
+            "字幕由谁来做？",
+        ] {
+            assert_eq!(scrub(&transcript(&format!("[A 0:01] {said}\n")), "T").1, 0, "{said}");
+        }
+        for credit in ["Редактор субтитров А.Семкин Корректор А.Егорова", "Sous-titres réalisés par la communauté d'Amara.org", "Subtitles by the Amara.org community"] {
+            assert_eq!(scrub(&transcript(&format!("[A 0:01] Real words.\n[A 0:04] {credit}\n")), "T").1, 1, "{credit}");
+        }
+    }
+
+    #[test]
+    fn a_half_sentence_goes_only_beside_a_made_up_line_and_no_real_one() {
+        let half = "[A 0:00] ...and we ship on Friday.\n";
+        assert_eq!(scrub(&transcript(&format!("{half}[B 0:03] Продолжение следует...\n")), "T").1, 2);
+        assert_eq!(scrub(&transcript(&format!("{half}[B 0:03] Yes.\n[B 0:05] Продолжение следует...\n")), "T").1, 1, "someone answers");
+        assert_eq!(scrub(&transcript(&format!("{half}[B 0:03] (music)\n")), "T").1, 1, "music is no sign of made-up words");
     }
 
     #[test]
@@ -851,7 +854,7 @@ mod tests {
         let md = "---\ntitle: Can You Hear Me\ntype: meeting\ndate: 2026-11-26\nduration: 10m\n---\n\n## Transcript\n\n[SPEAKER_1 0:00] Can you hear me?\n[SPEAKER_1 0:04] Can you hear me?\n[SPEAKER_2 0:06] Yes, now I can.\n";
         let file = temp_meeting("untitled", md);
         assert_eq!(clean_file(&file, true).unwrap(), 0, "core made the title from the first line");
-        assert_eq!(clean_file(&file, false).unwrap(), 2, "a typed title that one voice reads back");
+        assert_eq!(clean_file(&file, false).unwrap(), 0, "a typed title that a person says twice");
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
         let two_people = md.replace("[SPEAKER_1 0:04]", "[SPEAKER_2 0:04]");
         assert_eq!(scrub(&two_people, "Can You Hear Me").1, 0);

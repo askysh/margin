@@ -965,6 +965,15 @@ fn an_edited_meeting_keeps_its_facts_in_the_wiki() {
     assert!(daniel.contains("Send the budget") && !daniel.contains("Send the deck"), "{daniel}");
     assert!(!page("leo-quokka").contains("Call the bank"), "a meeting that is not in the wiki stays out");
 
+    for (edit, into) in [("a typed note", "Maya One"), ("another title", "Maya Two")] {
+        match edit {
+            "a typed note" => s.call("save_notes", json!({ "path": edited, "notes": "- typed later" })),
+            _ => s.call("set_meeting_title", json!({ "path": edited, "title": "Budget plan" })),
+        };
+        s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": into }));
+        assert!(page("daniel-okafor").contains("Send the budget"), "{edit}: {}", page("daniel-okafor"));
+    }
+
     // Another program has the file for a moment, for example a sync.
     #[cfg(unix)]
     {
@@ -980,6 +989,37 @@ fn an_edited_meeting_keeps_its_facts_in_the_wiki() {
     std::fs::remove_file(&edited).unwrap();
     s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya N" }));
     assert!(!page("daniel-okafor").contains("Send the budget"), "a deleted meeting leaves the wiki");
+}
+
+/// The same for a new meeting: its update of the wiki also reads the meeting that changed.
+#[test]
+fn a_new_meeting_leaves_the_facts_of_an_edited_one_in_the_wiki() {
+    let s = queue_sandbox("wiki-new");
+    let wiki = s.base.join("wiki");
+    s.set("knowledge_path", json!(wiki.display().to_string()));
+    s.set("knowledge_enabled", json!(true));
+    // Without a summary the meeting goes in as it is, so its own action items reach the wiki.
+    std::fs::write(s.bin().join("fail"), "").unwrap();
+    let ready = |id: &str, person: &str, task: &str| {
+        let path = s.root().join(format!("{id}.md"));
+        let text = meeting("Plan", LOOSE_WORD, &[person]).replacen("---\n\n", &format!("action_items:\n- assignee: {person}\n  task: {task}\n  status: open\n---\n\n"), 1);
+        std::fs::write(&path, text).unwrap();
+        let path = path.display().to_string();
+        s.start_job(id, &path, false);
+        s.end_job(id, &path);
+        path
+    };
+    let page = |slug: &str| std::fs::read_to_string(wiki.join(format!("people/{slug}.md"))).unwrap_or_default();
+    let has = |slug: &str, task: &str| wait_for(task, || page(slug).contains(task).then_some(()));
+    let first = ready("j1", "Daniel Okafor", "Send the deck");
+    has("daniel-okafor", "Send the deck");
+    // Core writes the page before it records the file, and an edit in between is no later edit.
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    s.call("save_notes", json!({ "path": first, "notes": "- typed later" }));
+    assert!(s.read("j1.md").contains("- typed later"));
+    ready("j2", "Maya Numbat", "Book the room");
+    has("maya-numbat", "Book the room");
+    has("daniel-okafor", "Send the deck");
 }
 
 /// The pictures of the screen are in Margin's own folder, and the meeting names them (D222). The

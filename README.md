@@ -229,10 +229,9 @@ you can turn off in Settings → Updates. Margin has no account and sends no ana
   them.
 - **Diarization quality is minutes-core's.** On synthetic test voices it found 3 speakers
   for 2.
-- **Ollama models that think first, such as qwen3, time out.** minutes-core gives a
-  summary 2 minutes and does not turn thinking off
-  ([UPSTREAM-PATCHES.md](UPSTREAM-PATCHES.md) #3). Use a model without thinking (llama3.2,
-  gemma3) or Claude. Margin's error message says this.
+- **Ollama models that think first, such as qwen3, can time out.** Each part of a meeting has
+  10 minutes. Keep *Answer without thinking first* on in Settings → Summaries, or use a model
+  without thinking (llama3.2, gemma3) or Claude. Margin's error message says this.
 - **The System Audio permission check uses private macOS calls.** minutes-core has no
   check for this permission, so Margin loads `TCCAccessPreflight` and `TCCAccessRequest`,
   as Apple's AudioCap sample does. If Apple changes them, Margin shows "Open System
