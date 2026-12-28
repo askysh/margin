@@ -1043,7 +1043,7 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
         moved.push(dest);
     }
     // The side of a call can have sound when the mix has none.
-    let moved = moved.iter().find(|m| has_sound(m)).or(moved.first()).cloned();
+    let moved = offered(&moved).cloned();
     if let Some(moved) = moved.as_ref().filter(|m| has_sound(m)) {
         crate::homenotes::keep_audio(moved);
     }
@@ -1051,6 +1051,13 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
         crate::capturelog::settle(moved.as_deref());
     }
     left.map_or(Ok(moved), Err)
+}
+
+/// The file that the start page offers. A mix can stop in its first second while a side of the
+/// call holds all of it, and the mix can have no sound at all.
+fn offered(moved: &[PathBuf]) -> Option<&PathBuf> {
+    let long = moved.iter().find(|m| std::fs::metadata(m).is_ok_and(|d| d.len() >= MIN_USEFUL_WAV_BYTES));
+    long.or_else(|| moved.iter().find(|m| has_sound(m))).or(moved.first())
 }
 
 /// The pipeline turns each notes line into a bullet, so strip the user's own list markers
@@ -1640,5 +1647,20 @@ mod tests {
     fn summarizer_notes_drop_markers() {
         assert_eq!(notes_for_summarizer("- a\n\n* b\n• c\n").as_deref(), Some("a\nb\nc"));
         assert_eq!(notes_for_summarizer("  \n"), None);
+    }
+
+    #[test]
+    fn a_side_of_a_call_is_offered_when_the_mix_stopped_early() {
+        let dir = std::env::temp_dir().join(format!("margin-offered-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: usize| {
+            let path = dir.join(name);
+            std::fs::write(&path, vec![1u8; bytes]).unwrap();
+            path
+        };
+        let files = [file("mix.wav", 500), file("voice.wav", MIN_USEFUL_WAV_BYTES as usize)];
+        assert_eq!(offered(&files), Some(&files[1]));
+        assert_eq!(offered(&files[..1]), Some(&files[0]));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

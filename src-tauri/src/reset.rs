@@ -84,6 +84,7 @@ pub fn run(recorder: &Recorder, opts: &ResetOptions) -> Result<ResetReport, Stri
             saved.push((src.clone(), dest));
         }
         save_typed(&dir, &saved, interrupted.as_deref()).map_err(failed)?;
+        keep_pictures(&paths::drafts_dir(), &dir).map_err(failed)?;
     }
 
     if opts.delete_meetings {
@@ -190,6 +191,27 @@ fn save_typed(dir: &Path, saved: &[(PathBuf, PathBuf)], interrupted: Option<&Pat
     Ok(())
 }
 
+/// The pictures of a recording that made no meeting go beside its audio: state/ is wiped next.
+fn keep_pictures(drafts: &Path, dir: &Path) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(drafts) else { return Ok(()) };
+    for folder in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !name.starts_with(crate::capturelog::WAITING) || std::fs::read_dir(&folder)?.next().is_none() {
+            continue;
+        }
+        std::fs::create_dir_all(dir)?;
+        let dest = free_name(dir, &name);
+        if std::fs::rename(&folder, &dest).is_err() {
+            std::fs::create_dir_all(&dest)?;
+            for file in std::fs::read_dir(&folder)? {
+                let file = file?;
+                std::fs::copy(file.path(), dest.join(file.file_name()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Audio files under state/jobs (recursively): captures whose processing failed.
 fn job_audio() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -224,4 +246,22 @@ fn dir_size(dir: &std::path::Path) -> u64 {
             Err(_) => 0,
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_that_wait_for_a_meeting_outlive_a_reset_that_keeps_meetings() {
+        let base = std::env::temp_dir().join(format!("margin-reset-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (drafts, kept) = (base.join("drafts"), base.join("kept"));
+        let folder = drafts.join(format!("{}1", crate::capturelog::WAITING));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("103215.png"), b"image").unwrap();
+        keep_pictures(&drafts, &kept).unwrap();
+        assert!(kept.join(folder.file_name().unwrap()).join("103215.png").is_file());
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

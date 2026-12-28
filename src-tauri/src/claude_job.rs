@@ -509,11 +509,12 @@ fn title(request: &Request) -> Result<Answer, String> {
 #[cfg(unix)]
 fn stop_children() {
     for _ in 0..20 {
-        let mut pgrep = Command::new("/usr/bin/pgrep");
-        let Ok(child) = pgrep.args(["-P", &std::process::id().to_string()]).stdout(Stdio::piped()).spawn() else { return };
-        let own = child.id() as i32;
-        let Ok(out) = child.wait_with_output() else { return };
-        let left: Vec<i32> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).filter(|p| *p > 1 && *p != own).collect();
+        // The system itself, not `pgrep`: that fails where its helper service is out of reach,
+        // and its empty answer reads as "no children".
+        let mut pids = [0 as libc::pid_t; 64];
+        // SAFETY: the buffer and its size in bytes belong together.
+        let found = unsafe { libc::proc_listchildpids(std::process::id() as libc::pid_t, pids.as_mut_ptr().cast(), std::mem::size_of_val(&pids) as libc::c_int) };
+        let left: Vec<i32> = pids.iter().take(found.max(0) as usize).copied().filter(|p| *p > 1).collect();
         if left.is_empty() {
             return;
         }

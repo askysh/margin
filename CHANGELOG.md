@@ -126,6 +126,9 @@ on) point to [DECISIONS.md](DECISIONS.md).
   (D229).
 - One file that cannot be read in the meetings folder no longer keeps the audio of another meeting
   away from it (D229).
+- A call whose mixed audio stopped early offers the side that has the sound.
+- *Reset* that keeps your meetings also keeps the pictures of a recording that made no meeting.
+- Stopping a summary also stops Claude where `pgrep` does not work.
 - *Keep* on a conflict copy keeps the link to the audio and the pictures on this computer (D229).
 - Notes that wait in a draft stay when the meetings folder is not there at the start, for example on
   a disk that is not connected (D229).
