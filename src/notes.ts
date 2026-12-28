@@ -1,4 +1,4 @@
-import type { LoadedNotes } from "./api";
+import type { LoadedNotes, MeetingDetail } from "./api";
 
 /** The characters that Rust's `str::trim` removes (the Unicode White_Space property). The
  * JavaScript `trim` differs: it removes U+FEFF and keeps U+0085. */
@@ -25,7 +25,9 @@ export function sameNotes(local: string, disk: string): boolean {
 }
 
 /** What a save compares the file with, after the view read `disk`. With unsaved edits the
- * editor does not show the notes of `disk`, so a change in them must still raise the question. */
-export function loadedNotes(before: LoadedNotes, disk: LoadedNotes, unsaved: boolean): LoadedNotes {
+ * editor does not show the notes of `disk`, so a change in them must still raise the question.
+ * With `typed_on`, the notes of `disk` are the draft, and not what the file has. */
+export function loadedNotes(before: LoadedNotes, disk: Pick<MeetingDetail, "notes" | "revision" | "typed_on">, unsaved: boolean): LoadedNotes {
+  if (disk.typed_on) return disk.typed_on;
   return { notes: unsaved ? before.notes : disk.notes, revision: disk.revision };
 }

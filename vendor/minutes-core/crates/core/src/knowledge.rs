@@ -10184,7 +10184,52 @@ pub fn update_from_meeting(
         });
     }
     let _lock = acquire_policy_lock(KNOWLEDGE_POLICY_LOCK)?;
-    update_path_transaction_locked(&result.path, config, false, &mut |_| {})
+    update_path_and_changed_sources_locked(&result.path, config, false)
+}
+
+/// The other meetings in the knowledge base whose file changed since they were read
+/// (Margin patch #68).
+fn changed_sources(path: &Path, config: &Config) -> Vec<PathBuf> {
+    let (manifest, manifest_valid) = load_provenance_manifest(config);
+    if !manifest_valid {
+        return Vec::new();
+    }
+    let updated = exact_source_key(path, config);
+    corpus_markdown_entries(config)
+        .filter_map(|entry| authorized_meeting(entry.path(), config).ok())
+        .filter(|meeting| {
+            exact_source_key(&meeting.path, config).is_some_and(|exact| {
+                Some(&exact) != updated.as_ref()
+                    && manifest
+                        .sources
+                        .get(&exact)
+                        .is_some_and(|revision| *revision != source_revision(&meeting.content))
+            })
+        })
+        .map(|meeting| meeting.path)
+        .collect()
+}
+
+/// The reconcile step of an update retires the facts of every source whose bytes changed,
+/// for example after an edit in another app. Nothing else reads such a source again, so it
+/// is read here (Margin patch #68).
+fn update_path_and_changed_sources_locked(
+    path: &Path,
+    config: &Config,
+    deny_is_error: bool,
+) -> Result<UpdateResult, Box<dyn std::error::Error>> {
+    let changed = changed_sources(path, config);
+    let result = update_path_transaction_locked(path, config, deny_is_error, &mut |_| {});
+    for source in changed {
+        if let Err(error) = update_path_transaction_locked(&source, config, false, &mut |_| {}) {
+            tracing::warn!(
+                source_scope = %privacy_safe_source_scope(&source),
+                reason = %policy_reason(&error.to_string()),
+                "a changed meeting was not read into the knowledge base again"
+            );
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10403,7 +10448,7 @@ pub fn ingest_file(
         return Ok(zero_update());
     }
     let _lock = acquire_policy_lock(KNOWLEDGE_POLICY_LOCK)?;
-    update_path_transaction_locked(meeting_path, config, true, &mut |_| {})
+    update_path_and_changed_sources_locked(meeting_path, config, true)
 }
 
 /// The meeting's facts as the authorized write extracts them now, with the source key they
@@ -10630,7 +10675,7 @@ where
     {
         match acquire_policy_lock(KNOWLEDGE_POLICY_LOCK) {
             Ok(_lock) => {
-                update_path_transaction_locked(meeting_path, config, false, &mut |_| {}).map(|_| ())
+                update_path_and_changed_sources_locked(meeting_path, config, false).map(|_| ())
             }
             Err(error) => Err(error),
         }

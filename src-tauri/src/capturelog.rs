@@ -51,8 +51,11 @@ impl CaptureLog {
     }
 }
 
+/// How the file name of a log ends in the drafts folder.
+pub const LOG: &str = ".capture.json";
+
 fn log_path(dir: &Path, job_id: &str) -> PathBuf {
-    dir.join(format!("{job_id}.capture.json"))
+    dir.join(format!("{job_id}{LOG}"))
 }
 
 /// The frontmatter key with the name of the snapshot folder.
@@ -72,9 +75,13 @@ fn screens_root(local: &Path) -> PathBuf {
 /// The snapshot folder that the meeting names. The file can come from another computer, so
 /// only a plain name counts, and it leads nowhere but into Margin's own folder.
 fn linked_in(content: &str, local: &Path) -> Option<PathBuf> {
+    linked_under(content, &paths::audio_roots(local))
+}
+
+fn linked_under(content: &str, roots: &[PathBuf]) -> Option<PathBuf> {
     let value: serde_yaml::Value = serde_yaml::from_str(split_frontmatter(content).0).ok()?;
-    let dir = screens_root(local).join(plain(value.get(KEY)?.as_str()?)?);
-    std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()).then_some(dir)
+    let name = plain(value.get(KEY)?.as_str()?)?;
+    roots.iter().map(|root| screens_root(root).join(name)).find(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
 }
 
 fn plain(name: &str) -> Option<&str> {
@@ -107,6 +114,21 @@ pub fn screens_of(content: &str, local: &Path) -> Option<Screens> {
     let text = std::fs::read_to_string(folder.join(TEXT_FILE)).ok()?;
     let text = text.lines().filter(|l| !l.starts_with(IMAGE)).collect::<Vec<_>>().join("\n");
     Some(Screens { folder, text })
+}
+
+/// `content` with the image links of the first builds on the new name of the meeting, whose
+/// `.screens` folder has it too.
+pub fn with_new_name(content: &str, old: &str, new: &str) -> String {
+    let forms = [(format!("]({old}.screens/"), format!("]({new}.screens/")), (format!("]({}.screens/", encoded(old)), format!("]({}.screens/", encoded(new)))];
+    let line = |line: &str| match forms.iter().find(|(from, _)| line.starts_with(IMAGE) && line.contains(from.as_str())) {
+        Some((from, to)) => line.replacen(from.as_str(), to, 1),
+        None => line.to_string(),
+    };
+    content.split_inclusive('\n').map(line).collect()
+}
+
+fn encoded(name: &str) -> String {
+    name.replace(' ', "%20")
 }
 
 /// `content` without the `## Screens` section that the first builds with snapshots wrote. A
@@ -163,14 +185,17 @@ fn apply_in(dir: &Path, local: &Path, job_id: &str, out: &Path) -> Result<bool, 
     let path = log_path(dir, job_id);
     let Ok(raw) = std::fs::read(&path) else { return Ok(false) };
     let log: CaptureLog = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-    let kept = keep_snaps(&log, local, job_id)?;
+    let dest = screens_root(local).join(plain(job_id).ok_or_else(|| format!("{job_id} cannot name a folder"))?);
+    let snaps = there(&log, &dest);
+    // The name of the folder goes into the file before the first image goes into the folder. So a
+    // crash leaves no image that the meeting does not name, and a delete finds them all.
     let changed = crate::fsutil::with_file_lock(out, || -> Result<bool, String> {
         let content = std::fs::read_to_string(out).map_err(|e| e.to_string())?;
         let mut updated = content.clone();
         if !log.holds.is_empty() {
             updated = upsert_section(&updated, HELD_HEADING, &held_body(&log.holds));
         }
-        if kept {
+        if !snaps.is_empty() {
             updated = crate::localaudio::with_key(&updated, KEY, job_id).ok_or("the meeting file has no frontmatter")?;
         }
         if updated == content {
@@ -179,6 +204,7 @@ fn apply_in(dir: &Path, local: &Path, job_id: &str, out: &Path) -> Result<bool, 
         crate::fsutil::write_atomic(out, updated.as_bytes(), None).map_err(|e| e.to_string())?;
         Ok(true)
     })?;
+    keep_snaps(&log, &snaps, &dest)?;
     let _ = std::fs::remove_file(&path);
     if let Some(src) = &log.screens_dir {
         // Only an empty folder goes: an image that could not move stays where it is.
@@ -187,34 +213,76 @@ fn apply_in(dir: &Path, local: &Path, job_id: &str, out: &Path) -> Result<bool, 
     Ok(changed)
 }
 
-/// Moves each image into the folder of the job in `local`, with the text of all of them. An
-/// image that is gone (a crash before it was written) is left out. False when none is there.
-fn keep_snaps(log: &CaptureLog, local: &Path, job_id: &str) -> Result<bool, String> {
-    if log.snaps.is_empty() {
-        return Ok(false);
+fn waiting(log: &CaptureLog, snap: &Snap) -> Option<PathBuf> {
+    log.screens_dir.as_ref().map(|dir| dir.join(&snap.file)).filter(|image| image.is_file())
+}
+
+/// The snapshots with an image, in its waiting place or in `dest`. An image that is gone (a crash
+/// before it was written) is left out.
+fn there(log: &CaptureLog, dest: &Path) -> Vec<Snap> {
+    log.snaps.iter().filter(|snap| waiting(log, snap).is_some() || dest.join(&snap.file).exists()).cloned().collect()
+}
+
+/// Moves the images into `dest`, the folder of the job, with the text of all of them.
+fn keep_snaps(log: &CaptureLog, snaps: &[Snap], dest: &Path) -> Result<(), String> {
+    if snaps.is_empty() {
+        return Ok(());
     }
-    let dest = screens_root(local).join(plain(job_id).ok_or_else(|| format!("{job_id} cannot name a folder"))?);
-    std::fs::create_dir_all(&dest).map_err(|e| format!("could not make {}: {e}", dest.display()))?;
-    let mut kept = Vec::new();
-    for snap in &log.snaps {
+    std::fs::create_dir_all(dest).map_err(|e| format!("could not make {}: {e}", dest.display()))?;
+    for snap in snaps {
         let target = dest.join(&snap.file);
-        if !target.exists() {
-            let Some(src) = log.screens_dir.as_ref().map(|d| d.join(&snap.file)).filter(|p| p.is_file()) else {
-                continue;
-            };
-            if std::fs::rename(&src, &target).is_err() {
-                std::fs::copy(&src, &target).map_err(|e| format!("could not copy {}: {e}", src.display()))?;
-                let _ = std::fs::remove_file(&src);
-            }
+        let Some(src) = waiting(log, snap).filter(|_| !target.exists()) else { continue };
+        if std::fs::rename(&src, &target).is_err() {
+            std::fs::copy(&src, &target).map_err(|e| format!("could not copy {}: {e}", src.display()))?;
+            let _ = std::fs::remove_file(&src);
         }
-        kept.push(snap.clone());
     }
-    if kept.is_empty() {
-        let _ = std::fs::remove_dir(&dest);
-        return Ok(false);
+    crate::fsutil::write_atomic(&dest.join(TEXT_FILE), screens_body(snaps).as_bytes(), Some(0o600)).map_err(|e| e.to_string())
+}
+
+/// How the folder in `drafts` starts where the images of a recording wait.
+pub const WAITING: &str = "screens-";
+
+fn log_in(path: &Path) -> Option<CaptureLog> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// The meeting of `job_id` is in the Trash: its log goes, with the images that still wait.
+pub fn forget(drafts: &Path, job_id: &str) -> std::io::Result<()> {
+    let path = log_path(drafts, job_id);
+    let waits = log_in(&path).and_then(|log| Some(drafts.join(log.screens_dir?.file_name()?))).filter(|dir| is_waiting(dir));
+    waits.map_or(Ok(()), |dir| gone(std::fs::remove_dir_all(dir)))?;
+    gone(std::fs::remove_file(path))
+}
+
+fn is_waiting(dir: &Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(WAITING))
+}
+
+fn gone(removed: std::io::Result<()>) -> std::io::Result<()> {
+    removed.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+/// At launch, before a recording can start: the images of a recording that made no meeting. A
+/// recording that a crash ended still waits as `current.wav`, so then all of them stay.
+pub fn drop_unnamed() {
+    use minutes_core::pid;
+    if pid::current_wav_path().exists() || !matches!(pid::check_recording(), Ok(None)) {
+        return;
     }
-    crate::fsutil::write_atomic(&dest.join(TEXT_FILE), screens_body(&kept).as_bytes(), Some(0o600)).map_err(|e| e.to_string())?;
-    Ok(true)
+    let dropped = drop_unnamed_in(&paths::drafts_dir());
+    if dropped > 0 {
+        tracing::info!(folders = dropped, "deleted screen snapshots of recordings that made no meeting");
+    }
+}
+
+fn drop_unnamed_in(drafts: &Path) -> usize {
+    let all: Vec<PathBuf> = std::fs::read_dir(drafts).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let is_log = |p: &&PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(LOG));
+    // A log that cannot be read can name any of them.
+    let Some(logs) = all.iter().filter(is_log).map(|p| log_in(p)).collect::<Option<Vec<_>>>() else { return 0 };
+    let named = |dir: &Path| logs.iter().any(|log| log.screens_dir.as_deref().and_then(Path::file_name) == dir.file_name());
+    all.iter().filter(|p| is_waiting(p) && p.is_dir() && !named(p)).filter(|p| std::fs::remove_dir_all(p).is_ok()).count()
 }
 
 const HELD_HEADING: &str = "Held";
@@ -426,6 +494,78 @@ mod tests {
         assert_eq!(owned_folder(&out, &local), None);
         std::fs::remove_file(&copy).unwrap();
         assert_eq!(owned_folder(&out, &local), Some(folder));
+    }
+
+    fn one_picture(drafts: &Path, name: &str) -> CaptureLog {
+        let dir = drafts.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("103215.png"), b"png").unwrap();
+        let snap = Snap { at: at(10, 32, 15), at_secs: 90, file: "103215.png".into(), app: String::new(), title: String::new(), text: String::new() };
+        CaptureLog { holds: vec![], screens_dir: Some(dir), snaps: vec![snap] }
+    }
+
+    #[test]
+    fn an_image_moves_only_after_the_meeting_names_its_folder() {
+        let tmp = TmpRoot(std::env::temp_dir().join(format!("margin-capturelog-order-{}", std::process::id())));
+        let (drafts, local) = (tmp.path().join("drafts"), tmp.path().join("audio"));
+        let log = one_picture(&drafts, "screens-1");
+        let image = log.screens_dir.as_ref().unwrap().join("103215.png");
+        save_in(&drafts, "job-1", &log).unwrap();
+        let out = tmp.path().join("meeting.md");
+        std::fs::write(&out, "no frontmatter").unwrap();
+        assert!(apply_in(&drafts, &local, "job-1", &out).is_err());
+        assert!(image.is_file(), "nothing would lead from the meeting to it");
+
+        // The folder cannot be made: the next try has all it needs.
+        std::fs::write(&out, FILE).unwrap();
+        std::fs::write(&local, "in the way").unwrap();
+        assert!(apply_in(&drafts, &local, "job-1", &out).is_err());
+        assert!(image.is_file() && std::fs::read_to_string(&out).unwrap().contains("local_screens: \"job-1\""));
+        std::fs::remove_file(&local).unwrap();
+        apply_in(&drafts, &local, "job-1", &out).unwrap();
+        assert_eq!(owned_folder(&out, &local), Some(local.join("screens/job-1")));
+        assert!(!image.exists() && !log_path(&drafts, "job-1").exists());
+
+        save_in(&drafts, "job-2", &one_picture(&drafts, "screens-2")).unwrap();
+        forget(&drafts, "job-2").unwrap();
+        assert_eq!(std::fs::read_dir(&drafts).unwrap().count(), 0);
+        assert!(forget(&drafts, "job-2").is_ok());
+        // A log leads nowhere but into the drafts folder.
+        let outside = one_picture(tmp.path(), "private");
+        save_in(&drafts, "job-3", &outside).unwrap();
+        forget(&drafts, "job-3").unwrap();
+        assert!(outside.screens_dir.unwrap().is_dir());
+    }
+
+    #[test]
+    fn pictures_that_no_log_names_go_at_the_next_start() {
+        let tmp = TmpRoot(std::env::temp_dir().join(format!("margin-capturelog-unnamed-{}", std::process::id())));
+        let drafts = tmp.path().join("drafts");
+        save_in(&drafts, "job-1", &one_picture(&drafts, "screens-1")).unwrap();
+        one_picture(&drafts, "screens-2");
+        std::fs::write(drafts.join("job-2.capture.json"), "{ broken").unwrap();
+        assert_eq!(drop_unnamed_in(&drafts), 0, "the broken log can name them");
+        std::fs::remove_file(drafts.join("job-2.capture.json")).unwrap();
+        assert_eq!(drop_unnamed_in(&drafts), 1);
+        assert!(drafts.join("screens-1/103215.png").is_file() && !drafts.join("screens-2").exists());
+    }
+
+    #[test]
+    fn the_links_of_an_old_meeting_follow_its_new_name() {
+        let old = "![Screen at 10:32](My plan.screens/1.png)\r\n![Screen at 10:33](My%20plan.screens/2.png)\n![mine](My plan.screens/3.png)\n";
+        assert_eq!(
+            with_new_name(old, "My plan", "My plan-2"),
+            "![Screen at 10:32](My plan-2.screens/1.png)\r\n![Screen at 10:33](My%20plan-2.screens/2.png)\n![mine](My plan.screens/3.png)\n"
+        );
+    }
+
+    #[test]
+    fn pictures_in_the_place_of_an_earlier_build_still_count() {
+        let tmp = TmpRoot(std::env::temp_dir().join(format!("margin-capturelog-roots-{}", std::process::id())));
+        let roots = [tmp.path().join("new"), tmp.path().join("old")];
+        std::fs::create_dir_all(roots[1].join("screens/job-1")).unwrap();
+        let named = crate::localaudio::with_key(FILE, KEY, "job-1").unwrap();
+        assert_eq!(linked_under(&named, &roots), Some(roots[1].join("screens/job-1")));
     }
 
     #[test]

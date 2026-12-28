@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const FLAG: &str = "--after-meeting";
+/// The lock of the process that runs the commands (locks.rs).
+const RUNS: &str = "after-meeting";
 
 /// Meetings whose first summary step still runs in this process.
 static FIRST_STEPS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -52,15 +54,29 @@ fn may_run(cfg: &minutes_core::config::Config) -> bool {
     cfg.hooks.post_record.as_deref().is_some_and(|command| !command.trim().is_empty()) && !crate::folders::load().started
 }
 
-/// Start the command for each meeting that waits for nothing more.
+/// The command of the user runs now, in any Margin process.
+pub fn runs() -> bool {
+    !crate::locks::is_free(RUNS)
+}
+
+/// Start the command for each meeting that waits for nothing more. While it runs for others,
+/// the next look of the summary queue starts it.
 pub fn run_due() {
-    let due = summary_queue::take_due_commands();
-    if due.is_empty() || !may_run(&corecfg::load()) {
+    let due = summary_queue::due_commands();
+    if due.is_empty() {
+        return;
+    }
+    if !may_run(&corecfg::load()) {
+        for path in &due {
+            summary_queue::take_command(path);
+        }
+        return;
+    }
+    if runs() {
         return;
     }
     if let Err(error) = start(&due) {
         tracing::warn!(%error, "the command after a meeting did not start; Margin tries again");
-        due.iter().for_each(|path| summary_queue::owe_command(Path::new(path)));
     }
 }
 
@@ -70,19 +86,24 @@ fn start(meetings: &[String]) -> std::io::Result<()> {
     crate::processing::start_to_outlive_margin(&mut command, None)
 }
 
-/// `margin --after-meeting <file>…`: the command, once for each file, one at a time.
+/// `margin --after-meeting <file>…`: the command, once for each file, one at a time. A meeting
+/// leaves the list on disk just before its command starts, so a crash loses at most that one.
 pub fn child(meetings: &[String]) -> i32 {
-    // The first folder and the first Hide wait for this process.
-    let Some(_open) = claude_job::before_wall() else {
-        tracing::info!("the command after a meeting did not run: there are folders (D107)");
-        return 0;
-    };
+    let _runs = crate::locks::wait(RUNS);
     #[cfg(windows)]
     if let Err(error) = crate::win::take_children_along() {
         tracing::warn!(%error, "the command after a meeting does not hold its programs");
     }
     let cfg = corecfg::load();
     for meeting in meetings {
+        // The first folder and the first Hide wait for one command, not for all of them.
+        let Some(_open) = claude_job::before_wall().filter(|_| !claude_job::wall_waits()) else {
+            tracing::info!("the command after a meeting stops: folders are on, or start now (D107)");
+            break;
+        };
+        if !summary_queue::take_command(meeting) {
+            continue;
+        }
         minutes_core::pipeline::run_post_record_hook(&cfg, Path::new(meeting));
         minutes_core::hooks::drain(minutes_core::hooks::HOOK_DEADLINE * 2);
     }

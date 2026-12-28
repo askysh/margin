@@ -637,7 +637,7 @@ impl Recorder {
             resumed: false,
             muted: false,
             snaps: Vec::new(),
-            screens_dir: paths::drafts_dir().join(format!("screens-{}", started_at.format("%Y%m%d-%H%M%S"))),
+            screens_dir: paths::drafts_dir().join(format!("{}{}", crate::capturelog::WAITING, started_at.format("%Y%m%d-%H%M%S"))),
             snap_policy: Default::default(),
             capture: Default::default(),
             call_lost: Vec::new(),
@@ -843,6 +843,9 @@ impl Recorder {
         if result.is_ok() {
             let _ = std::fs::remove_file(paths::drafts_dir().join("current.md"));
             processing::spawn_worker();
+        } else if let Some(images) = &capture_log.screens_dir {
+            // There is no job, so no meeting can show them.
+            let _ = std::fs::remove_dir_all(images);
         }
         *self.active.lock().unwrap() = None;
         if let Ok(stopped) = &result {

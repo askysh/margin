@@ -452,6 +452,17 @@ fn origin(store: &folders::Store, root: &Path, from: &Path) -> Option<String> {
     (direct && !date.is_empty() && date == library::date_of(from) && store.folder(id).is_ok()).then(|| id.to_string())
 }
 
+/// The meeting has another name now, and so has the folder of its pictures.
+fn rename_links(from: &Path, to: &Path) -> io::Result<()> {
+    let [old, new] = [from, to].map(|p| p.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+    if old == new {
+        return Ok(());
+    }
+    let content = fsutil::read_meeting(to)?;
+    let renamed = crate::capturelog::with_new_name(&content, &old, &new);
+    if renamed == content { Ok(()) } else { fsutil::write_atomic(to, renamed.as_bytes(), None) }
+}
+
 /// The files, and all that knows them. The caller holds the gate.
 fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
     if fsutil::is_link(&std::fs::symlink_metadata(from).map_err(|e| e.to_string())?) {
@@ -468,6 +479,9 @@ fn relocate(from: &Path, dest: &Path, jobs: &Jobs) -> Result<PathBuf, String> {
         let pairs = plan(&library::meeting_files(from), from, dest)?;
         execute(&journal_path(), &pairs, &fsutil::rename_patient)?;
         let to = pairs.last().map(|(_, to)| to.clone()).ok_or("This meeting has no file.")?;
+        if let Err(error) = rename_links(from, &to) {
+            tracing::warn!(%error, "the pictures of a moved meeting do not show in its file");
+        }
         record(&[(from.to_path_buf(), to.clone())]);
         if let Place::Folder(id) = &left {
             chat::end_sessions(id);

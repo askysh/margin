@@ -367,6 +367,8 @@ export interface MeetingDetail extends MeetingSummary {
   /** The snapshots of the screen, from Margin's own folder. They are not in the meeting file (D222). */
   screens: { folder: string; text: string } | null;
   notes: string;
+  /** Set when `notes` is a draft that waits for the answer to "Changed on disk. Reload?". */
+  typed_on: LoadedNotes | null;
   transcript: Turn[];
   speakers: Speaker[];
   in_obsidian_vault: boolean;

@@ -38,6 +38,8 @@ pub const RELAY_FLAG: &str = "--claude-relay";
 pub const HOLD_FLAG: &str = "--claude-hold";
 /// The lock of the runs that started before the wall and have no folder (locks.rs).
 const BEFORE_WALL: &str = "before-wall";
+/// Held while the wall waits to start. A process that has more meetings to do starts no other.
+const WALL_WAITS: &str = "wall-waits";
 /// The lock of a worker that sends nothing to another program once the wall is on.
 const SAFE_WORKER: &str = "safe-worker";
 /// The environment of a relay: the program to start, and the order (`Order`) for it.
@@ -184,15 +186,29 @@ pub fn register(path: &Path) -> Registered {
     Registered { key, run, _lock: crate::locks::share(&crate::locks::of_meeting(path)) }
 }
 
-/// For a run with no folder. While one runs in another Margin, the wall does not start.
+/// Something that is right only without folders goes on. `None` inside: the disk has no locks.
+pub struct BeforeWall(#[allow(dead_code)] Option<crate::locks::Held>);
+
+/// For a run with no folder. While one runs in any Margin, the wall does not start.
 /// `None` with folders.
-pub fn before_wall() -> Option<crate::locks::Held> {
-    (!folders::load().started).then(|| crate::locks::share(BEFORE_WALL)).flatten()
+pub fn before_wall() -> Option<BeforeWall> {
+    if folders::load().started {
+        return None;
+    }
+    let held = crate::locks::share(BEFORE_WALL);
+    // The wall can have started while this waited for the lock.
+    (!folders::load().started).then_some(BeforeWall(held))
+}
+
+/// Somebody waits in `stop_for_wall`.
+pub fn wall_waits() -> bool {
+    !crate::locks::is_free(WALL_WAITS)
 }
 
 /// Before the wall starts: nothing that Margin started so far may go on to send a meeting.
-/// The caller holds `moves::gate`, so nothing new starts.
-pub fn stop_for_wall() -> Result<(), String> {
+/// The caller holds `moves::gate`, and keeps the answer until the wall is saved, so nothing new
+/// starts.
+pub fn stop_for_wall() -> Result<Option<crate::locks::Held>, String> {
     // A worker of an older version, or one with a program that Margin cannot hold back.
     if minutes_core::jobs::worker_active() && crate::locks::is_free(SAFE_WORKER) {
         return Err(concat!(app_name!(), " is still finishing a meeting. Try again when it is done.").into());
@@ -206,10 +222,16 @@ pub fn stop_for_wall() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    if crate::locks::becomes_free(BEFORE_WALL) {
-        return Ok(());
+    let _waits = crate::locks::share(WALL_WAITS);
+    if let Some(held) = crate::locks::alone_within(BEFORE_WALL, LET_GO.saturating_sub(started.elapsed())) {
+        return Ok(held);
     }
-    Err(concat!("Another ", app_name!(), " is still writing a summary. Try again when it is done.").into())
+    Err(if crate::aftermeeting::runs() {
+        concat!(app_name!(), " is still running your command after a meeting. Try again when it is done.")
+    } else {
+        concat!(app_name!(), " is still writing a summary or the knowledge wiki. Try again when it is done.")
+    }
+    .into())
 }
 
 fn stop(run: &Run) {
@@ -624,5 +646,22 @@ mod tests {
         assert!(!click.run.stopped.load(Ordering::SeqCst), "the user waits for this one");
         // Not `Interrupted`, which starts the run again.
         assert_eq!(run(&queued, None, Path::new("/m/a.md"), Kind::Summary), Outcome::Failed(STOPPED_FOR_RECORDING.into()));
+    }
+
+    /// A merge reads all meetings of a person, so it must not end after the first folder is there.
+    #[test]
+    fn the_wall_waits_for_a_change_to_the_wiki() {
+        let mut cfg = minutes_core::config::Config::default();
+        assert!(summaries::wiki_open(&cfg).is_none(), "the wiki is off");
+        cfg.knowledge.enabled = true;
+        let change = summaries::wiki_open(&cfg).expect("no folders");
+        assert!(crate::locks::alone_within(BEFORE_WALL, Duration::ZERO).is_none());
+        drop(change);
+        let starts = crate::locks::alone_within(BEFORE_WALL, LET_GO).expect("nothing runs");
+        let next = std::thread::spawn(move || summaries::wiki_open(&cfg).is_some());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!next.is_finished(), "a change that comes now waits for the wall, and looks again");
+        drop(starts);
+        assert!(next.join().unwrap());
     }
 }

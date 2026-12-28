@@ -34,8 +34,8 @@ on) point to [DECISIONS.md](DECISIONS.md).
   once. With unsaved notes, Margin asks "Changed on disk. Reload?" and keeps your notes in a
   draft until you answer (D211).
 - Settings → Summaries shows whether the Ollama model is downloaded, ready or loaded, and
-  downloads it on a click. Margin asks Ollama to keep the model in memory for 10 minutes
-  after each use. When a recording starts, the model leaves the memory (D210, D225).
+  downloads it on a click. It shows the size of the download for llama3.2. Margin asks Ollama
+  to keep the model in memory for 10 minutes after each use. When a recording starts, the model leaves the memory (D210, D225).
 - *Answer without thinking first* in Settings → Summaries, for Ollama. Models such as
   qwen3 now answer at once, so a summary takes less time. On by default (D69).
 - *Speaker model* in Settings → Transcription: *Better* tells similar voices apart. In a
@@ -105,6 +105,28 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Fixed
 
+- Quit during the first summary of a new meeting no longer loses it: Margin writes the summary at
+  the next start, and the command after each meeting waits for it (D229).
+- The first folder and the first *Hide* wait for one command after a meeting, not for all of them,
+  and Margin says what it waits for. A change to the knowledge wiki cannot end after the first
+  folder is there (D229).
+- A crash while commands after meetings run loses at most the one that runs. The others start later
+  (D229).
+- When a meeting gets another name in its new folder, the links to its old screen pictures follow
+  (D229).
+- Delete also takes audio that is on its way to this computer, and pictures of the screen that are
+  not with their meeting yet. Pictures of a recording that made no meeting are deleted (D229).
+- *Keep* on a conflict copy keeps the link to the audio and the pictures on this computer (D229).
+- Notes that wait in a draft stay when the meetings folder is not there at the start, for example on
+  a disk that is not connected (D229).
+- After a quit while audio moves to this computer, a meeting that you moved to another folder keeps
+  its audio (D229).
+- The wiki no longer loses the facts of a meeting that you edited, when you merge two people or a
+  new meeting comes in (D229).
+- After a reload of the page, "Changed on disk. Reload?" asks again at once (D229).
+- The help of *Snap the shared screen when it changes* shows the name of the app.
+- Windows only: audio that a test build of 0.0.16 kept in `%LOCALAPPDATA%\Margin\audio` plays again
+  (D229).
 - A meeting that has a folder of screen pictures beside its file can move to another folder. All
   its files move, or none (D222).
 - Delete also takes a meeting out of the list of summaries to try again, and takes its facts out
@@ -112,7 +134,7 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Settings → Knowledge → Review and *Merge* do nothing while you use folders. Before, a merge
   could put meetings of different folders, and hidden ones, on one page of the wiki (D222).
 - Another program on this computer, or a web page, can no longer reach Ollama through the port
-  that Margin opens for a summary (D222).
+  that Margin opens for a summary (D222), and it cannot stop a summary there (D229).
 - Notes that another app changed are no longer replaced without a question. If you leave the
   meeting before you answer, the file keeps both texts (D211).
 - The first change to your notes after a start no longer counts as a change of another app

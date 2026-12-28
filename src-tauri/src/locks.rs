@@ -45,10 +45,22 @@ pub fn is_free(name: &str) -> bool {
 
 /// The same, with a moment for a run of this process that just ended and lets go now.
 pub fn becomes_free(name: &str) -> bool {
-    (0..20).any(|_| is_free(name) || {
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        false
-    })
+    alone_within(name, std::time::Duration::from_millis(500)).is_some()
+}
+
+/// Hold the lock alone, if everybody else lets go of it in time. `None`: somebody still has it.
+/// `Some(None)`: the disk has no locks.
+pub fn alone_within(name: &str, patience: std::time::Duration) -> Option<Option<Held>> {
+    let Ok(file) = open(name) else { return Some(None) };
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(Some(Held(file))),
+            Err(TryLockError::Error(_)) => return Some(None),
+            Err(TryLockError::WouldBlock) if started.elapsed() > patience => return None,
+            Err(TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
+    }
 }
 
 /// The lock of the runs about one meeting file.

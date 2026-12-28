@@ -164,6 +164,117 @@ fn local_audio_and_a_move() {
 }
 
 #[test]
+fn old_pictures_still_show_when_a_move_gives_the_meeting_another_name() {
+    sandboxed("a_move_to_a_name_in_use");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn a_move_to_a_name_in_use() {
+    let home = Home::new();
+    let (md, _) = home.meeting("Standup", 1, 1);
+    let text = std::fs::read_to_string(&md).unwrap();
+    std::fs::write(&md, format!("{text}\n![Screen at 10:32](Standup.screens/1.png)\n")).unwrap();
+    std::fs::create_dir(home.meetings.join("Standup.screens")).unwrap();
+    std::fs::write(home.meetings.join("Standup.screens/1.png"), b"png").unwrap();
+    std::fs::create_dir_all(home.meetings.join("Hidden")).unwrap();
+    std::fs::write(home.meetings.join("Hidden/Standup.md"), &text).unwrap();
+    crate::commands::ops::move_meetings(vec![md.display().to_string()], "hidden".into()).unwrap();
+    let moved = home.meetings.join("Hidden/Standup-2.md");
+    assert_eq!(std::fs::read_to_string(&moved).unwrap(), format!("{text}\n![Screen at 10:32](Standup-2.screens/1.png)\n"));
+    assert!(home.meetings.join("Hidden/Standup-2.screens/1.png").is_file());
+}
+
+#[test]
+fn a_delete_takes_audio_and_pictures_that_were_on_their_way() {
+    sandboxed("a_delete_in_the_middle");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn a_delete_in_the_middle() {
+    use crate::{capturelog, commands::ops, fsutil, localaudio};
+    let home = Home::new();
+    let local = localaudio::local_dir();
+    let bin = paths::app_root().join("trash");
+    std::fs::create_dir_all(&local).unwrap();
+
+    // The background move has the meeting when the user deletes it.
+    let (md, wav) = home.meeting("Standup", 1, 1);
+    let moved = local.join("Standup.wav");
+    let (tell, begun) = std::sync::mpsc::channel();
+    let mover = std::thread::spawn({
+        let (md, wav, moved) = (md.clone(), wav, moved.clone());
+        move || fsutil::with_file_lock(&md, || {
+            tell.send(()).unwrap();
+            std::fs::rename(&wav, &moved).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+            let linked = localaudio::with_link(&std::fs::read_to_string(&md).unwrap(), &moved).unwrap();
+            std::fs::write(&md, linked).unwrap();
+        })
+    });
+    begun.recv().unwrap();
+    ops::trash_meeting(md.display().to_string()).unwrap();
+    mover.join().unwrap();
+    assert!(!md.exists() && !moved.exists());
+    assert!(bin.join("Standup.wav").is_file(), "a delete waits for the move, and takes the audio");
+
+    // A quit cut the move off before the meeting had its link.
+    let (md, wav) = home.meeting("Retro", 1, 1);
+    let moved = local.join("Retro.wav");
+    std::fs::rename(&wav, &moved).unwrap();
+    let journal = local.join(".moving-0123456789abcdef.json");
+    std::fs::write(&journal, serde_json::json!({ "meeting": md, "main": moved, "files": [[wav, moved]] }).to_string()).unwrap();
+    // The pictures of its job still wait in the drafts folder.
+    home.job("j1", &md, "queued");
+    jobs::update_job_state("j1", |j| {
+        j.state = JobState::Complete;
+        j.output_path = Some(md.display().to_string());
+    })
+    .unwrap();
+    let pictures = paths::drafts_dir().join("screens-20261228-100000");
+    std::fs::create_dir_all(&pictures).unwrap();
+    std::fs::write(pictures.join("100001.png"), b"png").unwrap();
+    let snap = capturelog::Snap { at: Local::now(), at_secs: 1, file: "100001.png".into(), app: String::new(), title: String::new(), text: String::new() };
+    capturelog::save("j1", &capturelog::CaptureLog { holds: vec![], screens_dir: Some(pictures.clone()), snaps: vec![snap] });
+    ops::trash_meeting(md.display().to_string()).unwrap();
+    assert!(!wav.exists() && !moved.exists() && !journal.exists());
+    assert!(bin.join("Retro.wav").is_file());
+    assert!(!pictures.exists() && !paths::drafts_dir().join("j1.capture.json").exists());
+}
+
+#[test]
+fn typed_notes_stay_when_the_meetings_folder_is_not_there() {
+    sandboxed("typed_notes_and_a_missing_folder");
+}
+
+#[test]
+#[ignore = "runs in the sandbox of its parent"]
+fn typed_notes_and_a_missing_folder() {
+    use crate::{commands::ops, summaries};
+    let home = Home::new();
+    let (md, _) = home.meeting("Standup", 1, 1);
+    let path = md.display().to_string();
+    let hold = |notes: &str| ops::save_notes(path.clone(), notes.into(), Some(summaries::How::Hold), None);
+    hold("- typed before the disk went").unwrap();
+    let away = home.meetings.with_extension("away");
+    std::fs::rename(&home.meetings, &away).unwrap();
+    summaries::recover_notes_drafts();
+    assert_eq!(summaries::notes_draft(&path).as_deref(), Some("- typed before the disk went"));
+    std::fs::rename(&away, &home.meetings).unwrap();
+    summaries::recover_notes_drafts();
+    assert_eq!(crate::library::notes_section(&md).unwrap(), "- typed before the disk went");
+
+    // A delete in Margin during a summary, when the notes cannot go into the file.
+    let running = summaries::start(&path).unwrap();
+    hold("- typed during the summary").unwrap();
+    ops::trash_meeting(path.clone()).unwrap();
+    assert!(hold("- a late save").is_err());
+    drop(running);
+    assert_eq!(summaries::notes_draft(&path), None);
+}
+
+#[test]
 fn typed_notes_wait_in_a_draft_while_the_view_asks() {
     sandboxed("typed_notes_and_another_app");
 }
@@ -195,6 +306,10 @@ fn typed_notes_and_another_app() {
     assert_eq!(save(&path, "- a\n- mine, more", Hold, &view), Saved::Saved);
     assert_eq!((on_disk(&md).as_str(), summaries::notes_draft(&path).as_deref()), ("- a\n- theirs", Some("- a\n- mine, more")));
 
+    // A page that loads again asks again, and leaving it still keeps both texts.
+    let again = ops::read_meeting(path.clone()).unwrap();
+    assert_eq!((again.notes.as_str(), again.typed_on.map(|l| l.notes).as_deref()), ("- a\n- mine, more", Some("- a")));
+
     // The draft goes with its meeting, and the next start keeps both texts.
     let report = ops::move_meetings(vec![path], "hidden".into()).unwrap();
     let (path, md) = (report.moved[0].path.clone(), PathBuf::from(&report.moved[0].path));
@@ -204,6 +319,7 @@ fn typed_notes_and_another_app() {
 
     // Reload drops the typed notes.
     let view = open(&path);
+    assert!(ops::read_meeting(path.clone()).unwrap().typed_on.is_none(), "nothing waits");
     save(&path, "- typed", Hold, &view);
     ops::drop_typed_notes(path.clone()).unwrap();
     assert_eq!((open(&path).notes.as_str(), drafts()), ("- a\n- theirs\n- mine, more", 0));

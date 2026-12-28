@@ -27,6 +27,11 @@ describe("storedNotes", () => {
   });
 });
 
+test("notes that wait for an answer are compared with what they were typed on", () => {
+  const typed_on = { notes: "- a", revision: "r1" };
+  expect(loadedNotes({ notes: "", revision: "" }, { notes: "- a\n- mine", revision: "r2", typed_on }, false)).toEqual(typed_on);
+});
+
 describe("sameNotes", () => {
   test("keeps what the user typed when the file has its stored copy", () => {
     expect(sameNotes("- a\n", "- a")).toBe(true);

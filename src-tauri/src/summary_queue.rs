@@ -5,8 +5,10 @@
 //! transcript-only, 32 of them with 300 words or more, because one chunk of one
 //! request ran past a fixed 2 minutes and core dropped the whole summary.
 //!
-//! Only `note_failure` puts a meeting in this queue. An old meeting with no summary is not in
-//! it, because its summary would use the plan of the user without a question. The queue looks
+//! A new meeting goes into this queue just before its first summary (`expect_summary`), and
+//! leaves it when that is written. So a Quit in the middle does not lose the summary. An old
+//! meeting with no summary is not in it, because its summary would use the plan of the user
+//! without a question. The queue looks
 //! at every launch and every two minutes after, newest first, and writes the summaries one at a
 //! time with the same call as the Summarize button. It waits while a recording, a
 //! transcription or another summary is running, while Ollama is not answering, and while the
@@ -105,6 +107,8 @@ fn load_state(file: &Path) -> State {
 
 fn change_state(file: &Path, change: impl FnOnce(&mut State)) {
     let _one_at_a_time = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The process of the command after a meeting writes the file too (aftermeeting.rs).
+    let _in_all_processes = crate::locks::wait("summary-queue");
     let mut state = load_state(file);
     change(&mut state);
     let Ok(bytes) = serde_json::to_vec_pretty(&state) else { return };
@@ -115,6 +119,22 @@ fn change_state(file: &Path, change: impl FnOnce(&mut State)) {
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The first summary of a new meeting starts now. If Margin quits before it ends, the queue
+/// writes it at the next start.
+pub fn expect_summary(path: &Path) {
+    let path = as_listed(path);
+    change_state(&state_path(), |state| {
+        let entry = state.entry(path).or_default();
+        *entry = Entry { after_meeting: true, command_since: entry.command_since, ..Entry::default() };
+    });
+}
+
+/// The first summary is written, or none is wanted any more.
+pub fn no_more_tries(path: &Path) {
+    let listed = as_listed(path);
+    summary_done(&state_path(), |tried| tried == listed || Path::new(tried) == path);
 }
 
 /// The automatic summary of a new meeting failed. It counts as the first try, so the queue
@@ -149,33 +169,37 @@ pub fn owe_command(path: &Path) {
     change_state(&state_path(), |state| state.entry(path).or_default().command_since = Some(now_secs()));
 }
 
-/// The meetings whose command must run now. Each one is given out once.
-pub fn take_due_commands() -> Vec<String> {
+/// The meetings whose command must run now.
+pub fn due_commands() -> Vec<String> {
     let off = corecfg::load().summarization.engine == "none";
-    take_commands(&state_path(), now_secs(), |path, entry| {
+    due_commands_in(&state_path(), now_secs(), |path, entry| {
         let path = Path::new(path);
         let next_try = !off && wait_after(entry.attempts).is_some() && entry.after_meeting;
         crate::aftermeeting::in_first_step(path) || summaries::is_running_file(path) || (next_try && std::fs::read_to_string(path).is_ok_and(|c| needs_summary(&c)))
     })
 }
 
-fn take_commands(file: &Path, now: u64, waits: impl Fn(&str, &Entry) -> bool) -> Vec<String> {
-    let due = |path: &str, entry: &Entry| entry.command_since.is_some_and(|since| now >= since + COMMAND_WAITS || (Path::new(path).is_file() && !waits(path, entry)));
-    if !load_state(file).iter().any(|(path, entry)| due(path, entry)) {
-        return Vec::new();
+fn due_commands_in(file: &Path, now: u64, waits: impl Fn(&str, &Entry) -> bool) -> Vec<String> {
+    let late = |entry: &Entry| entry.command_since.is_some_and(|since| now >= since + COMMAND_WAITS);
+    let (there, gone): (Vec<_>, Vec<_>) = load_state(file).into_iter().filter(|(_, entry)| entry.command_since.is_some()).partition(|(path, _)| Path::new(path).is_file());
+    for (path, _) in gone.iter().filter(|(_, entry)| late(entry)) {
+        take_command_in(file, path);
     }
-    let mut taken = Vec::new();
+    there.into_iter().filter(|(path, entry)| late(entry) || !waits(path, entry)).map(|(path, _)| path).collect()
+}
+
+/// The command of this meeting starts now. True once, for the process that must start it.
+pub fn take_command(path: &str) -> bool {
+    take_command_in(&state_path(), path)
+}
+
+fn take_command_in(file: &Path, path: &str) -> bool {
+    let mut owed = false;
     change_state(file, |state| {
-        taken = state.iter().filter(|(path, entry)| due(path, entry)).map(|(path, _)| path.clone()).collect();
-        for path in &taken {
-            if let Some(entry) = state.get_mut(path) {
-                entry.command_since = None;
-            }
-        }
+        owed = state.get_mut(path).is_some_and(|entry| entry.command_since.take().is_some());
         state.retain(|_, entry| entry.after_meeting || entry.command_since.is_some());
     });
-    taken.retain(|path| Path::new(path).is_file());
-    taken
+    owed
 }
 
 /// The summary is there: no more tries. The command after the meeting is still to run.
@@ -240,7 +264,8 @@ fn work_once() {
     }
     let state = load_state(&state_path());
     let waiting = meetings_without_summary(&state);
-    let ready = |path: &str| wall::ready(&corecfg::load(), &crate::moves::follow(Path::new(path)));
+    // The step of a new meeting writes its first summary itself.
+    let ready = |path: &str| !crate::aftermeeting::in_first_step(Path::new(path)) && wall::ready(&corecfg::load(), &crate::moves::follow(Path::new(path)));
     let Some(path) = pick(&waiting, &state, now_secs(), ready).cloned() else { return };
     tracing::info!(path, waiting = waiting.len(), "summary queue: writing a summary");
     // `true`: the meeting's first summary, which may also name an untitled meeting (D92).
@@ -407,26 +432,34 @@ mod tests {
         std::fs::write(&meeting, "x").unwrap();
         let path = meeting.display().to_string();
         let owe = |since| change_state(&file, |state| state.entry(path.clone()).or_default().command_since = Some(since));
+        let due = |now, waits: &dyn Fn(&str, &Entry) -> bool| due_commands_in(&file, now, waits);
         let next_try = |_: &str, entry: &Entry| entry.after_meeting && wait_after(entry.attempts).is_some();
 
         owe(100);
-        assert_eq!(take_commands(&file, 101, |_, _| true), Vec::<String>::new(), "the first summary still runs");
+        assert_eq!(due(101, &|_, _| true), Vec::<String>::new(), "the first summary still runs");
         change_state(&file, |state| record_failure(state, &path, "timeout", 101));
-        assert_eq!(take_commands(&file, 102, next_try), Vec::<String>::new(), "the queue tries again");
+        assert_eq!(due(102, &next_try), Vec::<String>::new(), "the queue tries again");
         assert_eq!(load_state(&file)[&path].attempts, 1, "to wait uses up no try");
         change_state(&file, |state| (0..2).for_each(|_| record_failure(state, &path, "timeout", 103)));
-        assert_eq!(take_commands(&file, 104, next_try), [path.clone()], "no more tries");
-        assert_eq!(take_commands(&file, 105, next_try), Vec::<String>::new(), "once");
+        assert_eq!(due(104, &next_try), [path.clone()], "no more tries");
+        assert_eq!(due(105, &next_try), [path.clone()], "a process that ends before the command starts loses nothing");
+        assert!(take_command_in(&file, &path) && !take_command_in(&file, &path));
+        assert_eq!(due(105, &next_try), Vec::<String>::new(), "once");
 
         change_state(&file, |state| state.clear());
         change_state(&file, |state| record_failure(state, &path, "timeout", 101));
         owe(100);
         summary_done(&file, |tried| tried == path);
-        assert_eq!(take_commands(&file, 105, next_try), [path.clone()], "the second try wrote the summary");
-        assert!(load_state(&file).is_empty());
+        assert_eq!(due(105, &next_try), [path.clone()], "the second try wrote the summary");
+        assert!(take_command_in(&file, &path) && load_state(&file).is_empty());
 
         owe(100);
-        assert_eq!(take_commands(&file, 100 + COMMAND_WAITS, |_, _| true), [path.clone()], "a day is the longest wait");
+        assert_eq!(due(100 + COMMAND_WAITS, &|_, _| true), [path.clone()], "a day is the longest wait");
+        std::fs::remove_file(&meeting).unwrap();
+        assert_eq!(due(101, &|_, _| false), Vec::<String>::new(), "the meetings folder can come back");
+        assert_eq!(load_state(&file).len(), 1);
+        assert_eq!(due(100 + COMMAND_WAITS, &|_, _| false), Vec::<String>::new());
+        assert!(load_state(&file).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

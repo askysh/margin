@@ -195,9 +195,10 @@ pub fn forget<G>(places: &Places, meeting: &Meeting, recording: bool, gate: impl
         note("job record", scrub_record(&places.jobs, &job.id, &meeting.key));
         note("rolling pieces", gone(&places.jobs.join(format!("{}.checkpoint.json", job.id))));
         // The notes draft is not here: processing.rs puts it into the file before the Trash.
-        for suffix in ["live.json", "title", "untitled", "folder", "event", "new", "capture.json"] {
+        for suffix in ["live.json", "title", "untitled", "folder", "event", "new"] {
             note("draft", gone(&places.drafts.join(format!("{}.{suffix}", job.id))));
         }
+        note("pictures of the screen", crate::capturelog::forget(&places.drafts, &job.id));
     }
     let added = places.state.join("added");
     for job in meeting.over() {

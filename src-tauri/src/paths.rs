@@ -78,6 +78,17 @@ fn local_audio_in(app_root: &Path, home: &Path, windows: bool) -> PathBuf {
     }
 }
 
+/// The folders where a meeting can have audio and pictures, `local` first. The Windows test builds
+/// of 0.0.16 used the app root, and the meetings from then still name files there.
+pub fn audio_roots(local: &Path) -> Vec<PathBuf> {
+    audio_roots_in(local, &local_audio_dir(), &app_root())
+}
+
+fn audio_roots_in(local: &Path, now: &Path, app_root: &Path) -> Vec<PathBuf> {
+    let old = (local == now).then(|| local_audio_in(app_root, app_root, false)).filter(|old| old != now);
+    std::iter::once(local.to_path_buf()).chain(old).collect()
+}
+
 /// Notes typed during a recording, kept until the meeting file exists.
 pub fn drafts_dir() -> PathBuf {
     app_root().join("drafts")
@@ -128,5 +139,7 @@ mod tests {
         assert_eq!(audio.parent(), Some(profile), "not in Documents, which OneDrive can upload");
         // Links that were made before point here.
         assert_eq!(local_audio_in(&root, profile, false), root.join("audio"));
+        assert_eq!(audio_roots_in(&audio, &audio, &root), [audio.clone(), root.join("audio")]);
+        assert_eq!(audio_roots_in(&root.join("audio"), &root.join("audio"), &root).len(), 1, "a Mac has one place");
     }
 }

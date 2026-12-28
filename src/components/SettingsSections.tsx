@@ -174,7 +174,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs, perms, 
         {!isWindows && (
           <ToggleRow
             title="Snap the shared screen when it changes"
-            help={`Works for a Zoom call, and for Google Meet installed as an app. ${APP_NAME} saves a picture of the call window when it changes, at most every 20 seconds, and reads its text. For a call in a browser or in Teams, use the Snap button. The pictures and the text stay on this Mac, and the people on the call are not told.${prefs.screen_auto_capture && perms && perms.screen_recording !== "granted" ? " It does nothing now: allow Screen Recording in Permissions, then quit and reopen ${APP_NAME}." : ""}`}
+            help={`Works for a Zoom call, and for Google Meet installed as an app. ${APP_NAME} saves a picture of the call window when it changes, at most every 20 seconds, and reads its text. For a call in a browser or in Teams, use the Snap button. The pictures and the text stay on this Mac, and the people on the call are not told.${prefs.screen_auto_capture && perms && perms.screen_recording !== "granted" ? ` It does nothing now: allow Screen Recording in Permissions, then quit and reopen ${APP_NAME}.` : ""}`}
             checked={prefs.screen_auto_capture}
             onChange={async (on) => {
               await changePrefs({ ...prefs, screen_auto_capture: on });
@@ -423,6 +423,13 @@ const BRAIN_LINES: Record<BrainView["state"], string> = {
   loaded: "Loaded and ready.",
 };
 
+/** What a download takes. Ollama tells the size of a model only after the download starts, and
+ * Margin does not ask the internet for it. So the size is here for the model that Margin starts
+ * with (D229). Another name shows only when the user removed that model from Ollama. */
+export function downloadSize(model: string): string {
+  return model.replace(/:latest$/, "") === "llama3.2" ? "The download has about 2 GB." : "Many models have several GB.";
+}
+
 /** The one Ollama model that writes summaries and titles (D210). A download starts only from the button. */
 function BrainRow({ model }: { model: string }) {
   const [view, setView] = useState<BrainView | null>(null);
@@ -452,9 +459,10 @@ function BrainRow({ model }: { model: string }) {
   };
   if (!model) return null;
   const line = view ? BRAIN_LINES[view.state] : "Checking…";
+  const size = view?.state === "not_installed" ? ` ${downloadSize(model)}` : "";
   const kept = view && (view.state === "ready" || view.state === "loaded") ? ` Stays in memory for ${view.keep_alive.replace("m", " minutes")} after each use.` : "";
   return (
-    <Row title={<>Model <span className="mono">{model}</span></>} help={<span className={error ? "download-error" : undefined}>{error ?? line + kept}</span>}>
+    <Row title={<>Model <span className="mono">{model}</span></>} help={<span className={error ? "download-error" : undefined}>{error ?? line + size + kept}</span>}>
       {view?.state === "not_installed" && (
         <button className="btn btn-quiet" disabled={pulling} onClick={pull}>{pulling ? "Downloading…" : "Download"}</button>
       )}

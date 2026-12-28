@@ -4679,6 +4679,8 @@ recording starts.
   time or memory on this Mac). The 60-minute measurement is still open.
 
 ### D218. A summary is tried again, in the background, until it is written
+**Changed by D229 on 28 December 2026:** a new meeting is in the queue from the start of its first
+summary.
 **Changed by D224 and D225 on 27 December 2026:** a part is asked for 2 times at most, and only
 after a lost connection or a 5xx. The command of Margin Desk starts after the summary.
 
@@ -4872,6 +4874,8 @@ label.
 - Test: `corecfg::tests::no_limit_on_speakers_puts_real_people_on_one_label`.
 
 ## D224 - The command after each meeting runs when the meeting file is complete
+**Changed by D229 on 28 December 2026:** a Quit during the first summary does not separate the
+command from the summary, and the first folder waits for one command only.
 
 New fact: a review of 0.0.16. Core ran `hooks.post_record` in the worker, right after the
 transcript. The last typed notes, the clean-up and the summary were not in the file yet. D203
@@ -4886,9 +4890,8 @@ listed this as a known gap.
   so it goes on when Margin closes. What is owed is on disk, in the list of the summary queue.
 - **Folders.** With folders or hidden meetings it does not run, as before (D107). Settings →
   Knowledge now says so, also for the wiki.
-- Cost: a summary that fails can delay the command by more than an hour. When Margin quits during
-  the first summary, the command runs at the next start, and the summary may not be in the file.
-  `margin --dev process` does not run the command.
+- Cost: a summary that fails can delay the command by more than an hour. `margin --dev process`
+  does not run the command.
 - Test: `summary_queue::tests::the_command_after_a_meeting_waits_for_the_last_try_and_is_given_out_once`
   and three tests in `tests/wall.rs` whose names start with `the_command_after_a_meeting`.
 
@@ -4959,3 +4962,63 @@ nothing, and nothing said so.
   private talk.
 - Test: `recorder::tests::a_forgotten_hold_is_told_every_ten_minutes`, and
   `a_mute_that_ends_by_itself_is_shown` in `tests/wall.rs`.
+
+## D229 - What a quit, a delete or the first folder can meet halfway
+
+New fact: a second review of 0.0.16. It looked at what is left when Margin quits, when a meeting
+goes to the Trash, or when the wall of D107 starts while other work runs.
+
+- **First summary.** A new meeting goes into the queue of D218 just before its first summary, with
+  no try used up. It leaves the queue when the summary is written, or when none is wanted. After a
+  Quit, the next start writes the summary, and the command of D224 waits for it. An old meeting
+  still never gets into the queue.
+- **The command and the first folder.** Options: (a) stop the command of the user, (b) wait for all
+  commands, (c) wait for the one that runs. Pick: (c). To stop a program of the user halfway can
+  leave its work half done. The first folder and the first Hide wait at most 15 seconds, and then
+  say that the command still runs. No other command starts while they wait. Each meeting leaves the
+  list on disk just before its command starts, so a crash loses at most one command.
+- **The wiki and the first folder.** A merge, a decision in Review and an update hold the same lock
+  as a summary. So the wall starts before them or after them, and never in the middle.
+- **Pictures.** The name of the folder goes into the meeting file before the first picture goes into
+  the folder. So a delete finds all pictures of a meeting, also after a crash. A delete also takes
+  the ones that still wait in the drafts folder. A recording that makes no meeting has nothing that
+  can show its pictures, so they are deleted: at Stop, or at the next start after a crash. This is
+  also so when Margin could not queue the recording. The audio stays then, but a meeting that you
+  make from it has no list of the pictures. At a start, all pictures stay while the audio of a
+  crashed recording is still in its first place, or while Margin cannot read the list of a job.
+- **The question about typed notes.** After a reload of the page, the draft of D211 showed as if it
+  was saved. Now `read_meeting` says that a draft waits, and the meeting asks again at once.
+- **Edited meetings and the wiki.** Core's update of the wiki takes out the facts of each meeting
+  whose file changed, and read only one of them again. Options: (a) Margin updates the wiki after
+  each edit, (b) core reads all changed meetings again. Pick: (b) (UPSTREAM-PATCHES #68), because
+  (a) does not see an edit that another app made while Margin was closed. A meeting that was never
+  in the wiki still stays out.
+- **Size of an Ollama model.** Ollama tells the size only after a download starts. Options: (a) ask
+  the registry of Ollama on the internet, (b) keep the size of the model that Margin starts with.
+  Pick: (b), because (a) is a new connection that tells Ollama which model you look at. Cost: for
+  another model, Settings says only that many models have several GB.
+- **Audio on its way.** A delete waits for the move of D213 that runs. After a cut-off move, the
+  audio goes back beside the meeting first, and then to the Trash with it. A meeting that is not at
+  its old place is looked for in all of the meetings folder. When a file there cannot be read, the
+  audio waits for the next start.
+- **Conflict copies.** The kept file gets the links to the audio and the pictures that only the
+  other file has.
+- **Typed notes.** A draft goes only with a delete in Margin. Options for a meeting that is not
+  there: (a) drop the draft, (b) keep it. Pick: (b), because the disk of the folder can come back.
+  Cost: the draft of a meeting that was deleted or renamed in another program stays in Margin's
+  folder.
+- **Windows.** The first test builds of 0.0.16 kept the audio in `%LOCALAPPDATA%\Margin\audio`.
+  Options: (a) move it and write the links again, (b) read both places. Pick: (b), because (a)
+  changes synced files. Cost: an uninstall deletes the audio in the old place.
+- **Old pictures.** When a move gives a meeting another name, the links of the first builds to
+  `<meeting>.screens` get it too.
+- Test: `a_quit_during_the_first_summary_loses_neither_the_summary_nor_the_command` and
+  `the_first_folder_waits_for_one_command_and_says_so` in `tests/wall.rs`, and
+  `claude_job::tests::the_wall_waits_for_a_change_to_the_wiki`. For the files:
+  `pictures_reach_their_meeting_later_or_go` in `tests/wall.rs`,
+  `a_delete_takes_audio_and_pictures_that_were_on_their_way`,
+  `typed_notes_stay_when_the_meetings_folder_is_not_there`,
+  `typed_notes_wait_in_a_draft_while_the_view_asks`,
+  `an_edited_meeting_keeps_its_facts_in_the_wiki` in `tests/wall.rs`,
+  `localaudio::tests::a_cut_off_move_finds_a_meeting_that_went_to_another_folder` and
+  `conflicts::tests::the_kept_file_gets_the_links_that_only_the_other_one_has`.

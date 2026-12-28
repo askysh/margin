@@ -564,7 +564,7 @@ pub fn start() -> Result<(), String> {
     }
     // A private call must be hidden at once, so this does not wait for a job or a summary. A
     // summary stops, and what the worker starts for Claude looks for the wall first (D133).
-    crate::claude_job::stop_for_wall()?;
+    let _nothing_runs = crate::claude_job::stop_for_wall()?;
     crate::chat::stop_everything()?;
     if !crate::locks::is_free(&crate::locks::of_folder("")) {
         return Err(concat!("Another ", app_name!(), " is still answering a question in Ask. Try again when it is done.").into());

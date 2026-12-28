@@ -150,6 +150,8 @@ pub fn keep(copy: &Path, keep_copy: bool) -> Result<String, String> {
 fn keep_with(copy: &Path, keep_copy: bool, to_trash: &dyn Fn(&Path) -> Result<(), String>) -> Result<String, String> {
     let original = original_of(copy).ok_or("This file is not a conflict copy, or its original is gone.")?;
     crate::fsutil::with_file_lock(&original, || {
+        let read = |path: &Path| crate::fsutil::read_meeting(path).map_err(|e| format!("Could not read {}: {e}", path.display()));
+        let (kept, gone) = if keep_copy { (read(copy)?, read(&original)?) } else { (read(&original)?, read(copy)?) };
         if keep_copy {
             to_trash(&original).map_err(|e| format!("Could not move the original to the Trash: {e}"))?;
             std::fs::rename(copy, &original).map_err(|e| {
@@ -158,10 +160,22 @@ fn keep_with(copy: &Path, keep_copy: bool, to_trash: &dyn Fn(&Path) -> Result<()
         } else {
             to_trash(copy).map_err(|e| format!("Could not move the copy to the Trash: {e}"))?;
         }
+        if let Some(updated) = with_links_of(&kept, &gone) {
+            crate::fsutil::write_atomic(&original, updated.as_bytes(), None).map_err(|e| format!("The meeting is kept, but the link to its audio could not be saved: {e}"))?;
+        }
         // The page reloads after this. The watcher must not ask about Margin's own change.
         crate::fswatch::note_written_file(&original);
         Ok(original.display().to_string())
     })
+}
+
+/// `kept` with the links to the audio and the pictures on this computer that only `gone` has. With
+/// no link, nothing would play or delete those files again. None when there is nothing to add.
+fn with_links_of(kept: &str, gone: &str) -> Option<String> {
+    let front = |text: &str| serde_yaml::from_str::<serde_yaml::Value>(minutes_core::markdown::split_frontmatter(text).0).unwrap_or_default();
+    let (has, had) = (front(kept), front(gone));
+    let missing = [crate::localaudio::KEY, crate::capturelog::KEY].into_iter().filter(|key| has.get(key).is_none());
+    missing.filter_map(|key| Some((key, had.get(key)?.as_str()?))).fold(None, |out, (key, value)| crate::localaudio::with_key(out.as_deref().unwrap_or(kept), key, value).or(out))
 }
 
 #[cfg(test)]
@@ -248,6 +262,26 @@ mod tests {
         for f in [&original, &copy, &audio] {
             let _ = std::fs::remove_file(f);
         }
+    }
+
+    /// The copy is from the other computer, or from before Margin moved the audio.
+    #[test]
+    fn the_kept_file_gets_the_links_that_only_the_other_one_has() {
+        let dir = folder("links");
+        let (original, copy) = (dir.join("Plan.md"), dir.join("Plan (1).md"));
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        let links = "local_audio: \"/L/Plan.wav\"\nlocal_screens: \"job-1\"\n---\n";
+        let linked = FM.replacen("---\n", "\u{0}", 1).replace("---\n", links).replace('\u{0}', "---\n");
+        for keep_copy in [true, false] {
+            let (mine, other) = if keep_copy { (&copy, &original) } else { (&original, &copy) };
+            std::fs::write(mine, format!("{FM}\nkept\n")).unwrap();
+            std::fs::write(other, format!("{linked}\ngone\n")).unwrap();
+            keep_with(&copy, keep_copy, &gone).unwrap();
+            assert_eq!(std::fs::read_to_string(&original).unwrap(), format!("{linked}\nkept\n"), "keep_copy: {keep_copy}");
+        }
+        let other = linked.replace("job-1", "job-2");
+        assert_eq!(with_links_of(&linked, &other), None, "its own links stay");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

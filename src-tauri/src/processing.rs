@@ -266,7 +266,7 @@ fn hold_for_tests() {
 }
 
 /// What Margin keeps in the drafts folder for a job, by the end of the file name.
-const LEFT: [&str; 9] = [".md", ".live.json", ".title", ".untitled", ".folder", ".event", ".lost.json", ".restricted", NEW];
+const LEFT: [&str; 10] = [".md", ".live.json", ".title", ".untitled", ".folder", ".event", ".lost.json", ".restricted", crate::capturelog::LOG, NEW];
 
 /// The job is not over for Margin: its meeting has no summary and no notice yet. The mark is
 /// there from the queue until `finish` is done, so a job that ends while Margin is closed is

@@ -22,6 +22,9 @@ use std::time::Duration;
 /// The only paths that are forwarded.
 const MODEL_PATHS: &[&str] = &["/api/generate", "/api/chat"];
 
+/// The largest request that is read. Core sends parts of 16,000 bytes.
+const MAX_BODY: usize = 16 * 1024 * 1024;
+
 /// How long Ollama keeps the brain model in memory after a call (D210, D225). One meeting
 /// makes up to three calls within minutes (summary, title, a Summarize click). The model holds
 /// several GB, so it goes earlier when a recording starts (`let_go_while_recording`).
@@ -259,19 +262,18 @@ pub fn start(upstream: &str, think_off: bool, timeout: Duration) -> Result<Forwa
         .name("margin-ollama-forwarder".into())
         .spawn(move || {
             for request in listener.incoming_requests() {
-                let agent = agent.clone();
-                let path = match admit(&base, &request) {
-                    Ok(path) => path,
-                    Err(status) => {
-                        let _ = request.respond(tiny_http::Response::empty(status));
-                        continue;
+                let (agent, base, upstream, windows) = (agent.clone(), base.clone(), upstream.clone(), Arc::clone(&windows));
+                // One thread per request, also for a refusal: `respond` waits for the rest of a
+                // body, so a caller that never sends it would block all others.
+                std::thread::spawn(move || {
+                    if request.body_length().is_some_and(|length| length > MAX_BODY) {
+                        return refuse_unread(request);
                     }
-                };
-                let url = format!("{upstream}{path}");
-                // One thread per request: core sends one chunk at a time, and a slow answer
-                // must not block a second caller.
-                let windows = Arc::clone(&windows);
-                std::thread::spawn(move || forward(&agent, &url, think_off, &windows, request));
+                    match admit(&base, &request) {
+                        Ok(path) => forward(&agent, &format!("{upstream}{path}"), think_off, &windows, request),
+                        Err(status) => drop(request.respond(tiny_http::Response::empty(status))),
+                    }
+                });
             }
         })
         .map_err(|e| e.to_string())?;
@@ -286,11 +288,20 @@ fn failed(error: &ureq::Error) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> 
     tiny_http::Response::from_string(body).with_status_code(if too_slow { 504 } else { 502 })
 }
 
+/// tiny_http allocates memory for all of an unread body when the request goes away, and a wrong
+/// length can end Margin there. So the connection is never dropped. It costs one open socket.
+fn refuse_unread(request: tiny_http::Request) {
+    std::mem::forget(request.upgrade("none", tiny_http::Response::empty(413)));
+}
+
 fn forward(agent: &ureq::Agent, url: &str, think_off: bool, windows: &Windows, mut request: tiny_http::Request) {
+    use std::io::Read;
     let mut body = Vec::new();
-    if let Err(error) = request.as_reader().read_to_end(&mut body) {
-        let _ = request.respond(tiny_http::Response::from_string(error.to_string()).with_status_code(400));
-        return;
+    // A chunked body has no length to refuse before.
+    match request.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body) {
+        Ok(length) if length > MAX_BODY => return drop(request.respond(tiny_http::Response::empty(413))),
+        Ok(_) => {}
+        Err(error) => return drop(request.respond(tiny_http::Response::from_string(error.to_string()).with_status_code(400))),
     }
     let result = agent.post(url).header("Content-Type", "application/json").send(&rewrite(&body, think_off, |request| windows.window(request))[..]);
     let response = match result {
@@ -406,6 +417,43 @@ mod tests {
         let get = agent.get(&format!("{}/api/generate", fwd.url())).call().unwrap();
         assert_eq!(get.status().as_u16(), 405);
         drop((fwd, other));
+        server.unblock();
+        handle.join().unwrap();
+    }
+
+    /// A caller says how long its body is, and never sends it.
+    #[test]
+    fn a_body_that_never_comes_blocks_nobody() {
+        use std::io::{Read, Write};
+        let (upstream, handle, server) = echo_server();
+        let fwd = start(&upstream, true, Duration::from_secs(5)).unwrap();
+        let (host, secret) = fwd.url().strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let ask = |secret: &str, length: usize| {
+            let mut caller = std::net::TcpStream::connect(host).unwrap();
+            write!(caller, "POST /{secret}/api/generate HTTP/1.1\r\nHost: {host}\r\nContent-Length: {length}\r\n\r\n").unwrap();
+            caller
+        };
+        let too_long = [usize::MAX, isize::MAX as usize, 1 << 40];
+        let mut open: Vec<_> = [2000].iter().chain(&too_long).flat_map(|length| [ask("wrong", *length), ask(secret, *length)]).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(5))).build().new_agent();
+        let answer = agent.post(&format!("{}/api/generate", fwd.url())).send(&b"{}"[..]).unwrap();
+        assert_eq!(answer.status().as_u16(), 200, "another caller gets its answer");
+        for refused in &mut open[2..] {
+            let mut start = [0; 12];
+            refused.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            refused.read_exact(&mut start).unwrap();
+            assert_eq!(&start, b"HTTP/1.1 413");
+        }
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(fwd);
+            done.send(()).unwrap();
+        });
+        ended.recv_timeout(Duration::from_secs(5)).expect("the forwarder ends");
+        drop(open);
+        // Time for a wrong length to do its harm after the callers are gone.
+        std::thread::sleep(Duration::from_millis(300));
         server.unblock();
         handle.join().unwrap();
     }

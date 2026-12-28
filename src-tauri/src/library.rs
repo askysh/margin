@@ -57,6 +57,9 @@ pub struct MeetingDetail {
     /// one of its sections, and *Copy* does not take them.
     pub screens: Option<crate::capturelog::Screens>,
     pub notes: String,
+    /// What `notes` were typed on, while they wait in a draft for the answer to "Changed on
+    /// disk. Reload?" (set by the command).
+    pub typed_on: Option<Loaded>,
     /// Which content of the file this is (`Loaded`).
     pub revision: String,
     pub transcript: Vec<Turn>,
@@ -533,6 +536,7 @@ pub fn read(path: &Path) -> Result<MeetingDetail, String> {
         made_from: None,
         made_into: None,
         action_items,
+        typed_on: None,
         summarizing: false,
         times: None,
         capture_notice,
@@ -1351,7 +1355,21 @@ pub fn tidy_title_in_file(path: &Path) -> Result<bool, String> {
 /// Move a meeting and its audio and sidecars to the Trash.
 pub fn trash(path: &Path) -> Result<(), String> {
     ensure_inside_output(path)?;
-    crate::trashcan::put(&files_to_trash(path)).map_err(|e| format!("Could not move to Trash: {e}"))
+    // The move of the audio (localaudio.rs) holds this lock too, so no audio comes after the delete.
+    crate::fsutil::with_file_lock(path, || {
+        let unfinished = crate::localaudio::settle_for_trash(path);
+        let mut items = files_to_trash(path);
+        for audio in unfinished.iter().flat_map(|(_, audio)| audio) {
+            if !items.iter().any(|item| crate::processing::same_file(item, audio)) {
+                items.push(audio.clone());
+            }
+        }
+        crate::trashcan::put(&items).map_err(|e| format!("Could not move to Trash: {e}"))?;
+        for (journal, _) in unfinished {
+            let _ = std::fs::remove_file(journal);
+        }
+        Ok(())
+    })
 }
 
 /// What a delete takes: the files beside the meeting, and the audio (D213) and the snapshots

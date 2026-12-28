@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { SPEAKER_MODEL_HELP, commandHelp, wikiHelp } from "./SettingsSections";
+import { Glob } from "bun";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { SPEAKER_MODEL_HELP, commandHelp, downloadSize, wikiHelp } from "./SettingsSections";
 
 test("with folders, Settings says that the wiki and the command do not run", () => {
   for (const text of [wikiHelp(true, true), wikiHelp(false, true), commandHelp(true)]) expect(text).toStartWith("Off now, because you have folders");
@@ -10,4 +13,22 @@ test("with folders, Settings says that the wiki and the command do not run", () 
 test("the speaker model row warns about saved voices and the 15-minute limit", () => {
   expect(SPEAKER_MODEL_HELP).toContain("the voices you saved are not recognized");
   expect(SPEAKER_MODEL_HELP).toContain("limit of 15 minutes");
+});
+
+test("the size of an Ollama model shows before its download", () => {
+  for (const model of ["llama3.2", "llama3.2:latest"]) expect(downloadSize(model)).toContain("2 GB");
+  expect(downloadSize("llama3.2:1b")).toBe("Many models have several GB.");
+});
+
+test("no text shows the name of a variable in place of its value", () => {
+  const src = `${import.meta.dir}/..`;
+  const wrong: string[] = [];
+  for (const file of new Glob("**/*.{ts,tsx}").scanSync(src)) {
+    const walk = (node: ts.Node) => {
+      if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isJsxText(node)) && node.text.includes("${")) wrong.push(`${file}: ${node.text}`);
+      ts.forEachChild(node, walk);
+    };
+    if (!file.endsWith(".test.ts")) walk(ts.createSourceFile(file, readFileSync(`${src}/${file}`, "utf8"), ts.ScriptTarget.Latest));
+  }
+  expect(wrong).toEqual([]);
 });

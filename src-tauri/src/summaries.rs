@@ -241,7 +241,7 @@ fn read_draft(file: &Path) -> Option<NotesDraft> {
     serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
-/// *Reload*: the typed notes go.
+/// *Reload*, or the meeting is in the Trash: the typed notes go.
 pub fn drop_notes_draft(path: &str) {
     let _notes = lock_notes();
     let _ = std::fs::remove_file(notes_draft_path(path));
@@ -270,6 +270,14 @@ pub fn notes_draft(path: &str) -> Option<String> {
     read_draft(&notes_draft_path(path)).map(|d| d.notes)
 }
 
+/// What the draft of `path` was typed on, while it waits for an answer and not for a summary.
+pub fn typed_on(path: &str) -> Option<Loaded> {
+    if is_running(path) {
+        return None;
+    }
+    read_draft(&notes_draft_path(path)).and_then(|d| d.loaded)
+}
+
 fn apply_notes_draft(draft: &std::path::Path) {
     let Ok(bytes) = std::fs::read(draft) else { return };
     let Ok(d) = serde_json::from_slice::<NotesDraft>(&bytes) else {
@@ -278,8 +286,9 @@ fn apply_notes_draft(draft: &std::path::Path) {
     };
     let path = &crate::moves::follow(std::path::Path::new(&d.path));
     if !path.exists() {
-        tracing::info!("the meeting of a notes draft is gone; dropping the draft");
-        let _ = std::fs::remove_file(draft);
+        // The meetings folder can be on a disk that is not connected, or another program renamed
+        // the meeting. A delete in Margin takes the draft too.
+        tracing::info!("the meeting of a notes draft is not there; the draft stays");
         return;
     }
     match library::merge_notes(path, &d.notes, d.loaded.as_ref()) {
@@ -326,6 +335,7 @@ pub fn summarize_in_background(path: String, untitled: bool, first_step: crate::
         tracing::info!("no summary: no Claude account may read this meeting");
         return;
     }
+    crate::summary_queue::expect_summary(std::path::Path::new(&path));
     std::thread::Builder::new()
         .name("margin-summary".into())
         .spawn(move || {
@@ -351,6 +361,9 @@ pub fn summarize_in_background(path: String, untitled: bool, first_step: crate::
                 } else {
                     crate::summary_queue::note_failure(&path, error);
                 }
+            }
+            if result.is_ok() {
+                crate::summary_queue::no_more_tries(std::path::Path::new(&path));
             }
             crate::events::emit(
                 "summary-status",
@@ -398,9 +411,10 @@ pub fn wiki_waits_for_summary(cfg: &minutes_core::config::Config) -> bool {
 }
 
 /// Folders keep the wiki off, as in the worker: it can run an agent, and the wiki is read
-/// outside the folder's account (D107, D221).
-pub fn wiki_open(cfg: &minutes_core::config::Config) -> bool {
-    cfg.knowledge.enabled && !crate::folders::load().started
+/// outside the folder's account (D107, D221). Keep the answer while the wiki is read or
+/// written, so the first folder and the first Hide wait for it.
+pub fn wiki_open(cfg: &minutes_core::config::Config) -> Option<crate::claude_job::BeforeWall> {
+    crate::claude_job::before_wall().filter(|_| cfg.knowledge.enabled)
 }
 
 /// Puts a meeting whose first summary was not written by this step (it failed, a Summarize
@@ -409,9 +423,10 @@ pub fn wiki_open(cfg: &minutes_core::config::Config) -> bool {
 /// when the worker already did it.
 pub fn ingest_without_summary(path: &std::path::Path) {
     let cfg = crate::corecfg::load();
-    if !wiki_waits_for_summary(&cfg) || !wiki_open(&cfg) {
+    if !wiki_waits_for_summary(&cfg) {
         return;
     }
+    let Some(_open) = wiki_open(&cfg) else { return };
     let report = minutes_core::derived::refresh_derived_views(path, &cfg, &minutes_core::derived::RefreshOptions { ingest_knowledge: true });
     for warning in report.warnings {
         tracing::warn!(%warning, "knowledge wiki update without a summary");

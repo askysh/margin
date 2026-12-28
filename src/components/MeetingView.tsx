@@ -105,6 +105,11 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
         loaded.current = loadedNotes(loaded.current, d, unsaved());
         // The file has the trimmed copy of a save. Taking it would move the caret.
         if (edits.current === saved.current && !sameNotes(notesNow.current, d.notes)) setNotes(d.notes);
+        if (d.typed_on && !diskChangedRef.current) {
+          // The page was reloaded before an answer. The draft is still not saved.
+          if (!unsaved()) edits.current++;
+          askAboutDisk();
+        }
       })
       .catch((e) => setError(errorText(e)));
   }, [path]);

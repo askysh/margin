@@ -998,3 +998,17 @@ names.
 - **Patch:** the warning repeats at most once an hour (`warn_access_not_granted`); in between
   it is logged at debug. Behaviour is unchanged (an empty list, no second prompt).
 - **Test:** `calendar::access_warning_tests::the_access_warning_repeats_at_most_once_an_hour`.
+
+## 68. A changed meeting is read into the knowledge base again
+- **File:** `crates/core/src/knowledge.rs`.
+- **Why:** each update of the knowledge base starts with a reconcile step. That step retires the
+  facts of every source whose bytes changed, and the update then reads only its own meeting. So
+  after an edit of one meeting, an update for another meeting or a merge of two people deleted the
+  facts of the edited one. Nothing read it again.
+- **Patch:** `ingest_file`, `update_from_meeting` and `refresh_after_source_change` first list the
+  other sources in the manifest with a changed revision (`changed_sources`). After the update they
+  read these again, under the same lock and with the same authorization. A source that is now
+  restricted, malformed or deleted stays out, as before. A source that was never in the manifest
+  is not added. `reconcile_knowledge_derivatives` and `knowledge_status_snapshot` do not change:
+  they still only retire. Margin does not call them.
+- **Margin:** `an_edited_meeting_keeps_its_facts_in_the_wiki` in `src-tauri/tests/wall.rs`.

@@ -912,6 +912,39 @@ fn review_and_merge_do_nothing_once_there_are_folders() {
     assert!(!kept().contains("numbat"), "{}", kept());
 }
 
+/// Core's update of the wiki takes out the facts of each meeting whose file changed, so it must
+/// also read those meetings again (UPSTREAM-PATCHES #68).
+#[test]
+fn an_edited_meeting_keeps_its_facts_in_the_wiki() {
+    let s = Sandbox::new("wiki-edit");
+    let wiki = s.base.join("wiki");
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["knowledge_enabled"] = json!(true);
+    settings["knowledge_path"] = json!(wiki.display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    let with_task = |person: &str, task: &str| {
+        meeting("Plan", LOOSE_WORD, &[person]).replacen("---\n\n", &format!("action_items:\n- assignee: {person}\n  task: {task}\n  status: open\n---\n\n"), 1)
+    };
+    let edited = s.root().join("a.md");
+    std::fs::write(&edited, with_task("Danielokafor", "Send the deck")).unwrap();
+    std::fs::write(s.root().join("b.md"), with_task("Mayanumbat", "Book the room")).unwrap();
+    std::fs::write(s.root().join("c.md"), with_task("Leo Quokka", "Call the bank")).unwrap();
+    s.call("knowledge_merge", json!({ "from": "Danielokafor", "into": "Daniel Okafor" }));
+    let page = |slug: &str| std::fs::read_to_string(wiki.join(format!("people/{slug}.md"))).unwrap_or_default();
+    assert!(page("daniel-okafor").contains("Send the deck"));
+
+    std::fs::write(&edited, with_task("Danielokafor", "Send the budget")).unwrap();
+    s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya Numbat" }));
+    assert!(page("maya-numbat").contains("Book the room"));
+    let daniel = page("daniel-okafor");
+    assert!(daniel.contains("Send the budget") && !daniel.contains("Send the deck"), "{daniel}");
+    assert!(!page("leo-quokka").contains("Call the bank"), "a meeting that is not in the wiki stays out");
+
+    std::fs::remove_file(&edited).unwrap();
+    s.call("knowledge_merge", json!({ "from": "Mayanumbat", "into": "Maya N" }));
+    assert!(!page("daniel-okafor").contains("Send the budget"), "a deleted meeting leaves the wiki");
+}
+
 /// The pictures of the screen are in Margin's own folder, and the meeting names them (D222). The
 /// list of summaries to try again has the path of the meeting, so it follows a move, and a
 /// meeting in the Trash leaves both.
@@ -940,6 +973,35 @@ fn the_pictures_and_the_tries_of_a_meeting_go_with_it_to_the_trash() {
     s.call("trash_meeting", json!({ "path": hidden }));
     assert!(!pictures.exists());
     assert!(!tries().contains("w.md"), "{}", tries());
+}
+
+/// A failure or a crash leaves the pictures of a finished job in the drafts folder. And a
+/// recording that is too short has no meeting for them.
+#[test]
+fn pictures_reach_their_meeting_later_or_go() {
+    let s = queue_sandbox("pictures-later");
+    s.set("summary_engine", json!("none"));
+    let drafts = s.base.join("margin/drafts");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    s.start_job("j1", &path, false);
+    s.end_job("j1", &path);
+    let waiting = drafts.join("screens-20261228-100000");
+    std::fs::create_dir_all(&waiting).unwrap();
+    std::fs::write(waiting.join("100001.png"), b"png").unwrap();
+    let snap = json!({ "at": chrono::Local::now(), "at_secs": 1, "file": "100001.png", "app": "", "title": "", "text": "" });
+    std::fs::write(drafts.join("j1.capture.json"), json!({ "holds": [], "screens_dir": waiting, "snaps": [snap] }).to_string()).unwrap();
+    wait_for("the pictures", || (s.read("w.md").contains("local_screens: \"j1\"") && !waiting.exists()).then_some(()));
+    assert!(s.base.join("margin/audio/screens/j1/100001.png").is_file());
+
+    std::fs::write(s.base.join("capture.wav"), b"").unwrap();
+    // The folder has the second of the start in its name.
+    let now = chrono::Local::now();
+    let folders: Vec<PathBuf> = (0..5).map(|n| drafts.join(format!("screens-{}", (now + chrono::Duration::seconds(n)).format("%Y%m%d-%H%M%S")))).collect();
+    folders.iter().for_each(|dir| std::fs::create_dir_all(dir).unwrap());
+    s.call("start_recording", json!({ "kind": "in-person", "title": "Standup" }));
+    let error = s.try_call("stop_recording", json!({ "notes": "", "title": "" })).unwrap_err();
+    assert!(error.contains("too short") || error.contains("Recording failed"), "{error}");
+    assert_eq!(folders.iter().filter(|dir| dir.exists()).count(), folders.len() - 1, "only its own pictures go");
 }
 
 /// Core's job record keeps the calendar event of a recording (D105). It is in Margin's own
@@ -1094,7 +1156,13 @@ impl Sandbox {
     }
 
     fn tries(&self, path: &str) -> Value {
-        serde_json::from_slice::<Value>(&std::fs::read(self.queue_file()).unwrap()).unwrap()[path]["attempts"].clone()
+        std::fs::read(self.queue_file()).ok().map_or(Value::Null, |list| serde_json::from_slice::<Value>(&list).unwrap()[path]["attempts"].clone())
+    }
+
+    /// The command after these meetings did not run yet, as a Quit leaves it.
+    fn owes(&self, paths: &[&str]) {
+        let entry = json!({ "attempts": 0, "last_try": 0, "last_error": "", "after_meeting": false, "command_since": chrono::Local::now().timestamp() });
+        std::fs::write(self.queue_file(), paths.iter().map(|path| (path.to_string(), entry.clone())).collect::<Value>().to_string()).unwrap();
     }
 }
 
@@ -1166,8 +1234,7 @@ fn a_first_summary_that_fails_goes_into_the_queue() {
     std::fs::write(s.bin().join("fail"), "").unwrap();
     s.start_job("j1", &real, false);
     s.end_job("j1", &real);
-    wait_for("the entry", || s.queue_file().exists().then_some(()));
-    assert_eq!(s.tries(&listed), json!(1), "{}", std::fs::read_to_string(s.queue_file()).unwrap());
+    wait_for("the failed try", || (s.tries(&listed) == json!(1)).then_some(()));
 
     std::fs::remove_file(s.bin().join("fail")).unwrap();
     s.failed_once(&listed);
@@ -1215,6 +1282,59 @@ fn the_command_after_a_meeting_gets_the_file_with_its_summary() {
     assert!(s.ran_once().contains(&format!("Written by {DEFAULT}")));
     s.call("summarize_meeting", json!({ "path": path }));
     s.ran_once();
+}
+
+/// A Quit during the first summary: the meeting is in the queue from the start, with no try used
+/// up, and the command waits for the summary of the next start.
+#[cfg(unix)]
+#[test]
+fn a_quit_during_the_first_summary_loses_neither_the_summary_nor_the_command() {
+    let s = command_sandbox("quit-first", "claude");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    let without_summary = std::fs::read(&path).unwrap();
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    s.start_job("j1", &path, false);
+    s.end_job("j1", &path);
+    wait_for("the summary run", || s.calls().into_iter().next());
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!((s.tries(&path), s.calls().len()), (json!(0), 1), "the queue leaves the first run alone");
+    let after_a_quit = std::fs::read(s.queue_file()).unwrap();
+    std::fs::remove_file(s.bin().join("hold")).unwrap();
+    s.ran_once();
+    assert_eq!(s.tries(&path), Value::Null, "the summary is written");
+
+    std::fs::remove_file(s.base.join("ran")).unwrap();
+    std::fs::write(&path, without_summary).unwrap();
+    std::fs::write(s.queue_file(), after_a_quit).unwrap();
+    assert!(s.ran_once().contains(&format!("Written by {DEFAULT}")));
+}
+
+/// The first folder waits for the command that runs, not for those of the other meetings. The
+/// other meetings stay in the list until their command starts.
+#[cfg(unix)]
+#[test]
+fn the_first_folder_waits_for_one_command_and_says_so() {
+    let s = command_sandbox("command-wall", "none");
+    let (started, go_on) = (s.base.join("started"), s.base.join("go-on"));
+    let script = s.base.join("slow.sh");
+    std::fs::write(&script, format!("echo x >> '{}'\nwhile [ ! -e '{}' ]; do sleep 0.1; done\n", started.display(), go_on.display())).unwrap();
+    s.set("post_record", json!(format!("/bin/sh {}", script.display())));
+    let [a, b] = ["a.md", "b.md"].map(|at| s.add_unsummarized(at, "Work plan", WORK_WORD));
+    s.owes(&[&a, &b]);
+    wait_for("the first command", || started.exists().then_some(()));
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    let list = std::fs::read_to_string(s.queue_file()).unwrap();
+    assert!(!list.contains("a.md") && list.contains("b.md"), "{list}");
+    let error = s.try_call("create_folder", json!({ "name": "Work", "color": "clay" })).unwrap_err();
+    assert!(error.contains("your command after a meeting"), "{error}");
+    std::thread::scope(|t| {
+        let folder = t.spawn(|| s.try_call("create_folder", json!({ "name": "Work", "color": "clay" })));
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::write(&go_on, "").unwrap();
+        folder.join().unwrap().unwrap();
+    });
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!(std::fs::read_to_string(&started).unwrap(), "x\n", "no command once there are folders");
 }
 
 #[cfg(unix)]
