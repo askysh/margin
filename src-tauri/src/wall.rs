@@ -293,6 +293,21 @@ pub fn check_ollama(cfg: &minutes_core::config::Config, path: &Path) -> Result<(
     }
 }
 
+/// Can a run that nobody clicked start for the meeting at `path` now? Not when the place has no
+/// Claude, which is a choice, and not while its account is signed out or is another one.
+pub fn ready(cfg: &minutes_core::config::Config, path: &Path) -> bool {
+    match engine(cfg) {
+        Ok(Engine::Claude) => match for_meeting(path) {
+            Ok(grant) if grant.is_open() && !crate::claude_job::starts_claude(cfg) => true,
+            Ok(grant) => claude_bin().is_some_and(|bin| if grant.is_open() { chat::signed_in(&bin) != Some(false) } else { grant.check_identity(&bin).is_ok() }),
+            Err(_) => false,
+        },
+        Ok(Engine::Ollama) => check_ollama(cfg, path).is_ok(),
+        Ok(Engine::Other) => check_restricted(path).is_ok(),
+        Ok(Engine::Off) | Err(_) => false,
+    }
+}
+
 /// A plain loopback address and nothing else. The form is strict on purpose: two programs can
 /// read an unusual address in two ways.
 fn is_this_computer(url: &str) -> bool {

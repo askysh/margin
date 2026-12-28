@@ -40,6 +40,7 @@ pub fn serve(port: u16) -> Result<(), String> {
     crate::added::recover();
     processing::spawn_watcher();
     crate::inbox::spawn();
+    crate::summary_queue::start_in_bridge();
     calldetect::spawn();
     // As the app does, so "Changed on disk" (D211) can be tested through the bridge.
     fswatch::start();

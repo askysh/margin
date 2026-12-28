@@ -4674,27 +4674,38 @@ pictures are.
   - **Time and retry** (UPSTREAM-PATCHES #66): one Ollama request may take 600 s, and a
     chunk is asked for up to 3 times. The forwarder follows the limit.
   - **A queue** (`summary_queue.rs`): at launch and every 2 minutes, the newest meeting
-    that is `transcript-only` or `degraded`, has none of the five sections that a
+    whose first summary failed (`note_failure`), and that is `transcript-only` or `degraded`, has none of the five sections that a
     summary replaces (Summary, Decisions, Action Items, Open Questions, Commitments, which
     a person may have written) and has at least 150 words
     gets the same call as the Summarize button, one at a time. It waits while a recording, a
     transcription or a summary runs, and while Ollama does not answer with the model. A
     failure counts: the second try is 10 minutes later, the third an hour later, then the
     Summarize button is left. The tries are in `state/summary-queue.json`. A failed
-    automatic summary after a meeting is the first try. This writes the 34 meetings' summaries
-    without a click, and also names an untitled one from its summary (D92, only the
-    frontmatter title changes, never the file name, so links and Desk keep working).
+    automatic summary after a meeting is the first try. The queue also names an untitled
+    meeting from its summary (D92, only the frontmatter title changes, never the file name, so
+    links and Desk keep working).
+  - **Changed on 27 December 2026, after a review.** The first version took every old meeting
+    with no summary. That used the plan of the user without a question, so the queue now has
+    only meetings that `note_failure` added. An entry from the first version has no
+    `after_meeting` mark, and the queue does not try it. The old meetings, also the 34 above,
+    wait for the Summarize button.
+  - **What uses up no try:** a place with *No Claude*, which is a choice, a Claude account that
+    is signed out or is another one (`wall::ready`), and a recording that starts. A recording
+    stops the run of the queue at once (`claude_job::stop_for_recording`). It does not stop a
+    Summarize click or the first summary of a meeting, because the user waits for those.
   - Desk's `numCtx` in `~/.margin-desk/config.json` is 16384 now, so the two stop
     unloading each other. Not a code change; the old file is `config.json.bak-2026-12-19`.
-- Cost: the 34 meetings are about 258000 words, so about 110 chunks (a 16000 character chunk is
-  about 2300 spoken words) at 70 s, two hours of the model, one meeting at a time, only while Margin is idle. With the knowledge wiki on
+- Cost: when a recording starts while the queue asks for the title, the meeting keeps its old
+  title. The 34 meetings are about 258000 words. With the Summarize button
+  they are about 110 chunks (a 16000 character chunk is about 2300 spoken words) at 70 s, two
+  hours of the model. With the knowledge wiki on
   (it is off here), a meeting whose first try failed was already put in the wiki without a
   summary (D70), and a queue success adds one more log line for it.
 - UNKNOWN: whether Margin Desk waiting on the model still pushes a chunk past 600 s. It
   would take a Desk call of more than 9 minutes. Not measured with a live meeting.
-- Test: `summary_queue::tests`, `summarize::tests::an_ollama_chunk_that_fails_once_is_asked_again`.
-  The queue's loop and the real summaries were not run here (they would write to the
-  meetings folder on Drive).
+- Test: `summary_queue::tests`, `summarize::tests::an_ollama_chunk_that_fails_once_is_asked_again`,
+  `claude_job::tests::a_recording_stops_only_the_runs_that_give_way`, and three tests of the
+  queue's loop with a stand-in `claude` in `tests/wall.rs`. No real summary was run here.
 
 ### D219. Screenshots of a call are on by default, and Google Meet in Chrome counts
 **Replaced by D222 on 27 December 2026.** Only "call recordings only" stays.
@@ -4735,6 +4746,7 @@ pictures are.
   `access_is_asked_once_at_a_call_recording_unless_auto_capture_is_off`.
 
 ## D220 - A meeting has at most 10 speakers, and fewer when the calendar says so
+**Replaced by D223 on 27 December 2026.** The limit is gone.
 
 - Found in the log: clustering split three real meetings into 15, 28 and 35 speakers.
 - `corecfg` sets `diarization.max_speakers` to 10 when the config has none, so a hand-edited
@@ -4747,7 +4759,6 @@ pictures are.
   the final transcript is built from the recording; they come from the live model keeping up
   with the call. Silent or empty stems (14 recordings) are already reported to the person by
   `capturenotice`; they come from the audio setup (a Bluetooth headset, system audio).
-- Test: `corecfg::tests::speakers_are_capped_unless_a_hand_edit_sets_another_limit`.
 
 ## D221 - Margin's own work moves onto next-release 0.0.16
 
@@ -4788,7 +4799,9 @@ start of a recording. The meeting file can sync, and Ask and the MCP server read
   only letters, digits, `-` and `_`, so a synced file cannot lead Margin to another folder.
   They go with the meeting to the Trash, and with its audio when *Keep audio* removes it.
 - **Old files.** A test build wrote `## Screens` into the file. The MCP server and *Copy* leave
-  that section out. Margin does not change the file, so Ask can read it.
+  that section out, and so does the meeting that Ask puts in its prompt. Margin does not
+  change the file, so Claude can still find the section when Ask opens files by itself, for
+  example for a question about a folder.
 - **Moves.** `moves.rs` reserved each new name with a file, and a folder cannot replace a file.
   It now reserves a folder with a folder.
 - **Trash (adds to D122).** The entry in `summary-queue.json` and the facts of the meeting in
@@ -4802,3 +4815,25 @@ start of a recording. The meeting file can sync, and Ask and the MCP server read
 - **Windows.** There is no helper, so the Snap buttons and the switch do not show.
 - Cost: a call in a browser, Teams or Webex gets no automatic pictures. Snap works there.
 - Not measured: a real capture of a call, and the titles of the windows of Zoom and Google Meet.
+
+## D223 - No limit on the number of speakers
+
+New fact: a review of D220 and issue #81. An invitation with two people can have five who
+speak, and a meeting can have more than ten. At a limit, core merges the closest voices until
+the number fits, also two voices that speak in the same window. So two real people get one
+label.
+
+- **Options:** (a) the limit of D220, (b) a higher limit, (c) no limit. Pick: (c). Each limit
+  merges real people when it applies.
+- **What still holds back wrong labels:** core merges two voices only when they are similar
+  enough (`diarization.threshold`). In core's path that groups the whole recording at once
+  (`diarize_tracks.rs`), it also never merges two voices of the same window. Core
+  also has a ceiling of 64 voices. *Standard* counts it before similar voices are merged. Above
+  it the grouping ends with an error, as it did with the limit of D220, and nobody is merged.
+- **Config files.** The test builds wrote `max_speakers` 10 and `max_speakers_from_attendees`
+  true into the file. Margin removes the 10 and turns the other off. Another number is a hand
+  edit and stays. A 10 that a person wrote looks the same as ours, so it goes too.
+- Cost: a meeting can again get 15 to 35 labels, as the three in D220 did. D106 hides much of it
+  in the view. Issue #81 has the next step: count again with core 0.46, then mark very small
+  voices as unknown.
+- Test: `corecfg::tests::no_limit_on_speakers_puts_real_people_on_one_label`.

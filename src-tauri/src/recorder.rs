@@ -644,6 +644,7 @@ impl Recorder {
         });
         *self.capture_error.lock().unwrap() = None;
         drop(guard);
+        crate::claude_job::stop_for_recording();
         spawn_ticker(session);
         // A shared screen is a call's; an in-person meeting has none to snap.
         if kind == Kind::Call {

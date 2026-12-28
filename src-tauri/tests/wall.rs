@@ -94,6 +94,10 @@ fn meeting(title: &str, word: &str, attendees: &[&str]) -> String {
 
 impl Sandbox {
     fn new(name: &str) -> Sandbox {
+        Sandbox::with_env(name, &[])
+    }
+
+    fn with_env(name: &str, env: &[(&str, &str)]) -> Sandbox {
         let base = std::env::temp_dir().join(format!("margin-wall-it-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
@@ -123,6 +127,7 @@ impl Sandbox {
             // Only the stand-in is on the PATH. The real `claude` must never start in a test.
             .env("PATH", std::env::join_paths([home.join(".local/bin"), "/usr/bin".into(), "/bin".into()]).unwrap())
             .env("MINUTES_APPLE_FM_HELPER", "/nowhere/apple-fm")
+            .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -1045,4 +1050,123 @@ fn a_restricted_meeting_never_reaches_claude() {
     std::fs::remove_file(alone).unwrap();
     std::fs::write(s.root().join("Work/UPPER.MD"), &marked).unwrap();
     refused("chat_send", json!({ "folder": work, "text": "Hi" }));
+}
+
+/// A bridge that looks into the summary queue five times a second.
+fn queue_sandbox(name: &str) -> Sandbox {
+    let wav = std::env::temp_dir().join(format!("margin-wall-it-{name}-{}.wav", std::process::id()));
+    let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut writer = hound::WavWriter::create(&wav, spec).unwrap();
+    (0..16_000 * 60).for_each(|_| writer.write_sample(0i16).unwrap());
+    writer.finalize().unwrap();
+    let sandbox = Sandbox::with_env(name, &[("MARGIN_SUMMARY_QUEUE_MS", "200"), ("MARGIN_SIMULATE_CAPTURE", wav.to_str().unwrap())]);
+    std::fs::rename(wav, sandbox.base.join("capture.wav")).unwrap();
+    // A recording needs the models in their place, and the simulated one never loads them.
+    let models = sandbox.base.join("margin/state/models");
+    let cfg = minutes_core::config::Config::default();
+    let voices = [minutes_core::diarize::diarization_model_for_config(&cfg).segmentation_filename, minutes_core::diarize::embedding_model_for_config(&cfg).filename];
+    let files = ["ggml-small.bin", "ggml-silero-v6.2.0.bin"].map(|f| models.join(f)).into_iter().chain(voices.map(|f| models.join("diarization").join(f)));
+    std::fs::create_dir_all(models.join("diarization")).unwrap();
+    files.for_each(|file| std::fs::write(file, "x").unwrap());
+    std::fs::write(sandbox.base.join("margin/e2e-capture-source"), sandbox.base.join("capture.wav").display().to_string()).unwrap();
+    sandbox
+}
+
+impl Sandbox {
+    /// A finished meeting with a transcript and no summary.
+    fn add_unsummarized(&self, at: &str, title: &str, word: &str) -> String {
+        let path = self.root().join(at);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = meeting(title, &vec![word; 200].join(" "), &[]).replace("type: meeting", "type: meeting\nstatus: transcript-only");
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    }
+
+    fn queue_file(&self) -> PathBuf {
+        self.base.join("margin/state/summary-queue.json")
+    }
+
+    fn failed_once(&self, path: &str) {
+        std::fs::write(self.queue_file(), json!({ path: { "attempts": 1, "last_try": 0, "last_error": "x", "after_meeting": true } }).to_string()).unwrap();
+    }
+
+    fn tries(&self, path: &str) -> Value {
+        serde_json::from_slice::<Value>(&std::fs::read(self.queue_file()).unwrap()).unwrap()[path]["attempts"].clone()
+    }
+}
+
+const SOME_LOOKS_OF_THE_QUEUE: Duration = Duration::from_millis(2000);
+
+#[test]
+fn the_summary_queue_waits_for_the_sign_in_and_leaves_the_archive_alone() {
+    let s = queue_sandbox("queue-sign-in");
+    let who = s.base.join("home/.claude/who");
+    let account = std::fs::read(&who).unwrap();
+    std::fs::remove_file(&who).unwrap();
+    s.add_unsummarized("2025-old.md", "Loose plan", LOOSE_WORD);
+    let failed = s.add_unsummarized("2026-new.md", "Work plan", WORK_WORD);
+    s.failed_once(&failed);
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!((s.calls().len(), s.tries(&failed)), (0, json!(1)), "signed out uses up no try");
+
+    std::fs::write(&who, account).unwrap();
+    wait_for("the summary", || s.read("2026-new.md").contains(&format!("Written by {DEFAULT}")).then_some(()));
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert!(!s.read("2025-old.md").contains("Written by"));
+    assert!(s.calls().iter().all(|call| !call.stdin.contains(LOOSE_WORD)), "nobody asked for the summary of the old meeting");
+}
+
+#[test]
+fn no_claude_uses_up_no_try_of_the_summary_queue() {
+    let s = queue_sandbox("queue-no-claude");
+    s.folder("Work", None);
+    let path = s.add_unsummarized("Work/w.md", "Work plan", WORK_WORD);
+    s.failed_once(&path);
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert_eq!((s.calls().len(), s.tries(&path)), (0, json!(1)));
+    assert!(s.events().iter().all(|e| e["event"] != "summary-status"), "a choice is no error");
+}
+
+#[test]
+fn a_recording_stops_the_summary_queue_but_not_a_click() {
+    let s = queue_sandbox("queue-recording");
+    let path = s.add_unsummarized("w.md", "Work plan", WORK_WORD);
+    std::fs::write(s.bin().join("hold"), "").unwrap();
+    s.failed_once(&path);
+    let run = wait_for("the run of the queue", || s.calls().into_iter().next());
+    s.call("start_recording", json!({ "kind": "in-person", "title": "Standup" }));
+    let ended = |s: &Sandbox| s.events().iter().any(|e| e["event"] == "summary-status" && e["payload"]["running"] == false);
+    wait_for("the end of the run", || ended(&s).then_some(()));
+    std::fs::remove_file(s.bin().join("hold")).unwrap();
+    std::thread::sleep(SOME_LOOKS_OF_THE_QUEUE);
+    assert!(!run.dir.join("finished").exists(), "claude was stopped");
+    assert_eq!((s.calls().len(), s.tries(&path)), (1, json!(1)), "no new run, and no try used up");
+    assert!(s.events().iter().all(|e| e["payload"]["error"].is_null()), "nothing to tell the user");
+    s.call("summarize_meeting", json!({ "path": path }));
+    assert!(s.read("w.md").contains(&format!("Written by {DEFAULT}")));
+}
+
+/// The meetings folder is a link, and the job names the real place of the file.
+#[cfg(unix)]
+#[test]
+fn a_first_summary_that_fails_goes_into_the_queue() {
+    let s = queue_sandbox("queue-first");
+    let link = s.base.join("link");
+    std::os::unix::fs::symlink(s.root(), &link).unwrap();
+    let mut settings = s.call("boot", json!({}))["settings"].clone();
+    settings["output_dir"] = json!(link.display().to_string());
+    s.call("save_settings", json!({ "settings": settings }));
+    let real = Path::new(&s.add_unsummarized("w.md", "Work plan", WORK_WORD)).canonicalize().unwrap().display().to_string();
+    let listed = s.call("list_meetings", json!({}))[0]["path"].as_str().unwrap().to_string();
+    assert_ne!(listed, real);
+
+    std::fs::write(s.bin().join("fail"), "").unwrap();
+    s.start_job("j1", &real, false);
+    s.end_job("j1", &real);
+    wait_for("the entry", || s.queue_file().exists().then_some(()));
+    assert_eq!(s.tries(&listed), json!(1), "{}", std::fs::read_to_string(s.queue_file()).unwrap());
+
+    std::fs::remove_file(s.bin().join("fail")).unwrap();
+    s.failed_once(&listed);
+    wait_for("the summary", || s.read("w.md").contains(&format!("Written by {DEFAULT}")).then_some(()));
 }

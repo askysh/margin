@@ -9,10 +9,12 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ### Added
 
-- *Summaries finish by themselves.* A meeting whose summary failed, or never ran, gets one in
-  the background: Margin tries again 10 minutes later and an hour after that, one meeting at
-  a time, only while it is not recording or transcribing. It leaves a meeting alone that has
-  a section you wrote yourself, such as Decisions (D218).
+- *Summaries finish by themselves.* A new meeting whose summary failed gets one in the
+  background: Margin tries again 10 minutes later and an hour after that, one meeting at a
+  time, only while it is not recording or transcribing. A recording that starts stops the
+  try. While Claude is signed out, Margin waits and uses up no try. It leaves old meetings
+  with no summary alone, and a meeting that has a section you wrote yourself, such as
+  Decisions (D218).
 - *Search by meaning* in Settings → Knowledge: search also finds meetings that say the same
   thing in other words, ranked together with word matches. Off by default. The model
   (about 310 MB) downloads only when you click Download. It needs a helper that release
@@ -114,8 +116,11 @@ on) point to [DECISIONS.md](DECISIONS.md).
   meeting (D213).
 - A meeting with `keep_audio: true` keeps its audio when *Keep audio* deletes old files (D213).
 - `brew uninstall --zap` leaves the audio that you keep on this Mac (D213).
-- Fixed: a meeting is split into at most 10 speakers (fewer when the calendar lists fewer
-  attendees); three meetings had been split into 15, 28 and 35 (D220).
+- The number of speakers in a meeting has no limit. In a test build, 10 or the number of
+  invited people was the limit, and it could put two people on one label (D223).
+- A question in Ask about a meeting from a test build no longer sends the text of its *Screens*
+  section to Claude with the question. Claude can still read that section when it opens the
+  file (D222).
 - Fixed: the log no longer fills with the "calendar access not granted" warning; it says so
   once an hour (core patch #67).
 - A long meeting's summary with Ollama no longer fails when one part takes longer than 2

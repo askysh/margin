@@ -461,7 +461,7 @@ pub(crate) fn run_quick(bin: &str, args: &[&str], prepare: impl FnOnce(&mut Comm
 }
 
 /// Some(true/false) from `claude auth status --json`; None when this version can't say.
-fn signed_in(bin: &str) -> Option<bool> {
+pub(crate) fn signed_in(bin: &str) -> Option<bool> {
     let out = run_quick(bin, &["auth", "status", "--json"], |_| {})?;
     let value: serde_json::Value = serde_json::from_str(&out).ok()?;
     value.get("loggedIn")?.as_bool()
@@ -574,7 +574,8 @@ fn truncate(s: &str, max: usize) -> &str {
 }
 
 fn meeting_prompt(root: &Path, path: &str, question: &str) -> Result<String, String> {
-    let content = crate::fsutil::read_meeting(path).map_err(|e| format!("Couldn't open the meeting: {e}"))?;
+    // What was on the screen is not for Claude (D222).
+    let content = crate::capturelog::without_screens(crate::fsutil::read_meeting(path).map_err(|e| format!("Couldn't open the meeting: {e}"))?);
     let body = truncate(&content, MEETING_CONTEXT_BYTES);
     let more = if body.len() < content.len() { "\n(The file is longer than this. Read it for the rest.)" } else { "" };
     let file = relative(root, path);
@@ -1298,6 +1299,22 @@ mod tests {
         // A saved file from before folders has neither field.
         let old: Thread = serde_json::from_str(r#"{"key":"all","meeting":null,"session_id":"s","messages":[]}"#).unwrap();
         assert_eq!((old.scope.as_str(), old.fresh_from), ("", 0));
+    }
+
+    #[test]
+    fn a_question_about_a_meeting_leaves_out_the_text_of_the_screen() {
+        let path = std::env::temp_dir().join(format!("margin-chat-screens-{}.md", std::process::id()));
+        let prompt = |screens: &str| {
+            std::fs::write(&path, format!("---\ntitle: T\n---\n\n## Notes\n\n- mine\n\n## Screens\n\n{screens}\n\n## Transcript\n\n[Priya 0:00] hi\n")).unwrap();
+            meeting_prompt(path.parent().unwrap(), &path.display().to_string(), "Q").unwrap()
+        };
+        let old = prompt(&format!("![Screen at 10:32](T.screens/103215.png)\n\n> {}", "secret ".repeat(MEETING_CONTEXT_BYTES / 7)));
+        let own = prompt("Two screens in the room.");
+        std::fs::remove_file(&path).unwrap();
+        assert!(!old.contains("secret") && !old.contains("## Screens"));
+        assert!(old.contains("- mine") && old.contains("[Priya 0:00] hi"));
+        assert!(!old.contains("Read it for the rest"), "Claude would find the section in the file");
+        assert!(own.contains("Two screens in the room."), "a section that the user wrote stays");
     }
 
     #[test]

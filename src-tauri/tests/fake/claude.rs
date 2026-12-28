@@ -13,6 +13,8 @@
 //!
 //! With the file `old` beside it, `--help` does not know the restricted mode.
 //!
+//! With the file `fail` beside it, a run writes its folder and ends with an error.
+//!
 //! While the file `hold` is beside the program, a run waits after it wrote its folder.
 
 use std::io::{Read, Write};
@@ -52,6 +54,9 @@ fn main() {
     put("stdin", &prompt);
     put("readable", &readable(&args));
     put("ready", "");
+    if here.join("fail").exists() {
+        std::process::exit(1);
+    }
     while here.join("hold").exists() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

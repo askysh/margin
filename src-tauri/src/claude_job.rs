@@ -104,6 +104,9 @@ pub enum Outcome {
 #[derive(Default)]
 pub struct Run {
     stopped: AtomicBool,
+    /// A recording that starts stops this run, and it does not start again.
+    gives_way: bool,
+    gave_way: AtomicBool,
     child: Mutex<Option<Handle>>,
     go: Mutex<Option<PathBuf>>,
 }
@@ -121,6 +124,28 @@ struct Handle {
 fn runs() -> &'static Mutex<HashMap<String, Arc<Run>>> {
     static RUNS: OnceLock<Mutex<HashMap<String, Arc<Run>>>> = OnceLock::new();
     RUNS.get_or_init(Default::default)
+}
+
+pub const STOPPED_FOR_RECORDING: &str = "A recording started, so the summary waits.";
+
+thread_local! {
+    static GIVES_WAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The runs of this thread stop when a recording starts. For the summary queue: nobody waits
+/// for its runs, but the user waits for a Summarize click.
+pub fn give_way_to_recordings() {
+    GIVES_WAY.set(true);
+}
+
+/// The recorder calls this after `is_recording` is true. A run that is registered later finds
+/// the recording by itself (`run`).
+pub fn stop_for_recording() {
+    let all: Vec<Arc<Run>> = runs().lock().unwrap_or_else(|e| e.into_inner()).values().filter(|run| run.gives_way).cloned().collect();
+    for run in all {
+        run.gave_way.store(true, Ordering::SeqCst);
+        stop(&run);
+    }
 }
 
 /// Takes the run out of the list when it ends.
@@ -148,7 +173,7 @@ fn key_of(path: &Path) -> String {
 
 /// Call this while holding `moves::gate`, after the grant.
 pub fn register(path: &Path) -> Registered {
-    let run = Arc::new(Run::default());
+    let run = Arc::new(Run { gives_way: GIVES_WAY.get(), ..Run::default() });
     let key = key_of(path);
     runs().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), run.clone());
     Registered { key, run, _lock: crate::locks::share(&crate::locks::of_meeting(path)) }
@@ -233,7 +258,17 @@ fn stop_child(run: &Run) {
 /// read before it is right.
 pub fn run(registered: &Registered, grant: Option<&Grant>, path: &Path, kind: Kind) -> Outcome {
     let run = &registered.run;
+    if run.gave_way.load(Ordering::SeqCst) || (run.gives_way && crate::recorder::recorder().is_recording()) {
+        return Outcome::Failed(STOPPED_FOR_RECORDING.into());
+    }
     let result = start(run, grant, path, kind);
+    if run.gave_way.load(Ordering::SeqCst) {
+        return match result {
+            // It was ready before the stop, and the file has it.
+            Ok(Answer { applied, title, error: None }) => Outcome::Done { applied, title },
+            _ => Outcome::Failed(STOPPED_FOR_RECORDING.into()),
+        };
+    }
     if run.stopped.load(Ordering::SeqCst) {
         return Outcome::Interrupted;
     }
@@ -303,7 +338,7 @@ fn start(run: &Run, grant: Option<&Grant>, path: &Path, kind: Kind) -> Result<An
 
 /// The engine of the config is the `claude` program. A config that the user edited can name
 /// another agent CLI.
-fn starts_claude(cfg: &minutes_core::config::Config) -> bool {
+pub(crate) fn starts_claude(cfg: &minutes_core::config::Config) -> bool {
     let program = cfg.summarization.agent_command.trim();
     let name = Path::new(program).file_stem().and_then(|s| s.to_str()).unwrap_or("claude");
     crate::wall::engine(cfg) == Ok(Engine::Claude) && name.eq_ignore_ascii_case("claude")
@@ -563,4 +598,24 @@ fn relay_once() -> Result<i32, String> {
         return Err(format!("Claude did not take the whole text: {error}"));
     }
     Ok(status.code().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_stops_only_the_runs_that_give_way() {
+        let place = |name: &str| std::env::temp_dir().join(format!("margin-give-way-{name}-{}.md", std::process::id()));
+        let click = register(&place("click"));
+        let queued = std::thread::spawn(move || {
+            give_way_to_recordings();
+            register(&place("queue"))
+        });
+        let queued = queued.join().unwrap();
+        stop_for_recording();
+        assert!(!click.run.stopped.load(Ordering::SeqCst), "the user waits for this one");
+        // Not `Interrupted`, which starts the run again.
+        assert_eq!(run(&queued, None, Path::new("/m/a.md"), Kind::Summary), Outcome::Failed(STOPPED_FOR_RECORDING.into()));
+    }
 }

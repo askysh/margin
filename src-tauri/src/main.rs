@@ -230,7 +230,7 @@ fn main() {
             fswatch::start();
             // The meaning index catches up with meetings changed while Margin was closed.
             meaning::index_in_background();
-            // Meetings whose summary failed or never ran get one now (D218).
+            // Meetings whose first summary failed get another try (D218).
             summary_queue::start();
             inbox::spawn();
             // A model that this version needs and an earlier one did not, such as the live

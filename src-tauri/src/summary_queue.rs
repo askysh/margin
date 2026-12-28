@@ -1,18 +1,20 @@
-//! Meetings that have no summary yet get one in the background (D218).
+//! A meeting whose first summary failed gets one in the background (D218).
 //!
 //! The first summary of a new meeting runs right after processing (summaries.rs) and used to
 //! be the only try. Between 24 Nov and 19 Dec, 34 of the 42 meetings Margin recorded stayed
 //! transcript-only, 32 of them with 300 words or more, because one chunk of one
 //! request ran past a fixed 2 minutes and core dropped the whole summary.
 //!
-//! This queue finds such meetings at every launch and every two minutes after, newest first,
-//! and writes their summaries one at a time with the same call as the Summarize button. It
-//! waits while a recording, a transcription or another summary is running, and while Ollama
-//! is not answering, so it never competes with the work the user is waiting for. A meeting is
-//! tried three times, 10 minutes and then an hour apart, and then left to the Summarize
-//! button. The tries are kept in `state/summary-queue.json`.
+//! Only `note_failure` puts a meeting in this queue. An old meeting with no summary is not in
+//! it, because its summary would use the plan of the user without a question. The queue looks
+//! at every launch and every two minutes after, newest first, and writes the summaries one at a
+//! time with the same call as the Summarize button. It waits while a recording, a
+//! transcription or another summary is running, while Ollama is not answering, and while the
+//! Claude account of the meeting is signed out. A recording that starts stops its run. A
+//! meeting is tried three times, 10 minutes and then an hour apart, and then left to the
+//! Summarize button. The tries are kept in `state/summary-queue.json`.
 
-use crate::{corecfg, library, paths, processing, recorder::recorder, summaries};
+use crate::{claude_job, corecfg, library, paths, processing, recorder::recorder, summaries, wall};
 use minutes_core::resummarize::AI_SECTIONS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,22 +43,29 @@ struct Entry {
     attempts: u32,
     last_try: u64,
     last_error: String,
+    /// False in a file from the builds that put every old meeting with no summary in the queue.
+    #[serde(default)]
+    after_meeting: bool,
 }
 
 type State = BTreeMap<String, Entry>;
 
 fn is_due(entry: Option<&Entry>, now: u64) -> bool {
-    let Some(entry) = entry else { return true };
+    let Some(entry) = entry.filter(|e| e.after_meeting) else { return false };
     wait_after(entry.attempts).is_some_and(|wait| now >= entry.last_try + wait.as_secs())
 }
 
-/// The first meeting, in the order given (newest first), that is due a try.
-fn pick<'a>(paths: &'a [String], state: &State, now: u64) -> Option<&'a String> {
-    paths.iter().find(|p| is_due(state.get(*p), now))
+/// The first meeting, in the order given (newest first), that is due a try and that the
+/// summary engine can have now. A meeting that waits for its account does not hold up the others.
+fn pick<'a>(paths: &'a [String], state: &State, now: u64, ready: impl Fn(&str) -> bool) -> Option<&'a String> {
+    paths.iter().find(|p| is_due(state.get(*p), now) && ready(p))
 }
 
 fn record_failure(state: &mut State, path: &str, error: &str, now: u64) {
     let entry = state.entry(path.to_string()).or_default();
+    if !entry.after_meeting {
+        *entry = Entry { after_meeting: true, ..Entry::default() };
+    }
     entry.attempts += 1;
     entry.last_try = now;
     entry.last_error = error.chars().take(300).collect();
@@ -109,7 +118,11 @@ fn now_secs() -> u64 {
 /// looks again in 10 minutes. The meeting can have moved during the try, or gone to the Trash.
 /// Then its old path must not come back into the list (D122).
 pub fn note_failure(path: &str, error: &str) {
-    note_failure_in(&state_path(), path, error);
+    // The job can have another spelling of the path, for example with a link in it. The queue
+    // looks for the one of the library.
+    let now = crate::moves::follow(Path::new(path));
+    let listed = library::list().into_iter().map(|m| m.path).find(|listed| processing::same_file(Path::new(listed), &now));
+    note_failure_in(&state_path(), listed.as_deref().unwrap_or(path), error);
 }
 
 fn note_failure_in(file: &Path, path: &str, error: &str) {
@@ -142,10 +155,11 @@ pub fn forget(file: &Path, is_source: &dyn Fn(&str) -> bool) {
     }
 }
 
-/// Meetings that need a summary, newest first.
-fn meetings_without_summary() -> Vec<String> {
+/// Meetings of the queue that still need a summary, newest first.
+fn meetings_without_summary(state: &State) -> Vec<String> {
     library::list()
         .into_iter()
+        .filter(|m| state.contains_key(&m.path))
         .filter(|m| m.conflict_of.is_none() && matches!(m.status.as_deref(), Some("transcript-only" | "degraded")))
         .filter(|m| std::fs::read_to_string(&m.path).is_ok_and(|c| needs_summary(&c)))
         .map(|m| m.path)
@@ -170,8 +184,10 @@ fn work_once() {
     if busy_elsewhere() {
         return;
     }
-    let waiting = meetings_without_summary();
-    let Some(path) = pick(&waiting, &load_state(&state_path()), now_secs()).cloned() else { return };
+    let state = load_state(&state_path());
+    let waiting = meetings_without_summary(&state);
+    let ready = |path: &str| wall::ready(&corecfg::load(), &crate::moves::follow(Path::new(path)));
+    let Some(path) = pick(&waiting, &state, now_secs(), ready).cloned() else { return };
     tracing::info!(path, waiting = waiting.len(), "summary queue: writing a summary");
     // `true`: the meeting's first summary, which may also name an untitled meeting (D92).
     match crate::commands::ops::summarize_meeting_with(path.clone(), true, None) {
@@ -180,6 +196,10 @@ fn work_once() {
             forget(&state_path(), &|tried| tried == path || tried == now);
         }
         Err(error) if error == summaries::ALREADY_WRITING => {}
+        // Not a failure of the summary, so it does not use up a try.
+        Err(error) if error.contains(claude_job::STOPPED_FOR_RECORDING) || !ready(&path) => {
+            tracing::info!(%error, path, "summary queue: the summary waits");
+        }
         Err(error) => {
             tracing::warn!(%error, path, "summary queue: the summary failed");
             note_failure(&path, &error);
@@ -190,11 +210,25 @@ fn work_once() {
 }
 
 pub fn start() {
-    let spawned = std::thread::Builder::new().name("margin-summary-queue".into()).spawn(|| {
-        std::thread::sleep(FIRST_LOOK);
+    spawn(FIRST_LOOK, LOOK_EVERY);
+}
+
+/// Debug builds only: the bridge (devserve.rs) runs the queue when `MARGIN_SUMMARY_QUEUE_MS`
+/// says how often it looks.
+pub fn start_in_bridge() {
+    let every = std::env::var("MARGIN_SUMMARY_QUEUE_MS").ok().and_then(|ms| ms.parse().ok()).map(Duration::from_millis);
+    if let Some(every) = every.filter(|_| cfg!(debug_assertions)) {
+        spawn(every, every);
+    }
+}
+
+fn spawn(first: Duration, every: Duration) {
+    let spawned = std::thread::Builder::new().name("margin-summary-queue".into()).spawn(move || {
+        claude_job::give_way_to_recordings();
+        std::thread::sleep(first);
         loop {
             work_once();
-            std::thread::sleep(LOOK_EVERY);
+            std::thread::sleep(every);
         }
     });
     if let Err(error) = spawned {
@@ -244,7 +278,7 @@ mod tests {
     #[test]
     fn a_failed_meeting_waits_10_minutes_then_an_hour_then_stops() {
         let mut state = State::new();
-        assert!(is_due(state.get("a"), 1000), "never tried: due now");
+        assert!(!is_due(state.get("a"), 1000), "no failure was noted: not in the queue");
         record_failure(&mut state, "a", "timeout", 1000);
         assert!(!is_due(state.get("a"), 1000 + 599), "10 minutes after the first failure");
         assert!(is_due(state.get("a"), 1000 + 600));
@@ -260,13 +294,24 @@ mod tests {
     fn the_newest_due_meeting_goes_first_and_a_waiting_one_is_skipped() {
         let paths: Vec<String> = ["new", "mid", "old"].iter().map(|s| s.to_string()).collect();
         let mut state = State::new();
-        assert_eq!(pick(&paths, &state, 5).map(String::as_str), Some("new"));
-        record_failure(&mut state, "new", "x", 5);
-        assert_eq!(pick(&paths, &state, 6).map(String::as_str), Some("mid"), "new waits 10 minutes");
+        let next = |state: &State, now| pick(&paths, state, now, |_| true).map(String::as_str);
+        record_failure(&mut state, "new", "x", 500);
         record_failure(&mut state, "mid", "x", 6);
         record_failure(&mut state, "old", "x", 7);
-        assert_eq!(pick(&paths, &state, 8), None, "everything is waiting");
-        assert_eq!(pick(&paths, &state, 5 + 600).map(String::as_str), Some("new"));
+        assert_eq!(next(&state, 8), None, "everything is waiting");
+        assert_eq!(next(&state, 700), Some("mid"), "new waits 10 minutes");
+        assert_eq!(next(&state, 500 + 600), Some("new"));
+        assert_eq!(pick(&paths, &state, 1100, |p| p != "new").map(String::as_str), Some("mid"), "new waits for its account");
+    }
+
+    #[test]
+    fn the_old_archive_and_the_entries_of_an_earlier_build_are_not_tried() {
+        let paths: Vec<String> = ["archive", "tried"].iter().map(|s| s.to_string()).collect();
+        let mut state: State = serde_json::from_str(r#"{"tried":{"attempts":2,"last_try":5,"last_error":"timeout"}}"#).unwrap();
+        assert_eq!(pick(&paths, &state, u64::MAX / 2, |_| true), None);
+        record_failure(&mut state, "tried", "x", 10);
+        assert_eq!(state["tried"].attempts, 1, "a failure after a meeting starts from the first try");
+        assert_eq!(pick(&paths, &state, 10 + 600, |_| true).map(String::as_str), Some("tried"));
     }
 
     #[test]

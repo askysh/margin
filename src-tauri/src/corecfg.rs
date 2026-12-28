@@ -276,13 +276,10 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     // longer when Margin Desk asks the same model at the same moment; core's 2 minutes lost
     // 34 of 42 meetings' summaries.
     cfg.summarization.ollama_timeout_secs = cfg.summarization.ollama_timeout_secs.max(OLLAMA_REQUEST_SECS);
-    // A meeting is rarely more than a handful of people, but clustering found 15, 28 and 35
-    // speakers in three real ones. Cap it unless a hand edit sets another limit (D220), and
-    // also at the calendar's attendees plus one when the event lists them.
-    if cfg.diarization.max_speakers.is_none() {
-        cfg.diarization.max_speakers = Some(MAX_SPEAKERS);
-    }
-    cfg.diarization.max_speakers_from_attendees = true;
+    // No limit on speakers, because a limit puts real people on one label (D223). Test builds
+    // wrote both values into the config file. Another number is a hand edit.
+    cfg.diarization.max_speakers = cfg.diarization.max_speakers.filter(|max| *max != TEST_BUILD_MAX_SPEAKERS);
+    cfg.diarization.max_speakers_from_attendees = false;
     // The vendored core's prompt rule (UPSTREAM-PATCHES #58): no "Here is a summary" lead-in
     // and no closing offer. Margin still strips such lines afterwards (D94).
     cfg.summarization.no_lead_in = true;
@@ -291,8 +288,8 @@ fn pin_with(cfg: &mut Config, prefs: &crate::prefs::Prefs) {
     }
 }
 
-/// Most speakers one meeting is split into when nothing else limits it (D220).
-pub const MAX_SPEAKERS: usize = 10;
+/// The limit that the test builds of D220 wrote.
+const TEST_BUILD_MAX_SPEAKERS: usize = 10;
 
 /// Seconds one Ollama summary request may take (UPSTREAM-PATCHES #66).
 pub const OLLAMA_REQUEST_SECS: u64 = 600;
@@ -655,11 +652,17 @@ mod tests {
     }
 
     #[test]
-    fn speakers_are_capped_unless_a_hand_edit_sets_another_limit() {
-        let mut cfg = Config::default();
-        pin_with(&mut cfg, &crate::prefs::Prefs::default());
-        assert_eq!(cfg.diarization.max_speakers, Some(MAX_SPEAKERS));
-        assert!(cfg.diarization.max_speakers_from_attendees);
+    fn no_limit_on_speakers_puts_real_people_on_one_label() {
+        for written_by_a_test_build in [false, true] {
+            let mut cfg = Config::default();
+            if written_by_a_test_build {
+                cfg.diarization.max_speakers = Some(10);
+                cfg.diarization.max_speakers_from_attendees = true;
+            }
+            pin_with(&mut cfg, &crate::prefs::Prefs::default());
+            assert_eq!(cfg.diarization.max_speakers, None);
+            assert!(!cfg.diarization.max_speakers_from_attendees, "an invitation is no limit");
+        }
         let mut edited = Config::default();
         edited.diarization.max_speakers = Some(4);
         pin_with(&mut edited, &crate::prefs::Prefs::default());
