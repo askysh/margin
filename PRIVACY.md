@@ -2,15 +2,17 @@
 
 This policy covers Margin for macOS and Margin Notes for Windows. Both are the same app,
 and this page calls it Margin. Akash Mishra publishes it. The source code is public at
-[github.com/askysh/margin](https://github.com/askysh/margin).
+[github.com/askysh/margin](https://github.com/askysh/margin). The website,
+[margin.akashmishra.com](https://margin.akashmishra.com), has [its own section](#the-website).
 
-Last change: 25 December 2026.
+Last change: 28 December 2026.
 
 ## The short version
 
-- Margin has no account, no analytics and no advertising.
-- The publisher has no server that receives your data. The publisher cannot see your
+- The app has no account, no analytics and no advertising.
+- The publisher has no server that receives data from the app. The publisher cannot see your
   meetings.
+- The website is separate from the app. It counts visits and some clicks, without cookies.
 - Audio, transcripts and notes stay on your computer, unless you turn on Summaries or Ask,
   connect a Claude app to a folder, or the meetings folder is in iCloud Drive (on a Mac) or
   OneDrive (on Windows).
@@ -215,6 +217,44 @@ recordings, turn them off in Settings.
 Those services see your IP address, as with any download. The Microsoft Store has its own
 privacy terms for installs and updates.
 
+## The website
+
+This section is about [margin.akashmishra.com](https://margin.akashmishra.com) only. The app
+sends nothing to this count.
+
+The website counts visits, so that the publisher sees which pages and downloads people use. It
+uses [Umami](https://umami.is), which runs on the publisher's own server. Umami sets no cookies.
+
+**What Umami stores for a visit.**
+
+- The time, the page, and the page that you came from. The part of an address after `?` or `#`
+  is not stored.
+- Your browser, operating system, type of device, screen size and language.
+- Your country, region and city. Umami works them out from your IP address.
+- Three kinds of clicks: a download, with the system and the version, a copy of the Homebrew
+  command, and a link to another website, with the address of that link.
+- A visitor number. Umami makes it from your IP address, your browser and a secret of the
+  server. It shows that two visits in one month came from the same browser. The number changes
+  each month.
+
+**What it does not store.** Umami does not store your IP address. The website never sends what
+you type in the notes on the front page.
+
+**The log of the server.** The web server of Umami has a log with the IP address and the time of
+each request. The log does not say which page you visited. When the log is full, at about 30 MB,
+new entries replace the oldest ones. So there is no fixed time after which an entry goes away.
+
+**How long.** The visits have no time limit. They stay until the publisher deletes them. A backup
+can hold a deleted visit for about 8 more days.
+
+**How to say no.** Umami does not count a browser that has *Do Not Track* on. That browser still
+loads the script of Umami, so its IP address is in the log of the server. To stop that too, block
+`analytics.akashmishra.com`. The website works the same without it.
+
+**GitHub.** GitHub Pages delivers the website. GitHub
+[logs the IP address of each visitor](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection)
+for security. The downloads come from GitHub too.
+
 ## Other people in your meetings
 
 A recording holds the voices of the other people in the meeting. You are responsible for
@@ -258,13 +298,13 @@ use HTTPS.
 
 ## Children
 
-Margin is a work tool. It is not directed at children, and it collects no data from
-anyone.
+Margin is a work tool. The app and the website are not directed at children. The app sends no
+data about anyone to the publisher.
 
 ## Changes
 
 A change to this policy is a change to this file. The
-[history of the file](https://github.com/askysh/margin/commits/main/PRIVACY.md) shows
+[history of the file](https://github.com/askysh/margin/commits/next-release/PRIVACY.md) shows
 every version.
 
 ## Contact

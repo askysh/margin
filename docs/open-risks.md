@@ -286,3 +286,11 @@ The state column uses only what the decisions, the issue texts and the field log
 | D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
 | D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
 | D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |
+
+## The website
+
+| Decision | Risk or open measurement | State today |
+|---|---|---|
+| D151 | The visits in Umami have no time limit. | Open. The owner can set one, and PRIVACY.md then changes. |
+| D151 | The log of the analytics server holds IP addresses, also of browsers with *Do Not Track*. It is replaced by size and not after a fixed time. | Known cost. PRIVACY.md says it. |
+| D151 | The privacy section describes the server as it was on 2026-12-28. A change there can make it wrong. | Known. Whoever changes the server reads the section again. |

@@ -4101,9 +4101,31 @@ cost that nobody had measured.
 - `.github/workflows/site.yml` builds it from `main`, and again when a release is published. The download
   links name the files of the last published release, so a draft is never on the site.
 - The site has no analytics, no cookies and no request to another server. Its rules for the browser
-  (Content-Security-Policy) allow only its own files.
+  (Content-Security-Policy) allow only its own files (**changed by D151:** the site counts visits).
 - Light and dark follow the computer. A button in the top bar sets the other one, and the browser keeps
   that choice. Nothing is kept when the choice is the same as the computer's.
 - A change of the site between two releases: run the workflow by hand on `next-release`. The merge into
   `main` is for releases only.
 - Known cost: the text of the site and the README say the same things in two places.
+
+### D151. The website counts visits with Umami, and the app still counts nothing
+
+- The new fact: the owner wants to know which pages and downloads people use. The owner already runs
+  Umami for two other sites. The promise for the app does not change: no analytics in the app.
+- Options: no count, a count by another company, or Umami on the owner's server. The last one. No other company
+  gets the visits from it, and it needs no cookies.
+- The site sends the page view and three clicks: `download-click`, `command-copy` and `outbound-click`. The
+  code for the clicks is in `site/site.js`. It does not read the notes that a visitor types.
+- The clicks do not use Umami's `data-umami-event`. On a link, Umami then holds the click until its server
+  answers, so a slow server delays a download.
+- The rules for the browser allow two more addresses: the script of Umami, and the address that it sends to.
+- A browser with *Do Not Track* is not counted. Addresses go without the part after `?` or `#`, also the tags of a
+  campaign. Only `margin.akashmishra.com` counts, so a local build sends nothing.
+- The analytics server can be down or slow. A deferred script holds back `DOMContentLoaded`, so
+  `site/theme.js` starts at the end of the page and not at that event. The script of Umami comes after
+  `site.js`, so it does not hold that back.
+- PRIVACY.md has a section for the website. It names what Umami's code stores, read in version 3.5.1, and what
+  the log and the backups of the server hold. When the server changes, that section must change too.
+- The policy can now change between two releases, so its link to the history goes to `next-release`.
+- Known costs: the visits have no time limit, and the log of the server holds IP addresses. The
+  visitor number is made from the IP address, so this is a count of browsers and not an anonymous one.

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}</title>
 <meta name="description" content="{{DESCRIPTION}}">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; script-src 'self' https://analytics.akashmishra.com/script.js; connect-src https://analytics.akashmishra.com/api/send; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#eef2ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161b20" media="(prefers-color-scheme: dark)">
@@ -22,6 +22,7 @@
 <script src="{{ROOT}}assets/theme.js"></script>
 <link rel="stylesheet" href="{{ROOT}}assets/site.css">
 <script src="{{ROOT}}assets/site.js" defer></script>
+<script defer src="https://analytics.akashmishra.com/script.js" data-website-id="562390dc-2c73-410d-941b-1a7580dd8cf7" data-domains="margin.akashmishra.com" data-do-not-track="true" data-exclude-search="true" data-exclude-hash="true"></script>
 </head>
 <body>
 <a class="skip" href="#content">Skip to the content</a>

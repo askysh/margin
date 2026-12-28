@@ -59,7 +59,7 @@ check off.
 
 ## Privacy
 
-Margin has no account and no analytics. Audio, transcripts and notes stay on your computer,
+The app has no account and no analytics. Audio, transcripts and notes stay on your computer,
 unless one of these applies:
 
 - You choose an engine for **Summaries**, or use **Ask**. Claude then gets the text, under
@@ -69,7 +69,7 @@ unless one of these applies:
 
 Margin downloads its speech models from Hugging Face and GitHub, and checks GitHub for a new
 version. When you add a **calendar**, Margin asks its provider directly.
-[PRIVACY.md](PRIVACY.md) is the full policy.
+The website counts visits, without cookies. [PRIVACY.md](PRIVACY.md) is the full policy.
 
 Tell people when you record them. In many places the law requires it.
 
