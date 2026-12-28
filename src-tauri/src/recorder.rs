@@ -1054,11 +1054,36 @@ pub fn recover_leftover_capture(cfg: &Config) -> Result<Option<PathBuf>, PathBuf
 }
 
 /// The file that the start page offers: the mix comes first, because it has both sides. A mix can
-/// stop early while a side of the call goes on, so a file more than twice as long wins. All of
-/// them are 16 kHz mono, and the length in the header is wrong after a crash, so the bytes count.
+/// stop early while a side of the call goes on, so a file with more than twice as much sound wins.
+/// A muted microphone is long and silent, so the length counts only when no file has sound.
 fn offered(moved: &[PathBuf]) -> Option<&PathBuf> {
-    let bytes = |file: &PathBuf| if has_sound(file) { std::fs::metadata(file).map_or(0, |m| m.len()) } else { 0 };
-    moved.iter().reduce(|best, file| if bytes(file) > 2 * bytes(best) { file } else { best })
+    let most = |amount: fn(&Path) -> u64| {
+        let measured = moved.iter().map(|file| (file, amount(file)));
+        measured.reduce(|best, next| if next.1 > 2 * best.1 { next } else { best })
+    };
+    let length = |file: &Path| std::fs::metadata(file).map_or(0, |m| m.len());
+    most(bytes_with_sound).filter(|(_, bytes)| *bytes > 0).or_else(|| most(length)).map(|(file, _)| file)
+}
+
+/// Above the noise of a quiet room, and below quiet speech.
+const SOUND_RMS: f32 = 0.005;
+
+/// The part of a recording that is not silence, from a tenth of each second. Core writes 16 kHz
+/// mono with 16 bits. The length in the header is wrong after a crash, so the bytes count.
+fn bytes_with_sound(wav: &Path) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+    const SECOND: u64 = 32_000;
+    let Ok(mut file) = std::fs::File::open(wav) else { return 0 };
+    let bytes = file.metadata().map_or(0, |m| m.len()).saturating_sub(44);
+    let starts = (0..bytes).step_by(SECOND as usize);
+    let looks = starts.clone().count() as u64;
+    let loud = starts.filter(|at| {
+        let mut part = Vec::new();
+        let read = file.seek(SeekFrom::Start(44 + at)).and_then(|_| (&mut file).take(SECOND / 10).read_to_end(&mut part));
+        let samples: Vec<f32> = part.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0).collect();
+        read.is_ok() && rms(&samples).is_some_and(|level| level > SOUND_RMS)
+    });
+    bytes * loud.count() as u64 / looks.max(1)
 }
 
 /// The pipeline turns each notes line into a bullet, so strip the user's own list markers
@@ -1667,6 +1692,15 @@ mod tests {
         assert_eq!(offered(&short_mix), Some(&short_mix[1]));
         let whole_mix = [secs("m2.wav", 50), secs("v2.wav", 60), secs("s2.wav", 60)];
         assert_eq!(offered(&whole_mix), Some(&whole_mix[0]), "the mix has both sides");
+        let silent = |name: &str, secs: usize| {
+            let path = dir.join(name);
+            std::fs::write(&path, vec![0u8; 44 + 32_000 * secs]).unwrap();
+            path
+        };
+        let silent_mic = [secs("m3.wav", 5), silent("v3.wav", 90), secs("s3.wav", 60)];
+        assert_eq!(offered(&silent_mic), Some(&silent_mic[2]), "the side with the speech");
+        let no_sound = [silent("m4.wav", 1), silent("v4.wav", 60)];
+        assert_eq!(offered(&no_sound), Some(&no_sound[1]));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -892,11 +892,7 @@ fn finish(job: &JobView, announce: bool) -> bool {
     // After the move, because what is found is kept under the path of the meeting (D117).
     record_missing(&job.id, Path::new(output), announce);
     let _ = std::fs::remove_file(live_draft_path(&job.id));
-    let untitled = std::fs::remove_file(untitled_marker(&job.id)).is_ok();
-    // Only a job queued by this Margin and not cleaned yet: the first poll at launch passes
-    // every archived job here, and the scrub must never rewrite a meeting that was done.
-    let fresh = std::fs::remove_file(clean_marker(&job.id)).is_ok();
-    let no_speech = fresh && clean_transcript(Path::new(output), untitled);
+    let Cleaned { fresh, untitled, no_speech } = clean_once(&job.id, |untitled| clean_transcript(Path::new(output), untitled));
     // Only a meeting that just finished: the first poll at launch passes every archived job.
     if fresh || announce {
         let meeting = output.to_string();
@@ -980,6 +976,24 @@ fn summarize_or_ingest(output: &str, untitled: bool, no_speech: bool) {
     } else {
         crate::summaries::summarize_in_background(output.to_string(), untitled, first_step);
     }
+}
+
+struct Cleaned {
+    /// A job queued by this Margin and not cleaned before.
+    fresh: bool,
+    untitled: bool,
+    no_speech: bool,
+}
+
+/// Only a job with its mark: the first poll at launch passes every archived job here, and the
+/// scrub must never rewrite a meeting that was done. The marks go after `clean`, so a panic in it
+/// leaves them for the next start.
+fn clean_once(job_id: &str, clean: impl FnOnce(bool) -> bool) -> Cleaned {
+    let (untitled, fresh) = (untitled_marker(job_id).exists(), clean_marker(job_id).exists());
+    let no_speech = fresh && clean(untitled);
+    let _ = std::fs::remove_file(untitled_marker(job_id));
+    let _ = std::fs::remove_file(clean_marker(job_id));
+    Cleaned { fresh, untitled, no_speech }
 }
 
 /// Before the summary reads the transcript: remove what Whisper made up (D71, D90), say so
@@ -1384,6 +1398,18 @@ mod tests {
         assert!(at(&JobTimes::of(&failed).recording_finished_at, "2026-11-10T12:24:03+05:30"));
         let active = job(serde_json::json!({ "state": "transcribing", "started_at": "2026-11-10T12:24:10+05:30" }));
         assert_eq!(JobTimes::of(&active), JobTimes::default());
+    }
+
+    #[test]
+    fn a_panic_in_the_clean_up_leaves_it_for_the_next_start() {
+        std::fs::create_dir_all(paths::drafts_dir()).unwrap();
+        mark_untitled("clean-panics");
+        mark_for_cleaning("clean-panics");
+        assert!(!finish_or_leave("clean-panics", || clean_once("clean-panics", |_| panic!("one bad file")).fresh));
+        let again = clean_once("clean-panics", |untitled| untitled);
+        assert!(again.fresh && again.untitled && again.no_speech);
+        let done = clean_once("clean-panics", |_| panic!("a cleaned meeting is not cleaned again"));
+        assert!(!done.fresh && !done.untitled && !done.no_speech);
     }
 
     #[test]

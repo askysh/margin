@@ -248,8 +248,11 @@ fn spoken_words(text: &str) -> usize {
         .sum()
 }
 
+/// Whisper describes a sound in some words. More words in brackets are a sentence.
+const SOUND_MAX_WORDS: usize = 4;
+
 fn is_weak_phrase(text: &str) -> bool {
-    WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable || is_in_brackets(text)
+    WEAK_PHRASES.contains(&normalise(text).as_str()) || phrases_of(text) == Phrases::Sayable || (is_in_brackets(text) && word_count(text) <= SOUND_MAX_WORDS)
 }
 
 fn word_count(text: &str) -> usize {
@@ -268,8 +271,8 @@ const CORE_TRAILING_NOISE_MARKER: &str = "[Recording ended - ";
 ///   removed, and at most 12 words and no real line are left (a silent recording yields a
 ///   subtitle credit and a half sentence together).
 /// - it is core's trailing-noise marker and no speech is left.
-/// - it is a weak phrase (`WEAK_PHRASES`, `SAYABLE_PHRASES`) or only words in brackets, and
-///   nothing real is left (silence often becomes a lone "Thank you"). Two speakers who say
+/// - it is a weak phrase (`WEAK_PHRASES`, `SAYABLE_PHRASES`) or at most four words in brackets,
+///   and nothing real is left (silence often becomes a lone "Thank you"). Two speakers who say
 ///   different phrases are a conversation.
 ///
 /// The language of a line is no reason to remove it: one short Russian or Arabic line in an
@@ -809,6 +812,12 @@ mod tests {
         }
         let silent_call = "[MICROPHONE 0:01] Thank you.\n[SYSTEM 0:01] Thank you.\n";
         assert_eq!(scrub(&transcript(silent_call), "T").1, 2, "both sides of a silent call");
+    }
+
+    #[test]
+    fn a_sentence_in_brackets_is_speech() {
+        assert_eq!(scrub(&transcript("[A 0:01] (we will ship it on Friday)\n[A 0:04] Thank you.\n"), "T").1, 0);
+        assert_eq!(scrub(&transcript("[A 0:01] (soft wind blowing outside)\n[A 0:04] Thank you.\n"), "T").1, 2);
     }
 
     /// A voice memo, or a meeting with the speaker names off, has only times.

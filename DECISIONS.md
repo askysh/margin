@@ -5061,9 +5061,9 @@ about subtitles, and a half sentence beside a real answer.
   still goes. When two speaker labels say different ones, that is a conversation, and it stays.
 - **Another script.** The language of a line is no evidence. The rule for one stray line is gone.
   The known phrases in Russian, Arabic and other languages still go.
-- **Brackets.** Marks for silence, music and noise always go. Any other line that is only words in
+- **Brackets.** Marks for silence, music and noise always go. Any other line of at most four words in
   brackets, such as "(laughs)", "(wind blowing)" or "[inaudible]", goes only when no real line is left.
-  So a silent recording gets no title and no summary from it.
+  So a silent recording gets no title and no summary from it. More words in brackets are a sentence.
 - **Title.** Title-only lines go only when the same speaker label also has a line with the fixed words
   of the prompt.
 - **Subtitles.** A credit must start the line, and a start that a person can say needs its known
@@ -5073,11 +5073,13 @@ about subtitles, and a half sentence beside a real answer.
   real line is left. This can still take real words from a very short recording. *Put back* returns
   them.
 - **One bad job.** An error in the program while Margin finishes one meeting does not stop the other
-  meetings. Margin tries that meeting again at the next start.
+  meetings. Margin tries that meeting again at the next start: its marks for a new and an
+  untitled meeting go only after the clean-up.
 - **Audio with no meeting.** The start page offers the mix, because it has both sides, and a side of
-  the call when that is more than twice as long. A Reset that deletes the meetings also moves the
-  pictures and the typed notes that an earlier Reset kept in `failed-captures` to the Trash. Another
-  note in that folder stays.
+  the call when that has more than twice as much sound. A long silent microphone does not count. A
+  Reset that deletes the meetings also moves the pictures and the typed notes that an earlier Reset
+  kept in `failed-captures` to the Trash. It knows them by the names that Margin makes, so another
+  note or folder there stays.
 - **Ollama errors.** Only a 504 or a lost wait is about the time limit. Another HTTP error is not,
   whatever its text says.
 - **Download size.** The table has llama3.2, gemma3 and qwen3, from the manifests of the Ollama
@@ -5093,6 +5095,9 @@ about subtitles, and a half sentence beside a real answer.
   `only_a_timeout_of_ollama_talks_about_the_time_limit` in `summaries.rs`,
   `a_new_meeting_leaves_the_facts_of_an_edited_one_in_the_wiki` in `tests/wall.rs` for the wiki part
   of D229, `lines_without_a_speaker_are_read_too` in `scrub.rs`,
-  `a_job_that_panics_is_not_finished_and_the_thread_goes_on` in `processing.rs`,
+  `a_sentence_in_brackets_is_speech` in `scrub.rs`,
+  `a_job_that_panics_is_not_finished_and_the_thread_goes_on` and
+  `a_panic_in_the_clean_up_leaves_it_for_the_next_start` in `processing.rs`,
+  `a_reset_knows_what_an_earlier_one_kept_from_a_note_of_the_user` in `reset.rs`,
   `a_side_of_a_call_is_offered_when_the_mix_stopped_early` in `recorder.rs`,
   `a_reset_leaves_what_it_must_and_nothing_else` in `tests/seams.rs`, and `settingsHelp.test.ts`.

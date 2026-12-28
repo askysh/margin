@@ -7,8 +7,10 @@
 //! are moved, so a meetings folder that is also an Obsidian vault keeps its other notes.
 
 use crate::{library, paths, processing, recorder::Recorder, speakers};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ResetOptions {
@@ -214,28 +216,21 @@ fn keep_pictures(drafts: &Path, dir: &Path) -> std::io::Result<()> {
 }
 
 /// What an earlier Reset that kept the meetings put beside the audio: the pictures and the
-/// typed notes. Another note in that folder is the user's own.
+/// typed notes. Only names that Margin makes count, because another file there is the user's own.
 fn saved_by_a_reset(dir: &Path) -> Vec<PathBuf> {
+    // The start of the recording (recorder.rs).
+    static PICTURES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\d+ )*screens-\d{8}-\d{6}$").unwrap());
+    // The id of a job in core, the audio of a recording that a crash ended, or that recording
+    // with no audio (`save_typed`). `free_name` puts the numbers before them.
+    static NOTES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\d+ )*(?:job-\d+-\d+-\d+|\d{4}-\d{2}-\d{2}-\d{6}-interrupted(?:\.voice|\.system)?|interrupted recording)\.md$").unwrap());
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
-    let pictures = |p: &Path| p.is_dir() && screens_name(p);
-    entries.flatten().map(|e| e.path()).filter(|p| pictures(p) || is_saved_draft(p)).collect()
-}
-
-/// `screens-1`, or `2 screens-1` from `free_name`.
-fn screens_name(folder: &Path) -> bool {
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let own = name.split_once(' ').filter(|(n, _)| n.parse::<u32>().is_ok()).map_or(&*name, |(_, rest)| rest);
-    own.starts_with(crate::capturelog::WAITING)
-}
-
-/// A file of `save_typed`, by its text: the title, and then the time, the notes or the lines.
-fn is_saved_draft(file: &Path) -> bool {
-    if !file.extension().is_some_and(|x| x == "md") {
-        return false;
-    }
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    let has_audio = || crate::audiofile::STORED.iter().any(|ext| file.with_extension(ext).is_file());
-    text.starts_with("# ") && (["\nRecorded on ", "\n## Notes\n", "\n## Live transcript\n"].iter().any(|part| text.contains(part)) || has_audio())
+    let own = |entry: &std::fs::DirEntry| {
+        let (path, name) = (entry.path(), entry.file_name());
+        let name = name.to_string_lossy();
+        (PICTURES.is_match(&name) && path.is_dir()) || (NOTES.is_match(&name) && std::fs::read_to_string(&path).is_ok_and(|text| text.starts_with("# ")))
+    };
+    entries.flatten().filter(own).map(|e| e.path()).collect()
 }
 
 /// Audio files under state/jobs (recursively): captures whose processing failed.
@@ -295,15 +290,23 @@ mod tests {
     fn a_reset_knows_what_an_earlier_one_kept_from_a_note_of_the_user() {
         let dir = std::env::temp_dir().join(format!("margin-reset-saved-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for folder in ["screens-1", "2 screens-1", "screenshots"] {
+        for folder in ["screens-20261228-101500", "2 screens-20261228-101500", "screens-for-the-deck", "screens-1"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }
-        for (file, text) in [("job-1.wav", "audio"), ("job-1.md", "# Budget\n"), ("job-2.md", "# Plan\n\n## Notes\n\n- typed\n"), ("shopping.md", "# Things to buy\n"), ("plain.md", "milk")] {
-            std::fs::write(dir.join(file), text).unwrap();
+        let saved = "# Plan\n\n## Notes\n\n- typed\n";
+        let job = "job-20261228101500123-4711-0";
+        let mine = [format!("{job}.md"), format!("2 {job}.md"), "2026-12-28-101500-interrupted.md".into(), "2026-12-28-101500-interrupted.voice.md".into(), "interrupted recording.md".into()];
+        let of_the_user = ["ideas.md", "call.md", "job-search.md", "why I was interrupted.md", "job-20261228101500123-4711-0 copy.md"];
+        for file in mine.iter().map(String::as_str).chain(of_the_user) {
+            std::fs::write(dir.join(file), saved).unwrap();
         }
+        std::fs::write(dir.join("call.wav"), "audio").unwrap();
+        std::fs::write(dir.join("job-20261228101500123-4711-1.md"), "my own text").unwrap();
         let mut found: Vec<_> = saved_by_a_reset(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         found.sort();
-        assert_eq!(found, ["2 screens-1", "job-1.md", "job-2.md", "screens-1"]);
+        let mut expected = [&mine[..], &["screens-20261228-101500".into(), "2 screens-20261228-101500".into()]].concat();
+        expected.sort();
+        assert_eq!(found, expected);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
