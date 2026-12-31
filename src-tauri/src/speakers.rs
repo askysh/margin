@@ -65,7 +65,7 @@ const EARLIER_MARGIN: &str = concat!(
 const NEW_MODEL_COMES: &str = concat!(
     "Renamed. ",
     app_name!(),
-    " still downloads its new speaker model, so the voice wasn't saved. Name this person once more when the note about it is gone from Settings → Transcription."
+    " still downloads its new speaker model, so the voice wasn't saved. Name this person once more when the note about it is gone from Settings → Speakers."
 );
 
 /// Save the sample of one voice, never of two that share the name. Returns why it was not saved.

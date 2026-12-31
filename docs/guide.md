@@ -98,16 +98,18 @@ computer.
 - **Settings.** A page in the main window, opened with ⌘, the gear or the menu bar. A
   list of sections is on the left, and *Back* (or Esc) returns to where you were:
   - **General:** your name, the meetings folder, how long to keep audio, hiding Margin
-    from screen sharing, open at login.
-  - **Recording:** the microphone, stop after silence, call suggestions, the
+    from screen sharing, open at login, and *Start over*.
+  - **Recording:** the permissions, the microphone, stop after silence, call suggestions, the
     global shortcut, sounds and the recording chip.
+  - **Transcription:** the model, transcribing during the meeting, the meeting language, and
+    names and words to spell right.
+  - **Speakers:** speaker separation, and the voices that Margin recognizes.
+  - **Summaries:** who writes them, in which language, and your instructions.
   - **Calendar:** your calendars, their state, and the folder for the meetings of each.
   - **Phone recordings:** the folder that your phone saves recordings to.
-  - **Transcription:** the model, transcribing during the meeting, the meeting language,
-    speaker separation, and names and words to spell right.
-  - **Summaries**, **Voices**, **Permissions**, **Integrations** (how to connect Claude to a
-    folder), **Updates** and **About**.
-- **Reset.** *Reset Margin…* under *Start over* clears settings, the processing queue,
+  - **Claude:** your Claude accounts, and how to connect Claude to a folder.
+  - **About and updates:** the version, updates, *Report a problem* and the licenses.
+- **Reset.** *Reset Margin…* in Settings → General clears settings, the processing queue,
   logs and state, then runs setup again.
   - "Keep my meetings", "Keep downloaded speech models" and "Keep recognized voices" are
     on by default.

@@ -173,7 +173,7 @@ The state column uses only what the decisions, the issue texts and the field log
 | D63 | Not measured: a mostly Hindi meeting, the live transcript on the GPU, a second PC, and a PC with no `vulkan-1.dll`. | Open. |
 | D65 | The installer has no code signing certificate, and SmartScreen warns. | Open. A certificate is a later decision. |
 | D66 | Not tested: an update from GitHub over HTTPS, and the Windows jobs on a runner. | Open. |
-| D66 | A release with no Windows entry in `latest.json` shows an error in Settings → Updates on Windows. | Known cost. Check the draft before you publish. |
+| D66 | A release with no Windows entry in `latest.json` shows an error in Settings → About and updates on Windows. | Known cost. Check the draft before you publish. |
 | D104 | minutes-core is pinned to a commit of `askysh/minutes`. A bump to an upstream ref without its changes takes them away. | Open until upstream has them all. Check each bump. |
 | D104 | A call recording has all the sound of the PC, not only the call. | Known cost. |
 | D117 | Not run on a real device: the warning for a side that is not recorded, and the missing parts of a real recording. | Open. Tested with recordings that the pinned core made with fake devices. |
@@ -286,8 +286,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
 | D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
 | D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |
-| D152 | Not measured: the stall limit on a laptop that really sleeps, and the speed text on a second slow computer. It is not known if the laptop of the report slept or was only slow. | Open. |
-| D153 | Not tried: *Write an email* with each mail program, and the GitHub form before `from-the-app.yml` is on `main`. | Open. |
+| D152 | Not measured: the stall limit on a laptop that really sleeps, and the speed text on a second slow computer. The laptop of the report slept both times, its sleep events say so. | Open. |
+| D153 | Not tried: *Write an email* with a mail program, because the test PC has none, and the GitHub form before `from-the-app.yml` is on `main`. The other buttons were tried in the running app on Windows. | Open. |
 
 ## The website
 

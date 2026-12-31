@@ -32,7 +32,7 @@ export function AddAccount({ command, onAgain, notify }: { command: string; onAg
   );
 }
 
-/** Settings → Summaries: which account is which, and the folders that use it. */
+/** Settings → Claude: which account is which, and the folders that use it. */
 export function ClaudeAccountsCard({ notify }: { notify: Notify }) {
   const { started, folders } = useFolders();
   const [list, setList] = useState<Accounts | null>(null);

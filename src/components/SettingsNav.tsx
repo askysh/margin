@@ -1,26 +1,32 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { SettingsIcons } from "./SettingsIcons";
-import { updatesAlwaysShown } from "../platform";
-import { useUpdateStatus } from "./Updates";
+import { showsUpdates, useUpdateStatus } from "./Updates";
 
-/** Sections in nav order. Groups are separated by space; Start over sits apart at the bottom. */
-export const SECTIONS = [
-  { id: "general", label: "General", group: 0 },
-  { id: "recording", label: "Recording", group: 0 },
-  { id: "calendar", label: "Calendar", group: 0 },
-  { id: "phone", label: "Phone recordings", group: 0 },
-  { id: "transcription", label: "Transcription", group: 0 },
-  { id: "summaries", label: "Summaries", group: 0 },
-  { id: "voices", label: "Voices", group: 0 },
-  { id: "permissions", label: "Permissions", group: 1 },
-  { id: "integrations", label: "Integrations", group: 1 },
-  { id: "updates", label: "Updates", group: 1 },
-  { id: "about", label: "About", group: 1 },
-  { id: "reset", label: "Start over", group: 2 },
+/** The sections in nav order (D154). "Meetings" follows a meeting from the microphone to the
+ * summary. "Connections" is what Margin gets from other apps, or gives to them. */
+const GROUPS = [
+  { title: null, sections: [{ id: "general", label: "General" }] },
+  {
+    title: "Meetings",
+    sections: [
+      { id: "recording", label: "Recording" },
+      { id: "transcription", label: "Transcription" },
+      { id: "speakers", label: "Speakers" },
+      { id: "summaries", label: "Summaries" },
+    ],
+  },
+  {
+    title: "Connections",
+    sections: [
+      { id: "calendar", label: "Calendar" },
+      { id: "phone", label: "Phone recordings" },
+      { id: "claude", label: "Claude" },
+    ],
+  },
+  { title: null, sections: [{ id: "about", label: "About and updates" }] },
 ] as const;
 
-export type SectionId = (typeof SECTIONS)[number]["id"];
-
+export type SectionId = (typeof GROUPS)[number]["sections"][number]["id"];
 
 interface Props {
   section: SectionId;
@@ -30,11 +36,9 @@ interface Props {
 
 /** Replaces the meeting list while Settings is open, the way T3 Code's settings route does. */
 export function SettingsNav({ section, onSection, onBack }: Props) {
-  const list = useRef<HTMLUListElement>(null);
-  // The Store package and a build folder do not update themselves, so on Windows they have
-  // no Updates section.
+  const list = useRef<HTMLDivElement>(null);
   const [updates] = useUpdateStatus();
-  const SHOWN = SECTIONS.filter((s) => s.id !== "updates" || updatesAlwaysShown || updates?.supported);
+  const nameOf = (s: { id: SectionId; label: string }) => (s.id === "about" && !showsUpdates(updates) ? "About" : s.label);
   // Opening Settings puts focus in the nav, so the arrow keys work straight away.
   useEffect(() => list.current?.querySelector<HTMLButtonElement>("[aria-current]")?.focus({ preventScroll: true }), []);
 
@@ -47,31 +51,38 @@ export function SettingsNav({ section, onSection, onBack }: Props) {
         <kbd className="row-kbd" aria-hidden>esc</kbd>
       </button>
       <nav aria-label="Settings sections" className="set-nav-list">
-        <ul ref={list} onKeyDown={arrowKeys}>
-          {SHOWN.map((s, i) => (
-            <li key={s.id} className={i > 0 && SHOWN[i - 1].group !== s.group ? `set-nav-gap${s.group === 2 ? " set-nav-end" : ""}` : undefined}>
-              <button
-                className={`set-nav-item${s.id === "reset" ? " danger" : ""}`}
-                aria-current={s.id === section ? "page" : undefined}
-                tabIndex={s.id === section ? 0 : -1}
-                // A narrow window hides the label and shows only the icon.
-                aria-label={s.label}
-                title={s.label}
-                onClick={() => onSection(s.id)}
-              >
-                <span className="set-nav-icon">{SettingsIcons[s.id]()}</span>
-                <span className="set-nav-label">{s.label}</span>
-              </button>
-            </li>
+        <div ref={list} onKeyDown={arrowKeys}>
+          {GROUPS.map((g) => (
+            <section key={g.sections[0].id} aria-label={g.title ?? undefined}>
+              {g.title && <h2 className="set-nav-title">{g.title}</h2>}
+              <ul>
+                {g.sections.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      className="set-nav-item"
+                      aria-current={s.id === section ? "page" : undefined}
+                      tabIndex={s.id === section ? 0 : -1}
+                      // A narrow window hides the label and shows only the icon.
+                      aria-label={nameOf(s)}
+                      title={nameOf(s)}
+                      onClick={() => onSection(s.id)}
+                    >
+                      <span className="set-nav-icon">{SettingsIcons[s.id]()}</span>
+                      <span className="set-nav-label">{nameOf(s)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       </nav>
     </aside>
   );
 }
 
 /** One Tab stop for the list; Up, Down, Home and End move focus without opening a section. */
-function arrowKeys(e: KeyboardEvent<HTMLUListElement>) {
+function arrowKeys(e: KeyboardEvent<HTMLDivElement>) {
   const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
   const at = items.indexOf(e.target as HTMLButtonElement);
   if (at < 0) return;

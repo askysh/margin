@@ -168,15 +168,15 @@ try {
   check("Disconnect removes both entries", !("margin-work" in codeEntries()) && !("margin-work" in desktopEntries()));
   check("an entry that stays behind reads nothing", readAsClaude(entry).isError === true);
 
-  // Settings → Integrations points to the folder settings, and has no snippet.
+  // Settings → Claude points to the folder settings, and has no snippet.
   fs.writeFileSync(desktopFile, JSON.stringify({ mcpServers: { minutes: { command: "npx", args: ["-y", "minutes-mcp"] } } }, null, 2) + "\n");
   const second = await openPage("light");
   await second.getByRole("button", { name: "Settings", exact: true }).click();
-  await second.getByRole("button", { name: "Integrations" }).click();
+  await second.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Claude", exact: true }).click();
   await second.getByText("Connect Claude to a folder").waitFor();
   await second.getByText("can read every meeting").waitFor();
-  check("Integrations has a pointer and no snippet", (await second.locator(".code").count()) === 0 && await second.getByText("claude.ai on the web").isVisible());
-  await shoot(second, "connect-5-integrations-light");
+  check("Settings → Claude has a pointer and no snippet", (await second.locator(".code").count()) === 0 && await second.getByText("claude.ai on the web").isVisible());
+  await shoot(second, "connect-5-claude-light");
 
   for (const p of [page, dark, second]) check("no command failed", p.__errors.length === 0, p.__errors.join(" | "));
 } catch (e) {

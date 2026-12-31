@@ -292,7 +292,7 @@ try {
 
   // Settings: who is who. Then the account changes, and the folder says so.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Summaries", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Claude", exact: true }).click();
   await page.getByRole("heading", { name: "Claude accounts" }).waitFor();
   await page.locator(".set-row").filter({ hasText: "maya@example.com" }).getByText("Work", { exact: true }).waitFor();
   check("Settings names each account and its folders", true);

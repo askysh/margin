@@ -583,9 +583,9 @@ export default function App() {
       {toast && (
         <div className={`toast toast-${toast.tone}`} role="status" onClick={() => setToast(null)}>
           {toast.text}
-          {/* Permission errors name System Settings; Margin's own page shows the state and the way there. */}
+          {/* Permission errors name System Settings; Margin's own page (Recording) shows the state and the way there. */}
           {toast.tone === "error" && /Privacy & Security/i.test(toast.text) && (
-            <button className="toast-action" onClick={() => openSettings("permissions")}>Open Permissions</button>
+            <button className="toast-action" onClick={() => openSettings("recording")}>Open Permissions</button>
           )}
         </div>
       )}

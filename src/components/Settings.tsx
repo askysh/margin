@@ -5,9 +5,9 @@ import { isWindows } from "../platform";
 import type { SectionId } from "./SettingsNav";
 import { ResetDialog } from "./ResetDialog";
 import { CalendarSection } from "./Calendars";
-import { GeneralSection, RecordingSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
+import { GeneralSection, RecordingSection, SpeakersSection, SummariesSection, TranscriptionSection } from "./SettingsSections";
 import { PhoneSection } from "./PhoneRecordings";
-import { AboutSection, IntegrationsSection, PermissionsSection, ResetSection, UpdatesSection, VoicesSection } from "./SettingsMore";
+import { AboutSection, ClaudeSection } from "./SettingsMore";
 
 export { SettingsNav } from "./SettingsNav";
 
@@ -57,16 +57,13 @@ export function SettingsPage({ boot, section, onBack, onSaved, onReset, onResetB
         <div className="set-inner" key={section}>
           {section === "general" && <GeneralSection {...view} />}
           {section === "recording" && <RecordingSection {...view} />}
+          {section === "transcription" && <TranscriptionSection {...view} />}
+          {section === "speakers" && <SpeakersSection {...view} />}
+          {section === "summaries" && <SummariesSection {...view} />}
           {section === "calendar" && <CalendarSection {...view} />}
           {section === "phone" && <PhoneSection {...view} />}
-          {section === "transcription" && <TranscriptionSection {...view} />}
-          {section === "summaries" && <SummariesSection {...view} />}
-          {section === "voices" && <VoicesSection {...view} />}
-          {section === "permissions" && <PermissionsSection {...view} />}
-          {section === "integrations" && <IntegrationsSection {...view} />}
-          {section === "updates" && <UpdatesSection {...view} />}
+          {section === "claude" && <ClaudeSection {...view} />}
           {section === "about" && <AboutSection {...view} />}
-          {section === "reset" && <ResetSection {...view} />}
         </div>
       )}
       {resetOpen && <ResetDialog onCancel={cancelReset} onDone={onReset} onBusy={onResetBusy} notify={notify} />}

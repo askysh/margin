@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /** The title block of a settings section: a name and one line about what it holds. */
-export function SectionHead({ title, about, danger }: { title: string; about?: string; danger?: boolean }) {
+export function SectionHead({ title, about }: { title: string; about?: string }) {
   return (
-    <header className={`set-head${danger ? " danger" : ""}`}>
+    <header className="set-head">
       <h1 id="set-title" tabIndex={-1}>{title}</h1>
       {about && <p>{about}</p>}
     </header>

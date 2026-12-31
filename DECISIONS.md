@@ -4156,8 +4156,8 @@ cost that nobody had measured.
 - **Sleep on Windows (changes D98).** The watch of the worker wakes every 5 seconds. A pause of more than 30
   seconds counts as sleep. `QueryUnbiasedInterruptTime` was the other option. Microsoft's page says
   that it leaves out sleep, and does not say if that includes Modern Standby.
-- Not known: if that laptop slept, or was awake and that slow. If it was awake, the limit can still
-  stop a pass, and the second try and the advice are what helps.
+- The laptop slept. Its sleep events (31 December 2026) say that each of the two failed attempts was asleep but for
+  some seconds, and failed when the laptop woke up. So the limit stays at 20 minutes.
 - Not measured: the new limit on a laptop that really sleeps, and the speed on a second slow computer.
 
 ### D153. Report a problem from inside the app
@@ -4178,5 +4178,22 @@ cost that nobody had measured.
   When it is too long, the mail or the issue asks to paste it, and keeps the words of the user.
 - GitHub fills a form only from a template on `main`, so `from-the-app.yml` must be there when a release goes
   out. The merge of the release does that.
-- Known cost: on a computer with no mail program, the button for the mail does nothing useful. The report is on
-  the clipboard then.
+- A computer with no mail program: Windows asks for a program, and Margin does not hear the answer. So after
+  *Write an email* Margin says that the report is copied, and to which address it goes. The window and the
+  message after *Save as a file* say the address too (31 December 2026, tried in the running app).
+
+### D154. Settings has 9 sections in two groups
+- New fact: the owner found the page confusing. It had 12 sections in one list. *Permissions*, *Integrations*, *Updates*, *About* and
+  *Start over* had one card or one row each. What Margin does with Claude was in *Summaries* and in *Integrations*, and
+  what it does with speakers in *Transcription* and in *Voices*.
+- Options: (a) only put *Updates* into *About*, (b) fewer sections, by topic, with a name above each group, (c) one long page
+  with a search. The pick is (b). (a) leaves the other small sections. (c) hides what there is.
+- **Meetings** follows a meeting: *Recording*, *Transcription*, *Speakers*, *Summaries*. **Connections** has *Calendar*,
+  *Phone recordings* and *Claude*. *General* is first, and *About and updates* is last.
+- The permissions are at the top of *Recording*, because the message about a missing permission leads there.
+- *Start over* is the last card of *General*. It is used once or never, so it needs no place in the list.
+- *Claude* has the accounts and *Connect Claude*. Who writes the summaries stays in *Summaries*, because Ollama and *None*
+  are there too.
+- Where a copy of Margin does not update itself (D66), the section is *About* and shows only the version.
+- No setting was added, removed or changed. Texts of Margin that say "Settings → Transcription", "Settings →
+  General" and "Settings → Summaries" are still right.

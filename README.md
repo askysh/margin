@@ -54,8 +54,8 @@ Or download the `.dmg` from the
 *Margin Notes* there. The installer has no signing certificate yet, so Windows shows a
 warning. Choose *More info*, then *Run anyway*. The release has the checksums.
 
-Margin updates itself, and never during a recording. Settings → Updates turns the automatic
-check off.
+Margin updates itself, and never during a recording. Settings → About and updates turns
+the automatic check off.
 
 ## Privacy
 

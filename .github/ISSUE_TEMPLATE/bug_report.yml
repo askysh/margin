@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Margin version
-      description: Settings → Updates shows it.
+      description: Settings → About shows it.
       placeholder: 0.0.5
     validations:
       required: true
