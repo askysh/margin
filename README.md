@@ -87,8 +87,9 @@ transcription, the speaker separation and the Markdown output.
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-For a bug, open the meeting in Margin, choose *More* → *Copy diagnostics*, and paste the text
-into the issue. The text has no titles, no names and no file names.
+For a bug, choose *Report a problem* in Settings → About, or in the *More* menu of the meeting. It makes
+a text with the facts that we need. Send it by email, as a GitHub issue or as a file. It has no titles, no names, no
+dates and no file names.
 
 The log file `margin.log` can help too. It is in
 `~/Library/Application Support/Margin/state/logs/` on a Mac and in

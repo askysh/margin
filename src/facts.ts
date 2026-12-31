@@ -5,6 +5,7 @@
 import type { AttemptFacts, JobFacts, MachineFacts, RollingProgress, SourceSecs } from "./api";
 import { span } from "./times";
 import { APP_NAME } from "./platform";
+import { SLOW, slowText } from "./models";
 
 /** Rolling transcription is "behind" when more than this much of the meeting waits. */
 export const BEHIND_SECS = 4 * 60;
@@ -66,9 +67,24 @@ export function awakeLine(device: string): string {
     : `${APP_NAME} keeps your ${device} awake until this is done. Putting it to sleep pauses it.`;
 }
 
-/** Lines that say why a job takes long. Empty when the facts have nothing to say. The
- * app gives no estimate of the time left: the speed changes with heat, and speakers
- * are separated after the words. */
+/** The audio that is left on both sides of a call, or in the one recording. */
+function allLeft(f: JobFacts): number | null {
+  const { recording, voice, system } = f.audio_left_at_stop;
+  if (f.kind === "call" && (voice != null || system != null)) return (voice ?? 0) + (system ?? 0);
+  return recording;
+}
+
+/** "about 2 hours", "about 40 minutes". */
+function aboutTime(secs: number): string {
+  if (secs < 90 * 60) return `about ${minutes(secs)}`;
+  const hours = Math.round(secs / 3600);
+  return `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+/** Lines that say why a job takes long. Empty when the facts have nothing to say. The app
+ * gives a time only for a computer that is too slow for its model (D152): "at most", because
+ * the silence in the audio needs no compute. The speed changes with heat, and speakers are
+ * separated after the words. */
 export function waitLines(f: JobFacts | null | undefined, device = "Mac"): string[] {
   if (!f) return [];
   const lines: string[] = [];
@@ -78,6 +94,12 @@ export function waitLines(f: JobFacts | null | undefined, device = "Mac"): strin
     if (!f.rolling.on) lines.push(`Transcribe during the meeting was off, so ${APP_NAME} transcribed it all after Stop.`);
     else if (f.rolling.stopped) lines.push("Transcribing during the meeting stopped before the end.");
     else if (f.rolling.behind_secs > BEHIND_SECS) lines.push(`${APP_NAME} could not keep up while you recorded.`);
+    const slow = slowText(f.model, f.compute_per_sec, device);
+    const all = allLeft(f);
+    if (slow && all != null) lines.push(`${slow} The words that are left can take up to ${aboutTime(all * (f.compute_per_sec ?? SLOW))}.`);
+  }
+  if (f.attempts.length > 1 && f.attempts[f.attempts.length - 2].error_kind === "transcribe.stalled") {
+    lines.push(`The try before this one made no progress, so ${APP_NAME} stopped it and started again.`);
   }
   if (f.asleep_secs != null && f.asleep_secs > ASLEEP_SECS) {
     lines.push(`The ${device} was asleep for ${minutes(f.asleep_secs)} of this.`);
@@ -186,7 +208,7 @@ export function factRows(f: JobFacts | null | undefined, device = "Mac"): FactRo
     const kept = lines.filter((l): l is string => !!l);
     if (kept.length) rows.push({ label, lines: kept });
   };
-  row("Model", [f.model]);
+  row("Model", [f.model, slowText(f.model, f.compute_per_sec, device)]);
   row("Audio", [audioText(f.kind, f.recording.audio_secs)]);
 
   const r = f.rolling;

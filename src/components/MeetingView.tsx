@@ -23,6 +23,7 @@ import { renameChoices } from "../people";
 import { missingLine, missingRows } from "../missing";
 import { speakerTones } from "../speakerColors";
 import { AddWord, SelectionButton } from "./AddWord";
+import { ReportProblem } from "./ReportProblem";
 import { showLine, type Find } from "../find";
 import { ACTION_HEADING, meetingMarkdown, summaryMarkdown, transcriptMarkdown, tsSeconds, withoutCoverage } from "../meetingMarkdown";
 import { APP_NAME, DEVICE, isWindows, SHOW_IN_FILES } from "../platform";
@@ -76,6 +77,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
   const player = useRef<AudioHandle>(null);
   // The box for a word of the transcript (D128). The last selection, for the menu.
   const [adding, setAdding] = useState<{ word: string | null } | null>(null);
+  const [reporting, setReporting] = useState(false);
   const lastWord = useRef<string | null>(null);
   const [activeTurn, setActiveTurn] = useState(-1);
   // Every edit bumps `edits`; a save records the count it wrote. Unsaved = they differ.
@@ -424,7 +426,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
               { label: SHOW_IN_FILES, onSelect: () => api.reveal(path) },
               ...(note && m.has_audio && !processing ? [{ label: "Turn into a meeting…", onSelect: toMeeting }] : []),
               ...(hasTranscript ? [{ label: "Add to names and words…", onSelect: () => setAdding({ word: lastWord.current }) }] : []),
-              ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }] : []),
+              ...(facts ? [{ label: "Copy diagnostics", onSelect: copyDiagnostics }, { label: "Report a problem…", onSelect: () => setReporting(true) }] : []),
               ...(m.in_obsidian_vault ? [{ label: "Open in Obsidian", onSelect: () => api.openInObsidian(path).catch((e) => notify(errorText(e), "error")) }] : []),
               { label: "Move to Trash…", onSelect: trash, danger: true },
             ]}
@@ -495,6 +497,7 @@ export const MeetingView = memo(function MeetingView({ path, notify, onChanged, 
           />
         </>
       )}
+      {reporting && facts && <ReportProblem meeting={{ jobId: facts.job_id, title: m.title }} onClose={() => setReporting(false)} notify={notify} />}
       {adding && <AddWord word={adding.word} onClose={() => setAdding(null)} onSaved={(words) => onWords?.(words)} notify={notify} />}
     </div>
   );

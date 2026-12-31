@@ -98,6 +98,18 @@ describe("waitLines", () => {
     expect(waitLines(facts({ asleep_secs: 2400 }))).toEqual(["The Mac was asleep for 40 minutes of this."]);
     expect(waitLines(facts({ asleep_secs: 2400 }), "PC")[0]).toContain("The PC was asleep");
   });
+  test("a computer that is too slow for the model: the speed, a faster model, and a time", () => {
+    const left = src({ voice: 1800, system: 1800 });
+    const slow = waitLines(facts({ audio_left_at_stop: left, compute_per_sec: 3.6 }), "PC").at(-1);
+    expect(slow).toBe("Best needs about 3.6 minutes for each minute of speech on this PC. Balanced is faster. The words that are left can take up to about 4 hours.");
+    expect(waitLines(facts({ audio_left_at_stop: left, compute_per_sec: 0.4 })).length).toBe(1);
+    expect(waitLines(facts({ audio_left_at_stop: left, compute_per_sec: null })).length).toBe(1);
+  });
+  test("a job that started again after a stall says so", () => {
+    const attempt = (error_kind: string | null): AttemptFacts => ({ number: 1, started_at: "", ended_at: null, wall_secs: null, asleep_secs: null, outcome: null, error_kind, stages: [], checkpoint: { offered: 0, accepted: 0, rejected: 0, covered_secs: 0, audio_secs: 0, rejected_by_reason: {} } });
+    expect(waitLines(facts({ attempts: [attempt("transcribe.stalled"), attempt(null)] }))).toEqual(["The try before this one made no progress, so Margin stopped it and started again."]);
+    expect(waitLines(facts({ attempts: [attempt("transcribe.stalled")] }))).toEqual([]);
+  });
   test("a null left figure gives no line", () => {
     expect(waitLines(facts({ audio_left_at_stop: src() }))).toEqual([]);
   });

@@ -246,15 +246,20 @@ fn start_with<T>(title: &str, link: Option<&str>, record: impl FnOnce(Option<Str
 
 /// The system opens the URL. No shell reads it.
 pub fn open_url(url: &str) {
+    if let Err(error) = try_open_url(url) {
+        tracing::warn!(%error, "could not open a link in the browser");
+    }
+}
+
+/// `open_url` for a caller that tells the user when it fails.
+pub fn try_open_url(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
-    let opened = std::process::Command::new("/usr/bin/open").arg(url).status().map(|_| ());
+    let opened = std::process::Command::new("/usr/bin/open").arg(url).status().and_then(|s| if s.success() { Ok(()) } else { Err(std::io::Error::other(s.to_string())) });
     #[cfg(windows)]
     let opened = crate::win::shell_open(url);
     #[cfg(not(any(target_os = "macos", windows)))]
     let opened: std::io::Result<()> = Err(std::io::Error::other(format!("no browser for {} characters", url.len())));
-    if let Err(error) = opened {
-        tracing::warn!(%error, "could not open a link in the browser");
-    }
+    opened
 }
 
 #[cfg(test)]

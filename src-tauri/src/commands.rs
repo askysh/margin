@@ -472,6 +472,21 @@ pub mod ops {
         Ok(crate::jobfacts::diagnostics_text(&job_id))
     }
 
+    /// Seconds of compute for one second of audio with this model, from the last meetings.
+    pub fn model_speed(model: String) -> Res<Option<f64>> {
+        Ok(crate::jobfacts::speed_with(&model))
+    }
+
+    /// The text of a problem report, with the facts of the meetings that the user picked.
+    pub fn report_text(job_ids: Vec<String>) -> Res<String> {
+        Ok(crate::report::text(&job_ids))
+    }
+
+    /// Writes a problem report to a file, and gives its path.
+    pub fn save_report(path: String, about: String, text: String) -> Res<String> {
+        crate::report::save(Path::new(&path), &about, &text).map(|p| p.display().to_string())
+    }
+
     pub fn list_meetings() -> Res<Vec<library::MeetingSummary>> {
         let mut meetings = library::list();
         // A meeting that is still finishing shows the title that was typed after the first piece started (D96).
@@ -950,6 +965,11 @@ pub fn dispatch(cmd: &str, args: serde_json::Value) -> Res<serde_json::Value> {
         "job_facts" => out(ops::job_facts(arg(a, "jobId")?)),
         "meeting_facts" => out(ops::meeting_facts(arg(a, "path")?)),
         "diagnostics_text" => out(ops::diagnostics_text(arg(a, "jobId")?)),
+        "model_speed" => out(ops::model_speed(arg(a, "model")?)),
+        "report_text" => out(ops::report_text(arg(a, "jobIds")?)),
+        "save_report" => out(ops::save_report(arg(a, "path")?, arg(a, "about")?, arg(a, "text")?)),
+        // The e2e pass must not open a browser or a mail program.
+        "send_report" => out(Ok(crate::report::Sent { whole: true })),
         "list_meetings" => out(ops::list_meetings()),
         "read_meeting" => out(ops::read_meeting(arg(a, "path")?)),
         "add_recordings" => out(ops::add_recordings(arg(a, "paths")?)),
@@ -1083,6 +1103,15 @@ pub mod tauri_cmds {
     cmd!(job_facts(job_id: String) -> Option<crate::jobfacts::FactsView>);
     cmd!(meeting_facts(path: String) -> Option<crate::jobfacts::FactsView>);
     cmd!(diagnostics_text(job_id: String) -> Option<String>);
+    cmd!(model_speed(model: String) -> Option<f64>);
+    cmd!(report_text(job_ids: Vec<String>) -> String);
+    cmd!(save_report(path: String, about: String, text: String) -> String);
+
+    /// Opens the mail program or the browser with the report in it. Nothing is sent: the user does that.
+    #[tauri::command]
+    pub async fn send_report(way: crate::report::Way, about: String, text: String) -> Res<crate::report::Sent> {
+        crate::report::open(way, &about, &text)
+    }
     cmd!(list_meetings() -> Vec<library::MeetingSummary>);
     cmd!(read_meeting(path: String) -> library::MeetingDetail);
     cmd!(add_recordings(paths: Vec<String>) -> Vec<crate::added::Outcome>);

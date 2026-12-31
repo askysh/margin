@@ -4,7 +4,8 @@ import { api, errorText, type Backends, type Permissions, type Settings } from "
 import { tildify } from "../util";
 import { CalendarStep } from "./Calendars";
 import { Logo } from "./Logo";
-import { DownloadProgress, MODEL_CHOICES } from "./Models";
+import { DownloadProgress } from "./Models";
+import { MODEL_CHOICES } from "../models";
 import { MicIcon, PermissionRow, SpeakerIcon } from "./PermissionRow";
 import { SummaryChoice } from "./SummaryChoice";
 import { APP_NAME, DEVICE, ENTER_KEY, hasSystemAudioPermission, isWindows, joinPath, keys, TRAY } from "../platform";

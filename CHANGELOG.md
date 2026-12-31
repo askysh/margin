@@ -7,6 +7,23 @@ on) point to [DECISIONS.md](DECISIONS.md).
 
 ## [0.0.17] - Unreleased
 
+### Added
+
+- *Report a problem*, in Settings → About, in the *More* menu of a meeting, and next to a meeting that failed
+  or takes long. Send it by email, as a GitHub issue, or save it as a file and send that in any way you like. You
+  see the text first. It has the facts of a meeting only when you pick that meeting, and never a title, a name,
+  a date or a word of it. Margin sends nothing by itself (D153).
+- Margin says when your computer is too slow for the speech model that you chose, how slow it is, and which
+  model is faster. While such a meeting is processed, it also says how long the rest can take (D152).
+
+### Fixed
+
+- A laptop that sleeps while Margin transcribes no longer loses the transcript. Before, Margin could count the
+  sleep on Windows as a transcript that is stuck, and stop it (D152).
+- When a transcript gets stuck, Margin starts it again one time by itself (D152).
+- Margin gives the right reason when a transcript got stuck.
+- The facts of a meeting now show on Windows too how long the PC was asleep (D152).
+
 ## [0.0.16] - 2026-12-28
 
 ### Changed

@@ -7,6 +7,7 @@ import { readyText, stoppedText } from "../times";
 import { APP_NAME, DEVICE, TRAY } from "../platform";
 import { jobTitle } from "../added";
 import { settingsOf } from "../jobs";
+import { ReportProblem } from "./ReportProblem";
 import type { SectionId } from "./SettingsNav";
 
 const STEPS: { state: Job["state"][]; label: string }[] = [
@@ -26,9 +27,10 @@ interface Props {
   onSettings: (section: SectionId) => void;
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
+  notify: (t: string, tone?: "info" | "error") => void;
 }
 
-export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, onRetry, onDismiss }: Props) {
+export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, onRetry, onDismiss, notify }: Props) {
   // A Note has no speakers, so it has no such step.
   const steps = job?.added?.note ? STEPS.filter((s) => !s.state.includes("diarizing")) : STEPS;
   const current = job ? steps.findIndex((s) => s.state.includes(job.state)) : 0;
@@ -41,6 +43,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, o
   const why = working ? waitLines(facts, DEVICE) : [];
   const oneColumn = useOneColumn();
   const [side, setSide] = useState<Side>("notes");
+  const [reporting, setReporting] = useState(false);
   const split = oneColumn && lines.length > 0;
 
   return (
@@ -55,6 +58,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, o
             <div className="callout-actions">
               <button className="btn btn-primary" onClick={() => job && onRetry(job.id)}>Try again</button>
               {place && <button className="btn btn-quiet" onClick={() => onSettings(place)}>Open Settings</button>}
+              <button className="btn btn-quiet" onClick={() => setReporting(true)}>Report a problem</button>
               <button className="btn btn-quiet" onClick={() => job && onDismiss(job.id)}>Dismiss</button>
             </div>
           </div>
@@ -77,6 +81,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, o
           <div className="job-notes quiet-note">
             <p>{awakeLine(DEVICE)}</p>
             {why.map((l) => <p key={l}>{l}</p>)}
+            {why.length > 0 && <p><button className="link-btn" onClick={() => setReporting(true)}>Report a problem</button></p>}
           </div>
         )}
         {working && (
@@ -97,6 +102,7 @@ export function ProcessingView({ jobId, job, notes, title, onOpen, onSettings, o
       {lines.length > 0 && (!oneColumn || side === "transcript") && (
         <LiveTranscript lines={lines} call={lines.some((l) => !!l.speaker)} draft />
       )}
+      {reporting && <ReportProblem meeting={{ jobId, title: title || (job ? jobTitle(job) : "This meeting") }} onClose={() => setReporting(false)} notify={notify} />}
     </div>
   );
 }

@@ -126,6 +126,14 @@ button { cursor: default; }
 .transcript-col { position: relative; overflow-y: auto; min-height: 0; padding: 8px 22px 80px 10px; min-width: 0; user-select: text; -webkit-user-select: text; }
 .add-word-btn { position: absolute; z-index: 9; box-shadow: var(--shadow); background: var(--sheet); user-select: none; -webkit-user-select: none; white-space: nowrap; }
 .words-dialog textarea { width: 100%; max-width: none; resize: vertical; margin-bottom: 4px; }
+.dialog.report-dialog { width: min(600px, 100%); max-height: 100%; overflow-y: auto; }
+.report-dialog .field.mono { font-size: 12px; line-height: 1.5; }
+.report-dialog .dialog-actions { flex-wrap: wrap; }
+.report-meetings { max-height: 132px; overflow-y: auto; border: 1px solid var(--hair); border-radius: 8px; padding: 4px 10px; margin: 0 0 10px; }
+.report-meetings label { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.report-meetings .report-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-meetings .mono { color: var(--ink-2); font-size: 12px; }
+.speed-note { margin: 10px 0 0; }
 
 .title, .title-input {
   font-family: var(--f-note); font-variation-settings: "CASL" 1, "MONO" 0; font-weight: 640;

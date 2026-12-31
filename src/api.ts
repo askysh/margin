@@ -496,7 +496,7 @@ export interface StageFacts {
   started_at: string;
   ended_at: string | null;
   wall_secs: number | null;
-  /** Null where Margin does not measure sleep (Windows). */
+  /** Null in the facts of 0.0.16 and earlier on Windows, which did not measure sleep. */
   asleep_secs: number | null;
 }
 export interface AttemptFacts {
@@ -520,6 +520,8 @@ export interface JobFacts {
   model: string | null;
   engine: string | null;
   kind: "call" | "in-person" | null;
+  /** Windows: the switch "Use the graphics card" at Stop. */
+  graphics_card?: boolean | null;
   recording: {
     started_at: string | null;
     stopped_at: string | null;
@@ -541,8 +543,10 @@ export interface JobFacts {
   attempts: AttemptFacts[];
   /** The audio that rolling transcription had not covered at Stop, for each source. */
   audio_left_at_stop: SourceSecs;
-  /** Seconds that the Mac slept during the job. Null where it is not measured. */
+  /** Seconds that the computer slept during the job. Null where it is not measured. */
   asleep_secs: number | null;
+  /** Seconds of compute for one second of audio. Null when the facts cannot say it. */
+  compute_per_sec?: number | null;
 }
 
 export interface SearchHit {
@@ -742,6 +746,13 @@ export const api = {
   /** The facts of the newest job that wrote this meeting file. */
   meetingFacts: (path: string) => invoke<JobFacts | null>("meeting_facts", { path }),
   /** Plain text for "Copy diagnostics": no title, no names, no file names. */
+  modelSpeed: (model: string) => invoke<number | null>("model_speed", { model }),
+  /** The text of a problem report, with the facts of these jobs. */
+  reportText: (jobIds: string[]) => invoke<string>("report_text", { jobIds }),
+  /** Writes the report to a file and gives its path. */
+  saveReport: (path: string, about: string, text: string) => invoke<string>("save_report", { path, about, text }),
+  /** Opens the mail program or the browser. `whole` is false when the user must paste the text. */
+  sendReport: (way: "email" | "issue", about: string, text: string) => invoke<{ whole: boolean }>("send_report", { way, about, text }),
   diagnosticsText: (jobId: string) => invoke<string | null>("diagnostics_text", { jobId }),
 };
 

@@ -320,6 +320,8 @@ it says that the job is complete, so the watcher waits for that, for 2 minutes a
 | A call-audio problem while recording | The live view and the chip ("Call audio problem") | `RecorderView.capture_alert` (`capturewatch.rs`) |
 | Rolling transcription is behind or stopped | The live view, and the chip tooltip | The `rolling` event and `RecorderView.rolling` (`facts.ts`) |
 | Why a job takes long, and "Margin keeps your Mac awake" | The processing view while a job works | `job_facts` (`facts.ts`, `ProcessingView.tsx`, D97, D98) |
+| This computer is too slow for the model | Settings → Transcription, the processing view and Details | `model_speed`, `compute_per_sec` (`models.ts`, D152) |
+| The text of a problem report | *Report a problem* in Settings → About, on a failed job and in a meeting's menu | `report_text` (`report.rs`, D153) |
 | The facts of the job that wrote a meeting | The meeting's Details, and "Copy diagnostics" in its menu | `meeting_facts`, `diagnostics_text` (`MeetingView.tsx`) |
 | A meeting whose audio was not recorded in full | A notice on the meeting | `MeetingDetail.capture_notice`, made in `capturenotice.rs` from the `recording_health` frontmatter (D99) |
 | The title typed after the first piece started, before the meeting is ready | The sidebar, the processing view and "Meeting ready" | `drafts/<job>.title` (`processing::shown_title`, D96) |

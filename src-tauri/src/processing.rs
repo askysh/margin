@@ -731,6 +731,8 @@ struct Watch {
     /// The jobs that have something left in the drafts folder, as they were when `finish` ran.
     /// It runs again only when something changed, or a failed job would keep it busy.
     done: HashMap<String, (JobView, Vec<&'static str>)>,
+    /// The jobs that this run of the app started again after a stall.
+    retried: std::collections::HashSet<String>,
     /// What the window has.
     shown: Vec<JobView>,
 }
@@ -750,11 +752,26 @@ impl Watch {
         if todo.iter().any(|(j, _)| !self.done.contains_key(&j.id) && audio_on_its_way(j, &jobs::jobs_dir(), jobs::worker_active)) {
             return false;
         }
-        let views = job_views();
+        let mut again = false;
         let mut done = HashMap::new();
         for (job, ended) in todo {
             let ends = left.remove(&job.id).unwrap_or_default();
-            let announce = ended || ends.contains(&NEW) || (self.states.is_none() && ended_while_closed(&job, &ends));
+            // A pass that made no progress gets one more try before the user hears of it. The
+            // set stops a loop when the facts cannot be written.
+            let new = ended || ends.contains(&NEW);
+            if new && job.state == JobState::Failed && !self.retried.contains(&job.id) && crate::jobfacts::retry_after_stall(&job.id, job.error.as_deref()) {
+                self.retried.insert(job.id.clone());
+                match jobs::requeue_job(&job.id) {
+                    Ok(Some(_)) => {
+                        tracing::warn!(id = %job.id, "the transcript made no progress, so the job starts again");
+                        again = true;
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, id = %job.id, "could not start the job again"),
+                }
+            }
+            let announce = new || (self.states.is_none() && ended_while_closed(&job, &ends));
             let Some(view) = views_of(vec![job]).pop() else { continue };
             let now = (view, ends);
             // A job is announced once, when it ends. A later change of what it left (notes that
@@ -767,6 +784,10 @@ impl Watch {
             }
         }
         self.done = done;
+        if again {
+            spawn_worker();
+        }
+        let views = job_views();
         // A job can end between the two lists. Then the next look sees the change.
         self.states = Some(finished.jobs.iter().map(|j| (j.id.clone(), j.state)).chain(active.iter().map(|j| (j.id.clone(), j.state))).collect());
         if self.shown != views {
