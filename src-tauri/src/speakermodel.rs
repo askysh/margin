@@ -259,7 +259,7 @@ pub fn spawn() {
                 }
             }
         }
-        // The Voices page says what Margin does with the saved voices now.
+        // Settings → Speakers says what Margin does with the saved voices now.
         events::emit(events::VOICES, ());
     };
     if let Err(error) = std::thread::Builder::new().name("margin-speakers".into()).spawn(run) {

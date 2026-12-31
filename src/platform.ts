@@ -29,8 +29,8 @@ export const LOGIN_BLOCKED = {
   policy: "Your organization turned this off in Windows.",
 };
 /** On Windows only the copy from the installer updates itself, and the Store updates the
- * Store package. The backend decides at run time (`UpdateStatus.supported`), and Settings
- * shows Updates only when it says yes. The macOS app always shows the section. */
+ * Store package. The backend decides at run time (`UpdateStatus.supported`), and Settings →
+ * About shows updates only when it says yes. The macOS app always shows them. */
 export const updatesAlwaysShown = !isWindows;
 /** Windows has no permission for system audio. */
 export const hasSystemAudioPermission = !isWindows;

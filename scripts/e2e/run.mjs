@@ -306,9 +306,11 @@ const button = (name) => page.getByRole("button", { name, exact: false });
 // Settings is a page with a section nav, not a dialog.
 const settingsPage = () => page.getByRole("region", { name: "Settings" });
 const settingsNav = () => page.getByRole("navigation", { name: "Settings sections" });
+// A Windows build folder does not update itself, so it shows nothing about updates (D66).
+const ABOUT = windows ? "About" : "About and updates";
 const goSection = async (label) => {
   await settingsNav().getByRole("button", { name: label, exact: true }).click();
-  await settingsPage().getByRole("heading", { level: 1, name: label === "About" ? ON.app : label, exact: true }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: label === ABOUT ? ON.app : label, exact: true }).waitFor();
 };
 const openSettings = async (section = "General") => {
   if (!(await settingsPage().isVisible())) await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -742,7 +744,7 @@ await check("rename a speaker everywhere and remember the voice", async () => {
   assert(md.includes("- decided: ship Fast by default"), "rename lost notes");
 });
 await check("the saved voice shows in Settings", async () => {
-  await openSettings("Voices");
+  await openSettings("Speakers");
   await page.getByRole("list", { name: `Voices ${ON.app} recognizes` }).getByText("Priya", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Forget Priya" }).waitFor();
   await closeSettings();
@@ -1207,8 +1209,7 @@ const inSection = (section, line) => new RegExp(`^\\[${section}\\]\\n(?:[^\\[].*
 const loginPlist = path.join(home, "Library/LaunchAgents/com.akashmishra.margin.login.plist");
 const settled = () => page.waitForTimeout(700); // saves are queued; let the last one land
 const toggle = (name) => page.getByRole("switch", { name });
-// A Windows build folder does not update itself, so it has no Updates section (D66).
-const SECTIONS = ["General", "Recording", "Calendar", "Phone recordings", "Transcription", "Summaries", "Voices", "Permissions", "Integrations", "Updates", "About", "Start over"].filter((s) => !(windows && s === "Updates"));
+const SECTIONS = ["General", "Recording", "Transcription", "Speakers", "Summaries", "Calendar", "Phone recordings", "Claude", ABOUT];
 // One screenshot per section, plus one scrolled to the end when the section is taller than the window.
 const shootSections = async (name) => {
   for (const label of SECTIONS) {
@@ -1243,12 +1244,16 @@ await check("settings: a page with a section nav, opened with ⌘,", async () =>
 await check("settings: arrow keys move through the sections, Return opens one", async () => {
   await settingsNav().getByRole("button", { name: "Recording", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  assert((await focusedText()) === "Calendar", `ArrowDown moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === "Transcription", `ArrowDown moved focus to ${await focusedText()}`);
   assert((await current()) === "Recording", "ArrowDown opened a section");
   await page.keyboard.press("Enter");
-  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
+  // From one group into the next.
+  await settingsNav().getByRole("button", { name: "Summaries", exact: true }).focus();
+  await page.keyboard.press("ArrowDown");
+  assert((await focusedText()) === "Calendar", `ArrowDown moved focus to ${await focusedText()}`);
   await page.keyboard.press("End");
-  assert((await focusedText()) === "Start over", `End moved focus to ${await focusedText()}`);
+  assert((await focusedText()) === ABOUT, `End moved focus to ${await focusedText()}`);
 });
 await check("settings: Back returns to the meeting you had open", async () => {
   await closeSettings();
@@ -1256,7 +1261,7 @@ await check("settings: Back returns to the meeting you had open", async () => {
   assert(await page.locator(".row.selected").filter({ hasText: openTitle }).isVisible(), "sidebar selection lost");
   // ⌘, again opens the section you were on.
   await page.keyboard.press(`${ON.mod}+Comma`);
-  await settingsPage().getByRole("heading", { level: 1, name: "Calendar" }).waitFor();
+  await settingsPage().getByRole("heading", { level: 1, name: "Transcription" }).waitFor();
   await closeSettings();
 });
 missing = nothing;
@@ -1275,11 +1280,11 @@ await check("settings: Esc leaves, and a name typed just before is saved", async
   assert(await settingsPage().isVisible(), "Return left Settings");
   await closeSettings();
 });
-await check("a permission error links to Settings → Permissions", async () => {
+await check("a permission error links to the permissions in Settings → Recording", async () => {
   await page.evaluate(() => window.__E2E__.emit("error-toast", "Margin can't use the microphone. Allow it in System Settings → Privacy & Security → Microphone, then try again."));
   await page.locator(".toast").getByRole("button", { name: "Open Permissions" }).click();
-  await settingsPage().getByRole("heading", { level: 1, name: "Permissions" }).waitFor();
-  assert((await current()) === "Permissions", "nav not on Permissions");
+  await settingsPage().getByRole("heading", { level: 2, name: "Permissions" }).waitFor();
+  assert((await current()) === "Recording", "nav not on Recording");
   // The title holds the state badge too ("Allowed") when macOS already allows the host.
   await settingsPage().locator(".perm-title", { hasText: "Microphone" }).waitFor();
   if (!windows) await settingsPage().locator(".perm-title", { hasText: "System audio" }).waitFor();
@@ -1288,11 +1293,11 @@ await check("a permission error links to Settings → Permissions", async () => 
 await check("the menu bar's open-settings event opens Settings", async () => {
   await page.evaluate(() => window.__E2E__.emit("open-settings", null));
   await settingsPage().waitFor();
-  assert((await current()) === "Permissions", `opened on ${await current()}, not the last section`);
+  assert((await current()) === "Recording", `opened on ${await current()}, not the last section`);
   await closeSettings();
 });
 await check("settings: About shows the app and minutes-core versions", async () => {
-  await openSettings("About");
+  await openSettings(ABOUT);
   const text = await settingsPage().innerText();
   assert(/Version\s+\d+\.\d+\.\d+/.test(text), `no app version: ${text}`);
   assert(/minutes-core[\s\S]*\bv?\d+\.\d+\.\d+/.test(text), `no minutes-core version: ${text.replace(/\n/g, " | ")}`);
@@ -1309,8 +1314,9 @@ await check("settings: new choices start at calm defaults", async () => {
   assert(await toggle(/Suggest recording when a call starts/).isChecked(), "call suggestions off");
   await goSection("Transcription");
   assert((await value("Language spoken in meetings")) === "auto", "language is not auto-detect");
-  assert(await toggle(/Tell speakers apart/).isChecked(), "speaker separation off");
   assert(await toggle(/Transcribe during the meeting/).isChecked(), "rolling transcription off for Balanced");
+  await goSection("Speakers");
+  assert(await toggle(/Tell speakers apart/).isChecked(), "speaker separation off");
   await shootSections("settings");
   await goSection("Transcription");
 });
@@ -1540,7 +1546,7 @@ if (summaries === "fake-ollama") {
 }
 missing = nothing;
 await check("settings: with speaker separation off, a meeting has no speaker labels", async () => {
-  await openSettings("Transcription");
+  await openSettings("Speakers");
   await toggle(/Tell speakers apart/).uncheck();
   await settled();
   assert(inSection("diarization", 'engine = "none"'), "diarization.engine not none");
@@ -1552,7 +1558,7 @@ await check("settings: with speaker separation off, a meeting has no speaker lab
   fs.writeFileSync(path.join(out, "no-speakers.md"), md);
   assert(md.includes("## Transcript"), "no transcript");
   assert(!/^\[(SPEAKER_\d+|Priya) \d+:\d\d\]/m.test(md), "transcript still has speaker labels");
-  await openSettings("Transcription");
+  await openSettings("Speakers");
   await toggle(/Tell speakers apart/).check();
   await settled();
   assert(inSection("diarization", 'engine = "auto"'), "diarization not back on");
@@ -1786,7 +1792,7 @@ await check("settings: sounds and the global shortcut are saved", async () => {
   await closeSettings();
 });
 await macOnly("settings: automatic updates switch is saved", async () => {
-  await openSettings("Updates");
+  await openSettings(ABOUT);
   const sw = toggle(/Update automatically/);
   const was = await sw.isChecked();
   await sw.setChecked(!was);
@@ -2083,7 +2089,7 @@ await check("reset keeps meetings and models, then runs setup again", async () =
   // Reset removes the logs. Keep them with the report.
   fs.cpSync(path.join(marginHome, "state/logs"), path.join(out, "logs"), { recursive: true });
   const before = meetingFiles().length;
-  await openSettings("Start over");
+  await openSettings("General");
   await button(`Reset ${ON.app}…`).click();
   // Esc closes the dialog and keeps Settings open; focus goes back to the button.
   await page.keyboard.press("Escape");
@@ -2116,7 +2122,7 @@ await check("after re-onboarding the kept meetings are back", async () => {
 });
 missing = nothing;
 await check("deleting meetings requires typing delete", async () => {
-  await openSettings("Start over");
+  await openSettings("General");
   await button(`Reset ${ON.app}…`).click();
   await page.getByText("Keep my meetings").click();
   const go = page.getByRole("alertdialog").getByRole("button", { name: `Reset ${ON.app}` });

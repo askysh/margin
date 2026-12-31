@@ -5,7 +5,7 @@ import { APP_NAME, isWindows } from "../platform";
 
 type Notify = (t: string, tone?: "info" | "error") => void;
 
-/** Settings → Start over. Keeps meetings, models and voices unless you untick them. */
+/** Settings → General → Start over. Keeps meetings, models and voices unless you untick them. */
 export function ResetDialog({ onCancel, onDone, onBusy, notify }: { onCancel: () => void; onDone: () => void; onBusy: (busy: boolean) => void; notify: Notify }) {
   const [preview, setPreview] = useState<ResetPreview | null>(null);
   const [deleteMeetings, setDeleteMeetings] = useState(false);

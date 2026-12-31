@@ -129,6 +129,7 @@ button { cursor: default; }
 .dialog.report-dialog { width: min(600px, 100%); max-height: 100%; overflow-y: auto; }
 .report-dialog .field.mono { font-size: 12px; line-height: 1.5; }
 .report-dialog .dialog-actions { flex-wrap: wrap; }
+.report-mail { color: var(--ink); user-select: text; -webkit-user-select: text; }
 .report-meetings { max-height: 132px; overflow-y: auto; border: 1px solid var(--hair); border-radius: 8px; padding: 4px 10px; margin: 0 0 10px; }
 .report-meetings label { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .report-meetings .report-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -626,16 +627,16 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 @keyframes drawer-in { from { transform: translateX(-24px); opacity: 0; } }
 /* Settings in a narrow window: the nav keeps its labels while there is room, without the key
    hint. */
-.shell.is-compact.is-settings { grid-template-columns: 168px minmax(0, 1fr); }
+.shell.is-compact.is-settings { grid-template-columns: 188px minmax(0, 1fr); }
 .is-compact .set-nav .row-kbd { display: none; }
 /* In the narrowest window only the icons fit. The nav is as wide as the space left of the
    sidebar button, so the traffic lights sit inside it and do not cross its border. */
 @media (max-width: 599px) {
   .shell.is-compact.is-settings { grid-template-columns: 84px minmax(0, 1fr); }
-  .is-compact .set-nav .set-nav-label { display: none; }
+  .is-compact .set-nav .set-nav-label, .is-compact .set-nav .set-nav-title { display: none; }
   .is-compact .set-nav-back, .is-compact .set-nav-item { justify-content: center; padding: 6px 0; }
-  .is-compact .set-nav-back { width: calc(100% - 12px); margin: 0 6px 10px; }
-  .is-compact .set-nav-list { padding: 0 6px 14px; }
+  .is-compact .set-nav-back { width: calc(100% - 12px); margin: 0 6px 6px; }
+  .is-compact .set-nav-list { padding: 4px 6px 14px; }
 }
 
 /* ---------------------------------------------------------------- Ask: a bar that opens upward (D50) */
@@ -680,25 +681,23 @@ kbd { font-family: var(--f-note); font-variation-settings: "MONO" 1; font-size: 
 
 .set-nav { z-index: 1; }
 .set-nav-back, .set-nav-item { display: flex; align-items: center; gap: 9px; width: 100%; border: none; background: none; padding: 6px 8px; border-radius: 7px; text-align: left; font-weight: 500; color: var(--ink-2); }
-.set-nav-back { width: calc(100% - 16px); margin: 0 8px 10px; }
+.set-nav-back { width: calc(100% - 16px); margin: 0 8px 6px; }
 .set-nav-back:hover, .set-nav-item:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 .set-nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-nav-icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--pencil); }
-.set-nav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 8px 14px; }
-.set-nav-list ul { list-style: none; margin: 0; padding: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
-.set-nav-gap { padding-top: 14px; }
-.set-nav-end { margin-top: auto; }
+.set-nav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 4px 8px 14px; }
+.set-nav-list > div { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.set-nav-list section:last-child { margin-top: auto; }
+.set-nav-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.set-nav-title { margin: 0 0 4px; padding: 0 8px; font-size: 11.5px; font-weight: 600; color: var(--pencil); }
 .set-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--rule) 20%, transparent); color: var(--ink); }
 .set-nav-item[aria-current="page"] .set-nav-icon { color: var(--rule); }
-.set-nav-item.danger .set-nav-icon { color: var(--danger); }
-.set-nav-item.danger[aria-current="page"] { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
 .page.page-settings { display: block; overflow-y: auto; background: var(--paper); z-index: 16; }
 .set-inner { max-width: 680px; margin: 0 auto; padding: 12px 40px 72px; display: flex; flex-direction: column; gap: 26px; animation: fadein 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .set-inner { animation: none; } }
 .set-head h1, .set-about h1 { font-family: var(--f-note); font-variation-settings: "CASL" 1; font-weight: 640; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; margin: 0; outline: none; }
 .set-head p, .set-about p { margin: 6px 0 0; color: var(--pencil); font-size: 13.5px; line-height: 1.5; }
-.set-head.danger h1 { color: var(--danger); }
 .set-about { display: flex; align-items: center; gap: 16px; }
 .set-about img, .set-about svg { flex: none; border-radius: 12px; }
 

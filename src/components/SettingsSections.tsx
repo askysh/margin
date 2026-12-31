@@ -10,7 +10,7 @@ import type { SettingsView } from "./Settings";
 import { SyncNote } from "./SyncNote";
 import { speakerModelNote } from "../speakerModel";
 import { TEXT_SIZES } from "../textSize";
-import { ClaudeAccountsCard } from "./ClaudeAccounts";
+import { PermissionsCard, VoicesCard } from "./SettingsMore";
 import { APP_NAME, DEVICE, GLOBAL_SHORTCUT, hasAppleSpeech, hasGpuSwitch, keys, LOGIN_BLOCKED, LOGIN_TITLE, SHOW_IN_FILES, TRAY } from "../platform";
 
 type Save = SettingsView["save"];
@@ -23,7 +23,7 @@ const LIVE_CHOICES: Choice<string>[] = [
   { value: "en-US", label: "Apple Speech, English (US)" },
 ];
 
-export function GeneralSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+export function GeneralSection({ s, save, options, prefs, changePrefs, openReset }: SettingsView) {
   const [again, setAgain] = useState<string[]>([]);
   const changeFolder = async () => {
     const chosen = await open({ directory: true, multiple: false, title: "Choose where to save meetings", defaultPath: s.output_dir });
@@ -75,6 +75,11 @@ export function GeneralSection({ s, save, options, prefs, changePrefs }: Setting
           onChange={(on) => save({ open_at_login: on })}
         />
       </Card>
+      <Card title="Start over" danger>
+        <Row title={`Reset ${APP_NAME}`} help="Clears your settings and runs setup again. You choose what happens to your meetings, speech models and voices.">
+          <button className="btn btn-danger" onClick={(e) => openReset(e.currentTarget)}>Reset {APP_NAME}…</button>
+        </Row>
+      </Card>
     </>
   );
 }
@@ -97,7 +102,8 @@ function NameRow({ s, save }: { s: Settings; save: Save }) {
   );
 }
 
-export function RecordingSection({ s, save, options, prefs, changePrefs }: SettingsView) {
+export function RecordingSection(view: SettingsView) {
+  const { s, save, options, prefs, changePrefs } = view;
   const device = s.input_device ?? "";
   const devices = options?.input_devices ?? [];
   const mics: Choice<string>[] = [
@@ -109,6 +115,7 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
   return (
     <>
       <SectionHead title="Recording" about="The microphone, when a recording stops by itself, and ways to start one." />
+      <PermissionsCard {...view} />
       <Card title="Capture">
         <SelectRow
           id="set-mic"
@@ -218,13 +225,6 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           choices={[{ value: "auto", label: "Auto-detect" }, ...(options?.languages ?? []).map((l) => ({ value: l.code, label: l.name }))]}
           onChange={(code) => save({ transcription_language: code })}
         />
-        <ToggleRow
-          title="Tell speakers apart"
-          help="Labels who said what. Turn it off for faster processing without speaker names."
-          checked={s.speaker_separation ?? true}
-          onChange={(on) => save({ speaker_separation: on })}
-        />
-        <SpeakerModelNote separation={s.speaker_separation ?? true} />
         <TextRow
           id="set-vocabulary"
           label="Names and words to spell right"
@@ -234,6 +234,25 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
           onSave={(text) => save({ vocabulary: text.split("\n") })}
         />
       </Card>
+    </>
+  );
+}
+
+export function SpeakersSection(view: SettingsView) {
+  const { s, save } = view;
+  return (
+    <>
+      <SectionHead title="Speakers" about="Who said what, and the people that new meetings name by voice." />
+      <Card>
+        <ToggleRow
+          title="Tell speakers apart"
+          help="Labels who said what. Turn it off for faster processing without speaker names."
+          checked={s.speaker_separation ?? true}
+          onChange={(on) => save({ speaker_separation: on })}
+        />
+        <SpeakerModelNote separation={s.speaker_separation ?? true} />
+      </Card>
+      <VoicesCard {...view} />
     </>
   );
 }
@@ -264,15 +283,14 @@ function RollingToggle({ s, save }: { s: Settings; save: Save }) {
   );
 }
 
-export function SummariesSection({ s, save, options, backends, notify }: SettingsView) {
+export function SummariesSection({ s, save, options, backends }: SettingsView) {
   return (
     <>
       <SectionHead title="Summaries" about="Who writes a summary after each meeting, and how." />
-      <Card title="Written by" plain>
+      <Card title="Written by" plain note={s.summary_engine === "claude" && "Settings → Claude shows your Claude accounts, and the folders that use each one."}>
         <SummaryChoice backends={backends} value={s} onChange={(v) => save(v)} />
       </Card>
       {s.summary_engine !== "none" && <SummaryOptions s={s} options={options} save={save} />}
-      <ClaudeAccountsCard notify={notify} />
     </>
   );
 }

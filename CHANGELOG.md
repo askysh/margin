@@ -16,8 +16,15 @@ on) point to [DECISIONS.md](DECISIONS.md).
 - Margin says when your computer is too slow for the speech model that you chose, how slow it is, and which
   model is faster. While such a meeting is processed, it also says how long the rest can take (D152).
 
+### Changed
+
+- Settings has 9 sections in place of 12, in two groups. *Meetings* follows a meeting: Recording, Transcription,
+  Speakers, Summaries. *Connections* has Calendar, Phone recordings and Claude. The updates are now in *About and
+  updates*, the permissions in *Recording*, the voices in *Speakers*, and *Start over* in *General* (D154).
+
 ### Fixed
 
+- *Show in Explorer* on Windows opens the right folder when the path has a space. Before, it opened Documents.
 - A laptop that sleeps while Margin transcribes no longer loses the transcript. Before, Margin could count the
   sleep on Windows as a transcript that is stuck, and stop it (D152).
 - When a transcript gets stuck, Margin starts it again one time by itself (D152).

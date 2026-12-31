@@ -394,12 +394,20 @@ pub fn shell_open(target: &str) -> std::io::Result<()> {
     }
 }
 
-/// Show a file in Explorer, selected. Explorer needs the comma form with no space.
+/// Show a file in Explorer, selected.
 pub fn reveal(path: &std::path::Path) {
-    let mut arg = std::ffi::OsString::from("/select,");
-    arg.push(path);
     // Explorer gives exit code 1 also when it worked, so the result says nothing.
-    let _ = start(Command::new("explorer.exe").arg(arg));
+    let _ = start(Command::new("explorer.exe").raw_arg(select(path)));
+}
+
+/// Explorer needs the comma form with no space, and quotes around the path alone. `arg` puts
+/// them around the whole argument when the path has a space, and Explorer then opens Documents.
+/// A path on Windows never holds a quote.
+fn select(path: &std::path::Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(path);
+    arg.push("\"");
+    arg
 }
 
 // ---------------------------------------------------------------- the graphics card
@@ -969,6 +977,12 @@ pub fn display_name() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With quotes around the whole argument, Explorer opened Documents and not the folder.
+    #[test]
+    fn explorer_gets_quotes_around_the_path_alone() {
+        assert_eq!(select(std::path::Path::new(r"C:\Users\Asha\My notes\a, b.txt")), r#"/select,"C:\Users\Asha\My notes\a, b.txt""#);
+    }
 
     #[test]
     fn a_folder_is_inside_onedrive_by_whole_names_in_any_case() {

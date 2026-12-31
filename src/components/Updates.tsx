@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, on, type UpdateStatus } from "../api";
-import { APP_NAME } from "../platform";
+import { APP_NAME, updatesAlwaysShown } from "../platform";
 
 /** The updater's state, kept fresh by its "update-status" events. */
 export function useUpdateStatus() {
@@ -12,6 +12,10 @@ export function useUpdateStatus() {
   }, []);
   return [status, setStatus] as const;
 }
+
+/** The Store package and a build folder do not update themselves, so on Windows they show
+ * nothing about updates. */
+export const showsUpdates = (status: UpdateStatus | null): boolean => updatesAlwaysShown || !!status?.supported;
 
 export async function restart(notify: (t: string, tone?: "info" | "error") => void) {
   try {

@@ -209,8 +209,8 @@ recordings, turn them off in Settings.
 - **Calendars.** Only the providers of the calendars that you added. See *Your calendar*.
 - **Models.** Margin downloads the speech and speaker models from Hugging Face and GitHub.
   These requests carry no meeting data.
-- **Updates.** Margin for macOS asks GitHub for the latest version. Settings → Updates
-  turns this off. Margin Notes for Windows does the same when you installed it with the
+- **Updates.** Margin for macOS asks GitHub for the latest version. Settings → About
+  and updates turns this off. Margin Notes for Windows does the same when you installed it with the
   installer. A copy from the Microsoft Store gets its updates from the Store and makes no
   update request of its own.
 
