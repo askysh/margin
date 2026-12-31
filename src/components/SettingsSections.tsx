@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, on, type Settings, type SettingsOptions, type SpeakerModel } from "../api";
 import { tildify } from "../util";
-import { DownloadProgress, MODEL_CHOICES } from "./Models";
+import { DownloadProgress } from "./Models";
+import { MODEL_CHOICES, slowText } from "../models";
 import { SummaryChoice } from "./SummaryChoice";
 import { Card, Row, SectionHead, SelectRow, TextRow, ToggleRow, type Choice } from "./SettingsRows";
 import type { SettingsView } from "./Settings";
@@ -168,6 +169,19 @@ export function RecordingSection({ s, save, options, prefs, changePrefs }: Setti
   );
 }
 
+/** Shown when the last meetings say that this computer is too slow for the chosen model (D152). */
+function SpeedNote({ model }: { model: string }) {
+  const [speed, setSpeed] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSpeed(null);
+    api.modelSpeed(model).then((v) => live && setSpeed(v)).catch(() => {});
+    return () => { live = false; };
+  }, [model]);
+  const slow = slowText(model, speed);
+  return slow ? <p className="set-help speed-note" role="note">{slow} A long meeting is then ready hours after Stop.</p> : null;
+}
+
 export function TranscriptionSection({ s, save, options, prefs, changePrefs }: SettingsView) {
   return (
     <>
@@ -182,6 +196,7 @@ export function TranscriptionSection({ s, save, options, prefs, changePrefs }: S
               </button>
             ))}
           </div>
+          <SpeedNote model={s.model} />
           <DownloadProgress compact key={s.model} />
         </div>
         <RollingToggle s={s} save={save} />

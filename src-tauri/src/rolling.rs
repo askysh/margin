@@ -81,6 +81,11 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 const IDLE_EMIT_EVERY: Duration = Duration::from_secs(30);
 /// This many failed pieces in a row mean that something is wrong, and the thread stops.
 const MAX_FAILURES_IN_A_ROW: u32 = 3;
+/// Why the thread can stop. A problem report shows only these (jobfacts.rs).
+pub const STOP_REASONS: &[&str] = &[MODEL_GONE, PIECE_CRASHED, PIECES_FAILED];
+const MODEL_GONE: &str = "the model file is gone";
+const PIECE_CRASHED: &str = "a piece crashed the transcriber";
+const PIECES_FAILED: &str = "3 pieces failed in a row";
 /// Stop waits this long for the piece that is being transcribed, which is one decode group.
 /// The worker cannot load the model before that piece ends (modellock.rs), so waiting for it
 /// costs no time. After the limit, Stop saves the job without the piece, and the thread adds
@@ -556,7 +561,7 @@ impl Worker {
         self.update_extent();
         let Some(unit) = self.next_unit() else { return Step::Idle };
         if !(self.env.model_ready)(&self.cfg) {
-            self.give_up("the model file is gone".into());
+            self.give_up(MODEL_GONE);
             return Step::Stopped;
         }
         if self.claim.is_none() {
@@ -584,7 +589,7 @@ impl Worker {
         }));
         self.busy.store(false, Ordering::SeqCst);
         let Ok(made) = outcome else {
-            self.give_up("a piece crashed the transcriber".into());
+            self.give_up(PIECE_CRASHED);
             return Step::Stopped;
         };
         self.update_extent();
@@ -594,7 +599,7 @@ impl Worker {
         } else {
             self.failures_in_a_row += 1;
             if self.failures_in_a_row >= MAX_FAILURES_IN_A_ROW {
-                self.give_up(format!("{MAX_FAILURES_IN_A_ROW} pieces failed in a row"));
+                self.give_up(PIECES_FAILED);
                 return Step::Stopped;
             }
         }
@@ -810,10 +815,10 @@ impl Worker {
         }
     }
 
-    fn give_up(&mut self, reason: String) {
+    fn give_up(&mut self, reason: &str) {
         tracing::warn!(%reason, "rolling transcription stopped for this meeting");
         self.gave_up = true;
-        lock(&self.shared).progress.stopped = Some(reason);
+        lock(&self.shared).progress.stopped = Some(reason.to_string());
         self.emit();
     }
 

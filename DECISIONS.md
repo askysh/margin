@@ -1539,7 +1539,7 @@ come after D102, in their own section. The other numbers stay reserved for pull 
   the file. The worker keeps its own attempts and takes the Stop facts from the file when it
   has them (`recording.stopped_at` is set). A lock that fails is logged, and the write goes
   ahead, because facts must never stop a job.
-- Seconds asleep are measured on macOS only. Rust's `Instant` there reads `CLOCK_UPTIME_RAW`,
+- Seconds asleep are measured on macOS only (**changed by D152:** also on Windows). Rust's `Instant` there reads `CLOCK_UPTIME_RAW`,
   which does not count sleep (the standard library of Rust 1.99.1 says so). A thread in the
   worker compares it with the wall clock every 5 s, and counts a gap of more than 2 s as
   sleep. Windows has no such clock in Rust's standard library, so the record says `null`
@@ -4129,3 +4129,54 @@ cost that nobody had measured.
 - The policy can now change between two releases, so its link to the history goes to `next-release`.
 - Known costs: the visits have no time limit, and the log of the server holds IP addresses. The
   visitor number is made from the IP address, so this is a count of browsers and not an anonymous one.
+
+### D152. A slow or sleeping computer does not lose a transcript, and Margin says that it is slow
+- New fact: on a laptop with Windows, 16 GB of memory and only built-in graphics, a call of 70 minutes with
+  *Best* was ready after 13 hours. Two attempts of 10 hours and 43 minutes failed, and the third one took 2
+  hours. The log of that laptop shows that core stopped both of them at its limit of 20 minutes without progress.
+- **The limit.** Core measured it with `Instant`, which counts sleep on Windows. A laptop that slept for more than
+  20 minutes lost the pass when it woke up. Options: no limit, a longer limit, or a limit that counts only time in
+  which the pass runs. The last one: a pass that hangs still ends. Whisper asks core many times in a
+  minute if it must stop. A pause between two of these questions now counts for at most 10 seconds.
+  This is a change in core (UPSTREAM-PATCHES.md 63), and one more on the list of D104.
+- The pin is `0649bf06` on the branch `margin/v0.46-awake-stall` of `askysh/minutes`: `720e4511` (D148) plus this change.
+- **One more try.** When core stops a pass at the limit, Margin starts the job again and sends no notice. The
+  processing view says it. The pieces from the meeting are used again. The second time the user sees the failure. More tries would hide a
+  computer that can never do it.
+- **The name.** The facts call it `transcribe.stalled`, and the window says to choose a smaller model. Core's
+  text ends with "minutes setup", so without its own name the window would ask for a download.
+- **The speed.** The facts keep the seconds of audio in the finished pieces. With the compute time that gives the
+  speed of this computer with this model, measured in a real meeting. On the laptop above it was 3.6 seconds for
+  one second of audio. Above 1, Margin says it in Settings, in the processing view and in Details, and names a
+  faster model. Options were a test at setup, or a list of graphics cards. A test takes long on just these
+  computers, and a list is never complete.
+- Margin does not change the model by itself. The accuracy is the choice of the user.
+- **The time that is left.** D98 left the estimate out. The new fact is a wait of hours, and a person must know that. So Margin
+  gives a time only on a computer that is too slow, and says "up to".
+- **Sleep on Windows (changes D98).** The watch of the worker wakes every 5 seconds. A pause of more than 30
+  seconds counts as sleep. `QueryUnbiasedInterruptTime` was the other option. Microsoft's page says
+  that it leaves out sleep, and does not say if that includes Modern Standby.
+- Not known: if that laptop slept, or was awake and that slow. If it was awake, the limit can still
+  stop a pass, and the second try and the advice are what helps.
+- Not measured: the new limit on a laptop that really sleeps, and the speed on a second slow computer.
+
+### D153. Report a problem from inside the app
+- New fact: to find the cause of D152, the owner had to copy the diagnostics, a screenshot of Settings and the
+  output of two commands from another person's PC. Most users have nobody who asks for these.
+- Options: (a) a server that takes reports, (b) a crash reporter of another company, (c) a text that the user
+  sends by email, as a GitHub issue, or as a file. The pick is (c). Margin has no server and no analytics, and PRIVACY.md promises that.
+- The text has the version, the system, the processor, the memory, the graphics cards and the transcription settings.
+  The facts of a meeting (D98) are in it only when the user picks that meeting, and a report needs no meeting at all.
+- The owner's rule: a report never identifies a person. It has no title, name, path, word of a meeting, name of the
+  computer or name of its user. The day and the time of a meeting are left out too, and so is the job id, which is a
+  time. A text in the facts is shown only when it is one that Margin itself knows. Any other text says "other". So it
+  has less than *Copy diagnostics*. The log is not in it, because it holds file names.
+- The window shows the exact text before it goes, and asks the user to leave names out of their own words.
+- The file is for a person who does not want to use email or GitHub. Margin shows it in its folder after it is saved.
+- The mail goes to the address that PRIVACY.md already has. An issue is public, and the window says so.
+- An address of a mail or a web page has a limit of about 2,000 characters on Windows. Margin copies the report first.
+  When it is too long, the mail or the issue asks to paste it, and keeps the words of the user.
+- GitHub fills a form only from a template on `main`, so `from-the-app.yml` must be there when a release goes
+  out. The merge of the release does that.
+- Known cost: on a computer with no mail program, the button for the mail does nothing useful. The report is on
+  the clipboard then.

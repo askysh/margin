@@ -26,8 +26,10 @@
 //! `CLOCK_UPTIME_RAW`, which does not count the time that the Mac sleeps (the standard
 //! library, `library/std/src/sys/time/unix.rs` in Rust 1.99.1, says so in a comment: "does
 //! not increment while the system is asleep"). `SystemTime` is the wall clock, which does
-//! count it. A gap between the two is time asleep. Windows has no measure here: the
-//! standard library's `Instant` there counts time asleep, so the facts say `null`.
+//! count it. A gap between the two is time asleep. On Windows, `Instant` counts time asleep.
+//! There the watch looks at itself: it wakes every 5 seconds, so a much longer pause is time in
+//! which no program ran (D152). Microsoft does not say if `QueryUnbiasedInterruptTime` stops in
+//! Modern Standby, so the watch does not use it.
 
 use crate::fsutil;
 use chrono::{DateTime, Local};
@@ -86,6 +88,12 @@ const SAMPLE_RATE: f64 = 16_000.0;
 const SLEEP_THRESHOLD_SECS: f64 = 2.0;
 /// How often the worker compares the two clocks.
 const SLEEP_CHECK_EVERY: Duration = Duration::from_secs(5);
+/// Windows: a pause of the watch that is longer than this is sleep. A computer that is only
+/// busy wakes a thread much sooner.
+const SLEEP_PAUSE: Duration = Duration::from_secs(30);
+
+/// The word for the computer in the texts of this file.
+const DEVICE: &str = if cfg!(target_os = "macos") { "Mac" } else { "PC" };
 
 /// Seconds of audio for each source. A meeting in person has `recording` only. A call has
 /// all three: the recording, and the voice and system stems.
@@ -141,6 +149,21 @@ pub struct RollingFacts {
     pub stopped: Option<String>,
     /// Seconds of audio that the pieces handed to core cover, for each source.
     pub covered_secs: SourceSecs,
+    /// Seconds of audio in the finished pieces, without the silence that needs no piece.
+    pub pieces_secs: f64,
+}
+
+/// `speed_with` looks at this many jobs.
+const LAST_MEETINGS: usize = 30;
+/// Less audio than this says nothing about the speed of the computer.
+const SPEED_MIN_SECS: f64 = 120.0;
+
+impl RollingFacts {
+    /// Seconds of compute for one second of audio, or `None` when the facts cannot say it.
+    /// The time of a failed piece and of a piece that was made twice has no audio beside it.
+    fn compute_per_sec(&self) -> Option<f64> {
+        (self.pieces_secs >= SPEED_MIN_SECS && self.failed == 0 && self.redone == 0 && self.compute_secs > 0.0).then(|| self.compute_secs / self.pieces_secs)
+    }
 }
 
 /// What core did with the pieces that the worker offered it. The worker counts these from
@@ -200,6 +223,8 @@ pub struct JobFacts {
     pub engine: Option<String>,
     /// "call" or "in-person".
     pub kind: Option<String>,
+    /// Windows: the switch "Use the graphics card" at Stop. `None` on a Mac.
+    pub graphics_card: Option<bool>,
     pub recording: RecordingFacts,
     pub rolling: RollingFacts,
     pub attempts: Vec<Attempt>,
@@ -232,6 +257,7 @@ impl JobFacts {
             model: input.model.and_then(plain),
             engine: input.engine.and_then(plain),
             kind: Some(if input.call { "call" } else { "in-person" }.to_string()),
+            graphics_card: cfg!(windows).then(|| !crate::prefs::load().no_gpu),
             recording: RecordingFacts {
                 started_at: Some(input.started_at.to_rfc3339()),
                 stopped_at: Some(input.stopped_at.to_rfc3339()),
@@ -249,6 +275,7 @@ impl JobFacts {
                 recorded_secs: progress.recorded_secs,
                 stopped: progress.stopped.and_then(plain),
                 covered_secs: covered_by(input.spans, &progress.silent),
+                pieces_secs: progress.covered_secs,
             },
             attempts: Vec::new(),
         }
@@ -267,7 +294,7 @@ impl JobFacts {
         }
     }
 
-    /// Seconds that the Mac slept during all attempts. `None` where Margin does not
+    /// Seconds that the computer slept during all attempts. `None` where Margin does not
     /// measure it, and for a job that no worker has run yet.
     pub fn asleep_secs(&self) -> Option<f64> {
         let mut total = None;
@@ -277,6 +304,46 @@ impl JobFacts {
         total
     }
 
+    /// How many attempts before the last one stopped because whisper made no progress.
+    fn earlier_stalls(&self) -> usize {
+        let before = self.attempts.len().saturating_sub(1);
+        self.attempts[..before].iter().filter(|a| a.error_kind.as_deref() == Some(STALLED_KIND)).count()
+    }
+
+    /// The facts for a problem report (report.rs, D153), which can go to a public issue. The day
+    /// and the time of the meeting are left out, and so is the job id, which is a time. Each text
+    /// is one that Margin itself knows. Any other text could hold a name, so it becomes "other".
+    fn for_report(&self) -> JobFacts {
+        let known = |text: &Option<String>, all: &[&str]| text.as_ref().map(|t| if all.contains(&t.as_str()) { t.clone() } else { "other".to_string() });
+        let models: Vec<&str> = crate::corecfg::MODELS.iter().map(|m| m.0).collect();
+        let kinds: Vec<&str> = ERROR_KINDS.iter().map(|k| k.1).chain([STALLED_KIND]).collect();
+        let states = [JobState::Queued, JobState::Transcribing, JobState::TranscriptOnly, JobState::Diarizing, JobState::Summarizing, JobState::Saving, JobState::NeedsReview, JobState::Complete, JobState::Failed].map(state_name);
+        let mut f = self.clone();
+        f.job_id = String::new();
+        f.recording.started_at = None;
+        f.recording.stopped_at = None;
+        f.model = known(&f.model, &models);
+        f.engine = known(&f.engine, &["whisper", "parakeet", "sherpa"]);
+        f.kind = known(&f.kind, &["call", "in-person"]);
+        f.rolling.stopped = known(&f.rolling.stopped, crate::rolling::STOP_REASONS);
+        for a in &mut f.attempts {
+            a.error_kind = known(&a.error_kind, &kinds);
+            let mut reasons = BTreeMap::new();
+            for (reason, n) in std::mem::take(&mut a.checkpoint.rejected_by_reason) {
+                let name = REJECT_REASONS.iter().map(|(_, name)| *name).find(|name| *name == reason).unwrap_or("other");
+                *reasons.entry(name.to_string()).or_insert(0) += n;
+            }
+            a.checkpoint.rejected_by_reason = reasons;
+            for s in &mut a.stages {
+                s.stage = None;
+                if !states.contains(&s.state) {
+                    s.state = "other".into();
+                }
+            }
+        }
+        f
+    }
+
     /// Plain text lines for "Copy diagnostics". They hold no title, no name and no file
     /// name, because the facts hold none.
     pub fn diagnostics_text(&self) -> String {
@@ -284,10 +351,19 @@ impl JobFacts {
         let text = |v: &Option<String>| v.clone().unwrap_or_else(|| "not known".into());
         let secs = |v: Option<f64>| v.map_or("not known".to_string(), |s| format!("{s:.0} s"));
         out.push(format!("Margin {} with minutes-core {}", self.margin_version, self.core_commit));
-        out.push(format!("Job {}: {}", self.job_id, text(&self.kind)));
+        if self.job_id.is_empty() {
+            out.push(format!("Kind: {}", text(&self.kind)));
+        } else {
+            out.push(format!("Job {}: {}", self.job_id, text(&self.kind)));
+        }
         out.push(format!("Model {}, engine {}", text(&self.model), text(&self.engine)));
+        if let Some(on) = self.graphics_card {
+            out.push(format!("Use the graphics card: {}", if on { "on" } else { "off" }));
+        }
         let r = &self.recording;
-        out.push(format!("Recorded {} to {}", text(&r.started_at), text(&r.stopped_at)));
+        if r.started_at.is_some() {
+            out.push(format!("Recorded {} to {}", text(&r.started_at), text(&r.stopped_at)));
+        }
         out.push(format!(
             "Audio at Stop: recording {}, voice {}, system {}",
             secs(r.audio_secs.recording),
@@ -313,6 +389,9 @@ impl JobFacts {
             g.recorded_secs,
             g.stopped.as_ref().map_or(String::new(), |why| format!(", stopped: {why}"))
         ));
+        if let Some(speed) = g.compute_per_sec() {
+            out.push(format!("Speed: {speed:.1} s of compute for 1 s of audio"));
+        }
         let left = self.audio_left_at_stop();
         out.push(format!(
             "Audio left at Stop: recording {}, voice {}, system {}",
@@ -320,7 +399,7 @@ impl JobFacts {
             secs(left.voice),
             secs(left.system)
         ));
-        out.push(format!("Mac asleep during the job: {}", secs(self.asleep_secs())));
+        out.push(format!("{DEVICE} asleep during the job: {}", secs(self.asleep_secs())));
         for a in &self.attempts {
             let c = &a.checkpoint;
             let mut line = format!(
@@ -356,16 +435,47 @@ pub struct FactsView {
     pub facts: JobFacts,
     pub audio_left_at_stop: SourceSecs,
     pub asleep_secs: Option<f64>,
+    /// Seconds of compute for one second of audio (`RollingFacts::compute_per_sec`).
+    pub compute_per_sec: Option<f64>,
 }
 
 /// The facts for the UI, or `None` when no file exists.
 pub fn view(job_id: &str) -> Option<FactsView> {
     let facts = read(job_id)?;
-    Some(FactsView { audio_left_at_stop: facts.audio_left_at_stop(), asleep_secs: facts.asleep_secs(), facts })
+    Some(FactsView { audio_left_at_stop: facts.audio_left_at_stop(), asleep_secs: facts.asleep_secs(), compute_per_sec: facts.rolling.compute_per_sec(), facts })
 }
 
 pub fn diagnostics_text(job_id: &str) -> Option<String> {
     read(job_id).map(|f| f.diagnostics_text())
+}
+
+/// The jobs that have facts, the newest first. A job id starts with its time.
+fn newest_first(dir: &Path) -> Vec<String> {
+    let names = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
+    let mut ids: Vec<String> = names.filter_map(|n| n.strip_suffix(".json").map(str::to_string)).filter(|id| safe_id(id)).collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids
+}
+
+/// The facts of a job for a problem report.
+pub fn report_text(job_id: &str) -> Option<String> {
+    read(job_id).map(|f| f.for_report().diagnostics_text())
+}
+
+/// How fast this computer was with `model` in the newest of the last meetings that says it.
+pub fn speed_with(model: &str) -> Option<f64> {
+    speed_in(&dir(), model)
+}
+
+fn speed_in(dir: &Path, model: &str) -> Option<f64> {
+    let last = newest_first(dir).into_iter().take(LAST_MEETINGS).filter_map(|id| read_in(dir, &id));
+    last.filter(|f| f.model.as_deref() == Some(model)).find_map(|f| f.rolling.compute_per_sec())
+}
+
+/// True when this failed job must start again by itself: whisper made no progress for the time
+/// that core allows, and it is the first time for this job (D152).
+pub fn retry_after_stall(job_id: &str, error: Option<&str>) -> bool {
+    error.is_some_and(is_stall) && read(job_id).is_some_and(|f| !f.attempts.is_empty() && f.earlier_stalls() == 0)
 }
 
 /// The facts of the newest job that wrote the meeting file at `path`.
@@ -531,6 +641,16 @@ const ERROR_KINDS: &[(&str, &str)] = &[
     ("Transcript requires manual review.", "job.needs_review"),
 ];
 
+/// Core's text when it stops a pass that makes no progress (`transcribe.rs`), inside the format
+/// of `TranscriptionFailed`. It ends with a hint about the minutes program, which is not the cause.
+const STALLED: &str = "transcription failed: transcription stalled: ";
+const STALLED_KIND: &str = "transcribe.stalled";
+
+/// Core stopped the pass because it made no progress.
+fn is_stall(error: &str) -> bool {
+    cause(error).starts_with(STALLED)
+}
+
 /// What went wrong, without the words that core puts around it since v0.46: at which step,
 /// and where the audio is.
 fn cause(error: &str) -> &str {
@@ -541,6 +661,9 @@ fn cause(error: &str) -> &str {
 
 /// The name that the facts keep for core's error text.
 fn error_kind(error: &str) -> &'static str {
+    if is_stall(error) {
+        return STALLED_KIND;
+    }
     let error = cause(error);
     ERROR_KINDS.iter().find(|(prefix, _)| error.starts_with(prefix)).map_or("other", |(_, name)| name)
 }
@@ -550,6 +673,7 @@ fn error_kind(error: &str) -> &'static str {
 pub fn plain_error(error: String) -> String {
     match error_kind(&error) {
         "transcribe.model_not_found" | "transcribe.model_truncated" => "The speech model is not on this computer, or its download did not end. The recording is safe. Download the model in Settings → Transcription, then click Try again.".into(),
+        STALLED_KIND => format!("The speech model made no progress for a long time, so {} stopped it. The recording is safe. Choose a smaller model in Settings → Transcription, then click Try again.", crate::appname::APP_NAME),
         "markdown.output_dir" => concat!(app_name!(), " can't write to your meetings folder. The recording is safe. Connect the disk of the folder or choose another one in Settings → General, then click Try again.").into(),
         _ if error.contains("minutes setup") => concat!("A speech model that ", app_name!(), " needs is not on this computer. The recording is safe. Download the models in Settings → Transcription, then click Try again.").into(),
         _ => cause(&error).to_string(),
@@ -681,6 +805,16 @@ impl SleepClock {
     }
 }
 
+/// Windows: seconds in which the watch did not run. `pause` is the time since it last looked,
+/// with a clock that counts sleep.
+fn asleep_in(pause: Duration) -> f64 {
+    if pause > SLEEP_PAUSE {
+        (pause - SLEEP_CHECK_EVERY).as_secs_f64()
+    } else {
+        0.0
+    }
+}
+
 fn wall_secs_now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
@@ -803,7 +937,7 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(model: Option<String>, engine: Option<String>) -> Worker {
-        let measures_sleep = cfg!(target_os = "macos");
+        let measures_sleep = cfg!(any(target_os = "macos", windows));
         let inner = Arc::new(Mutex::new(Inner {
             dir: dir(),
             facts: None,
@@ -837,11 +971,13 @@ fn spawn_sleep_watch(inner: Arc<Mutex<Inner>>, stop: Arc<AtomicBool>) -> Option<
         .spawn(move || {
             let base = Instant::now();
             let mut clock = SleepClock::new(wall_secs_now(), 0.0);
+            let mut looked = base;
             while !stop.load(Ordering::SeqCst) {
                 std::thread::park_timeout(SLEEP_CHECK_EVERY);
-                let asleep = clock.tick(wall_secs_now(), base.elapsed().as_secs_f64());
+                let asleep = if cfg!(windows) { asleep_in(looked.elapsed()) } else { clock.tick(wall_secs_now(), base.elapsed().as_secs_f64()) };
+                looked = Instant::now();
                 if asleep > 0.0 && !stop.load(Ordering::SeqCst) {
-                    tracing::info!(asleep_secs = asleep, "the Mac was asleep while a job ran");
+                    tracing::info!(asleep_secs = asleep, "the computer was asleep while a job ran");
                     inner.lock().unwrap_or_else(|e| e.into_inner()).add_asleep(asleep);
                 }
             }
@@ -1097,6 +1233,59 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pause_of_the_watch_is_time_asleep_on_windows() {
+        assert_eq!(asleep_in(Duration::from_secs(5)), 0.0);
+        // A busy computer is late, but not by this much.
+        assert_eq!(asleep_in(Duration::from_secs(30)), 0.0);
+        assert_eq!(asleep_in(Duration::from_secs(3605)), 3600.0);
+    }
+
+    #[test]
+    fn the_speed_needs_enough_audio_and_no_piece_made_twice() {
+        let r = RollingFacts { compute_secs: 3642.0, pieces_secs: 1007.0, ..Default::default() };
+        assert!((r.compute_per_sec().unwrap() - 3.617).abs() < 0.001);
+        assert_eq!(RollingFacts { pieces_secs: 60.0, ..r.clone() }.compute_per_sec(), None);
+        assert_eq!(RollingFacts { redone: 1, ..r.clone() }.compute_per_sec(), None);
+        assert_eq!(RollingFacts { failed: 1, ..r }.compute_per_sec(), None);
+    }
+
+    #[test]
+    fn the_speed_of_a_model_comes_from_the_newest_meeting_with_that_model() {
+        let dir = temp_dir("speed");
+        for (id, model, compute_secs) in [("20261101-1", "small", 100.0), ("20261102-1", "large-v3-turbo", 600.0), ("20261103-1", "large-v3-turbo", 720.0)] {
+            let rolling = RollingFacts { pieces_secs: 200.0, compute_secs, ..Default::default() };
+            write_in(&dir, &JobFacts { job_id: id.into(), model: Some(model.into()), rolling, ..Default::default() }).unwrap();
+        }
+        assert_eq!(newest_first(&dir)[0], "20261103-1");
+        assert_eq!(speed_in(&dir, "large-v3-turbo"), Some(3.6));
+        assert_eq!(speed_in(&dir, "small"), Some(0.5));
+        assert_eq!(speed_in(&dir, "base"), None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_stall_has_its_own_name_and_does_not_ask_for_a_download() {
+        // As core writes it: the words around the cause, and a hint with "minutes setup".
+        let error = "Processing failed while transcribing the captured audio. Capture completed and the audio is preserved at /a/b.wav; no Markdown transcript was saved yet. Underlying error: transcription failed: transcription stalled: whisper made no decoding progress for 1200s (pass aborted after 1300s). Try a smaller model or ensure Silero VAD is installed: minutes setup";
+        assert_eq!(error_kind(error), STALLED_KIND);
+        let plain = plain_error(error.into());
+        assert!(plain.contains("smaller model") && !plain.contains("not on this computer") && !plain.contains("/a/"), "{plain}");
+        assert!(crate::coresrc::core_source("transcribe.rs").contains("transcription stalled: whisper made no decoding progress"), "core has another text for a stall. Check STALLED.");
+        assert_eq!(error_kind("transcription failed: something else"), "transcribe.failed");
+    }
+
+    #[test]
+    fn only_the_stalls_before_the_last_attempt_count() {
+        let ended = |kind: Option<&str>| Attempt { error_kind: kind.map(str::to_string), ..Default::default() };
+        let facts = |attempts| JobFacts { attempts, ..Default::default() };
+        // The worker writes the kind a moment after core writes the failed job.
+        assert_eq!(facts(vec![ended(None)]).earlier_stalls(), 0);
+        assert_eq!(facts(vec![ended(Some(STALLED_KIND))]).earlier_stalls(), 0);
+        assert_eq!(facts(vec![ended(Some("other")), ended(Some(STALLED_KIND))]).earlier_stalls(), 0);
+        assert_eq!(facts(vec![ended(Some(STALLED_KIND)), ended(None)]).earlier_stalls(), 1);
+    }
+
+    #[test]
     fn asleep_seconds_go_to_the_open_attempt_and_stage() {
         let dir = temp_dir("asleep");
         let mut w = inner(&dir);
@@ -1202,9 +1391,42 @@ mod tests {
         }
         assert!(text.contains(&format!("Margin {} with minutes-core {CORE_COMMIT}", env!("CARGO_PKG_VERSION"))), "{text}");
         assert!(text.contains("Audio left at Stop: recording 3600 s, voice 3540 s, system 3590 s"), "{text}");
-        assert!(text.contains("Mac asleep during the job: 120 s"), "{text}");
+        assert!(text.contains(&format!("{DEVICE} asleep during the job: 120 s")), "{text}");
         assert!(text.contains("Attempt 1: complete"), "{text}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A report can go to a public issue. Every free text of the facts holds a name here.
+    #[test]
+    fn a_report_has_no_time_and_no_text_that_margin_does_not_know() {
+        let bad = || Some("Meera".to_string());
+        let facts = JobFacts {
+            job_id: "20261129100000000-1".into(),
+            model: bad(),
+            engine: bad(),
+            kind: bad(),
+            recording: RecordingFacts { started_at: Some("2026-11-29T10:00:00+05:30".into()), stopped_at: Some("2026-11-29T11:00:00+05:30".into()), ..Default::default() },
+            rolling: RollingFacts { stopped: bad(), ..Default::default() },
+            attempts: vec![Attempt {
+                started_at: "2026-11-29T11:00:00+05:30".into(),
+                error_kind: bad(),
+                stages: vec![Stage { state: "transcribing".into(), stage: bad(), started_at: "2026-11-29T11:00:00+05:30".into(), ..Default::default() }, Stage { state: "Meera".into(), ..Default::default() }],
+                checkpoint: CheckpointFacts { rejected_by_reason: BTreeMap::from([("Meera".to_string(), 2), ("overlap".to_string(), 1)]), ..Default::default() },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let text = facts.for_report().diagnostics_text();
+        for secret in ["Meera", "2026", "20261129", "10:00", "05:30"] {
+            assert!(!text.contains(secret), "{secret} is in: {text}");
+        }
+        assert!(text.contains("transcribing") && text.contains("1 refused: overlap") && text.contains("2 refused: other"), "{text}");
+        // What Margin knows stays.
+        let mut known = JobFacts { model: Some("small".into()), ..Default::default() };
+        known.rolling.stopped = Some("the model file is gone".into());
+        known.attempts = vec![Attempt { error_kind: Some(STALLED_KIND.into()), ..Default::default() }];
+        let text = known.for_report().diagnostics_text();
+        assert!(["Model small", "the model file is gone", STALLED_KIND].iter().all(|t| text.contains(t)), "{text}");
     }
 
     #[test]

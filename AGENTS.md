@@ -31,6 +31,7 @@ same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `src-tauri/src/folders.rs`, `moves.rs`, `placement.rs` | The folders, moving a meeting with all its files, and the rules for new meetings (D107). |
 | `src-tauri/src/mcp.rs`, `mcp_tools.rs`, `mcp_guard.rs` | `margin --mcp`, the read-only MCP server for one folder (D113). Every call opens the folder through `mcp_guard.rs`. |
 | `src-tauri/src/connect.rs`, `connections.rs`, `jsonedit.rs` | *Connect Claude*: the entries in Claude Code and Claude Desktop, and the records that give them access (D113). |
+| `src-tauri/src/report.rs` | *Report a problem*: the text, and the mail or the GitHub issue that opens with it (D153). |
 | `src-tauri/src/reset.rs`, `paths.rs`, `corecfg.rs` | Reset, every path Margin uses, and the minutes-core config. |
 | `src-tauri/src/devcli.rs`, `devserve.rs` | The `margin --dev` CLI and the QA bridge for the e2e pass. |
 | `src-tauri/Cargo.toml`, `Cargo.lock` | The minutes-core pin and the lock seeded from upstream. |
@@ -116,8 +117,8 @@ already there without a new fact. Say what the new fact is.
   this repository.
 - One exception now (DECISIONS.md D104): the pin is a commit of `askysh/minutes`, branch
   `margin/v0.46-patches`. It is upstream `main` just after `v0.46.0`, plus the changes that
-  D104 and D143 list: the Windows call capture, the fix for Hindi lines, a recording that goes
-  on when an audio device goes away, and what Margin needs from v0.46. Add no other change
+  D104, D143 and D152 list: the Windows call capture, the fix for Hindi lines, a recording that goes
+  on when an audio device goes away, a stall limit that does not count sleep, and what Margin needs from v0.46. Add no other change
   there without a decision. The pin goes back to upstream when upstream has them all.
 - Move to a new ref only with `scripts/bump-upstream.sh <tag-or-full-sha>`. It re-seeds
   `src-tauri/Cargo.lock` from upstream's lock, then builds and tests.

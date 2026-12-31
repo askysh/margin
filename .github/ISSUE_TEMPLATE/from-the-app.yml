@@ -1,0 +1,19 @@
+name: Report from the app
+description: "Settings → About → Report a problem fills this form for you, on a Mac and on Windows."
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: The text that the app copied. It has no titles, no names, no dates and no transcript.
+      render: text
+    validations:
+      required: true

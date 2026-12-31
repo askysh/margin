@@ -21,7 +21,7 @@ serde_json = "1"
 # Now: v0.46.0 plus the changes that D104 and D143 list, from the branch margin/v0.46-patches of
 # askysh/minutes, until upstream has them.
 # Bump with scripts/bump-upstream.sh <tag|commit> (re-seeds Cargo.lock; see docs/development.md "Updating minutes-core").
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "720e45113dbe793da158c18932e8cb7c9b3c11d6", default-features = false, features = ["whisper", "streaming", "diarize"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "0649bf063ef4a24944b213835fc7970df097c9cd", default-features = false, features = ["whisper", "streaming", "diarize"] }
 # minutes-core asks for ort "2.0.0-rc.10" (caret); later rcs break pyannote-rs. Upstream's CLI pins it too.
 ort = { version = "=2.0.0-rc.10", default-features = false }
 
@@ -67,7 +67,7 @@ tauri-plugin-updater = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whisper on the GPU. Cargo adds this feature to the minutes-core line above.
 # scripts/bump-upstream.sh moves both lines to the new ref.
-minutes-core = { git = "https://github.com/askysh/minutes", rev = "720e45113dbe793da158c18932e8cb7c9b3c11d6", default-features = false, features = ["metal"] }
+minutes-core = { git = "https://github.com/askysh/minutes", rev = "0649bf063ef4a24944b213835fc7970df097c9cd", default-features = false, features = ["metal"] }
 window-vibrancy = "0.8"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 libc = "0.2"
@@ -83,7 +83,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # same windows-sys release.
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The WebView2 settings that Tauri does not set: the browser keys and the context menu
 # (win.rs). Tauri uses the same releases.
 webview2-com = "0.39"

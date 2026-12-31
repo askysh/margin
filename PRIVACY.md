@@ -279,7 +279,13 @@ every version.
 
 ## Contact
 
-Open an issue at
+*Report a problem* in Settings → About makes a text with the version, your computer (the system, the
+processor, the memory and the graphics) and the transcription settings. When you pick a meeting, it also has
+technical facts of it, such as its length and how long each step took. It has no titles, no names, no dates and
+no words of a meeting. You see the text, and you send it yourself: by email, as a public issue on GitHub, or
+as a file. Margin sends nothing.
+
+You can also open an issue at
 [github.com/askysh/margin/issues](https://github.com/askysh/margin/issues), or email
 [mail@akashmishra.com](mailto:mail@akashmishra.com). To report a security problem, see
 [SECURITY.md](SECURITY.md).

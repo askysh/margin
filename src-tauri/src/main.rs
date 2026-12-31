@@ -83,6 +83,7 @@ mod records;
 #[cfg(target_os = "macos")]
 mod relaunch;
 mod reset;
+mod report;
 mod rolling;
 mod screenshare;
 mod shortcut;
@@ -317,6 +318,10 @@ fn main() {
             commands::tauri_cmds::job_facts,
             commands::tauri_cmds::meeting_facts,
             commands::tauri_cmds::diagnostics_text,
+            commands::tauri_cmds::model_speed,
+            commands::tauri_cmds::report_text,
+            commands::tauri_cmds::save_report,
+            commands::tauri_cmds::send_report,
             commands::tauri_cmds::list_meetings,
             commands::tauri_cmds::read_meeting,
             commands::tauri_cmds::add_recordings,

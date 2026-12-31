@@ -759,3 +759,13 @@ names.
 - **Patch:** lines of the same speaker and the same side join until a sentence ends, with a limit of 30 words,
   20 seconds, and a pause of 0.3 seconds. Lines without a speaker do not join.
 - **Workaround:** none. Margin pins a commit that has the patch.
+
+## 63. Count only time awake in the stall limit of a Whisper pass
+- **Status:** in Margin's pinned core, not sent yet.
+- **Where:** `crates/core/src/transcribe.rs`, `WhisperWatchdog`.
+- **Why:** the limit of 20 minutes without progress uses `Instant`. On Windows, `Instant` counts the time that the
+  computer sleeps. A laptop that slept longer lost the whole pass when it woke up. The error text for a stall was
+  also never used: it asks for the word "abort" in the error of whisper-rs, which gives only a number.
+- **Patch:** a pause between two calls of the abort callback counts for at most 10 seconds. The watchdog remembers
+  that it stopped the pass, and the error then says so.
+- **Workaround:** none. Margin pins a commit that has the patch.

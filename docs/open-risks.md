@@ -286,6 +286,8 @@ The state column uses only what the decisions, the issue texts and the field log
 | D118 | An Outlook link does not name its owner, so Margin can offer a meeting that the user declined. | Known cost. |
 | D118 | A link that Margin fetches over a company proxy does not work, because Margin goes straight to the provider. | Known. |
 | D118 | `ureq` trusts its own list of certificate authorities. A company that opens TLS traffic breaks the calendars and shows "cannot reach this calendar". | Known. The model downloads have the same limit. |
+| D152 | Not measured: the stall limit on a laptop that really sleeps, and the speed text on a second slow computer. It is not known if the laptop of the report slept or was only slow. | Open. |
+| D153 | Not tried: *Write an email* with each mail program, and the GitHub form before `from-the-app.yml` is on `main`. | Open. |
 
 ## The website
 

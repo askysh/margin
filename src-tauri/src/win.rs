@@ -542,6 +542,65 @@ pub fn read_mapped(file: &std::fs::File, offset: u64, count: usize) -> std::io::
     }
 }
 
+// ---------------------------------------------------------------- the computer
+
+/// What a problem report says about the PC (report.rs). `None` where Windows does not say.
+pub struct Computer {
+    pub windows: Option<String>,
+    pub processor: Option<String>,
+    pub memory: Option<u64>,
+    /// The name of each graphics card, once.
+    pub graphics: Vec<String>,
+}
+
+pub fn about_computer() -> Computer {
+    const WINDOWS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    const PROCESSOR: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+    let version = |value: &str| reg_string(HKEY_LOCAL_MACHINE, WINDOWS, value);
+    // `ProductName` says "Windows 10" on Windows 11 too. The build number tells them apart.
+    let build = version("CurrentBuildNumber");
+    let name = if build.as_deref().and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b >= 22_000) { "11" } else { "10" };
+    Computer {
+        windows: build.map(|build| format!("{name} {} (build {build})", version("DisplayVersion").unwrap_or_default())),
+        processor: reg_string(HKEY_LOCAL_MACHINE, PROCESSOR, "ProcessorNameString").map(|n| n.trim().to_string()),
+        memory: memory_bytes(),
+        graphics: graphics_cards(),
+    }
+}
+
+fn memory_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: the struct is plain numbers, and `dwLength` is its size, as the function requires.
+    unsafe {
+        let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut status) != 0).then_some(status.ullTotalPhys)
+    }
+}
+
+fn graphics_cards() -> Vec<String> {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    let mut names: Vec<String> = Vec::new();
+    // Windows lists each output of a card, and 64 is more than any PC has.
+    for index in 0..64 {
+        // SAFETY: the struct is plain data, `cb` is its size, and a null name asks for the cards.
+        let device = unsafe {
+            let mut device: DISPLAY_DEVICEW = std::mem::zeroed();
+            device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+            if EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) == 0 {
+                break;
+            }
+            device
+        };
+        let end = device.DeviceString.iter().position(|&c| c == 0).unwrap_or(device.DeviceString.len());
+        let name = String::from_utf16_lossy(&device.DeviceString[..end]);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 // ---------------------------------------------------------------- the registry
 
 fn reg_string(root: HKEY, key: &str, value: &str) -> Option<String> {

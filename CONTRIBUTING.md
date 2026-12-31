@@ -8,7 +8,7 @@ through a private report, never a public issue: see [SECURITY.md](SECURITY.md).
 
 ## Before you start
 
-- **A bug:** open an issue with the bug form. Attach the end of
+- **A bug:** choose *Report a problem* in Settings → About, or open an issue with the bug form. For the form, attach the end of
   `~/Library/Application Support/Margin/state/logs/margin.log`. Remove meeting titles,
   names and other text you do not want to share.
 - **A small fix:** open a pull request directly.

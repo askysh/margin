@@ -3,13 +3,6 @@ import { api, on, type ModelFile, type ModelProgress } from "../api";
 import { bytes } from "../util";
 import { DEVICE } from "../platform";
 
-export const MODEL_CHOICES = [
-  { id: "base", title: "Fast", size: "148 MB", body: "Quick and light. Fine for clear audio." },
-  { id: "small", title: "Balanced", size: "488 MB", body: "Recommended for English. For Hindi and English together, choose Hindi and English." },
-  { id: "large-v3-turbo", title: "Best", size: "2.1 GB", body: "Most accurate for English and other languages. Takes longer to download." },
-  { id: "large-v3-turbo-hindi", title: "Hindi and English", size: "1.4 GB", body: "For meetings that mix the two. Many English words come out in Hindi letters." },
-];
-
 interface Props {
   compact?: boolean;
   /** Show nothing once recording works. Settings still shows the rest. */

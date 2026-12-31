@@ -7,6 +7,7 @@ import { Card, Row, SectionHead, ToggleRow } from "./SettingsRows";
 import { restart, useUpdateStatus } from "./Updates";
 import { NOT_ON_THE_WEB, OldEntries } from "./ConnectClaude";
 import { useFolders } from "./Folders";
+import { ReportProblem } from "./ReportProblem";
 import type { SettingsView } from "./Settings";
 import { APP_NAME, DEVICE, hasSystemAudioPermission, OS_NAME } from "../platform";
 import { voiceHelp, voicesNote } from "../voices";
@@ -142,6 +143,7 @@ export function UpdatesSection({ prefs, changePrefs, notify }: SettingsView) {
 }
 
 export function AboutSection({ boot, notify }: SettingsView) {
+  const [reporting, setReporting] = useState(false);
   return (
     <>
       <header className="set-about">
@@ -160,6 +162,12 @@ export function AboutSection({ boot, notify }: SettingsView) {
           <button className="btn btn-quiet" onClick={() => api.openThirdPartyNotices().catch((e) => notify(errorText(e), "error"))}>Open</button>
         </Row>
       </Card>
+      <Card>
+        <Row title="Report a problem" help="Write what happened. You see everything that goes with it, and you send it yourself, by email or as a file.">
+          <button className="btn btn-quiet" onClick={() => setReporting(true)}>Report…</button>
+        </Row>
+      </Card>
+      {reporting && <ReportProblem meeting={null} onClose={() => setReporting(false)} notify={notify} />}
     </>
   );
 }

@@ -513,6 +513,7 @@ export default function App() {
               title={selection.title}
               onOpen={(path) => setSelection({ type: "meeting", path })}
               onSettings={openSettings}
+              notify={notify}
               onRetry={(id) => api.retryJob(id).catch((e) => notify(errorText(e), "error"))}
               onDismiss={(id) =>
                 api
