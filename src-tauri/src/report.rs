@@ -13,6 +13,7 @@ use crate::appname::APP_NAME;
 use crate::{corecfg, jobfacts, power, prefs, rolling};
 use serde::{Deserialize, Serialize};
 
+/// `src/components/ReportProblem.tsx` shows the same address.
 const MAIL: &str = "mail@akashmishra.com";
 const ISSUES: &str = "https://github.com/askysh/margin/issues/new";
 /// The form of a report that comes from the app: `.github/ISSUE_TEMPLATE/from-the-app.yml`.
@@ -221,6 +222,11 @@ mod tests {
         for name in ["COMPUTERNAME", "USERNAME", "USER", "HOSTNAME"].iter().filter_map(|v| std::env::var(v).ok()).filter(|n| n.len() > 3) {
             assert!(!lines.contains(&name.to_lowercase()), "a name of this computer is in: {lines}");
         }
+    }
+
+    #[test]
+    fn the_window_shows_the_address_that_the_mail_uses() {
+        assert!(include_str!("../../src/components/ReportProblem.tsx").contains(&format!("const MAIL = \"{MAIL}\";")));
     }
 
     /// The form on GitHub fills its fields from the address by their ids.

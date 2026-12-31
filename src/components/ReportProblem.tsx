@@ -13,6 +13,9 @@ interface Pick {
   day: string;
 }
 
+/** Where a report goes. report.rs has the same address, and a test there compares them. */
+const MAIL = "mail@akashmishra.com";
+
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 /** "Report a problem" (D153): what happened in the user's words, and the exact text that goes with
@@ -78,7 +81,7 @@ export function ReportProblem({ meeting, onClose, notify }: {
     const path = await save({ title: "Save the report", defaultPath: `${APP_NAME} report.txt`, filters: [{ name: "Text", extensions: ["txt"] }] });
     if (!path) return false;
     const file = await api.saveReport(path, about, t);
-    notify("Report saved. You can attach the file to any message.");
+    notify(`Report saved. Attach the file to a message to ${MAIL}.`);
     api.reveal(file).catch(() => {});
     return true;
   });
@@ -87,7 +90,10 @@ export function ReportProblem({ meeting, onClose, notify }: {
     // no mail program.
     const copied = await copyText(way === "issue" ? t : whole());
     const { whole: all } = await api.sendReport(way, about, t);
-    if (!all) notify(copied ? "The report was too long to fill in. It is copied, so paste it." : "The report was too long to fill in. Save it as a file.", copied ? "info" : "error");
+    const paste = way === "email" ? `Paste it into the email, or into a message to ${MAIL}.` : "Paste it into the issue.";
+    if (!all) notify(`The report was too long to fill in. ${copied ? `It is copied. ${paste}` : "Save it as a file."}`, copied ? "info" : "error");
+    // Windows asks for a program when it has none for mail, and says nothing to Margin.
+    else if (way === "email" && copied) notify(`If no email opens, paste the report into a message to ${MAIL}. It is copied.`);
     return all || copied;
   });
 
@@ -103,7 +109,7 @@ export function ReportProblem({ meeting, onClose, notify }: {
     >
       <div className="dialog words-dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="report-title">
         <h1 id="report-title">Report a problem</h1>
-        <p>Say what happened. Then send it by email or as an issue on GitHub, which everybody can read, or save it as a file and send that. {APP_NAME} sends nothing by itself.</p>
+        <p>Say what happened. Then send it by email or as an issue on GitHub, which everybody can read, or save it as a file and send that to <span className="report-mail">{MAIL}</span>. {APP_NAME} sends nothing by itself.</p>
         <label className="field-label" htmlFor="report-about">What happened</label>
         <textarea id="report-about" ref={box} className="field" rows={4} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="What you did, what you expected, and what happened instead. Leave out names." />
         {meetings.length > 0 && (
