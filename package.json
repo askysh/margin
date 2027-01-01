@@ -10,7 +10,7 @@
     "icons": "swift scripts/make-icons.swift"
   },
   "dependencies": {
-    "@fontsource-variable/recursive": "^5.3.1",
+    "@fontsource-variable/recursive": "^6.0.1",
     "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-dialog": "~2.9.0",
     "react": "18.3.1",
